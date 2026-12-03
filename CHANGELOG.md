@@ -114,6 +114,12 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   `sysctl hw.memsize` and `vm_stat`, counting free and inactive pages as
   available. Linux is unchanged.
 
+### Security
+- **brotli 1.2.1** (from 1.2.0). Fixes CVE-2026-111497, a heap out-of-bounds
+  write in the decoder. brotli reaches Voxint only through yt-dlp's `default`
+  extra, which uses it to decode Brotli-compressed responses on URL fetches;
+  Voxint's own code does not import it.
+
 ## [0.51.0] - 2026-10-03
 
 ### Added
