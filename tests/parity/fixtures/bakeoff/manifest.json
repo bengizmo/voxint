@@ -859,9 +859,62 @@
       "transcript_sha256": "59f2c7d6808a6c05353768e9464c41b08b5f240cf98295b5b24432a8ebf5935c",
       "ts_granularity": "none",
       "upstream_id": "short_clean_04"
+    },
+    {
+      "acquire": {
+        "kind": "committed",
+        "path": "synthetic/lang_fr_00.wav"
+      },
+      "dataset": "synthetic",
+      "duration_s": 9.179,
+      "expected_language": "fr",
+      "license_spdx": "CC0-1.0",
+      "sha256": "2679a62332e84aa4973ec00b4138e135f86228594179c85b6ba48130c4e7f4d5",
+      "strata": [
+        "synthetic_lang"
+      ],
+      "text": "Le phare gardait la côte depuis plus de cent ans. Chaque matin, le gardien vérifiait les lampes et notait les conditions météorologiques dans son journal.",
+      "transcript_sha256": "077ab53647b713c48db8e55614a23b7fb985582377edf2ca2a74a31338c4b31d",
+      "ts_granularity": "none",
+      "upstream_id": "lang_fr_00"
+    },
+    {
+      "acquire": {
+        "kind": "committed",
+        "path": "synthetic/lang_es_00.wav"
+      },
+      "dataset": "synthetic",
+      "duration_s": 11.181,
+      "expected_language": "es",
+      "license_spdx": "CC0-1.0",
+      "sha256": "fdbadac86cf4640e471aa11720f9f72a01c22fd83ee5064732e10ba116942429",
+      "strata": [
+        "synthetic_lang"
+      ],
+      "text": "El investigador examinó cuidadosamente los documentos antiguos. Después de varias horas de trabajo, descubrió una conexión importante entre los textos.",
+      "transcript_sha256": "1c0e0492f17c4005e3d01e0c571560283c278d0e0caf822048a7ae88f99a5a4d",
+      "ts_granularity": "none",
+      "upstream_id": "lang_es_00"
+    },
+    {
+      "acquire": {
+        "kind": "committed",
+        "path": "synthetic/lang_de_00.wav"
+      },
+      "dataset": "synthetic",
+      "duration_s": 9.827,
+      "expected_language": "de",
+      "license_spdx": "CC0-1.0",
+      "sha256": "166e762eb412c448a1091314010763ba2a70924067ce6cdfdba293fe3f53c3dd",
+      "strata": [
+        "synthetic_lang"
+      ],
+      "text": "Der Forscher untersuchte die alten Dokumente sorgfältig. Nach mehreren Stunden Arbeit entdeckte er einen wichtigen Zusammenhang zwischen den Texten.",
+      "transcript_sha256": "b824b977210790c8fae32fad4e8ed230d1f9c6beff0abed8a360369faafe8382",
+      "ts_granularity": "none",
+      "upstream_id": "lang_de_00"
     }
   ],
-  "note": "CANDIDATE manifest \u2014 review before committing (generate mode)",
   "provenance": {
     "espeak_ng": "eSpeak NG text-to-speech: 1.52.0  Data at: /opt/homebrew/Cellar/espeak-ng/1.52.0/share/espeak-ng-data",
     "ffmpeg": "ffmpeg version 9.0.1 Copyright (c) 2000-2026 the FFmpeg developers",
@@ -878,6 +931,7 @@
     "synthetic_bait": 5,
     "synthetic_short_clean": 5,
     "synthetic_silence": 5,
-    "tedlium3": 15
+    "tedlium3": 15,
+    "synthetic_lang": 3
   }
 }

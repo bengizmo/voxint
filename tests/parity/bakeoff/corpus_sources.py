@@ -41,6 +41,7 @@ STRATA_TARGETS: Final[dict[str, int]] = {
     "synthetic_silence": 5,
     "synthetic_bait": 5,
     "synthetic_short_clean": 5,
+    "synthetic_lang": 3,
 }
 
 # ts_granularity values and the boundary-drift eligibility rule (only

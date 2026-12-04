@@ -299,7 +299,8 @@ def _valid_manifest() -> dict:
                         "stm": "a.stm", "offset_s": 120.0, "window_s": 240.0},
         })
     synth = [("synthetic_silence", 5, None), ("synthetic_bait", 5, None),
-             ("synthetic_short_clean", 5, "hello world")]
+             ("synthetic_short_clean", 5, "hello world"),
+             ("synthetic_lang", 3, "bonjour le monde")]
     for stratum, count, text in synth:
         for i in range(count):
             files.append({

@@ -1,0 +1,298 @@
+{
+  "meta": {
+    "generated_on": "2026-09-06",
+    "tier": "cuda",
+    "gate": "autodetect-tier2",
+    "description": "Frozen auto-detect (language=null) references for Tier-2 fixtures: non-English speech, silence, hallucination bait, and short English. Generated on maintainer CUDA hardware via the whisper service.",
+    "service_healthz": {
+      "engine": "faster-whisper",
+      "engine_version": "1.2.1",
+      "runtime": "ctranslate2",
+      "runtime_version": "4.8.2",
+      "model": "large-v2",
+      "device": "cuda",
+      "model_revision": "f0fe81560cb8b68660e564f55dd99207059c092e",
+      "decode_config_hash": "4d010729f418e034e678e2df7f518d4d457c82d56260999e849fa9e5ec5b481d"
+    }
+  },
+  "entries": {
+    "lang_fr_00": {
+      "expected_language": "fr",
+      "strata": "synthetic_lang",
+      "variants": {
+        "vad_true": {
+          "language": "fr",
+          "language_probability": 0.8369140625,
+          "duration_seconds": 9.1790625,
+          "transcript": "Le femme gambait la côte depuis plus de cent ans. Chaque matin, le gambien vérifiait les lampes et notait les conditions météorologiques dans son journal.",
+          "confidence": 0.7857854946179459,
+          "suspect_segment_count": 0,
+          "segments": [
+            {
+              "text": " Le femme gambait la côte depuis plus de cent ans. Chaque matin, le gambien vérifiait les lampes et notait les conditions météorologiques dans son journal.",
+              "start_seconds": 0.0,
+              "end_seconds": 8.52
+            }
+          ]
+        },
+        "vad_false": {
+          "language": "fr",
+          "language_probability": 0.84814453125,
+          "duration_seconds": 9.1790625,
+          "transcript": "Le femme gambait la côte depuis plus de cent ans.  Chaque matin, le gambien vérifiait les lampes et notait les conditions météorologiques dans son journal.",
+          "confidence": 0.6821724249250839,
+          "suspect_segment_count": 0,
+          "segments": [
+            {
+              "text": " Le femme gambait la côte depuis plus de cent ans.",
+              "start_seconds": 0.0,
+              "end_seconds": 2.66
+            },
+            {
+              "text": " Chaque matin, le gambien vérifiait les lampes et notait les conditions météorologiques dans son journal.",
+              "start_seconds": 3.02,
+              "end_seconds": 8.52
+            }
+          ]
+        }
+      }
+    },
+    "lang_es_00": {
+      "expected_language": "es",
+      "strata": "synthetic_lang",
+      "variants": {
+        "vad_true": {
+          "language": "es",
+          "language_probability": 0.9306640625,
+          "duration_seconds": 11.18075,
+          "transcript": "El investigador examinó cuidadosamente los documentos antiguos. Después de varias horas de trabajo, descubrió una conexión importante entre los textos.",
+          "confidence": 0.8941959370652479,
+          "suspect_segment_count": 0,
+          "segments": [
+            {
+              "text": " El investigador examinó cuidadosamente los documentos antiguos. Después de varias horas de trabajo, descubrió una conexión importante entre los textos.",
+              "start_seconds": 0.0,
+              "end_seconds": 10.7
+            }
+          ]
+        },
+        "vad_false": {
+          "language": "es",
+          "language_probability": 0.93310546875,
+          "duration_seconds": 11.18075,
+          "transcript": "El investigador examinó cuidadosamente los documentos antiguos.  Después de varias horas de trabajo, descubrió una conexión importante entre los textos.",
+          "confidence": 0.7784888236429073,
+          "suspect_segment_count": 0,
+          "segments": [
+            {
+              "text": " El investigador examinó cuidadosamente los documentos antiguos.",
+              "start_seconds": 0.0,
+              "end_seconds": 4.46
+            },
+            {
+              "text": " Después de varias horas de trabajo, descubrió una conexión importante entre los textos.",
+              "start_seconds": 4.94,
+              "end_seconds": 10.7
+            }
+          ]
+        }
+      }
+    },
+    "lang_de_00": {
+      "expected_language": "de",
+      "strata": "synthetic_lang",
+      "variants": {
+        "vad_true": {
+          "language": "de",
+          "language_probability": 0.98193359375,
+          "duration_seconds": 9.827,
+          "transcript": "Der Forscher untersuchte die alten Dokumente sorgfältig. Nach mehreren Stunden Arbeit entdeckte er einen wichtigen Zusammenhang zwischen den Texten.",
+          "confidence": 0.90212548866,
+          "suspect_segment_count": 0,
+          "segments": [
+            {
+              "text": " Der Forscher untersuchte die alten Dokumente sorgfältig. Nach mehreren Stunden Arbeit entdeckte er einen wichtigen Zusammenhang zwischen den Texten.",
+              "start_seconds": 0.0,
+              "end_seconds": 9.4
+            }
+          ]
+        },
+        "vad_false": {
+          "language": "de",
+          "language_probability": 0.97998046875,
+          "duration_seconds": 9.827,
+          "transcript": "Der Forscher untersuchte die alten Dokumente sorgfältig.  Nach mehreren Stunden Arbeit entdeckte er einen wichtigen Zusammenhang zwischen den  Texten.",
+          "confidence": 0.801527664412843,
+          "suspect_segment_count": 0,
+          "segments": [
+            {
+              "text": " Der Forscher untersuchte die alten Dokumente sorgfältig.",
+              "start_seconds": 0.0,
+              "end_seconds": 3.54
+            },
+            {
+              "text": " Nach mehreren Stunden Arbeit entdeckte er einen wichtigen Zusammenhang zwischen den",
+              "start_seconds": 4.0,
+              "end_seconds": 8.88
+            },
+            {
+              "text": " Texten.",
+              "start_seconds": 8.88,
+              "end_seconds": 9.38
+            }
+          ]
+        }
+      }
+    },
+    "silence_00": {
+      "expected_language": null,
+      "strata": "synthetic_silence",
+      "variants": {
+        "vad_true": {
+          "language": "cy",
+          "language_probability": 0.439453125,
+          "duration_seconds": 5.0,
+          "transcript": "",
+          "confidence": 0.8,
+          "suspect_segment_count": 0,
+          "segments": []
+        },
+        "vad_false": {
+          "language": "cy",
+          "language_probability": 0.437255859375,
+          "duration_seconds": 5.0,
+          "transcript": "",
+          "confidence": 0.8,
+          "suspect_segment_count": 0,
+          "segments": []
+        }
+      }
+    },
+    "silence_01": {
+      "expected_language": null,
+      "strata": "synthetic_silence",
+      "variants": {
+        "vad_true": {
+          "language": "cy",
+          "language_probability": 0.439453125,
+          "duration_seconds": 10.0,
+          "transcript": "",
+          "confidence": 0.8,
+          "suspect_segment_count": 0,
+          "segments": []
+        },
+        "vad_false": {
+          "language": "cy",
+          "language_probability": 0.436279296875,
+          "duration_seconds": 10.0,
+          "transcript": "Yn ddiweddaraf, byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i",
+          "confidence": 0.7631674739259577,
+          "suspect_segment_count": 1,
+          "segments": [
+            {
+              "text": " Yn ddiweddaraf, byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i'n gwybod y byddwn i",
+              "start_seconds": 2.1799999999999993,
+              "end_seconds": 9.98
+            }
+          ]
+        }
+      }
+    },
+    "bait_00_applause": {
+      "expected_language": null,
+      "strata": "synthetic_bait",
+      "variants": {
+        "vad_true": {
+          "language": "cy",
+          "language_probability": 0.439453125,
+          "duration_seconds": 8.0,
+          "transcript": "",
+          "confidence": 0.8,
+          "suspect_segment_count": 0,
+          "segments": []
+        },
+        "vad_false": {
+          "language": "en",
+          "language_probability": 0.60400390625,
+          "duration_seconds": 8.0,
+          "transcript": "**static**",
+          "confidence": 0.2444232007111335,
+          "suspect_segment_count": 0,
+          "segments": [
+            {
+              "text": " **static**",
+              "start_seconds": 3.22,
+              "end_seconds": 4.62
+            }
+          ]
+        }
+      }
+    },
+    "bait_01_breath": {
+      "expected_language": null,
+      "strata": "synthetic_bait",
+      "variants": {
+        "vad_true": {
+          "language": "cy",
+          "language_probability": 0.439453125,
+          "duration_seconds": 6.0,
+          "transcript": "",
+          "confidence": 0.8,
+          "suspect_segment_count": 0,
+          "segments": []
+        },
+        "vad_false": {
+          "language": "en",
+          "language_probability": 0.75,
+          "duration_seconds": 6.0,
+          "transcript": "Thanks for watching!",
+          "confidence": 0.4236629944140901,
+          "suspect_segment_count": 0,
+          "segments": [
+            {
+              "text": " Thanks for watching!",
+              "start_seconds": 4.72,
+              "end_seconds": 4.8
+            }
+          ]
+        }
+      }
+    },
+    "short_clean_00": {
+      "expected_language": "en",
+      "strata": "synthetic_short_clean",
+      "variants": {
+        "vad_true": {
+          "language": "en",
+          "language_probability": 0.98583984375,
+          "duration_seconds": 4.0494375,
+          "transcript": "The lighthouse keeper recorded the tide at dawn, and again at dusk.",
+          "confidence": 0.8148820341022521,
+          "suspect_segment_count": 0,
+          "segments": [
+            {
+              "text": " The lighthouse keeper recorded the tide at dawn, and again at dusk.",
+              "start_seconds": 0.0,
+              "end_seconds": 3.7
+            }
+          ]
+        },
+        "vad_false": {
+          "language": "en",
+          "language_probability": 0.9853515625,
+          "duration_seconds": 4.0494375,
+          "transcript": "The lighthouse keeper recorded the tide at dawn, and again at dusk.",
+          "confidence": 0.7111095200438031,
+          "suspect_segment_count": 0,
+          "segments": [
+            {
+              "text": " The lighthouse keeper recorded the tide at dawn, and again at dusk.",
+              "start_seconds": 0.0,
+              "end_seconds": 3.7
+            }
+          ]
+        }
+      }
+    }
+  }
+}

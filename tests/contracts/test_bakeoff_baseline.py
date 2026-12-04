@@ -70,10 +70,13 @@ def test_covers_exactly_committable_strata(baseline: dict, manifest: dict) -> No
     got = {e["dataset"] for e in baseline["entries"].values()}
     assert got == COMMITTED_DATASETS, f"baseline datasets {got} != {COMMITTED_DATASETS}"
     # Exactly the committable manifest entries, no more, no fewer.
+    # Non-English fixtures (expected_language != en/None) belong to the Tier-2
+    # auto-detect gate, not this forced-en baseline.
     expected_keys = {
         f"{e['dataset']}/{e['upstream_id']}"
         for e in manifest["files"]
         if e["dataset"] in COMMITTED_DATASETS
+        and e.get("expected_language") in (None, "en")
     }
     assert set(baseline["entries"]) == expected_keys
 
