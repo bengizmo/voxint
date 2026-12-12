@@ -91,6 +91,15 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   the md format only`. Scripts that match the old text need updating.
 
 ### Fixed
+- **Transcription no longer runs out of GPU memory after diarizing on a 12 GB
+  card.** With torch 2.8 and cuDNN 9.10, an embedding batch of 8 to 10 made
+  cuDNN pick a convolution engine that takes about 9 GB of workspace when that
+  much is free, and the diarization service kept it afterwards, so the next
+  transcription failed with `CUDA out of memory`. The default
+  `PYANNOTE_EMBEDDING_BATCH_SIZE` is now 6 (was 12), which can never produce
+  such a batch, and the service hands its cached GPU memory back after every
+  request, as whisper and titanet already do. Diarization output is unchanged:
+  responses were byte-identical to the old default on 14 test recordings.
 - **Large browser uploads no longer time out after 5 minutes.** The upload
   page cancelled any file still uploading after a fixed 5 minutes, so on a
   slow connection every file above a few hundred megabytes failed with
