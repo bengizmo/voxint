@@ -35,7 +35,7 @@ persist them.
 | `PYANNOTE_CLUSTERING_MIN_SIZE` | `10` | Min cluster size |
 | `PYANNOTE_MIN_DURATION_OFF` | `0.6` | Same-speaker gaps shorter than this merge in post-processing |
 | `PYANNOTE_SEGMENTATION_BATCH_SIZE` | `8` | Verified good for 12 GB-class GPUs |
-| `PYANNOTE_EMBEDDING_BATCH_SIZE` | `12` | Verified good for 12 GB-class GPUs |
+| `PYANNOTE_EMBEDDING_BATCH_SIZE` | `6` | Keep it at 7 or below on NVIDIA. With torch 2.8 and cuDNN 9.10, an embedding batch of 8 to 10 (including the last, partial batch) makes cuDNN pick a convolution engine that takes about 9 GB of workspace when the card has that much free, and that convolution then runs far slower. Each request returns its cached GPU memory afterwards |
 | `PYANNOTE_SEGMENTATION_STEP` | `0.5` | Larger than the 0.1 default → sustained GPU load |
 | `MAX_PENDING_REQUESTS` | `8` | Admission bound; beyond it → retryable 503 |
 | `PORT` | `8024` | Listen port |

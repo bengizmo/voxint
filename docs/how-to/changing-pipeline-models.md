@@ -160,7 +160,7 @@ default. Reset the values to clear it.
 > `DIARIZER_MODEL_NAME`) keeps the older tolerant behavior instead.
 
 Two more keys, `PYANNOTE_SEGMENTATION_BATCH_SIZE` (default `8`) and
-`PYANNOTE_EMBEDDING_BATCH_SIZE` (default `12`), only affect speed, not results, so
+`PYANNOTE_EMBEDDING_BATCH_SIZE` (default `6`), only affect speed, not results, so
 they are left out of that identity check. Raise them to push the GPU harder, lower
 them if you run short of video memory.
 
