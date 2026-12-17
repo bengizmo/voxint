@@ -44,6 +44,7 @@ jobs:
         run: |
           cp website/index.html website/_site/
           cp website/style.css website/_site/
+          cp website/robots.txt website/_site/
           cp -r website/assets website/_site/
 
       - name: Check deploy configuration

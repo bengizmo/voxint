@@ -399,7 +399,7 @@ imported from the recurrence viability check and is internally inconsistent
 with the Wilson method: zero errors need at least 52 clusters to clear 5%.
 Grounded-gate defaults remain at their pre-calibration values
 (`grounded_min_cosine=0.70`, `grounded_min_margin=0.08`). Full analysis:
-[`docs/reports/attribution-calibration-2026-09-13.md`](reports/attribution-calibration-2026-09-13.md).
+[`docs/reports/attribution-calibration-2026-09-13.md`](https://github.com/bengizmo/voxint/blob/main/docs/reports/attribution-calibration-2026-09-13.md).
 Evidence pack: `tests/parity/fixtures/attribution/calibration/`.
 
 ## Feeding the harness from live runs (`voxint.harness_export`)

@@ -1194,6 +1194,47 @@ That triggers the browser acceptance lane and not the pipeline lane.
   browser-verified at the landing commit `af60c45`, which is the release
   content minus version pins, changelog, docs, and screenshots.
 
+#### Verdict: v0.52.0, Gate E pipeline, LLM, and browser lanes run fresh (PASS), Gate M green on the nightly CI lane, Gates A/R carry (2026-12-17)
+
+v0.52.0 adds filler and repeated-word removal in the reading view and the
+Markdown and plain-text turns exports (#754, #755), an operator filler list
+(#753), per-word keep and omit marks (#757), the LLM clean-up copy (#758), and
+a dependency and image refresh. Migrations: `0071` to `0073`.
+
+`git diff v0.51.0..f60d496e -- services/ tests/parity/` is empty: no
+Dockerfile, requirements, model asset, service code, parity fixture or
+reference payload moved. `f60d496e` is the release content minus version
+strings, the changelog stamp and this block.
+
+- **Gate A (CUDA)**: **carries** from the v0.49.0 run on RTX 5090, through
+  v0.50.0 and v0.51.0. The service images this release builds are
+  source-identical to v0.51.0's.
+- **Gate R (ROCm)**: the `-rocm` whisper image is unchanged. **Carries**,
+  standing since v0.33.0. No AMD hardware available.
+- **Gate E (whole-pipeline E2E)**: the enrichment, database, API and frontend
+  code, the E2E tests and the browser lifecycle tool all changed, so every
+  lane ran again.
+  - **Pipeline lane: PASS** on `VOXINT_E2E_LANE=cuda`, maintainer hardware,
+    RTX 3060 12 GB, serial, disposable `voxint_e2e` database, on the release
+    commit against the published v0.51.0 CUDA service images. Both
+    `test_real_pipeline.py` tests: **2 passed** in 56.07 s, zero service
+    restarts, `device: cuda` on every `/healthz`. The card was shared, so
+    pyannote ran with `PYANNOTE_EMBEDDING_BATCH_SIZE=6` (image default 12) to
+    cap its VRAM; the batch size is not part of the diarization config hash.
+  - **Real-LLM sub-lane: PASS** on the release commit against a local
+    llama.cpp CUDA server with the sha-pinned Qwen3-4B-Instruct-2507 Q5_K_M
+    weight that `voxint-llm` ships. The summary chain, the three
+    malformed-reply cases and the new clean-up chain (#758): **5 passed** in
+    34.74 s. Earlier releases ran this lane on a 27B model.
+  - **Browser review lane: PASS** on `f60d496e`: the default, Media library,
+    rail, voices, clean-up and word-marks passes, with every reconcile
+    passing. The release commit changes only version strings on top of it.
+- **Gate M (Metal)**: no metal path (`scripts/metal/`, the metal parity lanes,
+  `metal-lane.yml`) changed since v0.51.0, so no fresh run is required. The
+  scheduled `metal-lane` run on `d4b18b0b`, six commits before the release
+  commit, passed both `launcher-unit` and `metal-parity`:
+  <https://github.com/bengizmo/voxint/actions/runs/50075705953>.
+
 #### Verdict: v0.51.0, Gate E pipeline, LLM, and browser lanes run fresh (PASS), Gate M run fresh on the CI lane (PASS), Gates A/R carry (2026-10-03)
 
 v0.51.0 adds speaker-turn Markdown exports with per-recording vocabulary,

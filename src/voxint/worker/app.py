@@ -3,7 +3,10 @@
 from typing import Any
 
 from celery import Celery
-from kombu import Queue  # type: ignore[import-untyped]
+
+# kombu 5.7 ships py.typed but re-exports Queue lazily and leaves its
+# __init__ unannotated; import it from its home module.
+from kombu.entity import Queue
 
 from voxint.config import Settings, get_settings
 from voxint.plugins import load_plugins
@@ -136,7 +139,10 @@ app.conf.worker_prefetch_multiplier = 1
 # hardware overlay command) must never consume ticks. The dedicated gpu-phase
 # worker uses -Q gpu_phase; Celery creates that queue on demand because
 # task_create_missing_queues defaults to True.
-app.conf.task_queues = (Queue("celery"), Queue(POST_QUEUE))
+app.conf.task_queues = (
+    Queue("celery"),  # type: ignore[no-untyped-call]
+    Queue(POST_QUEUE),  # type: ignore[no-untyped-call]
+)
 app.conf.task_default_queue = "celery"
 # Run assets and speaker research are LLM-bound too: they must not serialize
 # behind GPU work on a concurrency-1 GPU-lane worker. The beat sweeps route to

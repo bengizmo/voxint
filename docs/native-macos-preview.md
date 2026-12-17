@@ -80,7 +80,7 @@ file that carries a secret is `0600`: `state.env` (the generated `DB_PASSWORD` /
 their env), and the `pg_dump` archives under `backups/` (a full copy of the
 database in the clear). So credentials and data stay readable only by your own
 account, not by other local users. This hardening is tracked in
-[the 2026-08-18 security audit](security/audit-2026-08-18.md).
+[the 2026-08-18 security audit](https://github.com/bengizmo/voxint/blob/main/docs/security/audit-2026-08-18.md).
 
 ### Ports and isolation
 

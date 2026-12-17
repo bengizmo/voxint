@@ -1,5 +1,16 @@
 {% extends "base.html" %}
 
+{# Links on the home page are relative to /docs/. A server that answers unknown
+   paths with this page would otherwise resolve them against the unknown path,
+   and every link followed would nest one level deeper. Goes first in <head> so
+   it also covers the stylesheets. #}
+{% block site_meta %}
+  {% if page and page.is_homepage %}
+    <base href="/docs/">
+  {% endif %}
+  {{ super() }}
+{% endblock %}
+
 {% block tabs %}
   {{ super() }}
   <style>
