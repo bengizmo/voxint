@@ -10,12 +10,17 @@ name: voxint
 # One shared image for migrate/api/worker/beat; VOXINT_IMAGE_TAG in .env
 # overrides the pin (e.g. to run a newer release without editing this file).
 x-voxint-app: &voxint-app
-  image: ghcr.io/bengizmo/voxint:${VOXINT_IMAGE_TAG:-0.51.0}
+  image: ghcr.io/bengizmo/voxint:${VOXINT_IMAGE_TAG:-0.52.0}
   pull_policy: missing
 
 services:
   postgres:
-    image: pgvector/pgvector:pg17
+    # Digest-pinned (audit N15). pg17-bookworm, not pg17: the bare pg17 tag
+    # moved to Debian 13, and a glibc major change alters text collation, so
+    # an existing data volume would need a REINDEX. Bump deliberately. The
+    # reverse holds too: a volume created on Debian 13 (datcollversion 2.41)
+    # must not be started on this image without a REINDEX or dump and restore.
+    image: pgvector/pgvector:pg17-bookworm@sha256:0a878d7e36210c23fc5a08d526a399a0c27726ac33e739e3dbfc78f5dea106ba
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-voxint}
@@ -33,7 +38,7 @@ services:
       retries: 10
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     restart: unless-stopped
     ports:
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
