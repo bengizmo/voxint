@@ -1212,8 +1212,10 @@ The same API serves a browser console (HTTP Basic, `VOXINT_USER` /
   model's confidence in its own guess rather than a measure of transcript
   accuracy; runs from before the feature read as unrecorded. A **Glossary
   applied** block shows the exact bounded vocabulary hint whisper decoded with for
-  that run (the operator glossary unioned with the run's domain-pack words, from
-  the `pipeline_runs.initial_prompt` column stamped once the transcribe stage
+  that run (the operator glossary unioned with the run's domain-pack words, as
+  the whisper service submitted it to the transcriber after fitting it to the
+  2000-character cap and the transcriber's prompt token window, #743; from the
+  `pipeline_runs.initial_prompt` column stamped once the transcribe stage
   succeeds; #123); a run not yet transcribed, one with no vocabulary, or one that
   predates the column shows an honest empty state. See
   [Changing pipeline models](how-to/changing-pipeline-models.md).
@@ -1951,9 +1953,15 @@ counted, when it:
 | `unanchored` | changes a line with no word timings, whose deletions could not be anchored to word identities |
 | `malformed` | got no parseable reply after retries and bisection |
 
-The effective filler list is sent as hints and recorded as provenance, with
-the model and prompt version. Runs detected as a language other than English
-are refused; runs with no detected language are allowed and the page says the
+The prompt (version 2, #794) asks for deletions only and names what to
+delete: hesitation sounds, stutters and repeats, abandoned false starts, and
+padding phrases such as "you know", "I mean" and "kind of" when the sentence
+means the same without them. It keeps those phrases when they carry meaning,
+leaves "like", "so", "well" and "right" alone, and keeps any word the
+operator asked to keep. The effective filler list is sent as hints and
+recorded as provenance, with the model and prompt version. Suggestions
+made with version 1 keep `prompt_version: 1`. Runs detected as a language
+other than English are refused; runs with no detected language are allowed and the page says the
 language was not verified. Generations are immutable rows in `run_cleanups`,
 superseded by the next one; freshness uses the translation source hash, so an
 edit or split makes a clean-up stale and a speaker rename does not.

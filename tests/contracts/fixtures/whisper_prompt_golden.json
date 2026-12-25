@@ -1,0 +1,368 @@
+{
+ "_comment": "#743 golden prompts. 'fits': cases generated from the app's pre-#743 renderer (voxint.pipeline.stages.transcribe._initial_prompt); each expected prompt is within the large-v2 prompt window (at most 176 tokens on both encodings), so the service renderer must reproduce it byte for byte. 'window_binds': the token window binds, counted with the deterministic utf8_bytes counter (len(prompt.encode('utf-8'))) at the given token_window.",
+ "fits": [
+  {
+   "name": "empty",
+   "prompt_terms": [],
+   "reserved_terms": [],
+   "expected": null
+  },
+  {
+   "name": "reserved_only",
+   "prompt_terms": [],
+   "reserved_terms": [
+    "Zed Okafor"
+   ],
+   "expected": "Zed Okafor"
+  },
+  {
+   "name": "simple_join",
+   "prompt_terms": [
+    "Foo",
+    "Bar"
+   ],
+   "reserved_terms": [],
+   "expected": "Foo, Bar"
+  },
+  {
+   "name": "cjk",
+   "prompt_terms": [
+    "東京大学",
+    "北京",
+    "김민준",
+    "さくら"
+   ],
+   "reserved_terms": [],
+   "expected": "東京大学, 北京, 김민준, さくら"
+  },
+  {
+   "name": "cyrillic",
+   "prompt_terms": [
+    "Москва",
+    "Достоевский",
+    "Ёлкин"
+   ],
+   "reserved_terms": [],
+   "expected": "Москва, Достоевский, Ёлкин"
+  },
+  {
+   "name": "devanagari",
+   "prompt_terms": [
+    "नमस्ते",
+    "हिन्दी",
+    "क्षत्रिय"
+   ],
+   "reserved_terms": [],
+   "expected": "नमस्ते, हिन्दी, क्षत्रिय"
+  },
+  {
+   "name": "combining_marks_nfd",
+   "prompt_terms": [
+    "école",
+    "Zoë",
+    "ñ"
+   ],
+   "reserved_terms": [],
+   "expected": "école, Zoë, ñ"
+  },
+  {
+   "name": "emoji_zwj",
+   "prompt_terms": [
+    "🎙️ podcast",
+    "👩‍🔬",
+    "Ana 🇧🇷"
+   ],
+   "reserved_terms": [],
+   "expected": "🎙️ podcast, 👩‍🔬, Ana 🇧🇷"
+  },
+  {
+   "name": "mixed_scripts_reserved",
+   "prompt_terms": [
+    "Москва",
+    "東京"
+   ],
+   "reserved_terms": [
+    "नमस्ते",
+    "🎙️"
+   ],
+   "expected": "Москва, 東京, नमस्ते, 🎙️"
+  },
+  {
+   "name": "embedded_comma_space",
+   "prompt_terms": [
+    "Smith, John",
+    "Doe, Jane",
+    "A, B, C"
+   ],
+   "reserved_terms": [],
+   "expected": "Smith, John, Doe, Jane, A, B, C"
+  },
+  {
+   "name": "embedded_comma_reserved",
+   "prompt_terms": [
+    "Smith, John"
+   ],
+   "reserved_terms": [
+    "Okafor, Zed"
+   ],
+   "expected": "Smith, John, Okafor, Zed"
+  },
+  {
+   "name": "duplicates_within_terms",
+   "prompt_terms": [
+    "Alpha",
+    "Alpha",
+    "Beta"
+   ],
+   "reserved_terms": [],
+   "expected": "Alpha, Alpha, Beta"
+  },
+  {
+   "name": "duplicates_across_terms_reserved",
+   "prompt_terms": [
+    "Alpha",
+    "Beta",
+    "Gamma",
+    "Beta"
+   ],
+   "reserved_terms": [
+    "Beta",
+    "Delta"
+   ],
+   "expected": "Alpha, Gamma, Beta, Delta"
+  },
+  {
+   "name": "duplicates_within_reserved",
+   "prompt_terms": [
+    "Alpha"
+   ],
+   "reserved_terms": [
+    "Delta",
+    "Delta"
+   ],
+   "expected": "Alpha, Delta, Delta"
+  },
+  {
+   "name": "reserved_rendered_last_in_order",
+   "prompt_terms": [
+    "a",
+    "b"
+   ],
+   "reserved_terms": [
+    "z",
+    "y"
+   ],
+   "expected": "a, b, z, y"
+  },
+  {
+   "name": "reserved_all_in_terms",
+   "prompt_terms": [
+    "z",
+    "y"
+   ],
+   "reserved_terms": [
+    "z",
+    "y"
+   ],
+   "expected": "z, y"
+  },
+  {
+   "name": "empty_string_term",
+   "prompt_terms": [
+    "a",
+    "",
+    "b"
+   ],
+   "reserved_terms": [],
+   "expected": "a, , b"
+  },
+  {
+   "name": "whitespace_terms",
+   "prompt_terms": [
+    " padded ",
+    "tab\tterm",
+    "end "
+   ],
+   "reserved_terms": [],
+   "expected": " padded , tab\tterm, end "
+  },
+  {
+   "name": "single_over_cap_term",
+   "prompt_terms": [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "alpha",
+    "beta"
+   ],
+   "reserved_terms": [],
+   "expected": "alpha, beta"
+  },
+  {
+   "name": "single_over_cap_reserved",
+   "prompt_terms": [
+    "alpha"
+   ],
+   "reserved_terms": [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "omega"
+   ],
+   "expected": "alpha, omega"
+  },
+  {
+   "name": "exact_2000_boundary",
+   "prompt_terms": [
+    "information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information",
+    "yyyyyyyyyyyyyyyyyyy",
+    "z"
+   ],
+   "reserved_terms": [],
+   "expected": "information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information, yyyyyyyyyyyyyyyyyyy"
+  },
+  {
+   "name": "boundary_2001_skipped_shorter_later_fits",
+   "prompt_terms": [
+    "information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information",
+    "yyyyyyyyyyyyyyyyyyyy",
+    "yyyyyyyyyyyyyyyyyyy"
+   ],
+   "reserved_terms": [],
+   "expected": "information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information, yyyyyyyyyyyyyyyyyyy"
+  },
+  {
+   "name": "exact_2000_boundary_reserved",
+   "prompt_terms": [
+    "alpha",
+    "z"
+   ],
+   "reserved_terms": [
+    "information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information",
+    "yyyyyyyyyyyyyyyyyyy"
+   ],
+   "expected": "information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information, yyyyyyyyyyyyyyyyyyy"
+  },
+  {
+   "name": "over_cap_skips_then_fits",
+   "prompt_terms": [
+    "information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information",
+    "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+    "ab",
+    "c"
+   ],
+   "reserved_terms": [],
+   "expected": "information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information information, ab, c"
+  }
+ ],
+ "window_binds": {
+  "counter": "utf8_bytes",
+  "cases": [
+   {
+    "name": "window_stops_at_head",
+    "prompt_terms": [
+     "aaaa",
+     "bbbb",
+     "cccc"
+    ],
+    "reserved_terms": [],
+    "token_window": 10,
+    "expected": "aaaa, bbbb"
+   },
+   {
+    "name": "later_shorter_term_fits",
+    "prompt_terms": [
+     "aaaa",
+     "bbbbbbbb",
+     "cc"
+    ],
+    "reserved_terms": [],
+    "token_window": 8,
+    "expected": "aaaa, cc"
+   },
+   {
+    "name": "reserved_kept_first_rendered_last",
+    "prompt_terms": [
+     "aaaa",
+     "bbbb"
+    ],
+    "reserved_terms": [
+     "rrrr"
+    ],
+    "token_window": 10,
+    "expected": "aaaa, rrrr"
+   },
+   {
+    "name": "multibyte_term_binds_sooner",
+    "prompt_terms": [
+     "東京",
+     "ab"
+    ],
+    "reserved_terms": [],
+    "token_window": 6,
+    "expected": "東京"
+   },
+   {
+    "name": "multibyte_term_skipped_after_ascii",
+    "prompt_terms": [
+     "ab",
+     "東京"
+    ],
+    "reserved_terms": [],
+    "token_window": 6,
+    "expected": "ab"
+   },
+   {
+    "name": "single_term_over_window_skipped",
+    "prompt_terms": [
+     "xxxxxxxxxxxxxxxxxxxx",
+     "ok"
+    ],
+    "reserved_terms": [],
+    "token_window": 10,
+    "expected": "ok"
+   },
+   {
+    "name": "nothing_fits_is_none",
+    "prompt_terms": [
+     "xxxxxxxxxxxxxxxxxxxx"
+    ],
+    "reserved_terms": [],
+    "token_window": 5,
+    "expected": null
+   },
+   {
+    "name": "reserved_over_window_others_still_fit",
+    "prompt_terms": [
+     "ok"
+    ],
+    "reserved_terms": [
+     "xxxxxxxxxxxxxxxxxxxx"
+    ],
+    "token_window": 10,
+    "expected": "ok"
+   },
+   {
+    "name": "duplicate_of_reserved_not_counted_twice",
+    "prompt_terms": [
+     "Beta",
+     "Alpha"
+    ],
+    "reserved_terms": [
+     "Beta"
+    ],
+    "token_window": 11,
+    "expected": "Alpha, Beta"
+   },
+   {
+    "name": "reserved_fill_window_others_dropped",
+    "prompt_terms": [
+     "a",
+     "b"
+    ],
+    "reserved_terms": [
+     "rrrr",
+     "ssss"
+    ],
+    "token_window": 10,
+    "expected": "rrrr, ssss"
+   }
+  ]
+ }
+}

@@ -3000,6 +3000,7 @@ class TestDetectedLanguagePlumbing:
         vad_filter: bool,
         language: str | None,
         probability: float | None,
+        initial_prompt_used: str | None = None,
     ) -> object:
         from tests.contracts.conftest import service_package
 
@@ -3009,6 +3010,7 @@ class TestDetectedLanguagePlumbing:
             language=language,
             language_probability=probability,
             duration=1.0,
+            initial_prompt_used=initial_prompt_used,
         )
         backend = SimpleNamespace(
             kind="shared_windows",
@@ -3040,6 +3042,21 @@ class TestDetectedLanguagePlumbing:
         )
         assert out.language == "es"
         assert out.language_probability == 0.92
+
+    @pytest.mark.parametrize("vad_filter", [False, True])
+    def test_front_propagates_initial_prompt_used(
+        self, monkeypatch: pytest.MonkeyPatch, vad_filter: bool
+    ) -> None:
+        # #743: the prompt the backend handed to faster-whisper reaches the
+        # assembled output on both shared-window paths.
+        out = self._run_front(
+            monkeypatch,
+            vad_filter=vad_filter,
+            language="en",
+            probability=None,
+            initial_prompt_used="Foo, Bar",
+        )
+        assert out.initial_prompt_used == "Foo, Bar"  # type: ignore[attr-defined]
 
     @pytest.mark.parametrize("vad_filter", [False, True])
     def test_front_language_fallback_forces_score_none(

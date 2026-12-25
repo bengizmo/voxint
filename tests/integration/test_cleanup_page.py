@@ -28,6 +28,7 @@ from voxint.api.auth import SESSION_COOKIE, create_session, new_session_token
 from voxint.api.csrf import CSRF_CLEANUP_CANCEL, CSRF_CLEANUP_GENERATE, mint_csrf_token
 from voxint.config import Settings
 from voxint.db.models import CleanupJob, CleanupJobStatus, PipelineRun, UserRole
+from voxint.enrichment.producers.cleanup_llm import CLEANUP_PROMPT_VERSION
 from voxint.enrichment.translations import TranslationError
 from voxint.users import create_user
 
@@ -265,7 +266,7 @@ def test_current_generation_renders_diff_counts_and_downloads(
     for fmt in DOWNLOAD_FORMATS:
         assert f"/review/{run_id}/export.{fmt}?text=cleaned" in page
     assert "Generate again" in page
-    assert "prompt version 1" in page and "generation 1" in page
+    assert f"prompt version {CLEANUP_PROMPT_VERSION}" in page and "generation 1" in page
 
 
 def test_stale_generation_shows_the_historical_diff_without_downloads(
