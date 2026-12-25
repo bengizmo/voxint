@@ -7,6 +7,26 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 ## [Unreleased]
 
 ### Changed
+- **The guided tour is easier to find and starts in the editor.** Home now shows
+  a "New here? Take the 5-minute tour" card while the tutorial sample is set up
+  and the tour is neither finished nor closed. **Hide this** closes it for good:
+  it sets the same saved flag as finishing the tour, so Settings now reads
+  "Finished or closed" with the date and still offers Replay. Settings keeps its
+  start link. Every way into the tour (the Home card, Settings, the setup
+  wizard's Finish button, set-up and replay) now opens step 1 in the editor
+  for the sample recording instead of the run page. The run page is the last
+  of the five steps, described in plain words, and carries **Finish
+  tutorial**. While that step shows, the run page hides its Manage card
+  (restart, archive, delete derived audio files); outside the tour it is
+  unchanged. Only admins see the Home card and **Finish tutorial**; a reviewer
+  who reaches the last step keeps the Manage card and reads that an admin can
+  finish the tour. Once the tour is finished or hidden, its banners stop and the
+  Manage card is back. The last step's address is now `?tutorial=record`; an
+  old `/runs/<id>?tutorial=run` link opens the tour's start. A new
+  `POST /settings/tutorial/dismiss` route backs the Home card: a stale page
+  returns to Home with a plain sentence instead of an error. Finish, replay and
+  dismiss now use their own form token, so Home and the tour banner no longer
+  carry the token that unlocks the other Settings forms.
 - **No stray comma when a filler is removed** (#792). When commas set a
   removed filler off on both sides, both now go: `I will, um, call` becomes
   `I will call` instead of `I will, call`. The first comma stays after the

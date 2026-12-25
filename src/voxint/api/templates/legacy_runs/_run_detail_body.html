@@ -131,9 +131,14 @@ The original source recording was kept.</p>
 list and the review queue. All its data is intact; un-archive to restore it.</p>
 {% endif %}
 
-{% if run_terminal and shell.can_write %}
+{% if run_terminal and shell.can_write and not (tutorial and tutorial.admin) %}
 {# Archive / un-archive + derived-media deletion (issue #5). Only terminal runs
-   (completed / failed / cancelled); a live run must be cancelled first. #}
+   (completed / failed / cancelled); a live run must be cancelled first. Hidden
+   while the guided tour's banner is showing on this page for an admin
+   (`tutorial` is set only for the real tutorial run on its tour step, and only
+   while the tour is unfinished), so a first-time operator is not shown restart
+   and delete controls mid-tour; the banner says so. A non-admin's banner makes
+   no such claim, and their Manage card stays. #}
 <section class="card">
 <h2>Manage</h2>
 {% if not run_archived %}

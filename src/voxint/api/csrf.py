@@ -81,11 +81,17 @@ CSRF_CLAIM = "claim"
 # flow, not independent mutation surfaces). Split per-step only if a step ever
 # needs to reject another step's token.
 CSRF_SETUP = "setup"
-# The Settings page's tutorial actions (issue #3, slice 6): mark-complete and
-# replay. One action for both — they are same-operator, same-surface mutations on
-# a single row, so a token minted for one being valid on the other is a harmless
-# replay (mirrors CSRF_SETUP's single-flow rationale).
+# The Settings page's own mutations: features, fillers, LLM endpoint and key,
+# media folders, the tutorial seed and the other Settings forms (about 20
+# routes, all admin-only). It is broad, so only Settings pages mint it.
 CSRF_SETTINGS = "settings"
+# The guided tour's lifecycle (#833 P4): finish (the tour's last banner), replay
+# (Settings) and dismiss (the Home card). One action for the three: each only
+# sets or clears ``app_settings.tutorial_completed_at``, so a token minted for one
+# being valid on another is a harmless same-row replay. Kept apart from
+# CSRF_SETTINGS so the Home page and the tour banner never carry a token that
+# would also unlock the Settings forms.
+CSRF_TUTORIAL = "tutorial"
 # Speaker roster curation (issue #7). Per-action tokens — unlike the wizard and
 # settings surfaces these are independent mutations with different blast radii
 # (a rename token must not be replayable as a merge), so each form mints and

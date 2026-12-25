@@ -111,7 +111,7 @@ from voxint.api.stats_query import (
     run_status_counts,
 )
 from voxint.api.transcript_view import _transcript_island_props, _wants_island_json
-from voxint.api.tutorial_view import _tutorial_banner
+from voxint.api.tutorial_view import _tutorial_banner, legacy_start_redirect
 from voxint.app_settings import (
     get_app_settings,
     is_queue_paused,
@@ -1277,6 +1277,11 @@ def build_run_detail_context(
 def run_detail(
     run_id: uuid.UUID, request: Request, operator: OperatorDep, session: SessionDep
 ) -> Response:
+    # A pre-#833 tour link (`?tutorial=run`, the old first step) goes to the
+    # tour's start in the editor while the tour is live, never to its last step.
+    legacy = legacy_start_redirect(request, session, run_id)
+    if legacy is not None:
+        return RedirectResponse(legacy, status_code=303)
     return templates.TemplateResponse(
         request,
         "legacy_runs/run_detail.html",
