@@ -129,6 +129,8 @@ class TurnPiece:
 
     ``segment_start`` marks where the segment boundary join rule applies.
     Leading whitespace belongs to the piece and is never stripped.
+    ``segment_id`` names the emission's segment; it is outside equality, like
+    ``anchors``, and read only by :func:`segment_turn_slices`.
     """
 
     text: str
@@ -139,6 +141,7 @@ class TurnPiece:
     rule: PieceRule
     mapping: TextMapping
     anchors: tuple[WordAnchor, ...] = field(default=(), compare=False, repr=False)
+    segment_id: uuid.UUID | None = field(default=None, compare=False, repr=False)
 
 
 IdentityKey = tuple[str, ...]
@@ -514,6 +517,7 @@ def project_turns(
                         TurnPiece(
                             body, unit.start, unit.end, True, j == 0, rule, mapping,
                             _word_anchors(item.emission.seg.id, body, [unit], [body]),
+                            item.emission.seg.id,
                         ),
                     )
                 )
@@ -550,6 +554,47 @@ def _group_pieces(emitted: Iterable[tuple[_Identity, TurnPiece]]) -> list[Speake
             groups.append((identity, []))
         groups[-1][1].append(piece)
     return [SpeakerTurn(identity[0], identity[1], tuple(pieces)) for identity, pieces in groups]
+
+
+@dataclass(frozen=True)
+class SegmentTurnSlice:
+    """One speaker's share of a segment the projection splits (#742)."""
+
+    speaker: str
+    text: str
+    start_seconds: float
+
+
+def segment_turn_slices(
+    turns: Iterable[SpeakerTurn],
+) -> dict[uuid.UUID, tuple[SegmentTurnSlice, ...]]:
+    """The segments the turn projection splits between speakers, in order.
+
+    Only word-level pieces (E5) divide a whole segment: a split child (E1) is
+    already its own editor line and every other rule keeps one identity per
+    emission. A segment appears only when its slices carry two or more
+    identities. Text is the pieces' own, joined and trimmed, so it matches
+    what an export prints before its filters run.
+    """
+    runs: dict[uuid.UUID, list[tuple[IdentityKey, str, list[str], float]]] = {}
+    for turn in turns:
+        for piece in turn.pieces:
+            segment_id = piece.segment_id
+            if piece.rule is not PieceRule.WORD_LEVEL or segment_id is None:
+                continue
+            slices = runs.setdefault(segment_id, [])
+            if slices and slices[-1][0] == turn.identity_key:
+                slices[-1][2].append(piece.text)
+            else:
+                slices.append((turn.identity_key, turn.speaker, [piece.text], piece.start_seconds))
+    return {
+        segment_id: tuple(
+            SegmentTurnSlice(speaker, "".join(texts).strip(), start)
+            for _, speaker, texts, start in slices
+        )
+        for segment_id, slices in runs.items()
+        if len({key for key, *_ in slices}) > 1
+    }
 
 
 def coarse_turns(emissions: Iterable[Emission], texts: Sequence[str]) -> list[SpeakerTurn]:

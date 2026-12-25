@@ -60,7 +60,7 @@ from voxint.api.routers.legacy_runs import (
 )
 from voxint.api.speaker_colors import run_label_universe, speaker_palette
 from voxint.api.speaker_timeline import build_speaker_timeline
-from voxint.api.transcript_view import _transcript_island_props
+from voxint.api.transcript_view import _transcript_island_props, export_turn_slices
 from voxint.api.tutorial_view import _tutorial_banner
 from voxint.app_settings import get_app_settings, resolve_effective_translation_target_language
 from voxint.config import Settings
@@ -150,7 +150,8 @@ def media_detail_page(
             )
 
             island_props = _transcript_island_props(
-                session, run_id, lines, palette, capability, settings
+                session, run_id, lines, palette, capability, settings,
+                export_turns=export_turn_slices(session, run_id),
             )
             island_props["mediaId"] = str(media_id)
             island_props["reviewToken"] = str(token) if claim_valid else None

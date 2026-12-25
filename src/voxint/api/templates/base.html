@@ -827,6 +827,10 @@
        pair without competing. Tokens only; both themes come free. */
     .tp-translation { display: block; margin: .1rem 0 0 2rem; color: var(--ink-2);
                  font-style: italic; }
+    /* Projected speaker turns (issue #742): what an export prints for a line
+       the word-level turns split. Context under the line (no controls), quieter
+       than the line itself, in the same indent as the translation line. */
+    .tp-export-turns { display: block; margin: .1rem 0 0 2rem; font-size: .8rem; color: var(--ink-2); }
     .tp-uncertain { border-bottom: 1px dashed var(--uncertain); }
     /* LLM clean-up diff (issue #758): a removed word stays readable, struck
        through on a soft danger wash so it reads as removed in both themes. */
