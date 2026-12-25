@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Voxint — evidence pack: {{ source_title }}{% endblock %}
-{% block cb_breadcrumb %}review / <strong>{{ source_title }}</strong> / evidence pack{% endblock %}
+{% block cb_breadcrumb %}review / <strong class="cb-name">{{ source_title }}</strong> / evidence pack{% endblock %}
 {% block body %}
 {# Print/PDF evidence pack (issue #331 Phase 7). Pure server render, no island:
    the browser's Print / Save as PDF is the PDF engine, so this page must read

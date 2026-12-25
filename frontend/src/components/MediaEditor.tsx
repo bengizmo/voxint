@@ -42,6 +42,7 @@ import { SpeakerAssignPopover } from "./SpeakerAssignPopover";
 import { SpeakerCombobox } from "./SpeakerCombobox";
 import { type LabelsResult, SpeakerRail } from "./SpeakerRail";
 import { UndoToast } from "./UndoToast";
+import { withEnrolledName } from "../lib/enroll-undo";
 import { findMergeCandidates, type MergeSuggestion } from "../lib/merge-candidates";
 import { MergeSuggestionToast } from "./MergeSuggestionToast";
 import { ExportTurnsNote } from "./ExportTurnsNote";
@@ -1150,7 +1151,7 @@ export function MediaEditor({
         { nonce: makeNonce(), display_name: name },
       );
       if (!result) return false;
-      onLabelsChanged(result);
+      onLabelsChanged(withEnrolledName(result, popoverSegment.label, name));
       return true;
     } finally {
       busyRef.current = false;

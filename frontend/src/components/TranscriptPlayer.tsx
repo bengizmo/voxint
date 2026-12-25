@@ -445,6 +445,13 @@ const TranscriptRow = memo(function TranscriptRow({
       <span className="opacity-60 tabular-nums mr-2">
         [{formatTime(seg.start, { decimals: 2 })}–{formatTime(seg.end, { decimals: 2 })}]
       </span>
+      {seg.verified && (
+        // A small check, not a chip: verified is the expected end state, so
+        // it stays quieter than the amber "uncertain" flag beside it.
+        <span className="tp-verified-mark" role="img" aria-label="Verified" title="Verified">
+          ✓
+        </span>
+      )}
       {uncertain && (
         <span
           className="tp-uncertain-chip"
