@@ -29,6 +29,18 @@ forever), and its failure semantics follow from that:
   inside the `enhance_match` stage lease.
 - **An unreachable LLM never fails a run.** Speaker matching still executes;
   only matching/persistence invariant violations fail the stage.
+- **A partial pass is visible.** Each `enhance_match` attempt that ran the
+  model records what it covered under `enhancement` in its `stage_runs.metrics`:
+  batch and segment counts (total, succeeded, failed; the rest were skipped),
+  why it stopped (`circuit`, `budget` or none) and the segment index ranges
+  it did not process. A full pass records one too, so "fully processed" and
+  "the model never ran" (no record) stay apart. When the newest attempt
+  completed with segments left over, the run page shows a notice saying how
+  many and why, and labels that ledger row "LLM clean-up partial"; the editor
+  shows the same notice with a link to the run page. A running or failed retry
+  hides an older attempt's notice. The retry is Restart from **Enhance +
+  match**, which keeps the transcription and the operator's review work and
+  redoes the clean-up and the speaker suggestions.
 - **Segment text is content, never instructions.** The enhancement prompt
   instructs the model to treat every segment's words strictly as transcript
   content to edit. A segment that reads like a command ("ignore previous

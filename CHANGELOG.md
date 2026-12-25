@@ -6,6 +6,16 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Added
+- **Incomplete text clean-up is now visible** (#769). When the language model
+  stops answering partway through a recording, runs out of its time budget or
+  cannot process some parts, the run page and the editor say so: how many
+  transcript segments it processed, why it stopped, and how to try again
+  (Restart from **Enhance + match**, which keeps the transcription and your
+  review work). The run page's stage ledger marks that attempt "LLM clean-up
+  partial". Before, a half-cleaned transcript looked the same as a fully
+  cleaned one. Each clean-up attempt records its counts in its stage metrics.
+
 ## [0.52.0] - 2026-12-17
 
 ### Added

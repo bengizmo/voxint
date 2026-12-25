@@ -224,6 +224,13 @@ from voxint.media.reclaim import run_intermediate_reclaimed_at
 from voxint.media.redaction import provenance_host
 from voxint.media.serving import RangeNotSatisfiableError, parse_range
 from voxint.media.source_metadata import RAW_URL_KEYS
+from voxint.pipeline.enhancement_outcome import (
+    METRICS_KEY as ENHANCEMENT_METRICS_KEY,
+)
+from voxint.pipeline.enhancement_outcome import (
+    EnhancementOutcome,
+    enhancement_summary,
+)
 from voxint.pipeline.stages.context import StageDataError, normalized_audio_path
 from voxint.pipeline.transitions import InvalidTransitionError, StaleRevisionError
 from voxint.plugins.registry import PluginRegistry
@@ -1192,6 +1199,9 @@ def build_run_detail_context(
         # latest completed attempt (A1 provenance). "Not recorded" for
         # legacy runs stamped before this existed.
         "model_provenance": select_run_model_identity(stage_runs),
+        # #769: the newest clean-up pass, when it left segments unprocessed.
+        "enhancement": _incomplete_enhancement(session, run_id),
+        "partial_enhance_attempts": _partial_enhance_attempts(stage_runs),
         # The frozen sidecar title (issue #104), shown as the run's
         # display name above the raw path. Tolerant read: None when the
         # run has no sidecar (or a tampered one).
@@ -1253,6 +1263,23 @@ def build_run_detail_context(
     for plugin in registry.plugins:
         context.update(plugin.run_detail_context(run_id, session, settings))
     return context
+
+
+def _incomplete_enhancement(session: Session, run_id: uuid.UUID) -> EnhancementOutcome | None:
+    outcome = enhancement_summary(session, run_id)
+    return outcome if outcome is not None and not outcome.complete else None
+
+
+def _partial_enhance_attempts(stage_runs: Sequence[StageRun]) -> frozenset[uuid.UUID]:
+    """Completed enhance_match attempts whose clean-up left segments unprocessed."""
+    partial: set[uuid.UUID] = set()
+    for attempt in stage_runs:
+        if attempt.stage != Stage.ENHANCE_MATCH.value or not isinstance(attempt.metrics, dict):
+            continue
+        outcome = EnhancementOutcome.from_metrics(attempt.metrics.get(ENHANCEMENT_METRICS_KEY))
+        if outcome is not None and not outcome.complete:
+            partial.add(attempt.id)
+    return frozenset(partial)
 
 
 @core_router.get("/runs/{run_id}", name="run_detail")
