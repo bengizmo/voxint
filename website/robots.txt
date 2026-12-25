@@ -1,0 +1,17 @@
+# Robots rules match URL patterns, not "does this page exist", so a fallback
+# that answers 200 for unknown paths cannot be excluded as such. Two rule sets
+# bound that space instead. Real docs stay crawlable; see the sitemap below.
+User-agent: *
+# Trees the docs build excludes (exclude_docs in mkdocs.yml), plus the source
+# path a relative repo link once pointed at. No published page lives here.
+Disallow: /docs/security/
+Disallow: /docs/reports/
+Disallow: /docs/plans/
+Disallow: /docs/session-prompts/
+Disallow: /docs/src/
+# Depth cap: published pages sit at most two directories below /docs/, so three
+# or more can only be a nested path. Wildcards need an RFC 9309 parser. Only
+# theme assets go deeper, and this Allow outranks the Disallow by being longer.
+Allow: /docs/assets/
+Disallow: /docs/*/*/*/
+Sitemap: https://voxint.app/docs/sitemap.xml

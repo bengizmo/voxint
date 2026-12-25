@@ -348,7 +348,7 @@ model assets) voids it for the gate it feeds.
    scrubbed it, matching the existing `29ce5b5a`/`33c4dc2a`/`2c6307eb` entries.
    As a
    security-posture checkpoint, glance at
-   [`security/audit-2026-08-18.md`](security/audit-2026-08-18.md) for the standing
+   [`security/audit-2026-08-18.md`](https://github.com/bengizmo/voxint/blob/main/docs/security/audit-2026-08-18.md) for the standing
    findings still open (web console, research, supply chain, media) before cutting.
 2. Open a PR against GitHub `main` with the release commit; when the required
    checks (`lint-test`, `secrets-scan`, `coverage`, `frontend`) are green, merge
