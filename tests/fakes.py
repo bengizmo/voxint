@@ -1,5 +1,6 @@
 """Deterministic fake providers satisfying the client protocols."""
 
+import dataclasses
 from pathlib import Path
 
 from voxint.clients.base import (
@@ -45,6 +46,7 @@ class FakeASR:
         language: str | None = "en",
         language_probability: float | None = None,
         batching: TranscriptionBatching | None = None,
+        word_counts: bool = True,
     ) -> None:
         # Records the initial_prompt of the most recent transcribe call so tests
         # can assert which vocabulary actually reached ASR.
@@ -56,21 +58,28 @@ class FakeASR:
         # What the fake reports as the batched decode's provenance (#838);
         # None mirrors a pre-#838 service.
         self.batching = batching
+        # Whether segments carry their word_count (#832), as a current service
+        # does; False mirrors a service older than #832.
+        self.word_counts = word_counts
 
     def transcribe(
         self, audio_path: Path, initial_prompt: str | None = None
     ) -> TranscriptionResult:
         self.last_initial_prompt = initial_prompt
-        segments = (
+        segments: tuple[TranscriptionSegment, ...] = (
             TranscriptionSegment(0.0, 4.0, "hello and welcome to the show"),
             TranscriptionSegment(4.0, 8.0, "thanks for having me"),
             TranscriptionSegment(8.0, 9.0, "mm", suspect=True),
         )
-        words = tuple(
-            w
-            for seg in segments
-            for w in _fake_words(seg.text, seg.start_seconds, seg.end_seconds)
-        )
+        per_segment = [
+            _fake_words(seg.text, seg.start_seconds, seg.end_seconds) for seg in segments
+        ]
+        words = tuple(w for seg_words in per_segment for w in seg_words)
+        if self.word_counts:
+            segments = tuple(
+                dataclasses.replace(seg, word_count=len(seg_words))
+                for seg, seg_words in zip(segments, per_segment, strict=True)
+            )
         return TranscriptionResult(
             segments=segments,
             language=self.language,

@@ -50,6 +50,13 @@ class Segment(BaseModel):
     suspect: bool = False
     suspect_score: float | None = None
     suspect_span: str | None = None
+    # Additive v1 field (#832): how many consecutive entries of the response's
+    # flat ``words`` list this segment produced, in order. The counts of all
+    # segments add up to ``len(words)``, so the list splits back into segments
+    # exactly. An upgraded service always sends it, 0 for a segment without
+    # word timings; absent on older services. It describes which segment a
+    # word came from, not whether the word's time falls inside the segment.
+    word_count: int | None = Field(default=None, ge=0)
 
 
 class OomRetry(BaseModel):

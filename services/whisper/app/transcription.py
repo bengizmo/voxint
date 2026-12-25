@@ -248,7 +248,10 @@ def assemble_transcription_output(
     word list, per-segment annotations with repetition soft-tagging, and the
     mean-of-``exp(avg_logprob)`` confidence (0.8 when no segment carried a
     logprob — e.g. no speech). ``segments`` are consumed once; on the VAD path
-    the caller has already restored them to the original timeline. Byte-identity
+    the caller has already restored them to the original timeline. Each segment
+    record carries ``word_count``, the number of consecutive ``words`` entries
+    it produced, so a consumer can split the flat list back into segments
+    exactly (#832). Byte-identity
     with the frozen #33 CT2-CPU oracle is guarded by
     ``tests/parity/test_whisper_ct2_legacy_replay.py``.
     """
@@ -270,6 +273,10 @@ def assemble_transcription_output(
             total_confidence += seg_conf
             confidence_count += 1
 
+        # ``word_count`` (#832) is counted in this same append loop, never as a
+        # separate ``len(segment.words)``, so it is by construction the number
+        # of entries this segment added to the flat list (0 when it had none).
+        word_count = 0
         if getattr(segment, "words", None):
             for word in segment.words:
                 words.append(
@@ -280,6 +287,7 @@ def assemble_transcription_output(
                         "confidence": getattr(word, "probability", 0.8),
                     }
                 )
+                word_count += 1
 
         record, flagged = build_segment_annotation(
             start_seconds=float(getattr(segment, "start", 0.0) or 0.0),
@@ -287,6 +295,7 @@ def assemble_transcription_output(
             text=segment.text,
             confidence=seg_conf,
         )
+        record["word_count"] = word_count
         if flagged:
             suspect_count += 1
         seg_annotations.append(record)

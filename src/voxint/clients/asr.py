@@ -7,6 +7,7 @@ from typing import Any
 
 from voxint.clients._http import ServiceHttpClient, finite_interval
 from voxint.clients.base import (
+    WORD_COUNT_MISMATCH_MESSAGE,
     TranscriptionBatching,
     TranscriptionResult,
     TranscriptionSegment,
@@ -70,6 +71,7 @@ class HttpASRClient(ServiceHttpClient):
                         text=text,
                         suspect=suspect,
                         confidence=confidence,
+                        word_count=_parse_word_count(seg.get("word_count")),
                     )
                 )
             language = body["language"]
@@ -111,6 +113,23 @@ class HttpASRClient(ServiceHttpClient):
             words=words,
             batching=batching,
         )
+
+
+def _parse_word_count(raw: Any) -> int | None:
+    """A segment's additive ``word_count`` (#832). Absent or null means the
+    service predates the field; anything present must be a non-negative
+    integer. A malformed value is a loud ProtocolError, never dropped: dropping
+    it would quietly send the run back to time-based word placement, the
+    misassignment this field exists to fix. Whether the counts agree with the
+    word list is checked by the transcribe stage, which sees every segment."""
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        raise ProtocolError(
+            f"{WORD_COUNT_MISMATCH_MESSAGE}: a segment's word_count must be a"
+            " non-negative integer or null. Nothing from this attempt was stored."
+        )
+    return raw
 
 
 def _positive_int(raw: Any, field: str) -> int:

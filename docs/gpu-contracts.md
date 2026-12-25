@@ -314,7 +314,8 @@ Response:
       "confidence": 0.95,
       "suspect": false,
       "suspect_score": null,
-      "suspect_span": null
+      "suspect_span": null,
+      "word_count": 1
     }
   ],
   "words": [
@@ -405,11 +406,35 @@ Response:
   records that a given transcript came from the smaller batch.
 - Word timestamps are always requested from the model; `words` may still be
   empty when the model yields none (e.g. pure silence). Since #59 the pipeline
-  consumes this flat list (it was previously dropped at the ASR client),
-  buckets each word into its segment by maximum temporal overlap, and stores
-  the result as a nullable `words` JSONB column on `transcript_segments`. This
-  is derived detail beside the immutable ASR text/interval, not a numerics
-  contract of its own, so it carries no parity gate.
+  consumes this flat list (it was previously dropped at the ASR client) and
+  stores each segment's share as a nullable `words` JSONB column on
+  `transcript_segments`. This is derived detail beside the immutable ASR
+  text/interval, not a numerics contract of its own, so it carries no parity
+  gate.
+- `segments[].word_count` (additive v1 field, #832): how many consecutive
+  entries of `words` the segment produced, in order. It is counted in the same
+  loop that builds `words`, on both engines, so the counts always add up to
+  `len(words)`, and a segment without word timings sends `0`. It says which
+  segment a word came from, not whether the word's time falls inside the
+  segment: on the batched path, restored segments can overlap in time. The
+  transcribe stage checks only that the counts add up; that each count is cut
+  in the right place is the service's guarantee, pinned by
+  `tests/contracts/test_whisper_segment_word_count.py`. Older services omit it. Adding it
+  changed nothing else in the response (`words`, texts, timings, contract
+  `v1`, `decode_config_hash`); the ct2-legacy replay
+  (`tests/parity/test_whisper_ct2_legacy_replay.py`) still compares the
+  oracle fields unchanged and checks the counts separately.
+
+  Voxint's transcribe stage cuts `words` by these counts when every segment
+  carries one and they add up. When no segment carries one (a service older
+  than #832) it falls back to the #59 placement: each word joins the segment it
+  overlaps most in time, ties going to the nearest, then the earlier, segment.
+  Counts on only some segments, or counts that do not add up, are a contract
+  violation: the stage fails (`protocol_violation`, not retried) and stores
+  nothing. A negative or non-integer count is rejected by the client. Which
+  method placed the words is recorded under `asr_word_partition` in the
+  transcribe attempt's stage metrics
+  ([operations.md](operations.md#how-word-timings-are-placed-issue-832)).
 - `transcript` is the segment texts joined with single spaces, verbatim.
 - `confidence` values are `exp(avg_logprob)` clamped to [0, 1]; segment
   `confidence` is `null` when the model provides no logprob; the top-level

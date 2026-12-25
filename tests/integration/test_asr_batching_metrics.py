@@ -114,7 +114,8 @@ def test_retried_decode_is_stored_on_the_completed_attempt(
             "attempts": 2,
             "first_attempt_error": "CUDA failed with error out of memory",
             "first_attempt_wall_seconds": 41.25,
-        }
+        },
+        "asr_word_partition": {"v": 1, "method": "service"},
     }
     # The decode still stamps its prompt as before.
     with session_factory() as session:
@@ -136,18 +137,20 @@ def test_first_attempt_decode_records_its_batch(
             "batch_size_requested": 16,
             "batch_size_used": 16,
             "attempts": 1,
-        }
+        },
+        "asr_word_partition": {"v": 1, "method": "service"},
     }
 
 
 def test_service_without_batching_records_nothing(
     session_factory: sessionmaker[Session], tmp_path: Path
 ) -> None:
-    # An older service, or the non-VAD decode: no key, metrics unchanged.
+    # An older service, or the non-VAD decode: no asr_batching key. The word
+    # placement (#832) is recorded either way.
     run_id = _make_run(session_factory)
     execute_run(session_factory, run_id, _fns(tmp_path, FakeASR()))
     attempts = _transcribe_attempts(session_factory, run_id)
-    assert attempts[1].metrics is None
+    assert attempts[1].metrics == {"asr_word_partition": {"v": 1, "method": "service"}}
 
 
 def test_failed_attempt_discards_recorded_metrics(
@@ -189,7 +192,8 @@ def test_failed_attempt_discards_recorded_metrics(
             "batch_size_requested": 16,
             "batch_size_used": 16,
             "attempts": 1,
-        }
+        },
+        "asr_word_partition": {"v": 1, "method": "service"},
     }
 
 
