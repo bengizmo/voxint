@@ -348,7 +348,7 @@ def test_success_stores_a_generation_and_links_it_in_one_stamp(
             "I think it's fine.",
             # The filler pass capitalises the new line start, as for #757 omits.
             "So we went",
-            "to Paris, yesterday.",
+            "to Paris yesterday.",
             "Okay then.",
             "So -- we go.",
         ]

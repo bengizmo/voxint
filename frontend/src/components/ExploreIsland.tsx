@@ -2,6 +2,7 @@ import { Fragment, useState, useCallback, useEffect, useRef } from "react";
 import { MeaningMap } from "./MeaningMap";
 import { TermBarChart } from "./TermBarChart";
 import { WordCloud, type TermDatum } from "./WordCloud";
+import { audioTileParts } from "../lib/format";
 
 export interface KWICRow {
   left_context: string;
@@ -313,7 +314,7 @@ export function ExploreIsland({
     [integerFormatter.format(stats.total_segments), "segments"],
     [integerFormatter.format(stats.total_runs), "recordings"],
     [integerFormatter.format(stats.total_speakers), "speakers"],
-    [Math.round(stats.total_hours).toLocaleString(), "hours"],
+    audioTileParts(stats.total_hours * 3600),
   ];
   const [savedSet, setSavedSet] = useState<Set<string>>(() => new Set());
   const handleSaved = useCallback((key: string) => {

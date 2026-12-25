@@ -24,6 +24,10 @@ interface SpeakerComboboxProps {
   onCreate?: (name: string) => Promise<boolean>;
   onInherit?: () => void;
   placeholder?: string;
+  // Placeholder for the open text box, when it should say more than the
+  // closed trigger (e.g. that typing a new name creates a person). Defaults
+  // to `placeholder`.
+  hint?: string;
   label: string;
   disabled?: boolean;
   digitPrefixes?: boolean;
@@ -43,6 +47,7 @@ export function SpeakerCombobox({
   onCreate,
   onInherit,
   placeholder = "Choose speaker…",
+  hint,
   label,
   disabled = false,
   digitPrefixes = false,
@@ -286,7 +291,7 @@ export function SpeakerCombobox({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder={placeholder}
+            placeholder={hint ?? placeholder}
             disabled={creating || disabled}
           />
           <div

@@ -73,7 +73,11 @@ describe("UndoToast", () => {
     ],
     [
       { kind: "enroll", decisionId: "dec-1", expiresAt: inMinutes(5) },
-      "Enrollment applied.",
+      "Named this voice.",
+    ],
+    [
+      { kind: "enroll", decisionId: "dec-1", expiresAt: inMinutes(5), speakerName: "Priya" },
+      "Named Priya.",
     ],
     [
       { kind: "merge", mergeNonce: "merge-1", expiresAt: inMinutes(5) },
