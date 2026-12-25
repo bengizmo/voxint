@@ -16,6 +16,11 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   partial". Before, a half-cleaned transcript looked the same as a fully
   cleaned one. Each clean-up attempt records its counts in its stage metrics.
 
+### Fixed
+- **Translation job times** (#791). A finished translation and its job now
+  record when the model actually finished. They used the time the job started,
+  so a translation that took minutes looked almost instant.
+
 ## [0.52.0] - 2026-12-17
 
 ### Added
