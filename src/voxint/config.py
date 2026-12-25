@@ -576,7 +576,8 @@ class Settings(BaseSettings):
     # config snapshot); the staleness hash always covers the full source.
     run_assets_max_input_chars: int = Field(default=48_000, ge=1_000)
 
-    # Comma-separated English entries. Retain the raw string after validation;
+    # Comma-separated English entries (English and undetected runs only, #756).
+    # Retain the raw string after validation;
     # the resolver normalizes entries while preserving the first spelling.
     voxint_fillers_add: str = ""
     voxint_fillers_keep: str = ""

@@ -24,6 +24,43 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   cleaned one. Each clean-up attempt records its counts in its stage metrics.
 
 ### Changed
+- **The guided tour is easier to find and starts in the editor.** Home now shows
+  a "New here? Take the 5-minute tour" card while the tutorial sample is set up
+  and the tour is neither finished nor closed. **Hide this** closes it for good:
+  it sets the same saved flag as finishing the tour, so Settings now reads
+  "Finished or closed" with the date and still offers Replay. Settings keeps its
+  start link. Every way into the tour (the Home card, Settings, the setup
+  wizard's Finish button, set-up and replay) now opens step 1 in the editor
+  for the sample recording instead of the run page. The run page is the last
+  of the five steps, described in plain words, and carries **Finish
+  tutorial**. While that step shows, the run page hides its Manage card
+  (restart, archive, delete derived audio files); outside the tour it is
+  unchanged. Only admins see the Home card and **Finish tutorial**; a reviewer
+  who reaches the last step keeps the Manage card and reads that an admin can
+  finish the tour. Once the tour is finished or hidden, its banners stop and the
+  Manage card is back. The last step's address is now `?tutorial=record`; an
+  old `/runs/<id>?tutorial=run` link opens the tour's start. A new
+  `POST /settings/tutorial/dismiss` route backs the Home card: a stale page
+  returns to Home with a plain sentence instead of an error. Finish, replay and
+  dismiss now use their own form token, so Home and the tour banner no longer
+  carry the token that unlocks the other Settings forms.
+
+- **LLM clean-up removes more contextual fillers** (#794, prompt version 2).
+  The prompt now names the padding phrases it should remove ("you know",
+  "I mean", "kind of", "sort of", "basically", "literally"), with a meaning
+  test, keep rules and worked examples. Scored with the same local model as
+  version 1 on 180 transcript lines from three podcast recordings the prompt
+  was not written from, it removed 25 of 33 "you know" (was 12) and 12 of 15
+  "I mean" (was 0), and 47 contextual fillers in all (was 15), with no
+  removal judged harmful. It still leaves most "kind of", which often softens
+  a claim rather than padding it. Two things got worse on that sample: it
+  removed 9 plain stutters where version 1 removed 15, and 4 lines were
+  rejected (was 0), which keeps those lines unchanged. There were no
+  malformed replies, and the deletions-only validator and the protected words
+  are unchanged. An operator keep entry is respected: with "you know" kept,
+  none were removed. New generations record
+  `prompt_version: 2`; earlier ones keep version 1.
+
 - **No stray comma when a filler is removed** (#792). When commas set a
   removed filler off on both sides, both now go: `I will, um, call` becomes
   `I will call` instead of `I will, call`. The first comma stays after the
@@ -32,6 +69,15 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   a quotation. This applies to filler removal in exports, per-word omits and
   the LLM clean-up text alike, so exports made with fillers removed can differ
   from earlier ones by these commas.
+- **Filler words follow the recording's language** (#756). The filler list is
+  now chosen by the language Voxint detected for the recording. English is the
+  only language with a built-in list, and recordings with no detected language
+  keep it, so their exports are unchanged. A recording detected in another
+  language, German for example, no longer has English fillers such as `um`
+  removed, and your English additions do not apply to it. The reading view, the
+  Markdown download and `voxint export --drop-fillers` say why: "No built-in
+  filler list for German (de) yet, so no filler words were removed." Other
+  languages get built-in lists once native speakers have reviewed them.
 
 ### Fixed
 - **Long vocabularies reach the transcriber** (#743). Voxint capped the

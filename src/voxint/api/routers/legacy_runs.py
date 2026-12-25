@@ -111,12 +111,12 @@ from voxint.api.stats_query import (
     run_status_counts,
 )
 from voxint.api.transcript_view import _transcript_island_props, _wants_island_json
-from voxint.api.tutorial_view import _tutorial_banner
+from voxint.api.tutorial_view import _tutorial_banner, legacy_start_redirect
 from voxint.app_settings import (
     get_app_settings,
     is_queue_paused,
-    resolve_effective_filler_list,
     resolve_effective_translation_target_language,
+    resolve_run_filler_list,
     set_queue_paused,
 )
 from voxint.config import Settings
@@ -1304,6 +1304,11 @@ def _partial_enhance_attempts(stage_runs: Sequence[StageRun]) -> frozenset[uuid.
 def run_detail(
     run_id: uuid.UUID, request: Request, operator: OperatorDep, session: SessionDep
 ) -> Response:
+    # A pre-#833 tour link (`?tutorial=run`, the old first step) goes to the
+    # tour's start in the editor while the tour is live, never to its last step.
+    legacy = legacy_start_redirect(request, session, run_id)
+    if legacy is not None:
+        return RedirectResponse(legacy, status_code=303)
     return templates.TemplateResponse(
         request,
         "legacy_runs/run_detail.html",
@@ -1376,7 +1381,7 @@ def run_transcript(
         # lines are not loaded here.
         try:
             filler_list = (
-                resolve_effective_filler_list(get_app_settings(session), settings)
+                resolve_run_filler_list(session, run_id, settings)
                 if drop_fillers
                 else None
             )
@@ -1419,7 +1424,12 @@ def run_transcript(
                 "read_rows": read_rows,
                 "read_timestamps": timestamps,
                 "custom_fillers": (
-                    drop_fillers and filler_list is not None and not filler_list.is_default
+                    drop_fillers and filler_list is not None
+                    and filler_list.preset_version is not None and not filler_list.is_default
+                ),
+                # #756: a language with no preset says so in place of the list link.
+                "filler_language_note": (
+                    filler_list.no_preset_note if filler_list is not None else None
                 ),
                 "drop_fillers": drop_fillers,
                 "drop_repeats": drop_repeats,

@@ -26,7 +26,7 @@ def test_independent_precedence(
         voxint_fillers_keep="uh" if env else "",
     )
     result = resolve_effective_filler_list(
-        AppSettings(fillers_add=add, fillers_keep=keep), settings
+        AppSettings(fillers_add=add, fillers_keep=keep), settings, language="en"
     )
     overridden = []
     for name, stored, fallback, actual, source in (
@@ -48,7 +48,7 @@ def test_missing_row_and_normalization() -> None:
         voxint_fillers_add=" You   know, you know, weiß ",
         voxint_fillers_keep=" UM,um ",
     )
-    result = resolve_effective_filler_list(None, settings)
+    result = resolve_effective_filler_list(None, settings, language="en")
     assert result.added == ("You know", "weiß")
     assert result.kept == ("UM",)
     assert result.phrases == ("You know",)
@@ -57,7 +57,8 @@ def test_missing_row_and_normalization() -> None:
     assert result.add_source == result.keep_source == "environment"
     assert result.env_overridden == ()
     default = resolve_effective_filler_list(
-        None, Settings(_env_file=None, voxint_fillers_add="", voxint_fillers_keep="")
+        None, Settings(_env_file=None, voxint_fillers_add="", voxint_fillers_keep=""),
+        language="en",
     )
     assert default.is_default
     assert default.add_source == default.keep_source == "none"
@@ -79,7 +80,7 @@ def test_malformed_saved_list_is_refused(stored: Any, name: str) -> None:
     settings = Settings(_env_file=None, voxint_fillers_add="", voxint_fillers_keep="")
     row = AppSettings(**{f"fillers_{name}": stored})
     with pytest.raises(FillerListError) as refused:
-        resolve_effective_filler_list(row, settings)
+        resolve_effective_filler_list(row, settings, language="en")
     assert str(refused.value) == SAVED_INVALID
 
 
@@ -87,7 +88,7 @@ def test_invalid_saved_entry_names_the_rule_not_the_value() -> None:
     settings = Settings(_env_file=None, voxint_fillers_add="", voxint_fillers_keep="")
     row = AppSettings(fillers_add={"en": ["private-value-123"]})
     with pytest.raises(FillerListError) as refused:
-        resolve_effective_filler_list(row, settings)
+        resolve_effective_filler_list(row, settings, language="en")
     message = str(refused.value)
     assert message.startswith(f"{SAVED_INVALID} ")
     assert "Use letters" in message
@@ -97,11 +98,12 @@ def test_invalid_saved_entry_names_the_rule_not_the_value() -> None:
 @pytest.mark.parametrize("blank", [",,", " , ,", ","])
 def test_separator_only_environment_is_unset(blank: str) -> None:
     settings = Settings(_env_file=None, voxint_fillers_add=blank, voxint_fillers_keep=blank)
-    result = resolve_effective_filler_list(None, settings)
+    result = resolve_effective_filler_list(None, settings, language="en")
     assert result.add_source == result.keep_source == "none"
     assert result.is_default
     saved = resolve_effective_filler_list(
-        AppSettings(fillers_add={"en": ["you know"]}, fillers_keep={"en": []}), settings
+        AppSettings(fillers_add={"en": ["you know"]}, fillers_keep={"en": []}), settings,
+        language="en",
     )
     assert saved.add_source == saved.keep_source == "settings"
     assert saved.env_overridden == ()
