@@ -215,6 +215,37 @@ Dockerfile's `sha256sum -c` gate rejects any mismatch.
   this gate being listed here and the dated verdict blocks in
   gpu-contracts.md, which a release must not leave stale.
 
+### Whisper prompt-window gate (Gate W, maintainer-run)
+
+The whisper service trims each vocabulary prompt to faster-whisper's prompt
+token window (#743). CI checks the selection logic with stand-in token
+counters, but the tests that use the real large-v2 tokenizer skip there,
+because `tokenizer.json` is not in git. Run them before tagging a release that
+touches `services/whisper/` or moves the faster-whisper pin.
+
+Copy the tokenizer out of the whisper image. The snapshot directory name is the
+`WHISPER_HF_REVISION` in `services/whisper/Dockerfile`. The snapshot file is a
+symlink into the model cache, so `docker cp` needs `-L`:
+
+```bash
+REV=$(sed -n 's/^ARG WHISPER_HF_REVISION=//p' services/whisper/Dockerfile | head -n 1)
+cid=$(docker create ghcr.io/bengizmo/voxint-whisper:X.Y.Z)
+docker cp -L "$cid:/app/.cache/whisper/models--Systran--faster-whisper-large-v2/snapshots/$REV/tokenizer.json" /tmp/large-v2-tokenizer.json
+docker rm "$cid"
+```
+
+Then run the prompt-window tests against it:
+
+```bash
+VOXINT_WHISPER_TOKENIZER_JSON=/tmp/large-v2-tokenizer.json \
+  uv run pytest tests/contracts/test_whisper_prompt_window.py -q -rs
+```
+
+The run passes when no test is skipped and none fails. A skip means the
+variable did not reach pytest. Use the image the release will ship when it
+exists. Otherwise use the previous release's image, as long as
+`WHISPER_HF_REVISION` has not changed since then.
+
 ### E2E gate (Gate E, whole pipeline, maintainer-run)
 
 The per-service smokes (`smoke-cpu`, Gate R) prove each model service in

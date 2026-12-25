@@ -14,6 +14,15 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   each person's name, start time and words, with how to keep the line whole or
   move the change. Read-only; nothing new is written.
 
+- **Incomplete text clean-up is now visible** (#769). When the language model
+  stops answering partway through a recording, runs out of its time budget or
+  cannot process some parts, the run page and the editor say so: how many
+  transcript segments it processed, why it stopped, and how to try again
+  (Restart from **Enhance + match**, which keeps the transcription and your
+  review work). The run page's stage ledger marks that attempt "LLM clean-up
+  partial". Before, a half-cleaned transcript looked the same as a fully
+  cleaned one. Each clean-up attempt records its counts in its stage metrics.
+
 ### Changed
 - **No stray comma when a filler is removed** (#792). When commas set a
   removed filler off on both sides, both now go: `I will, um, call` becomes
@@ -25,6 +34,23 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   from earlier ones by these commas.
 
 ### Fixed
+- **Long vocabularies reach the transcriber** (#743). Voxint capped the
+  vocabulary hint at 2000 characters, but the transcriber only reads the last
+  223 tokens of it. With a long vocabulary (around 30 or more names), the first
+  terms in the list were sent and never used, and the run's **Glossary
+  applied** block listed terms the transcriber never saw. The whisper service
+  now picks the terms itself, measured with the model's own tokenizer: sidecar
+  terms first, then the vocabulary in order, whole terms only, until the hint
+  fits. The first terms now reach the transcriber, and the terms that do not
+  fit are left out at the end of the list. **Glossary applied** shows the hint
+  the transcriber actually received. A vocabulary that already fit produces the
+  same hint, byte for byte, as before. The service accepts the vocabulary as
+  new `prompt_terms` and `reserved_terms` request fields and reports
+  `initial_prompt_used` and `prompt_tokens` in the response; the
+  `initial_prompt` string field works as before. Update the whisper service
+  together with the app: an older service rejects the new fields, so
+  transcription fails until both are upgraded.
+
 - **Review console polish from a first-time-user check.** A finished run's
   Summary now says when it finished (or, for a failed run, where it stopped)
   instead of "Current stage: Not started". The media root shows as **Media

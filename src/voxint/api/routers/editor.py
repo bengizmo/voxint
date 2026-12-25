@@ -84,6 +84,7 @@ from voxint.media.clips import (
     write_clip_wav,
 )
 from voxint.media.normalize import TARGET_SAMPLE_RATE
+from voxint.pipeline.enhancement_outcome import enhancement_summary
 from voxint.speakers.matching import gates_from_settings
 from voxint.speakers.roster import active_speakers
 from voxint.speakers.voice_sample import (
@@ -281,6 +282,12 @@ def media_detail_page(
             }
 
     run_id_for_tutorial = detail.selected_run.id if detail.selected_run else None
+    # #769: say so when the newest clean-up pass left segments unprocessed.
+    enhancement = (
+        enhancement_summary(session, detail.selected_run.id) if detail.selected_run else None
+    )
+    if enhancement is not None and enhancement.complete:
+        enhancement = None
     tutorial = _tutorial_banner(
         request,
         session,
@@ -295,6 +302,7 @@ def media_detail_page(
         {
             "request": request,
             "detail": detail,
+            "enhancement": enhancement,
             "media_label": media_label,
             "selected_run": selected_run_obj,
             "source_metadata": selected_run_obj.media_item.source_metadata
