@@ -41,6 +41,15 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   a quotation. This applies to filler removal in exports, per-word omits and
   the LLM clean-up text alike, so exports made with fillers removed can differ
   from earlier ones by these commas.
+- **Filler words follow the recording's language** (#756). The filler list is
+  now chosen by the language Voxint detected for the recording. English is the
+  only language with a built-in list, and recordings with no detected language
+  keep it, so their exports are unchanged. A recording detected in another
+  language, German for example, no longer has English fillers such as `um`
+  removed, and your English additions do not apply to it. The reading view, the
+  Markdown download and `voxint export --drop-fillers` say why: "No built-in
+  filler list for German (de) yet, so no filler words were removed." Other
+  languages get built-in lists once native speakers have reviewed them.
 
 ### Fixed
 - **Long vocabularies reach the transcriber** (#743). Voxint capped the

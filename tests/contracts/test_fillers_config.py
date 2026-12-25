@@ -75,7 +75,7 @@ def test_valid_environment_preserves_raw_and_normalizes_at_resolution() -> None:
     raw = " You   know, you know, ,I mean "
     settings = Settings(_env_file=None, voxint_fillers_add=raw, voxint_fillers_keep=" UM, um")
     assert settings.voxint_fillers_add == raw
-    effective = resolve_effective_filler_list(None, settings)
+    effective = resolve_effective_filler_list(None, settings, language="en")
     assert effective.added == ("You know", "I mean")
     assert effective.kept == ("UM",)
 
