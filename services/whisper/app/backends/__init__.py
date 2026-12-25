@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
     from app.backends.ct2 import RawResult, SpeechWindow
+    from app.prompt import PromptBudget
     from app.transcription import TranscriptionOutput, WhisperTranscriber
 
 # Default engine: the byte-faithful shipped path. Every deployment that does
@@ -71,6 +72,9 @@ class LegacyFileBackend(Protocol):
     engine_version: str | None
     runtime: str | None
     runtime_version: str | None
+    # The loaded engine's prompt token counter + window (#743); None until
+    # load_model has run.
+    prompt_budget: PromptBudget | None
 
     def load_model(self) -> None: ...
     def verify_device(self) -> None: ...
@@ -91,6 +95,9 @@ class SharedWindowsBackend(Protocol):
     engine_version: str | None
     runtime: str | None
     runtime_version: str | None
+    # The loaded engine's prompt token counter + window (#743); None until
+    # load_model has run.
+    prompt_budget: PromptBudget | None
 
     def load_model(self) -> None: ...
     def verify_device(self) -> None: ...

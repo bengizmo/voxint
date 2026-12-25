@@ -1192,8 +1192,10 @@ The same API serves a browser console (HTTP Basic, `VOXINT_USER` /
   model's confidence in its own guess rather than a measure of transcript
   accuracy; runs from before the feature read as unrecorded. A **Glossary
   applied** block shows the exact bounded vocabulary hint whisper decoded with for
-  that run (the operator glossary unioned with the run's domain-pack words, from
-  the `pipeline_runs.initial_prompt` column stamped once the transcribe stage
+  that run (the operator glossary unioned with the run's domain-pack words, as
+  the whisper service submitted it to the transcriber after fitting it to the
+  2000-character cap and the transcriber's prompt token window, #743; from the
+  `pipeline_runs.initial_prompt` column stamped once the transcribe stage
   succeeds; #123); a run not yet transcribed, one with no vocabulary, or one that
   predates the column shows an honest empty state. See
   [Changing pipeline models](how-to/changing-pipeline-models.md).
