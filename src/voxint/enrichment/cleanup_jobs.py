@@ -34,7 +34,7 @@ import logging
 import uuid
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any, Protocol, cast
+from typing import Any, Protocol, TypeGuard, cast
 
 from sqlalchemy import CursorResult, case, func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -133,11 +133,11 @@ def language_refusal(detected_language: str | None) -> str | None:
 
 # Snapshot key: (Settings field, validator). The executor runs from these
 # values, never from settings changed since enqueue (the #40 doctrine).
-def _positive_int(value: object) -> bool:
+def _positive_int(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 1
 
 
-def _positive_number(value: object) -> bool:
+def _positive_number(value: object) -> TypeGuard[int | float]:
     return isinstance(value, int | float) and not isinstance(value, bool) and value > 0
 
 
