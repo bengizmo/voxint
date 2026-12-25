@@ -7,6 +7,13 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 ## [Unreleased]
 
 ### Added
+- **The editor shows where the Markdown export will change speaker inside a
+  line** (#742). The Markdown export and the reading view work out speakers
+  word by word, so they can divide one transcribed line between two people.
+  The editor now says so under that line, in the transcript and in walk mode:
+  each person's name, start time and words, with how to keep the line whole or
+  move the change. Read-only; nothing new is written.
+
 - **Incomplete text clean-up is now visible** (#769). When the language model
   stops answering partway through a recording, runs out of its time budget or
   cannot process some parts, the run page and the editor say so: how many

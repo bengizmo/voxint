@@ -163,6 +163,14 @@ trading short remarks are kept apart even when the transcriber put them in one
 line. Any speaker you assigned or split yourself in the editor stays exactly as
 you set it.
 
+The editor still shows the transcriber's lines. When the reading view and the
+Markdown export will divide one of those lines between two people, the editor
+says so under the line, with each person's name, start time and words. The
+other downloads (plain text, subtitles, JSON) keep one speaker per line. To
+keep the line whole, assign a speaker to **Just this segment**; to move where
+it divides, split the line yourself. After you change a line's text, the note
+comes back the next time the page loads.
+
 A few links let you adjust the view:
 
 - **Show timestamps** / **Hide timestamps** turns the paragraph times and the
