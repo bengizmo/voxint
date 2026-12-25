@@ -684,3 +684,38 @@ def test_keyset_pages_cover_ties_and_nulls(
         filtered = media_library(session, gates=_GATES, sort=sort, limit=2, search="Same")
         assert filtered.total_count == 4
         assert len(filtered.items) == 2
+
+
+# ---- the media root as a folder (UX audit B4) -------------------------------
+
+
+def test_media_root_folder_reads_as_media_folder_and_opens(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    # The media root is registered as path "."; it must never show as a bare
+    # dot, and its "Open" link must lead somewhere without JavaScript.
+    with session_factory() as session:
+        root = MediaFolder(path=".")
+        session.add(root)
+        session.flush()
+        media = _add_media(
+            session, source_path="clip.wav", folder_id=root.id, duration_seconds=11.0
+        )
+        _add_run(session, media, status=RunStatus.COMPLETED)
+        session.commit()
+        root_id = root.id
+
+    body = client.get("/media").text
+    assert "<span>Media folder</span>" in body
+    assert "<span>.</span>" not in body
+    assert 'aria-label="Expand Media folder"' in body
+    assert 'href="#"' not in body
+    assert f'href="/media?view=cards&amp;open={root_id}"' in body
+    # The upload picker names it the same way.
+    assert f'<option value="{root_id}">Media folder</option>' in body
+    # An 11 s library reads "11 s", not "0 min" (UX audit B7).
+    assert "1 recording · 11 s" in body
+
+    opened = client.get(f"/media?view=cards&open={root_id}")
+    assert opened.status_code == 200
+    assert ">.<" not in opened.text

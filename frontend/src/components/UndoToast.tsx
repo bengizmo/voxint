@@ -33,7 +33,7 @@ interface UndoToastProps {
 
 const UNDO_COPY: Record<UndoPayload["kind"], string> = {
   "word-mark": "Clean-up mark saved.",
-  enroll: "Enrollment applied.",
+  enroll: "Named this voice.",
   decide: "Decision applied.",
   merge: "Labels merged.",
   relabel: "Segment speaker changed.",
@@ -175,7 +175,10 @@ export function UndoToast({
     writeGuard,
   ]);
 
-  const label = UNDO_COPY[undo.kind];
+  const label =
+    undo.kind === "enroll" && undo.speakerName
+      ? `Named ${undo.speakerName}.`
+      : UNDO_COPY[undo.kind];
 
   return (
     <div

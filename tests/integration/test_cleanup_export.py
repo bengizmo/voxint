@@ -51,7 +51,7 @@ SEGMENT_FORMATS = ("txt", "srt", "vtt", "json")
 CLEANED_LINES = (
     "I think it's fine.",
     "So we went",
-    "to Paris, yesterday.",
+    "to Paris yesterday.",
     "Okay then.",
     "So -- we go.",
 )
@@ -161,7 +161,7 @@ def test_turns_apply_the_deletions_as_omits(
     a, b, c = ("[00:00:00] ", "[00:00:05] ", "[00:00:10] ") if timestamps else ("", "", "")
     body = (
         f"{a}**S0:** I think it's fine.\n\n"
-        f"{b}So we went to Paris, yesterday.\n\n"
+        f"{b}So we went to Paris yesterday.\n\n"
         f"{c}Okay then. So -- we go.\n"
     )
     md = _cleaned(client, run_id, "md", timestamps=flag)
