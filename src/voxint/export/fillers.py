@@ -9,7 +9,11 @@
   whole sentences and phrases spanning an F5 seam stay.
 * F2: remove the word and its following comma, semicolon or colon. Move a
   terminal mark to preceding text, replacing comma/semicolon/colon, or drop
-  it at turn start or after another terminal mark. A preceding comma stays.
+  it at turn start or after another terminal mark. A preceding semicolon or
+  colon stays. F2c: when a comma both precedes and follows the removed word,
+  the preceding comma goes too, unless the word before it opens its sentence
+  or turn, is a discourse marker (so, well, yeah, ...), or both neighbours
+  are digits. A comma behind a closing quote always stays.
 * F3: collapse only separators beside a removal, to one between survivors
   and none at turn start. Respect the segment boundary rule of join_pieces.
 * F4: after a sentence-start filler, capitalise the next lowercase initial,
@@ -43,7 +47,7 @@ from voxint.adjudication.turns import (
     WordAnchor,
     WordMarkKey,
 )
-from voxint.export.filler_lists import TIER_1, FillerList
+from voxint.export.filler_lists import TIER_1, TIER_2, FillerList
 
 _OPEN = "\"'([\u201c\u2018"
 _CLOSE = "\"')]\u201d\u2019"
@@ -83,6 +87,15 @@ def _pattern(alternation: str) -> re.Pattern[str]:
 
 # Applied to text with surrounding quotes and brackets already stripped.
 _SENTENCE_END = re.compile(r"[.?!]$")
+# F2c: words that keep the comma set off after them mid-sentence ("yeah, um,").
+_COMMA_MARKERS = frozenset(
+    ("so", "well", "yeah", "yes", "no", "okay", "ok", "oh", "right", "now", "anyway")
+)
+# F2c applies to an omitted unit only when it is a pause word, never to content
+# an operator or the LLM clean-up removes ("red, green, blue" keeps its commas).
+_PAUSE_WORDS = frozenset(entry.casefold() for entry in (*TIER_1, *TIER_2))
+# Joining words: ", and, um," closes no parenthetical, so its comma may still go.
+_JOINERS = frozenset(("and", "but", "or", "then"))
 _WRAPPERS = _OPEN + _CLOSE + " "
 SourceIdentity = WordMarkKey
 RemovalCause = Literal["phrase", "filler", "omit"]
@@ -300,14 +313,17 @@ def _clean_tracked(
     marks: EffectiveMarks | None = None,
 ) -> tuple[_Piece, ...]:
     if marks:
+        def kept(lexical: Sequence[_Char]) -> bool:
+            return any(
+                marks.get(char.source) == "keep" for char in lexical if char.source is not None
+            )
+
         chars = _flatten(pieces)
-        pieces = _clean_pass(pieces, chars, _omit_spans(chars, marks), trace=trace)
+        pieces = _clean_pass(pieces, chars, _omit_spans(chars, marks), trace=trace, kept=kept)
         previous_skip = skip
 
         def protected(lexical: Sequence[_Char]) -> bool:
-            return any(
-                marks.get(char.source) == "keep" for char in lexical if char.source is not None
-            ) or (previous_skip is not None and previous_skip(lexical))
+            return kept(lexical) or (previous_skip is not None and previous_skip(lexical))
 
         skip = protected
     for entries, cause in ((fillers.phrases, "phrase"), (fillers.words, "filler")):
@@ -321,6 +337,58 @@ def _clean_tracked(
     return pieces
 
 
+def _is_pause_run(chars: Sequence[_Char], spans: Sequence[_RemovalSpan], position: int) -> bool:
+    """Whether the back-to-back omits ending at ``position`` spell a filler entry.
+
+    The LLM clean-up deletes "I mean," as two one-word omits, so the whole run
+    is judged, not its last word."""
+    first = position
+    while first > 0 and spans[first - 1].end == spans[first].start:
+        first -= 1
+    words = (
+        "".join(char.text for char in chars[span.lex_start:span.lex_end]).strip(_WRAPPERS + ",")
+        for span in spans[first:position + 1]
+    )
+    return " ".join(" ".join(words).split()).casefold() in _PAUSE_WORDS
+
+
+def _last_word(out: Sequence[_Char]) -> list[_Char]:
+    """The unit before a trailing comma, with the comma, for keep checks."""
+    start = len(out) - 1
+    while start > 0 and not out[start - 1].text.isspace():
+        start -= 1
+    return list(out[start:])
+
+
+def _run_end(spans: Sequence[_RemovalSpan], position: int) -> int:
+    """End of the run of back-to-back spans starting at ``position``."""
+    end = spans[position].end
+    for span in spans[position + 1:]:
+        if span.start != end:
+            break
+        end = span.end
+    return end
+
+
+def _pause_comma(out: Sequence[_Char], rest: Sequence[_Char]) -> bool:
+    """F2c: whether the comma ending ``out`` only set off the removed word."""
+    before = "".join(char.text for char in out[:-1])
+    words = before.split()
+    if not words:
+        return False
+    word = words[-1].strip(_WRAPPERS).casefold()
+    if word in _COMMA_MARKERS:
+        return False
+    lead = before[: before.rstrip().rfind(words[-1])].rstrip().rstrip(_WRAPPERS)
+    if not lead or _SENTENCE_END.search(lead):
+        return False
+    # ", John, um," and ", red, green, um,": the comma closes a pair or a list item.
+    if lead.endswith(",") and word not in _JOINERS:
+        return False
+    following = "".join(char.text for char in rest).lstrip().lstrip(_OPEN)
+    return not (before.rstrip()[-1:].isdigit() and following[:1].isdigit())
+
+
 def _clean_pass(
     pieces: tuple[_Piece, ...],
     chars: list[_Char],
@@ -329,13 +397,20 @@ def _clean_pass(
     sources: Sequence[int] | None = None,
     trace: list[Removal | Protected] | None = None,
     skip: Callable[[Sequence[_Char]], bool] | None = None,
+    kept: Callable[[Sequence[_Char]], bool] | None = None,
 ) -> tuple[_Piece, ...]:
-    """Apply F1-F4 to input spans; an optional predicate sees only lexical chars."""
+    """Apply F1-F4 to input spans; an optional predicate sees only lexical chars.
+
+    ``kept`` (default ``skip``) marks units whose own comma F2c must leave.
+    """
+    kept = kept or skip
     if not spans:
         return pieces
     out: list[_Char] = []
     cursor = 0
     capitalise = False
+    kept_comma = -1
+    dropped_comma = False
 
     def append(chunk: Sequence[_Char]) -> None:
         nonlocal capitalise
@@ -349,7 +424,9 @@ def _clean_pass(
             out.append(char)
 
     # Spans are found on the original pass text, never on partial rewrites.
-    for span in spans:
+    for position, span in enumerate(spans):
+        if any(not char.text.isspace() for char in chars[cursor:span.start]):
+            dropped_comma = False
         append(chars[cursor:span.start])
         mark_char = chars[span.mark_start] if span.mark_start is not None else None
         mark = mark_char.text if mark_char is not None else None
@@ -358,7 +435,10 @@ def _clean_pass(
         rejected = False
         if span.cause == "phrase":
             turn_end = mark is None and span.end == len(chars)
-            left_clause = not core or (core[-1] in ",;:.?!" and not core.endswith("..."))
+            # A comma F2c just dropped still sets this phrase off on the left.
+            left_clause = dropped_comma or not core or (
+                core[-1] in ",;:.?!" and not core.endswith("...")
+            )
             right_clause = mark in (",", ";", ":", ".", "!") or turn_end
             whole_sentence = (not core or core[-1] in ".?!") and (mark in (".", "!") or turn_end)
             # Wrappers and mark count towards F1p owners, trailing whitespace does not.
@@ -384,6 +464,10 @@ def _clean_pass(
                     )
                 )
         if rejected:
+            dropped_comma = False
+            if span.mark_start is not None and mark == ",":
+                # F2c never takes a kept match's own comma ("you know, I mean,").
+                kept_comma = len(out) + span.mark_start - span.start
             append(chars[span.start:span.end])
             cursor = span.end
             continue
@@ -393,6 +477,14 @@ def _clean_pass(
             )))
         while out and out[-1].text.isspace():
             out.pop()
+        if (
+            mark == "," and out and out[-1].text == "," and len(out) - 1 != kept_comma
+            and (span.cause != "omit" or _is_pause_run(chars, spans, position))
+            and not (kept is not None and kept(_last_word(out)))
+            and _pause_comma(out, chars[_run_end(spans, position):])
+        ):
+            out.pop()
+            dropped_comma = True
         if (
             mark_char is not None and mark in (".", "?", "!") and core
             and not _SENTENCE_END.search(core)

@@ -214,7 +214,7 @@ def test_records_a_generation_with_derived_counts(session_factory: sessionmaker[
             },
         }
         assert cleanup_texts(row) == [
-            "I think it's fine.", "So we went", "to Paris, yesterday.", "Okay then.",
+            "I think it's fine.", "So we went", "to Paris yesterday.", "Okay then.",
             "-- we go.",
         ]
         first = row.lines[0]
