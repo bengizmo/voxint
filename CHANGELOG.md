@@ -6,6 +6,23 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Changed
+- **LLM clean-up removes more contextual fillers** (#794, prompt version 2).
+  The prompt now names the padding phrases it should remove ("you know",
+  "I mean", "kind of", "sort of", "basically", "literally"), with a meaning
+  test, keep rules and worked examples. Scored with the same local model as
+  version 1 on 180 transcript lines from three podcast recordings the prompt
+  was not written from, it removed 25 of 33 "you know" (was 12) and 12 of 15
+  "I mean" (was 0), and 47 contextual fillers in all (was 15), with no
+  removal judged harmful. It still leaves most "kind of", which often softens
+  a claim rather than padding it. Two things got worse on that sample: it
+  removed 9 plain stutters where version 1 removed 15, and 4 lines were
+  rejected (was 0), which keeps those lines unchanged. There were no
+  malformed replies, and the deletions-only validator and the protected words
+  are unchanged. An operator keep entry is respected: with "you know" kept,
+  none were removed. New generations record
+  `prompt_version: 2`; earlier ones keep version 1.
+
 ### Fixed
 - **Translation job times** (#791). A finished translation and its job now
   record when the model actually finished. They used the time the job started,

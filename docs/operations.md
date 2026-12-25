@@ -1927,9 +1927,15 @@ counted, when it:
 | `unanchored` | changes a line with no word timings, whose deletions could not be anchored to word identities |
 | `malformed` | got no parseable reply after retries and bisection |
 
-The effective filler list is sent as hints and recorded as provenance, with
-the model and prompt version. Runs detected as a language other than English
-are refused; runs with no detected language are allowed and the page says the
+The prompt (version 2, #794) asks for deletions only and names what to
+delete: hesitation sounds, stutters and repeats, abandoned false starts, and
+padding phrases such as "you know", "I mean" and "kind of" when the sentence
+means the same without them. It keeps those phrases when they carry meaning,
+leaves "like", "so", "well" and "right" alone, and keeps any word the
+operator asked to keep. The effective filler list is sent as hints and
+recorded as provenance, with the model and prompt version. Suggestions
+made with version 1 keep `prompt_version: 1`. Runs detected as a language
+other than English are refused; runs with no detected language are allowed and the page says the
 language was not verified. Generations are immutable rows in `run_cleanups`,
 superseded by the next one; freshness uses the translation source hash, so an
 edit or split makes a clean-up stale and a speaker rename does not.
