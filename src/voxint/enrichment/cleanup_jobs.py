@@ -244,7 +244,8 @@ def _db_now(session: Session) -> datetime:
     """The database's wall clock now. Not ``now()``: the executor's
     transaction stays open across the LLM calls, and ``now()`` is the
     transaction's start, which would stamp completion before inference ran."""
-    return session.execute(select(func.clock_timestamp())).scalar_one()
+    now: datetime = session.execute(select(func.clock_timestamp())).scalar_one()
+    return now
 
 
 def claim_job(session: Session, job_id: uuid.UUID) -> CleanupJob | None:

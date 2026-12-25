@@ -1597,6 +1597,129 @@ class TestPyannoteDiarizationConfigHash:
             diarizer.read_pipeline_static_config(str(config))
 
 
+class TestDiarizerGpuMemoryRelease:
+    """The pyannote service shares one GPU with whisper and titanet. A request's
+    peak (a multi-GB cuDNN workspace at an embedding batch of 8-10 on torch 2.8 /
+    cuDNN 9.10) must not stay reserved after it, and the default embedding batch
+    must never produce a batch of 8-10. Fake torch/torchaudio modules keep the
+    contract suite torch-free."""
+
+    class _FakeAnnotation:
+        def itertracks(self, yield_label: bool = False) -> list[object]:
+            return []
+
+    class _FakePipeline:
+        def __init__(self, fail: bool = False) -> None:
+            self.fail = fail
+            self.calls = 0
+
+        def __call__(self, *_args: object, **_kwargs: object) -> object:
+            self.calls += 1
+            if self.fail:
+                raise RuntimeError("CUDA out of memory")
+            return TestDiarizerGpuMemoryRelease._FakeAnnotation()
+
+    def _install_fakes(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        held_lock: list[bool] | None = None,
+        cleanup_fails: bool = False,
+    ) -> list[str]:
+        events: list[str] = []
+        self._current: diarizer.Diarizer | None = None
+
+        def empty_cache() -> None:
+            if held_lock is not None and self._current is not None:
+                held_lock.append(self._current._lock.locked())
+            if cleanup_fails:
+                raise RuntimeError("CUDA error: device-side assert triggered")
+            events.append("empty_cache")
+
+        fake_torch = SimpleNamespace(cuda=SimpleNamespace(empty_cache=empty_cache))
+        fake_torchaudio = SimpleNamespace(load=lambda _path: (np.zeros((1, 16000)), 16000))
+        monkeypatch.setitem(sys.modules, "torch", fake_torch)
+        monkeypatch.setitem(sys.modules, "torchaudio", fake_torchaudio)
+        return events
+
+    def _diarizer(self, device_name: str, *, fail: bool = False) -> "diarizer.Diarizer":
+        d = diarizer.Diarizer()
+        d.device_name = device_name
+        d.model = self._FakePipeline(fail=fail)
+        self._current = d
+        return d
+
+    def test_cleanup_runs_under_the_single_flight_lock(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        held: list[bool] = []
+        self._install_fakes(monkeypatch, held_lock=held)
+        d = self._diarizer("cuda")
+        d.diarize("x.wav", min_speakers=None, max_speakers=None, min_turn_seconds=0.5)
+        assert held == [True]
+
+    def test_failing_cleanup_keeps_the_inference_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._install_fakes(monkeypatch, cleanup_fails=True)
+        d = self._diarizer("cuda", fail=True)
+        with pytest.raises(RuntimeError, match="out of memory"):
+            d.diarize("x.wav", min_speakers=None, max_speakers=None, min_turn_seconds=0.5)
+
+    def test_failing_cleanup_does_not_fail_a_finished_diarization(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._install_fakes(monkeypatch, cleanup_fails=True)
+        d = self._diarizer("cuda")
+        result = d.diarize("x.wav", min_speakers=None, max_speakers=None, min_turn_seconds=0.5)
+        assert result["turns"] == []
+
+    @pytest.mark.parametrize("device_name", ["cuda", "rocm"])
+    def test_gpu_request_releases_cached_memory(
+        self, monkeypatch: pytest.MonkeyPatch, device_name: str
+    ) -> None:
+        events = self._install_fakes(monkeypatch)
+        d = self._diarizer(device_name)
+        d.diarize("x.wav", min_speakers=None, max_speakers=None, min_turn_seconds=0.5)
+        assert d.model.calls == 1
+        assert events == ["empty_cache"]
+
+    def test_failed_gpu_request_still_releases_cached_memory(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # An OOM is exactly when the held memory matters most.
+        events = self._install_fakes(monkeypatch)
+        d = self._diarizer("cuda", fail=True)
+        with pytest.raises(RuntimeError, match="out of memory"):
+            d.diarize("x.wav", min_speakers=None, max_speakers=None, min_turn_seconds=0.5)
+        assert events == ["empty_cache"]
+
+    @pytest.mark.parametrize("device_name", ["cpu", "mps"])
+    def test_non_cuda_device_skips_the_cuda_allocator(
+        self, monkeypatch: pytest.MonkeyPatch, device_name: str
+    ) -> None:
+        events = self._install_fakes(monkeypatch)
+        d = self._diarizer(device_name)
+        d.diarize("x.wav", min_speakers=None, max_speakers=None, min_turn_seconds=0.5)
+        assert events == []
+
+    def test_default_embedding_batch_cannot_hit_the_cudnn_workspace_band(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # pyannote batches up to N (window, speaker) pairs, so with a maximum of
+        # N every batch is 1..N. A maximum of 7 or less never produces 8-10.
+        monkeypatch.delenv("PYANNOTE_EMBEDDING_BATCH_SIZE", raising=False)
+        d = diarizer.Diarizer()
+        assert d.embedding_batch_size == 6
+        assert d.embedding_batch_size < 8
+
+    def test_embedding_batch_env_override_still_applies(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("PYANNOTE_EMBEDDING_BATCH_SIZE", "12")
+        assert diarizer.Diarizer().embedding_batch_size == 12
+
+
 class TestDiarizerClusteringFailClosed:
     """#129 part 2: a validated/local pipeline that rejects its clustering
     overrides must fail the boot, not silently degrade; an explicit non-local

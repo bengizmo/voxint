@@ -84,6 +84,10 @@ exclude_docs: |
   session-prompts/
   security/
 
+validation:
+  links:
+    unrecognized_links: warn
+
 markdown_extensions:
   - admonition
   - pymdownx.details

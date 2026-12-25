@@ -6,6 +6,13 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Fixed
+- **Translation job times** (#791). A finished translation and its job now
+  record when the model actually finished. They used the time the job started,
+  so a translation that took minutes looked almost instant.
+
+## [0.52.0] - 2026-12-17
+
 ### Added
 - **LLM clean-up of a transcript** (#758). A new **LLM clean-up** page for each
   recording (linked from **Other text variants** in the download menu and from
@@ -90,7 +97,47 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   `style applies to the md and txt formats only`, in place of `style applies to
   the md format only`. Scripts that match the old text need updating.
 
+### Security
+- **Dependency and image refresh (2026-12-11).** Python lockfile: patch and
+  minor updates (releases at least 7 days old), including brotli 1.2.1
+  (CVE-2026-111497, on the CISA KEV list) and certifi 2026.11.20; filelock
+  moves to 4.3.2 (a transitive major, the only fix for CVE-2026-112940).
+  The larger minor jumps are FastAPI 0.165.1 (from 0.141.1), Starlette 1.10.0
+  (from 1.6.0), and Celery and Kombu 5.7.0 (from 5.6). huggingface-hub 2,
+  pillow 13 and redis-py 8 are majors and are held back.
+  pillow 12.3.0 has open advisories fixed only in 13.0.0; it is installed by
+  the `parity` test extra alone and is not in the app image. Frontend: patch
+  and minor updates; the
+  dev-tool advisories in vite, undici, cross-spawn and typescript-eslint are
+  cleared. The app image base is pinned by digest (`python:3.12-slim`,
+  `uv:0.8`), so its own packages move only when the digest is bumped; the
+  packages a build installs with apt (ffmpeg 7.1.6, Debian's patched brotli
+  library) still come from the current archive.
+  `compose.yaml` and CI pin Postgres to `pgvector/pgvector:pg17-bookworm` and
+  Redis to `redis:7.4.12-alpine` by digest: the bare `pg17` tag now points
+  at a Debian 13 base, and a glibc major change alters text collation for an
+  existing data volume. **Check before you upgrade:** if your database was
+  created on the Debian 13 image, this pin is itself such a change. Compare
+  `SELECT datcollversion FROM pg_database WHERE datname = current_database();`
+  with 2.36 (the pinned image). If it says 2.41, don't start the database on
+  the pinned image: Postgres only logs a warning, while text indexes can miss
+  rows or accept duplicates. Either keep the Debian 13 image by setting the
+  `postgres` service's `image` in `compose.local.yaml` (see
+  `docs/operations.md`) to
+  `pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061`
+  and checking the result with `docker compose config`, or move the data with
+  a dump and restore into a new volume.
+
 ### Fixed
+- **Transcription no longer runs out of GPU memory after diarizing on a 12 GB
+  card.** With torch 2.8 and cuDNN 9.10, an embedding batch of 8 to 10 made
+  cuDNN pick a convolution engine that takes about 9 GB of workspace when that
+  much is free, and the diarization service kept it afterwards, so the next
+  transcription failed with `CUDA out of memory`. The default
+  `PYANNOTE_EMBEDDING_BATCH_SIZE` is now 6 (was 12), which can never produce
+  such a batch, and the service hands its cached GPU memory back after every
+  request, as whisper and titanet already do. Diarization output is unchanged:
+  responses were byte-identical to the old default on 14 test recordings.
 - **Large browser uploads no longer time out after 5 minutes.** The upload
   page cancelled any file still uploading after a fixed 5 minutes, so on a
   slow connection every file above a few hundred megabytes failed with
@@ -5188,7 +5235,8 @@ First public release.
   build-from-source overlays (`compose.build.yaml`, `compose.gpu.build.yaml`),
   one-shot `migrate` gate, swappable domain pack.
 
-[Unreleased]: https://github.com/bengizmo/voxint/compare/v0.51.0...HEAD
+[Unreleased]: https://github.com/bengizmo/voxint/compare/v0.52.0...HEAD
+[0.52.0]: https://github.com/bengizmo/voxint/compare/v0.51.0...v0.52.0
 [0.51.0]: https://github.com/bengizmo/voxint/compare/v0.50.0...v0.51.0
 [0.50.0]: https://github.com/bengizmo/voxint/compare/v0.49.0...v0.50.0
 [0.49.0]: https://github.com/bengizmo/voxint/compare/v0.48.0...v0.49.0
