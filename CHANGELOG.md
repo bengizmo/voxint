@@ -6,6 +6,16 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Changed
+- **No stray comma when a filler is removed** (#792). When commas set a
+  removed filler off on both sides, both now go: `I will, um, call` becomes
+  `I will call` instead of `I will, call`. The first comma stays after the
+  opening word of a sentence (`So, um, I think` becomes `So, I think`), after
+  short words such as `yeah`, `okay` and `well`, between two numbers and inside
+  a quotation. This applies to filler removal in exports, per-word omits and
+  the LLM clean-up text alike, so exports made with fillers removed can differ
+  from earlier ones by these commas.
+
 ## [0.52.0] - 2026-12-17
 
 ### Added
