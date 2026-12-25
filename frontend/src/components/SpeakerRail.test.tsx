@@ -56,7 +56,7 @@ function setup() {
   return { ...render(<SpeakerRail {...props} />), props, writeGuard };
 }
 function createSpeaker() {
-  fireEvent.click(screen.getByRole("button", { name: "SPEAKER_00: choose who this is" }));
+  fireEvent.click(screen.getByRole("button", { name: "Name this voice (SPEAKER_00)" }));
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "Bob" } });
   fireEvent.click(screen.getByRole("option", { name: 'Create "Bob"' }));
 }
@@ -146,7 +146,7 @@ it("disables ruling and merge controls while the editor is busy", async () => {
     for (const button of screen.getAllByRole("button", { name: "Can't tell" })) {
       expect(button).toHaveProperty("disabled", true);
     }
-    expect(screen.getByRole("button", { name: "SPEAKER_00: choose who this is" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Name this voice (SPEAKER_00)" })).toHaveProperty("disabled", true);
     expect(screen.getByRole("button", { name: "Confirm merge" })).toHaveProperty("disabled", true);
   });
 });
@@ -214,4 +214,40 @@ it("clears an earlier preview when a new preview fails", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Preview merge…" }));
   expect(await screen.findByText("that speaker no longer exists")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Confirm merge" })).toBeNull();
+});
+
+it("offers to name an unmatched voice, with a hint once the picker opens", () => {
+  setup();
+  const trigger = screen.getByRole("button", { name: "Name this voice (SPEAKER_00)" });
+  expect(trigger.textContent).toBe("Name this voice…");
+  expect(screen.queryByText("Known person…")).toBeNull();
+  fireEvent.click(trigger);
+  expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe(
+    "Pick someone or type a new name",
+  );
+});
+
+it("says 1 turn, not 1 turns", () => {
+  const writeGuard = { busy: false, busyRef: { current: false }, setBusy: vi.fn() };
+  render(
+    <SpeakerRail
+      runId="run" reviewToken="token" writable labelStates={[{ ...labels[0], turnCount: 1, totalSeconds: 3 }]}
+      speakers={[]} onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} writeGuard={writeGuard}
+    />,
+  );
+  expect(screen.getByText(/1 turn, 3s\./)).toBeTruthy();
+  expect(screen.queryByText(/1 turns/)).toBeNull();
+});
+
+it("names the created person on the enroll undo so the toast can say who", async () => {
+  const undo = { kind: "enroll" as const, decisionId: "dec-1", expiresAt: "2099-01-01T00:00:00Z" };
+  const stored = labels.map((s) =>
+    s.label === "SPEAKER_00" ? { ...s, speakerName: "Bob", resolution: "human_assign" } : s);
+  vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({ ...data, labels: stored, undo }));
+  const { props } = setup();
+  createSpeaker();
+  await act(async () => {});
+  expect(props.onLabelsChanged).toHaveBeenCalledOnce();
+  const adopted = vi.mocked(props.onLabelsChanged).mock.calls[0][0];
+  expect(adopted.undo).toEqual({ ...undo, speakerName: "Bob" });
 });

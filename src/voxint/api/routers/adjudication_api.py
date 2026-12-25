@@ -125,6 +125,7 @@ from voxint.api.csrf import (
     CSRF_CLAIM,
     CSRF_CLIP_EXTRACT,
 )
+from voxint.api.export_filenames import export_disposition
 from voxint.api.languages import LANGUAGE_NAMES, language_label
 from voxint.api.model_provenance import select_run_model_identity
 from voxint.api.routers.deps import (
@@ -1521,7 +1522,8 @@ def _export_transcript(
     # text=cleaned (#758) is console-only and never a TranscriptText member,
     # so it is recognised here, before the shared parser refuses it.
     cleaned = text == CLEANED_TEXT
-    _run_or_404(session, run_id)
+    # Read before the cleaned variant's snapshot commit below.
+    source_path = _run_or_404(session, run_id).media_item.source_path
     try:
         variant = TranscriptText.CORRECTED if cleaned else parse_transcript_text(text)
         if cleaned and lang is not None:
@@ -1578,7 +1580,20 @@ def _export_transcript(
     except TranslationMismatchError as exc:
         detail = _CLEANED_STALE_DETAIL if cleaned else _translation_stale_detail(lang or "")
         raise HTTPException(status_code=409, detail=detail) from exc
-    return Response(content=content, media_type=MEDIA_TYPES[fmt.value])
+    # Named after the recording and the copy it is, so the menu's downloads
+    # never share a filename. Only txt and md honor the timestamps flag.
+    disposition = export_disposition(
+        source_path,
+        fmt.value,
+        timestamps=timestamps,
+        variant=CLEANED_TEXT if cleaned else variant.value,
+        lang=lang,
+    )
+    return Response(
+        content=content,
+        media_type=MEDIA_TYPES[fmt.value],
+        headers={"Content-Disposition": disposition},
+    )
 
 
 def _translation_stale_detail(lang: str) -> str:
@@ -1735,14 +1750,18 @@ def export_transcript_rttm(
     fillers: str | None = None,
     repeats: str | None = None,
 ) -> Response:
-    _run_or_404(session, run_id)
+    run = _run_or_404(session, run_id)
     try:
         selected_style = parse_style(style, None)
         parse_fillers(fillers, None, selected_style)
         parse_repeats(repeats, None, selected_style)
     except ExportOptionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return Response(content=render_run_rttm(session, run_id), media_type=MEDIA_TYPES["rttm"])
+    return Response(
+        content=render_run_rttm(session, run_id),
+        media_type=MEDIA_TYPES["rttm"],
+        headers={"Content-Disposition": export_disposition(run.media_item.source_path, "rttm")},
+    )
 
 
 # ---- Operator annotation layer (issue #86) --------------------------------

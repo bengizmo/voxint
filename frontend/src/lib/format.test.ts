@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatTime } from "./format";
+import { audioTileParts, countNoun, formatTime, totalDurationParts } from "./format";
 
 describe("formatTime", () => {
   it("formats zero seconds", () => {
@@ -48,5 +48,42 @@ describe("formatTime", () => {
     expect(formatTime(Infinity)).toBe("—");
     expect(formatTime(-1)).toBe("—");
     expect(formatTime(-Infinity)).toBe("—");
+  });
+});
+
+describe("totalDurationParts", () => {
+  it.each<[number, [string, string]]>([
+    [0, ["0", "min"]],
+    [-1, ["0", "min"]],
+    [Number.NaN, ["0", "min"]],
+    [0.4, ["1", "s"]],
+    [11.2, ["11", "s"]],
+    [60, ["1", "min"]],
+    [8 * 60 + 30, ["8", "min"]],
+    [3599, ["59", "min"]],
+    [3600, ["1", "hour"]],
+    [5400, ["1.5", "hours"]],
+    [12.4 * 3600, ["12", "hours"]],
+    [1234 * 3600, ["1,234", "hours"]],
+  ])("%s seconds reads %j", (seconds, expected) => {
+    expect(totalDurationParts(seconds)).toEqual(expected);
+  });
+});
+
+describe("audioTileParts", () => {
+  it("spells the unit out for the tile label", () => {
+    expect(audioTileParts(11)).toEqual(["11", "seconds"]);
+    expect(audioTileParts(1)).toEqual(["1", "second"]);
+    expect(audioTileParts(60)).toEqual(["1", "minute"]);
+    expect(audioTileParts(8 * 60)).toEqual(["8", "minutes"]);
+    expect(audioTileParts(7200)).toEqual(["2", "hours"]);
+  });
+});
+
+describe("countNoun", () => {
+  it("uses the singular only for exactly one", () => {
+    expect(countNoun(0, "turn")).toBe("0 turns");
+    expect(countNoun(1, "turn")).toBe("1 turn");
+    expect(countNoun(2, "turn")).toBe("2 turns");
   });
 });
