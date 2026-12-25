@@ -178,6 +178,8 @@ async def transcribe(request: TranscribeRequest) -> TranscribeResponse:
             request.language,
             request.initial_prompt,
             request.vad_filter,
+            prompt_terms=request.prompt_terms,
+            reserved_terms=request.reserved_terms,
         )
     except DecodeError as exc:
         raise invalid_media(str(exc)) from exc
@@ -209,4 +211,6 @@ async def transcribe(request: TranscribeRequest) -> TranscribeResponse:
         segments=[Segment(**s) for s in result.segments],
         words=[Word(**w) for w in result.words],
         suspect_segment_count=result.suspect_segment_count,
+        initial_prompt_used=result.initial_prompt_used,
+        prompt_tokens=result.prompt_tokens,
     )
