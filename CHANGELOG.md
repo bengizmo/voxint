@@ -14,6 +14,11 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   each person's name, start time and words, with how to keep the line whole or
   move the change. Read-only; nothing new is written.
 
+### Fixed
+- **Translation job times** (#791). A finished translation and its job now
+  record when the model actually finished. They used the time the job started,
+  so a translation that took minutes looked almost instant.
+
 ## [0.52.0] - 2026-12-17
 
 ### Added
