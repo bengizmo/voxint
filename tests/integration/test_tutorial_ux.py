@@ -20,13 +20,21 @@ from sqlalchemy.orm import Session, sessionmaker
 from tests.integration.conftest import seed_onboarded
 from voxint.adjudication.resolver import adjudication_queue, label_states
 from voxint.api.app import create_app
-from voxint.api.csrf import CSRF_CLAIM, CSRF_SETTINGS, CSRF_SETUP, mint_csrf_token
-from voxint.app_settings import get_app_settings
+from voxint.api.csrf import (
+    CSRF_CLAIM,
+    CSRF_LOGIN,
+    CSRF_SETTINGS,
+    CSRF_SETUP,
+    CSRF_TUTORIAL,
+    mint_csrf_token,
+)
+from voxint.app_settings import get_app_settings, ready_tutorial_run_id
 from voxint.config import Settings
-from voxint.db.models import MediaItem, PipelineRun, RunStatus
+from voxint.db.models import MediaItem, PipelineRun, RunStatus, UserRole
 from voxint.db.session import session_scope
 from voxint.speakers.matching import MatchingGates
 from voxint.tutorial.seed import seed_tutorial_run
+from voxint.users import create_user
 
 CREDS = ("reviewer", "s3cret")
 _CSRF_KEY = "tutorial-ux-test-csrf-key"  # low-entropy; a known secret lets tests mint
@@ -80,6 +88,18 @@ def tutorial_run_id(
         )
 
 
+def _media_id(session_factory: sessionmaker[Session], run_id: uuid.UUID) -> uuid.UUID:
+    with session_scope(session_factory) as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        return run.media_item_id
+
+
+def _tour_start(session_factory: sessionmaker[Session], run_id: uuid.UUID) -> str:
+    """The tour's first step: the editor for the tutorial recording (P4)."""
+    return f"/media/{_media_id(session_factory, run_id)}/editor?run={run_id}&tutorial=review"
+
+
 def _plain_completed_run(session_factory: sessionmaker[Session]) -> uuid.UUID:
     """A minimal COMPLETED run that is NOT the tutorial run."""
     with session_scope(session_factory) as session:
@@ -124,16 +144,91 @@ def _decide(client: TestClient, run_id: uuid.UUID, label: str, token: str, actio
 # ---------------------------------------------------------------- banner gating
 
 
-def test_run_step_banner_renders_on_tutorial_run(
+def test_run_step_is_the_last_step_with_finish(
     client: TestClient, tutorial_run_id: uuid.UUID
 ) -> None:
-    resp = client.get(f"/runs/{tutorial_run_id}?tutorial=run")
+    # The run page is the tour's LAST stop (P4), described in plain words, and it
+    # carries the explicit Finish control.
+    resp = client.get(f"/runs/{tutorial_run_id}?tutorial=record")
     assert resp.status_code == 200
     assert BANNER in resp.text
-    assert "Your tutorial run" in resp.text
+    assert "Where the processing record lives" in resp.text
+    assert "step 5 of 5" in resp.text
+    assert "stage ledger" not in resp.text
+    assert 'action="/settings/tutorial/complete"' in resp.text
+    assert "Finish tutorial" in resp.text
+
+
+# The run page's Manage card (restart / archive / delete derived files) is hidden
+# while the tour's banner shows, and only then.
+MANAGE = "<h2>Manage</h2>"
+
+
+def test_manage_hidden_during_tour(
+    client: TestClient, tutorial_run_id: uuid.UUID
+) -> None:
+    resp = client.get(f"/runs/{tutorial_run_id}?tutorial=record")
+    assert resp.status_code == 200
+    assert MANAGE not in resp.text
+    assert f'action="/runs/{tutorial_run_id}/restart"' not in resp.text
+    assert f'action="/runs/{tutorial_run_id}/archive"' not in resp.text
+    assert f'action="/runs/{tutorial_run_id}/media/delete"' not in resp.text
+
+
+def test_manage_present_outside_tour(
+    client: TestClient,
+    tutorial_run_id: uuid.UUID,
+    session_factory: sessionmaker[Session],
+) -> None:
+    # The tutorial run without the tour param keeps its Manage card.
+    resp = client.get(f"/runs/{tutorial_run_id}")
+    assert MANAGE in resp.text
+    assert f'action="/runs/{tutorial_run_id}/restart"' in resp.text
+    assert f'action="/runs/{tutorial_run_id}/media/delete"' in resp.text
+    # A spoofed tour param on any other run changes nothing either.
+    other = _plain_completed_run(session_factory)
+    resp = client.get(f"/runs/{other}?tutorial=record")
+    assert MANAGE in resp.text
+    assert f'action="/runs/{other}/archive"' in resp.text
+    # Nor does a tour step bound to a different page.
+    resp = client.get(f"/runs/{tutorial_run_id}?tutorial=review")
+    assert MANAGE in resp.text
+
+
+# ----------------------------------------------------------- tour starts in editor
+
+
+def test_tour_first_step_is_the_editor(
+    client: TestClient,
+    tutorial_run_id: uuid.UUID,
+    session_factory: sessionmaker[Session],
+) -> None:
+    start = _tour_start(session_factory, tutorial_run_id)
+    resp = client.get(start)
+    assert resp.status_code == 200
+    assert BANNER in resp.text
     assert "step 1 of 5" in resp.text
-    assert "tutorial=review" in resp.text
-    assert "Open the editor" in resp.text
+    assert "Start in the editor" in resp.text
+    # Step 1 is the review loop's entry: claim the run in the editor.
+    media_id = _media_id(session_factory, tutorial_run_id)
+    assert f'action="/media/{media_id}/editor/claim"' in resp.text
+
+
+def test_export_step_continues_to_run_page(
+    client: TestClient,
+    tutorial_run_id: uuid.UUID,
+    session_factory: sessionmaker[Session],
+) -> None:
+    token = _token(_claim(client, tutorial_run_id))
+    media_id = _media_id(session_factory, tutorial_run_id)
+    resp = client.get(
+        f"/media/{media_id}/editor?run={tutorial_run_id}&token={token}&tutorial=export"
+    )
+    assert resp.status_code == 200
+    assert "step 4 of 5" in resp.text
+    assert f'href="/runs/{tutorial_run_id}?tutorial=record"' in resp.text
+    # Finish moved to the last step; export no longer carries it.
+    assert 'action="/settings/tutorial/complete"' not in resp.text
 
 
 def test_no_banner_without_param(
@@ -150,7 +245,7 @@ def test_no_banner_on_non_tutorial_run_even_with_param(
     session_factory: sessionmaker[Session],
 ) -> None:
     other = _plain_completed_run(session_factory)
-    resp = client.get(f"/runs/{other}?tutorial=run")
+    resp = client.get(f"/runs/{other}?tutorial=record")
     assert resp.status_code == 200
     assert BANNER not in resp.text
 
@@ -209,7 +304,7 @@ def test_claim_of_completed_tutorial_has_no_suffix(
     # continuation is gated on the walkthrough still being active.
     client.post(
         "/settings/tutorial/complete",
-        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_SETTINGS)},
+        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_TUTORIAL)},
         follow_redirects=False,
     )
     location = _claim(client, tutorial_run_id)
@@ -248,12 +343,14 @@ def test_settings_unseeded_offers_seed_button(client: TestClient) -> None:
 
 
 def test_settings_seeded_offers_start(
-    client: TestClient, tutorial_run_id: uuid.UUID
+    client: TestClient,
+    tutorial_run_id: uuid.UUID,
+    session_factory: sessionmaker[Session],
 ) -> None:
     resp = client.get("/settings")
     assert resp.status_code == 200
     assert "Start the guided tutorial" in resp.text
-    assert f"/runs/{tutorial_run_id}?tutorial=run" in resp.text
+    assert _tour_start(session_factory, tutorial_run_id).replace("&", "&amp;") in resp.text
 
 
 def test_settings_completed_offers_replay(
@@ -261,7 +358,7 @@ def test_settings_completed_offers_replay(
 ) -> None:
     resp = client.post(
         "/settings/tutorial/complete",
-        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_SETTINGS)},
+        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_TUTORIAL)},
         follow_redirects=False,
     )
     assert resp.status_code == 303
@@ -299,7 +396,7 @@ def test_complete_sets_timestamp_and_redirects_to_done(
 ) -> None:
     resp = client.post(
         "/settings/tutorial/complete",
-        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_SETTINGS)},
+        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_TUTORIAL)},
         follow_redirects=False,
     )
     assert resp.status_code == 303
@@ -317,7 +414,7 @@ def test_complete_is_idempotent(
     tutorial_run_id: uuid.UUID,
     session_factory: sessionmaker[Session],
 ) -> None:
-    token = {"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_SETTINGS)}
+    token = {"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_TUTORIAL)}
     client.post("/settings/tutorial/complete", data=token, follow_redirects=False)
     with session_scope(session_factory) as session:
         first = get_app_settings(session).tutorial_completed_at  # type: ignore[union-attr]
@@ -340,7 +437,7 @@ def test_complete_requires_csrf(
 def test_complete_409_when_unseeded(client: TestClient) -> None:
     resp = client.post(
         "/settings/tutorial/complete",
-        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_SETTINGS)},
+        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_TUTORIAL)},
         follow_redirects=False,
     )
     assert resp.status_code == 409
@@ -356,16 +453,16 @@ def test_replay_clears_completion_preserves_rulings(
     _decide(client, tutorial_run_id, HEARD_LABEL, token, "exclude")
     client.post(
         "/settings/tutorial/complete",
-        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_SETTINGS)},
+        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_TUTORIAL)},
         follow_redirects=False,
     )
     resp = client.post(
         "/settings/tutorial/replay",
-        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_SETTINGS)},
+        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_TUTORIAL)},
         follow_redirects=False,
     )
     assert resp.status_code == 303
-    assert resp.headers["location"] == f"/runs/{tutorial_run_id}?tutorial=run"
+    assert resp.headers["location"] == _tour_start(session_factory, tutorial_run_id)
     with session_scope(session_factory) as session:
         row = get_app_settings(session)
         assert row is not None
@@ -387,7 +484,7 @@ def test_replay_requires_csrf(
 def test_replay_409_when_unseeded(client: TestClient) -> None:
     resp = client.post(
         "/settings/tutorial/replay",
-        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_SETTINGS)},
+        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_TUTORIAL)},
         follow_redirects=False,
     )
     assert resp.status_code == 409
@@ -410,7 +507,7 @@ def test_finish_launches_tutorial_when_requested_and_seeded(
         follow_redirects=False,
     )
     assert resp.status_code == 303
-    assert resp.headers["location"] == f"/runs/{tutorial_run_id}?tutorial=run"
+    assert resp.headers["location"] == _tour_start(session_factory, tutorial_run_id)
 
 
 def test_finish_plain_does_not_launch_seeded_tutorial(
@@ -466,8 +563,325 @@ def test_full_walkthrough_resolves_and_leaves_queue(
         )
     finish = client.post(
         "/settings/tutorial/complete",
-        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_SETTINGS)},
+        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_TUTORIAL)},
         follow_redirects=False,
     )
     assert finish.status_code == 303
     assert finish.headers["location"] == "/settings?tutorial=done"
+
+
+# ------------------------------------------------------------- Home tour card
+
+TOUR_CARD = 'id="tour-card"'
+
+
+def test_home_card_shown_while_tour_untaken(
+    client: TestClient,
+    tutorial_run_id: uuid.UUID,
+    session_factory: sessionmaker[Session],
+) -> None:
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert TOUR_CARD in resp.text
+    assert "New here? Take the 5-minute tour" in resp.text
+    # Its start link is the tour's first step, in the editor.
+    start = _tour_start(session_factory, tutorial_run_id).replace("&", "&amp;")
+    assert f'href="{start}"' in resp.text
+    assert 'action="/settings/tutorial/dismiss"' in resp.text
+
+
+def test_home_card_hidden_after_dismissal_and_stays_hidden(
+    client: TestClient,
+    tutorial_run_id: uuid.UUID,
+    session_factory: sessionmaker[Session],
+) -> None:
+    resp = client.post(
+        "/settings/tutorial/dismiss",
+        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_TUTORIAL)},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/"
+    # Persisted server-side (not per browser): a fresh client sees no card either.
+    with session_scope(session_factory) as session:
+        row = get_app_settings(session)
+        assert row is not None
+        assert row.tutorial_completed_at is not None
+    assert TOUR_CARD not in client.get("/").text
+    fresh = TestClient(client.app)
+    fresh.auth = CREDS
+    assert TOUR_CARD not in fresh.get("/").text
+    # Settings keeps the entry point, worded honestly for a closed (not finished)
+    # tour, and replaying brings the card back.
+    settings_page = client.get("/settings").text
+    assert "Finished or closed" in settings_page
+    assert "Replay tutorial" in settings_page
+    client.post(
+        "/settings/tutorial/replay",
+        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_TUTORIAL)},
+        follow_redirects=False,
+    )
+    assert TOUR_CARD in client.get("/").text
+
+
+def test_home_card_hidden_when_tour_finished(
+    client: TestClient, tutorial_run_id: uuid.UUID
+) -> None:
+    client.post(
+        "/settings/tutorial/complete",
+        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_TUTORIAL)},
+        follow_redirects=False,
+    )
+    assert TOUR_CARD not in client.get("/").text
+
+
+def test_home_card_hidden_when_tutorial_absent(client: TestClient) -> None:
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert TOUR_CARD not in resp.text
+
+
+def test_home_card_hidden_when_tutorial_recording_purged(
+    client: TestClient,
+    tutorial_run_id: uuid.UUID,
+    session_factory: sessionmaker[Session],
+) -> None:
+    # A permanently deleted tutorial recording is "not available" (#676).
+    from datetime import UTC, datetime
+
+    media_id = _media_id(session_factory, tutorial_run_id)
+    with session_scope(session_factory) as session:
+        media = session.get(MediaItem, media_id)
+        assert media is not None
+        media.purged_at = datetime.now(tz=UTC)
+    assert TOUR_CARD not in client.get("/").text
+
+
+def _dismiss_location(client: TestClient, csrf: str | None = None) -> str:
+    resp = client.post(
+        "/settings/tutorial/dismiss",
+        data={"csrf_token": csrf or mint_csrf_token(_CSRF_KEY, CSRF_TUTORIAL)},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303, resp.text
+    return str(resp.headers["location"])
+
+
+def _completed_at(session_factory: sessionmaker[Session]) -> object:
+    with session_scope(session_factory) as session:
+        row = get_app_settings(session)
+        return row.tutorial_completed_at if row is not None else None
+
+
+@pytest.mark.parametrize(
+    "csrf",
+    [
+        "bad",
+        # The broad Settings token and a claim token are both refused: dismiss
+        # has its own CSRF action (CSRF_TUTORIAL).
+        mint_csrf_token(_CSRF_KEY, CSRF_SETTINGS),
+        mint_csrf_token(_CSRF_KEY, CSRF_CLAIM),
+    ],
+    ids=["garbage", "settings-token", "claim-token"],
+)
+def test_dismiss_refuses_wrong_token_with_plain_home_notice(
+    client: TestClient,
+    tutorial_run_id: uuid.UUID,
+    session_factory: sessionmaker[Session],
+    csrf: str,
+) -> None:
+    assert _dismiss_location(client, csrf=csrf) == "/?tour=expired"
+    assert _completed_at(session_factory) is None
+    home = client.get("/?tour=expired").text
+    assert "was not hidden" in home
+    assert TOUR_CARD in home  # still offered, with a fresh token
+
+
+def test_dismiss_when_unseeded_goes_home_with_notice(client: TestClient) -> None:
+    assert _dismiss_location(client) == "/?tour=unavailable"
+    assert "not set up any more" in client.get("/?tour=unavailable").text
+
+
+def test_home_ignores_unknown_tour_notice(client: TestClient) -> None:
+    # Only the closed set of outcome codes renders; the raw value is never echoed.
+    resp = client.get("/?tour=made-up")
+    assert resp.status_code == 200
+    assert '<p class="notice" role="status">' not in resp.text
+    assert "made-up" not in resp.text
+
+
+def test_repeated_dismiss_is_idempotent(
+    client: TestClient,
+    tutorial_run_id: uuid.UUID,
+    session_factory: sessionmaker[Session],
+) -> None:
+    assert _dismiss_location(client) == "/"
+    first = _completed_at(session_factory)
+    assert first is not None
+    assert _dismiss_location(client) == "/"
+    assert _completed_at(session_factory) == first
+
+
+# ------------------------------------------------- stale links and finished tour
+
+
+def test_legacy_start_link_redirects_to_tour_start(
+    client: TestClient,
+    tutorial_run_id: uuid.UUID,
+    session_factory: sessionmaker[Session],
+) -> None:
+    # Before #833 P4, /runs/<id>?tutorial=run was the first step. A bookmark must
+    # land on the tour's start, not on the last step and its Finish.
+    resp = client.get(f"/runs/{tutorial_run_id}?tutorial=run", follow_redirects=False)
+    assert resp.status_code == 303
+    assert resp.headers["location"] == _tour_start(session_factory, tutorial_run_id)
+
+
+def test_legacy_start_link_is_plain_run_page_once_finished(
+    client: TestClient, tutorial_run_id: uuid.UUID
+) -> None:
+    _dismiss_location(client)
+    resp = client.get(f"/runs/{tutorial_run_id}?tutorial=run", follow_redirects=False)
+    assert resp.status_code == 200
+    assert BANNER not in resp.text
+    assert MANAGE in resp.text
+
+
+def test_legacy_start_link_on_other_run_is_ignored(
+    client: TestClient,
+    tutorial_run_id: uuid.UUID,
+    session_factory: sessionmaker[Session],
+) -> None:
+    other = _plain_completed_run(session_factory)
+    resp = client.get(f"/runs/{other}?tutorial=run", follow_redirects=False)
+    assert resp.status_code == 200
+    assert MANAGE in resp.text
+
+
+def test_manage_returns_once_tour_finished_even_with_param(
+    client: TestClient, tutorial_run_id: uuid.UUID
+) -> None:
+    client.post(
+        "/settings/tutorial/complete",
+        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_TUTORIAL)},
+        follow_redirects=False,
+    )
+    resp = client.get(f"/runs/{tutorial_run_id}?tutorial=record")
+    assert resp.status_code == 200
+    assert BANNER not in resp.text
+    assert MANAGE in resp.text
+
+
+def test_finish_refuses_settings_token(
+    client: TestClient,
+    tutorial_run_id: uuid.UUID,
+    session_factory: sessionmaker[Session],
+) -> None:
+    resp = client.post(
+        "/settings/tutorial/complete",
+        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_SETTINGS)},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 403
+    assert _completed_at(session_factory) is None
+
+
+# ------------------------------------------------------- multi-user roles
+
+
+_PASSWORDS = {
+    "admin": "admin-pass-123",
+    "reviewer": "reviewer-pass-456",
+    "viewer": "viewer-pass-789",
+}
+
+
+@pytest.fixture()
+def multi_user(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> dict[str, TestClient]:
+    """Logged-in clients for an admin, a reviewer and a viewer, plus a seeded tour."""
+    settings = Settings(
+        voxint_multi_user=True,
+        voxint_user="ignored",
+        voxint_password="ignored",
+        media_root=tmp_path,
+        csrf_secret=_CSRF_KEY,
+        review_claim_ttl_seconds=600,
+    )
+    seed_onboarded(session_factory)
+    with session_scope(session_factory) as session:
+        create_user(session, username="admin", password=_PASSWORDS["admin"])
+        create_user(
+            session, username="reviewer", password=_PASSWORDS["reviewer"], role=UserRole.REVIEWER
+        )
+        create_user(
+            session, username="viewer", password=_PASSWORDS["viewer"], role=UserRole.VIEWER
+        )
+        seed_tutorial_run(session, media_root=tmp_path, settings=settings)
+    app = create_app(settings=settings, session_factory=session_factory)
+    clients: dict[str, TestClient] = {}
+    for name, password in _PASSWORDS.items():
+        c = TestClient(app, follow_redirects=False)
+        resp = c.post(
+            "/login",
+            data={
+                "username": name,
+                "password": password,
+                "csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_LOGIN),
+                "next": "/",
+            },
+        )
+        assert resp.status_code == 303, resp.text
+        clients[name] = c
+    return clients
+
+
+def _tutorial_run(session_factory: sessionmaker[Session]) -> uuid.UUID:
+    with session_scope(session_factory) as session:
+        run_id = ready_tutorial_run_id(session)
+        assert run_id is not None
+        return run_id
+
+
+@pytest.mark.parametrize("role", ["reviewer", "viewer"])
+def test_non_admin_cannot_dismiss_and_sees_no_card(
+    multi_user: dict[str, TestClient],
+    session_factory: sessionmaker[Session],
+    role: str,
+) -> None:
+    client = multi_user[role]
+    home = client.get("/")
+    assert home.status_code == 200
+    assert TOUR_CARD not in home.text
+    resp = client.post(
+        "/settings/tutorial/dismiss",
+        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_TUTORIAL)},
+    )
+    assert resp.status_code == 403
+    assert _completed_at(session_factory) is None
+    # The admin still gets the card.
+    assert TOUR_CARD in multi_user["admin"].get("/").text
+
+
+def test_reviewer_last_step_has_no_finish_and_keeps_manage(
+    multi_user: dict[str, TestClient], session_factory: sessionmaker[Session]
+) -> None:
+    run_id = _tutorial_run(session_factory)
+    resp = multi_user["reviewer"].get(f"/runs/{run_id}?tutorial=record")
+    assert resp.status_code == 200
+    assert BANNER in resp.text
+    assert "An admin can finish the tour" in resp.text
+    assert "hidden during the tour" not in resp.text
+    assert 'action="/settings/tutorial/complete"' not in resp.text
+    assert MANAGE in resp.text
+
+
+def test_admin_last_step_has_finish_and_hides_manage(
+    multi_user: dict[str, TestClient], session_factory: sessionmaker[Session]
+) -> None:
+    run_id = _tutorial_run(session_factory)
+    resp = multi_user["admin"].get(f"/runs/{run_id}?tutorial=record")
+    assert resp.status_code == 200
+    assert 'action="/settings/tutorial/complete"' in resp.text
+    assert MANAGE not in resp.text

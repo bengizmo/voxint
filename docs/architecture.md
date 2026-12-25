@@ -806,7 +806,14 @@ flow that genuinely blocks downstream processing; nothing enters it today.)
   `src/voxint/export/filler_lists.py` plus the operator's add and keep lists,
   resolved once per operation by `resolve_effective_filler_list`
   (`src/voxint/app_settings.py`): a list saved on the Settings page wins over
-  the `VOXINT_FILLERS_ADD` / `VOXINT_FILLERS_KEEP` environment lists. The pre-0.51
+  the `VOXINT_FILLERS_ADD` / `VOXINT_FILLERS_KEEP` environment lists. Presets
+  live in a registry keyed by language code (`PRESETS`, #756), and a run's
+  stored `detected_language` selects one through `filler_language` and
+  `resolve_run_filler_list`. Only `en` is enabled; a language is added only with
+  its reviewed fixtures in `tests/unit/fixtures/filler_languages/`, which
+  `tests/contracts/test_filler_language_registry.py` enforces. A run in a
+  language with no preset gets only the saved additions for that language, never
+  the English list. The pre-0.51
   layout (`##` headings over `>` blockquotes from `paragraphize_transcript`)
   stays as `--style blocks` and remains the body of annotation pull-quotes. Deliberately not built: a speaker-name
   omission toggle (caption guidance keeps speaker IDs; anonymization belongs in

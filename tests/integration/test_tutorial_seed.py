@@ -23,6 +23,7 @@ from voxint.api.csrf import (
     CSRF_MEDIA_EMPTY_TRASH,
     CSRF_MEDIA_TRASH,
     CSRF_SETTINGS,
+    CSRF_TUTORIAL,
     mint_csrf_token,
 )
 from voxint.app_settings import get_app_settings, ready_tutorial_run_id
@@ -638,7 +639,7 @@ def test_purged_tutorial_reads_as_not_set_up_and_reseeds_fresh(
     assert 'action="/settings/tutorial/replay"' not in page.text
     replay = client.post(
         "/settings/tutorial/replay",
-        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_SETTINGS)},
+        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_TUTORIAL)},
         follow_redirects=False,
     )
     assert replay.status_code == 409
@@ -649,7 +650,8 @@ def test_purged_tutorial_reads_as_not_set_up_and_reseeds_fresh(
         follow_redirects=False,
     )
     assert seeded.status_code == 303
-    new_run = uuid.UUID(seeded.headers["location"].split("/runs/")[1].split("?")[0])
+    # The seed redirect opens the tour's first step in the editor (?run=<id>).
+    new_run = uuid.UUID(seeded.headers["location"].split("run=")[1].split("&")[0])
     assert new_run != old_run
 
     with session_factory() as session:

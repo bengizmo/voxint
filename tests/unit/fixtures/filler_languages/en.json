@@ -1,0 +1,11 @@
+{
+  "language": "en",
+  "preset_version": "en-1",
+  "reviewed_by": "grandfathered: the en-1 tier 1 list predates this rule (#741, #753); these cases were written from it and are not a separate native-speaker review",
+  "cases": [
+    {"kind": "sentence_start", "input": "Um, we left early.", "expected": "We left early."},
+    {"kind": "mid_sentence_comma", "input": "We left, uh, early on Monday.", "expected": "We left early on Monday."},
+    {"kind": "context_kept", "input": "She wrote \"um\" on the board.", "expected": "She wrote \"um\" on the board."},
+    {"kind": "context_kept", "input": "Uh-huh, that works.", "expected": "Uh-huh, that works."}
+  ]
+}

@@ -55,6 +55,13 @@ class TranscriptionResult:
     # into segments by time; never inferred when absent. Order is preserved as
     # received, not re-sorted.
     words: tuple[TranscriptionWord, ...] = ()
+    # The exact vocabulary prompt the provider passed to its engine (#743):
+    # the whisper service selects whole terms that fit the engine's prompt
+    # token window, so this can hold fewer terms than were sent. None when no
+    # prompt was used (no terms, or an older service that predates the field).
+    initial_prompt_used: str | None = None
+    # Token count of ``initial_prompt_used`` as the service measured it.
+    prompt_tokens: int | None = None
 
 
 @dataclass(frozen=True)
@@ -96,8 +103,19 @@ class EmbeddingResult:
 
 class ASRClient(Protocol):
     def transcribe(
-        self, audio_path: Path, initial_prompt: str | None = None
-    ) -> TranscriptionResult: ...
+        self,
+        audio_path: Path,
+        *,
+        prompt_terms: tuple[str, ...] = (),
+        reserved_terms: tuple[str, ...] = (),
+    ) -> TranscriptionResult:
+        """Transcribe ``audio_path`` biased toward the vocabulary terms.
+
+        ``prompt_terms`` are in priority order; ``reserved_terms`` get prompt
+        budget first. The provider renders and bounds the prompt and reports
+        the one it used in ``TranscriptionResult.initial_prompt_used``.
+        """
+        ...
 
 
 class DiarizerClient(Protocol):
