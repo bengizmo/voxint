@@ -372,6 +372,52 @@ class TestJobs:
             assert head.lines[0]["source_text"] == "Hello there."
             assert translation_needed(session, run_id, "es") is False
 
+    def test_completion_stamps_follow_the_model_not_the_transaction_start(
+        self, session_factory: sessionmaker[Session]
+    ) -> None:
+        """#791: the executor holds one session across every model call, and
+        Postgres now() is the transaction start, so completion stamps must use
+        the wall clock or a slow job looks instantaneous."""
+        import time
+
+        with session_factory() as session:
+            run_id = seed_run(session)
+        job_id = self._one_job(session_factory, run_id)
+        execute_job(
+            session_factory, job_id, settings=make_settings(),
+            llm=FakeLLM(on_first_call=lambda: time.sleep(1.1)),
+        )
+        with session_factory() as session:
+            job = session.get(TranslationJob, job_id)
+            assert job.status == TranslationJobStatus.SUCCEEDED.value
+            head = current_translation(session, run_id, "es")
+            assert head is not None
+            assert (head.completed_at - head.started_at).total_seconds() >= 1
+            assert job.finished_at is not None and job.finished_at >= head.completed_at
+
+    def test_failure_stamp_follows_the_model_not_the_transaction_start(
+        self, session_factory: sessionmaker[Session]
+    ) -> None:
+        import time
+
+        with session_factory() as session:
+            run_id = seed_run(session)
+        job_id = self._one_job(session_factory, run_id)
+
+        def slow_refusal() -> None:
+            time.sleep(1.1)
+            raise LLMError("refused")
+
+        execute_job(
+            session_factory, job_id, settings=make_settings(),
+            llm=FakeLLM(on_first_call=slow_refusal),
+        )
+        with session_factory() as session:
+            job = session.get(TranslationJob, job_id)
+            assert job.status == TranslationJobStatus.FAILED.value
+            assert job.started_at is not None and job.finished_at is not None
+            assert (job.finished_at - job.started_at).total_seconds() >= 1
+
     def test_rerun_supersedes_via_new_job(
         self, session_factory: sessionmaker[Session]
     ) -> None:

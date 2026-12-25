@@ -31,7 +31,7 @@ src/voxint/plugins/<id>/
 ```
 
 Keep the subclass small. Delegate route, task, job, and client logic to their
-modules. Use [`synthdetect`](../src/voxint/plugins/synthdetect/) as the reference
+modules. Use [`synthdetect`](https://github.com/bengizmo/voxint/tree/main/src/voxint/plugins/synthdetect) as the reference
 implementation. Its templates live in `templates/` and are addressed as
 `synthdetect/<template>.html`.
 
