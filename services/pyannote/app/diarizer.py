@@ -445,7 +445,14 @@ class Diarizer:
             "PYANNOTE_MIN_DURATION_OFF",
         )
         self.segmentation_batch_size = int(os.getenv("PYANNOTE_SEGMENTATION_BATCH_SIZE", "8"))
-        self.embedding_batch_size = int(os.getenv("PYANNOTE_EMBEDDING_BATCH_SIZE", "12"))
+        # 6, not 12: on torch 2.8 / cuDNN 9.10 the WeSpeaker ResNet embedding hits a
+        # convolution whose first-choice cuDNN engine wants ~8.8 GB of workspace at
+        # an effective batch of 8-10. PyTorch takes it whenever that much VRAM is free
+        # (an idle 12 GB card), keeps it for the process, and runs it far slower. At
+        # 12 the last partial batch is often 9 (a short recording, or about one
+        # length in four); a maximum of 7 or less can never produce 8-10. Batch size
+        # stays throughput-only and out of the config hash.
+        self.embedding_batch_size = int(os.getenv("PYANNOTE_EMBEDDING_BATCH_SIZE", "6"))
         # Larger than the 0.1 default: fewer, larger chunks sustain GPU load
         # instead of brief bursts.
         self.segmentation_step = _require_finite(
@@ -666,6 +673,28 @@ class Diarizer:
                 "identity cannot cover a clustering config that did not run"
             )
 
+    def cleanup_memory(self) -> None:
+        """Hand the caching allocator's idle blocks back to the GPU after a request.
+
+        The model services share one card, and whisper and titanet already release
+        theirs. Without this, one request's peak (a cuDNN workspace can be GBs)
+        stays reserved here and the next transcription runs out of memory. Frees
+        only unused blocks, so it cannot change a result. Keyed on the reported
+        device: torch-HIP ("rocm") exposes the same ``torch.cuda`` allocator API,
+        and unlike titanet's ``is_available()`` check, a GPU host whose pipeline
+        fell back to CPU never touches the CUDA allocator. Best-effort: a failure
+        here is logged, never raised, so it cannot replace the inference error
+        (or turn a finished diarization into a failure).
+        """
+        if self.device_name not in ("cuda", "rocm"):
+            return
+        try:
+            import torch
+
+            torch.cuda.empty_cache()
+        except Exception:
+            logger.warning("Could not release cached GPU memory", exc_info=True)
+
     def diarize(
         self,
         audio_path: str,
@@ -693,11 +722,14 @@ class Diarizer:
                 logger.warning("Expected 16 kHz input, got %d Hz: %s", sample_rate, audio_path)
             duration = waveform.shape[1] / sample_rate
 
-            annotation = self.model(
-                {"waveform": waveform, "sample_rate": sample_rate},
-                min_speakers=min_speakers,
-                max_speakers=max_speakers,
-            )
+            try:
+                annotation = self.model(
+                    {"waveform": waveform, "sample_rate": sample_rate},
+                    min_speakers=min_speakers,
+                    max_speakers=max_speakers,
+                )
+            finally:
+                self.cleanup_memory()
 
         raw_turns = [
             {"start_seconds": turn.start, "end_seconds": turn.end, "label": speaker}
