@@ -204,6 +204,27 @@ class TestKeysApi:
         assert body["plaintext_token"].startswith(TOKEN_PREFIX)
         assert body["name"] == "my-key"
 
+    def test_create_key_response_is_never_cached(self, client: TestClient) -> None:
+        """#739: the plaintext key is shown once, so its reply says no-store."""
+        resp = client.post(
+            "/api/v1/keys",
+            json={"name": "no-store"},
+            headers=_auth_header("env-test-key-for-api"),
+        )
+        assert resp.status_code == 201
+        assert resp.headers["cache-control"] == "no-store"
+
+    @pytest.mark.parametrize("payload", [{"name": ""}, {}, {"name": "x", "user_id": "nope"}])
+    def test_create_key_errors_are_never_cached(
+        self, client: TestClient, payload: dict[str, str]
+    ) -> None:
+        """An HTTPException 422 and a request-validation 422 both say no-store."""
+        resp = client.post(
+            "/api/v1/keys", json=payload, headers=_auth_header("env-test-key-for-api"),
+        )
+        assert resp.status_code == 422
+        assert resp.headers["cache-control"] == "no-store"
+
     def test_list_keys(self, client: TestClient) -> None:
         client.post(
             "/api/v1/keys",
