@@ -2,7 +2,7 @@
 
 import uuid
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from voxint.api.api_app import ApiAdminDep, ApiSessionDep
@@ -58,7 +58,10 @@ def create_key(
     body: CreateKeyRequest,
     identity: ApiAdminDep,
     session: ApiSessionDep,
+    response: Response,
 ) -> CreatedKeyResponse:
+    # The plaintext token is shown exactly once: no cache may keep it (#739).
+    response.headers["Cache-Control"] = "no-store"
     try:
         created = create_api_key(session, name=body.name, user_id=body.user_id)
     except ValueError as exc:

@@ -11,7 +11,9 @@ from collections.abc import Iterator
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session as SASession
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -48,6 +50,13 @@ async def _api_exception_handler(
         content=_error_body(code, detail),
         headers=headers,
     )
+
+
+async def _api_validation_handler(request: Request, exc: RequestValidationError) -> Response:
+    """FastAPI's own 422 reply, unchanged, plus the no-store every API error carries."""
+    response = await request_validation_exception_handler(request, exc)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def _status_to_code(status: int) -> str:
@@ -177,6 +186,9 @@ def create_api_app() -> FastAPI:
     )
     api.add_exception_handler(
         HTTPException, _api_exception_handler  # type: ignore[arg-type]
+    )
+    api.add_exception_handler(
+        RequestValidationError, _api_validation_handler  # type: ignore[arg-type]
     )
 
     _register_api_routes(api)

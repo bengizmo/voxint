@@ -11,6 +11,12 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   record when the model actually finished. They used the time the job started,
   so a translation that took minutes looked almost instant.
 
+### Security
+- **New API keys are never cached** (#739). The reply to `POST /api/v1/keys`,
+  which shows the new key's plaintext token once, now carries
+  `Cache-Control: no-store`, and so does every `/api/v1` request-validation
+  error (422), which used to miss it.
+
 ## [0.52.0] - 2026-12-17
 
 ### Added
