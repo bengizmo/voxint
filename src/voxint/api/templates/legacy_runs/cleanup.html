@@ -61,17 +61,16 @@
 </section>
 
 {% if not head.stale %}
-{% set stem = "voxint-" ~ run.id.hex[:8] ~ "-cleaned" %}
 <section class="card">
   <h2>Download</h2>
   <ul class="export-format-list" aria-label="Clean-up downloads">
-    <li><a href="/review/{{ run.id }}/export.txt?text=cleaned&amp;timestamps=false" download="{{ stem }}.txt">Reading copy <code>.txt</code></a></li>
-    <li><a href="/review/{{ run.id }}/export.txt?text=cleaned" download="{{ stem }}.txt">Timed transcript <code>.txt</code></a></li>
-    <li><a href="/review/{{ run.id }}/export.md?text=cleaned&amp;timestamps=false" download="{{ stem }}.md">Markdown reading copy <code>.md</code></a></li>
-    <li><a href="/review/{{ run.id }}/export.md?text=cleaned" download="{{ stem }}.md">Markdown with times <code>.md</code></a></li>
-    <li><a href="/review/{{ run.id }}/export.srt?text=cleaned" download="{{ stem }}.srt">Subtitles <code>.srt</code></a></li>
-    <li><a href="/review/{{ run.id }}/export.vtt?text=cleaned" download="{{ stem }}.vtt">Subtitles <code>.vtt</code></a></li>
-    <li><a href="/review/{{ run.id }}/export.json?text=cleaned" download="{{ stem }}.json">Data <code>.json</code></a></li>
+    <li><a href="/review/{{ run.id }}/export.txt?text=cleaned&amp;timestamps=false" download>Reading copy <code>.txt</code></a></li>
+    <li><a href="/review/{{ run.id }}/export.txt?text=cleaned" download>Timed transcript <code>.txt</code></a></li>
+    <li><a href="/review/{{ run.id }}/export.md?text=cleaned&amp;timestamps=false" download>Markdown reading copy <code>.md</code></a></li>
+    <li><a href="/review/{{ run.id }}/export.md?text=cleaned" download>Markdown with times <code>.md</code></a></li>
+    <li><a href="/review/{{ run.id }}/export.srt?text=cleaned" download>Subtitles <code>.srt</code></a></li>
+    <li><a href="/review/{{ run.id }}/export.vtt?text=cleaned" download>Subtitles <code>.vtt</code></a></li>
+    <li><a href="/review/{{ run.id }}/export.json?text=cleaned" download>Data <code>.json</code></a></li>
   </ul>
 </section>
 {% endif %}

@@ -26,9 +26,10 @@
     </form>
     {% endif %}
     {% if tutorial.export_href %}
-    {# EXPORT step: open the plaintext transcript in a new tab (the claim token is
-       never placed in its URL), then finish the tutorial via an explicit POST. #}
-    <a href="{{ tutorial.export_href }}" target="_blank" rel="noopener">Export transcript ↗</a>
+    {# EXPORT step: download the plaintext transcript (the export answers with an
+       attachment, so it saves rather than opening; the claim token is never
+       placed in its URL), then finish the tutorial via an explicit POST. #}
+    <a href="{{ tutorial.export_href }}" download>Export transcript</a>
     {% if shell.can_write %}
     <form method="post" action="/settings/tutorial/complete" class="inline">
       <input type="hidden" name="csrf_token" value="{{ tutorial.csrf_settings }}">
