@@ -221,15 +221,21 @@ class TestTitleFirstRows:
         assert resp.status_code == 200
         assert f'href="/runs/{run_id}" class="media-title"' in resp.text
 
-    def test_run_id_is_secondary(
+    def test_run_id_is_only_in_tooltip_and_data_attribute(
         self, client: TestClient, session_factory: sessionmaker[Session]
     ) -> None:
+        # The short id is not row text any more (UX audit P8): it stays in the
+        # title tooltip and a data attribute, and the row keeps its full-id anchor.
         with session_factory() as s:
             run_id = _make_run(s, status=RunStatus.COMPLETED)
         resp = client.get("/runs")
         assert resp.status_code == 200
-        assert "run-id-secondary" in resp.text
-        assert f"<code>{run_id.hex[:8]}</code>" in resp.text
+        short = run_id.hex[:8]
+        assert f'id="run-row-{run_id}"' in resp.text
+        assert f'data-run-short-id="{short}"' in resp.text
+        assert f'(run {short})"' in resp.text
+        assert f"<code>{short}</code>" not in resp.text
+        assert "run-id-secondary" not in resp.text
 
 
 class TestRowActions:

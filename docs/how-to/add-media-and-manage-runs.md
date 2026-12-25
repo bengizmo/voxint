@@ -339,29 +339,26 @@ scraped about the source, so the two are never confused.
 ## Search your transcripts by meaning
 
 Once you have a few finished runs, you can search across all of them at once, not
-just inside one transcript. Voxint offers two ways to search, side by side at the
-top of the **Runs** page:
+just inside one transcript. Click the **Search** box at the top of most pages (or
+press **Ctrl K**, **Cmd K** on a Mac) and type what you are looking for. Voxint
+finds the passages that are *about* what you type, across every transcript, even
+when the exact words differ. Ask for "the argument about the parking budget" and
+it surfaces the right stretch of conversation whether or not anyone said those
+words.
 
-- **Exact** browses your runs for the words you type, newest first. This is the
-  ordinary keyword search.
-- **Meaning** finds the passages that are *about* what you type, across every
-  transcript, even when the exact words differ. Ask for "the argument about the
-  parking budget" and it surfaces the right stretch of conversation whether or not
-  anyone said those words.
-
-Click **Meaning** to open the search page, type what you are looking for, and
-press **Search**. Each result names the recording, the speaker, and the time range,
-and shows a short snippet. Click a result to open that transcript scrolled to the
-passage, with the line briefly highlighted so you can find it. To match words
-exactly, put them in double quotes: a `"quoted phrase"` is found verbatim and
-floated to the top of the results.
+Each result names the recording and the speaker and shows a short snippet. Click
+a result to open that transcript at the passage, with the line briefly
+highlighted so you can find it. To match words exactly, put them in double
+quotes: a `"quoted phrase"` is found verbatim and floated to the top of the
+results. For every exact occurrence of a word, with context and an export, use
+**Explore** instead.
 
 Meaning search runs entirely on your machine, with no LLM and no internet. It
 reads an index that Voxint builds from your finished transcripts, so a brand-new
 recording appears in results once its run has finished and been indexed. If the
-Meaning tab says search is off or that nothing is indexed yet, turn it on and, if
+search says meaning search is off or that nothing is indexed yet, turn it on and, if
 needed, build the index for older recordings; the steps are in
-[Settings → Semantic search](settings-and-troubleshooting.md#semantic-search-optional)
+[Settings → Search by meaning](settings-and-troubleshooting.md#search-by-meaning-optional)
 and, in more depth, in [semantic-search.md](../semantic-search.md).
 
 ---

@@ -55,8 +55,9 @@ _COMPUTE_BOUND_STAGES: frozenset[str] = frozenset({
 
 # Which stage a down model service pauses, with the plain-language reason the
 # strip shows in that cell. Keys are the probe names in health_probe._SERVICES
-# (contract-tested); enrichment is a settings flag, not a probe, so it is
-# handled in degraded_stages directly.
+# (contract-tested). AI clean-up is a settings flag, not a probe, and it never
+# pauses a stage (enhancement is best-effort), so it has no cell reason here;
+# the runs page shows its state as a note or a banner instead.
 _SERVICE_STAGE: Final[dict[str, tuple[Stage, str]]] = {
     "transcription": (Stage.TRANSCRIBE, "transcriber is down"),
     "diarization": (Stage.DIARIZE_EMBED, "voice separation is down"),
@@ -248,7 +249,6 @@ def estimate_run_stage_progress(
 def degraded_stages(
     services: Iterable[tuple[str, bool]],
     *,
-    llm_enabled: bool | None,
     expected_stop_reason: str | None = None,
     expected_stop_services: frozenset[str] = frozenset(),
 ) -> dict[str, str]:
@@ -273,8 +273,6 @@ def degraded_stages(
                 stage_reasons.append(reason)
             elif expected_stop_reason not in stage_reasons:
                 stage_reasons.append(expected_stop_reason)
-    if llm_enabled is False:
-        reasons.setdefault(Stage.ENHANCE_MATCH.value, []).append("local AI model is off")
     return {stage: " and ".join(stage_reasons) for stage, stage_reasons in reasons.items()}
 
 

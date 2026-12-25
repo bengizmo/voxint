@@ -10,7 +10,8 @@
    voice separation, and speaker embedding. This is read from each service as the page
    loads, so it shows what is actually running. You cannot change models here.
    Models are chosen when Voxint is installed or configured, and changing one is a
-   quick edit followed by a restart, described below.</p>
+   quick edit followed by a restart{% if models_change_elsewhere %}, described under
+   Advanced below{% else %}, described below{% endif %}.</p>
 
 {% for svc in pipeline_models %}
 <div class="model-stage">
@@ -84,20 +85,7 @@
 </div>
 {% endfor %}
 
-<h3>How to change a model</h3>
-<p class="muted">Models are set in your <code>.env</code> file, then applied by
-   restarting the one service that changed. Only that service restarts, so the rest
-   of Voxint keeps running.</p>
-<ul>
-  <li><strong>Transcription:</strong> <code>WHISPER_MODEL</code>,
-      <code>WHISPER_REVISION</code>, <code>WHISPER_ALLOW_DOWNLOAD</code></li>
-  <li><strong>Separate voices:</strong> <code>DIARIZER_MODEL_NAME</code>,
-      <code>DIARIZER_REVISION</code> (and <code>HF_TOKEN</code> for a gated
-      pipeline)</li>
-</ul>
-<p class="muted">After editing <code>.env</code>, restart just that service, for
-   example <code>docker compose ... up -d whisper</code>, and only its container is
-   recreated. A larger model takes longer to load and to run, and the first start
-   downloads it. For the exact steps, the validated-versus-unvalidated tradeoff, and
-   the timeout note for slower models, see the "Changing pipeline models" guide.</p>
+{% if not models_change_elsewhere %}
+{% include "settings/_models_change.html" %}
+{% endif %}
 </section>

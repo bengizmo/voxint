@@ -287,6 +287,49 @@ def test_home_activity_feed_lists_runs_and_speakers(
     assert body.index("Speaker verified") < body.index("Processing failed")
 
 
+def test_home_feed_collapses_repeat_finishes_of_one_recording(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    """UX audit P12: one file run three times in a row, each run started after
+    the last one finished, renders as one "Processing finished" row with a count.
+    Each run's start sits between two finishes in the feed; those starts fold into
+    the group. The runs themselves are untouched."""
+    now = datetime.now(UTC)
+    with session_factory() as session:
+        media = MediaItem(source_path="incoming/repeat-me.wav")
+        session.add(media)
+        session.flush()
+        run_ids = []
+        for minutes in (1, 2, 3):
+            run = PipelineRun(
+                media_item_id=media.id,
+                status=RunStatus.COMPLETED.value,
+                created_at=now - timedelta(minutes=minutes, seconds=30),
+            )
+            session.add(run)
+            session.flush()
+            session.add(
+                StageRun(
+                    pipeline_run_id=run.id,
+                    stage=Stage.FINALIZE.value,
+                    status=StageStatus.COMPLETED.value,
+                    started_at=now - timedelta(minutes=minutes, seconds=5),
+                    finished_at=now - timedelta(minutes=minutes),
+                )
+            )
+            run_ids.append(run.id)
+        session.commit()
+    body = client.get("/").text
+    assert body.count("Processing finished") == 1
+    assert '<span class="oc-muted" data-finished-count="3">(3 runs)</span>' in body
+    # The collapsed row links the newest run.
+    assert f"/editor?run={run_ids[0]}" in body
+    # The three starts are part of the grouped runs' story and fold in.
+    assert "Processing started" not in body
+    with session_factory() as session:
+        assert session.query(PipelineRun).filter_by(media_item_id=media.id).count() == 3
+
+
 def test_dashboard_redirects_to_home(client: TestClient) -> None:
     """P1 (#152): the dashboard folded into Home; the route 303s for bookmarks."""
     resp = client.get("/dashboard", follow_redirects=False)

@@ -9,7 +9,7 @@
 {% if tutorial_error %}<p class="notice error" role="alert">{{ tutorial_error }}</p>{% endif %}
 {% if not tutorial_available %}
   <p class="muted">A short, hands-on walkthrough of one full run on a bundled
-     three-speaker sample. Setting it up takes a moment — no command line needed.</p>
+     three-speaker sample. Setting it up takes a moment, and needs no command line.</p>
   <form method="post" action="/settings/tutorial/seed" class="inline">
     <input type="hidden" name="csrf_token" value="{{ csrf_settings }}">
     <button type="submit">Set up &amp; start the guided tutorial →</button>
@@ -17,7 +17,7 @@
 {% elif tutorial_completed_at %}
   <p>Completed <strong>{{ tutorial_completed_at.strftime("%Y-%m-%d %H:%M") }}</strong>.</p>
   <p class="muted">Replaying walks you through the sample again. Your previous speaker
-     rulings on the tutorial run are preserved — replay doesn't reset them.</p>
+     rulings on the tutorial run are kept: replaying doesn't reset them.</p>
   <form method="post" action="/settings/tutorial/replay" class="inline">
     <input type="hidden" name="csrf_token" value="{{ csrf_settings }}">
     <button type="submit">Replay tutorial →</button>

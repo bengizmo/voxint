@@ -38,9 +38,9 @@ against the original line before using it:
 
 ## Before you start
 
-- **Turn on the LLM.** The clean-up uses the same LLM as transcript
-  enhancement. Open **Settings**, find the **LLM** section, and make sure
-  **LLM transcript enhancement** is on. See
+- **Turn on the LLM.** The clean-up uses the same AI model as AI clean-up
+  (LLM transcript enhancement). Open **Settings**, go to the **AI** tab, and
+  make sure **Turn on AI clean-up** is on. See
   [Settings & troubleshooting](settings-and-troubleshooting.md) if you have not
   set up the LLM yet.
 - **English recordings only.** If Voxint detected another language in the

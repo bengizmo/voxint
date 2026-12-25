@@ -5,7 +5,7 @@
 {{ settings_tabs("ai") }}
 <div class="settings">
 <h1>AI</h1>
-<form method="post" action="/settings/ai" autocomplete="off">
+<form method="post" action="/settings/ai" autocomplete="off" id="settings-ai-form">
   <input type="hidden" name="csrf_token" value="{{ csrf_settings }}">
   <button type="submit" hidden aria-hidden="true" tabindex="-1"></button>
   {% if ai_save_summary %}
@@ -20,5 +20,12 @@
   </div>
 </form>
 {% include "settings/_corrections.html" %}
+
+<details class="settings-advanced" data-settings-advanced{% if llm_error %} open{% endif %}>
+  <summary>Advanced <span class="muted">(connect your own AI model)</span></summary>
+  {% set form_id = "settings-ai-form" %}
+  {% include "settings/_llm_endpoint.html" %}
+  <div class="switch-save"><button type="submit" form="settings-ai-form">Save AI settings</button></div>
+</details>
 </div>
 {% endblock %}

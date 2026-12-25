@@ -10,7 +10,7 @@
   Archived runs. <a href="{{ archived_toggle_url }}">Back to active</a>
 {%- else -%}
   {{ pipeline_summary }}
-  · <a href="{{ settings_status_url }}">Pipeline status</a>
+  {%- if shell.can_open_settings %} · <a href="{{ settings_status_url }}">Pipeline status</a>{% endif %}
 {%- endif -%}
 {% endblock %}
 {% block cb_actions %}
@@ -24,10 +24,23 @@
 <div class="degraded-banner" role="alert">
   <div class="db-text">
     <strong>{{ d.consequence }}</strong> {{ d.detail }}
+    {%- if not shell.can_open_settings %} Ask an admin to check {{ d.admin_place }}.{% endif %}
   </div>
-  <a class="cb-btn cb-btn-secondary" href="/settings/status">View system status</a>
+  {# Settings is admin-only; other roles get the "ask an admin" line instead. #}
+  {% if shell.can_open_settings %}
+  <a class="cb-btn cb-btn-secondary" href="{{ d.action_url }}">{{ d.action_label }}</a>
+  {% endif %}
 </div>
 {% endfor %}
+{% if ai_cleanup_off and not show_archived %}
+<p class="oc-muted runs-ai-note" data-ai-cleanup-off style="font-size:var(--t-sm);margin:0 0 var(--space-3)">
+  {% if shell.can_open_settings -%}
+  Optional AI clean-up is off. Turn it on in <a href="{{ settings_ai_url }}">Settings &gt; AI</a>.
+  {%- else -%}
+  Optional AI clean-up is off. An admin can turn it on in Settings &gt; AI.
+  {%- endif %}
+</p>
+{% endif %}
 
 {% if dashboard %}
 {% include "legacy_runs/_progress_strip.html" %}
@@ -40,9 +53,9 @@
   <div class="degraded-banner" data-gpu-sharing="{{ gpu_sharing.phase.value if gpu_sharing.phase else 'none' }}" role="{{ 'alert' if gpu_sharing.is_error else 'status' }}" style="margin-bottom:var(--space-3)">
     <div class="db-text">
       <strong>{{ gpu_sharing.headline }}</strong> {{ gpu_sharing.detail }}
-      {%- if gpu_sharing.release_hint %} Run <code>voxint gpu-phase release</code> or see the Status page.{% endif %}
+      {%- if gpu_sharing.release_hint %} Run <code>voxint gpu-phase release</code>{% if shell.can_open_settings %} or see the Status page{% else %}, or ask an admin to check the Status page in Settings{% endif %}.{% endif %}
     </div>
-    {% if gpu_sharing.is_error %}
+    {% if gpu_sharing.is_error and shell.can_open_settings %}
     <a class="cb-btn cb-btn-secondary" href="{{ settings_status_url }}">View system status</a>
     {% endif %}
   </div>
@@ -74,11 +87,6 @@
     {% if not show_archived %}
     <a href="{{ archived_toggle_url }}" style="font-size:var(--t-sm);color:var(--accent);text-decoration:none">Archived →</a>
     {% endif %}
-  </nav>
-
-  <nav class="filter-tabs" aria-label="Search mode">
-    <a href="/runs{% if filters.q %}?q={{ filters.q|urlencode }}{% endif %}" aria-current="page">Exact</a>
-    <a href="/search{% if filters.q %}?q={{ filters.q|urlencode }}{% endif %}">Meaning</a>
   </nav>
 
   {# Collapsible filter bar: closed by default, auto-opens when any filter is active. #}

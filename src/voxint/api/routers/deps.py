@@ -438,6 +438,15 @@ def _shell_template_context(request: Request) -> dict[str, Any]:
                 is not None
                 and cu.role != UserRole.VIEWER.value
             ),
+            # Settings (and its Status page) is admin-only; in single-user mode
+            # the one operator is the admin. Pages hide links a role would 403 on.
+            "can_open_settings": (
+                not settings.voxint_multi_user
+                or (
+                    (cu := getattr(request.state, "current_user", None)) is not None
+                    and cu.role == UserRole.ADMIN.value
+                )
+            ),
             "csrf_logout_token": (
                 mint_csrf_token(request.app.state.csrf_secret, CSRF_LOGOUT)
                 if settings.voxint_multi_user

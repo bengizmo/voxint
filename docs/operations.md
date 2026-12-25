@@ -1193,8 +1193,9 @@ The same API serves a browser console (HTTP Basic, `VOXINT_USER` /
   succeeds; #123); a run not yet transcribed, one with no vocabulary, or one that
   predates the column shows an honest empty state. See
   [Changing pipeline models](how-to/changing-pipeline-models.md).
-- **`GET /search`**: the transcript **meaning-search** page (#121), reached from
-  the **Meaning** tab beside the `/runs` search box. It ranks passages from across
+- **`GET /search`**: now a redirect to `/explore` (#331). Ranked
+  **meaning search** (#121) is served to the header Search palette by
+  `GET /palette/passages` through the same query. It ranks passages from across
   the whole corpus by a reciprocal-rank fusion of pgvector cosine similarity, a
   `simple` full-text arm, and an exact-quote arm (a `"quoted phrase"` is matched
   verbatim and floated to the top), reading `segment_embeddings` directly in one
@@ -1771,7 +1772,7 @@ your compute tier:
 docker compose -f compose.yaml -f compose.cpu.yaml -f compose.llm.yaml up -d
 ```
 
-Then enable it in **Settings → Features → "Use the bundled local model"** (or
+Then enable it in **Settings → General → Advanced → "Use the bundled local model"** (or
 `LLM_BUNDLED_ENABLED=true`); `LLM_ENABLED` must also be on (it is the master
 enhancement gate). The bundle is **scoped**: it powers **only transcript
 enhancement and run-asset summaries + entity mentions**. Web research, LLM

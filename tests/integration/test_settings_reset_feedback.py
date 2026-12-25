@@ -92,7 +92,7 @@ class TestBlockedResetFeedback:
         )
         assert resp.status_code == 200
         assert "Reset not applied" in resp.text
-        assert "run assets" in resp.text.lower()
+        assert "summaries and topics" in resp.text.lower()
         row = _row(session_factory)
         assert row is not None
         assert row.enrichment_run_assets_enabled is True
@@ -119,7 +119,7 @@ class TestBlockedResetFeedback:
         )
         assert resp.status_code == 200
         assert "Reset not applied" in resp.text
-        assert "semantic search" in resp.text.lower()
+        assert "search by meaning" in resp.text.lower()
         row = _row(session_factory)
         assert row is not None
         assert row.semantic_index_enabled is True

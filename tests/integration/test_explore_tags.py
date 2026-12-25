@@ -228,3 +228,35 @@ def test_explore_page_hydrates_tag_stats(
     assert "tagStats" in response.text
     assert "Key point" in response.text
     assert tag_id in response.text
+
+
+def test_explore_filters_explain_themselves(
+    session_factory: sessionmaker[Session], tmp_path: object
+) -> None:
+    """UX audit P12: each review filter carries a one-line plain explanation,
+    both as a tooltip and as visible text the checkbox is described by. The
+    header Search keeps its visible label on narrow screens (only the shortcut
+    hint hides)."""
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        voxint_user=CREDS[0],
+        voxint_password=CREDS[1],
+        media_root=tmp_path,  # type: ignore[arg-type]
+    )
+    client = TestClient(create_app(settings=settings, session_factory=session_factory))
+    client.auth = CREDS
+    seed_onboarded(session_factory)
+    body = client.get("/explore").text
+    low = "Only lines where the transcriber was unsure of the words."
+    suspect = (
+        "Only lines that repeat the same words over and over, a sign the"
+        " transcriber may have made them up."
+    )
+    assert f'title="{low}"' in body
+    assert f'title="{suspect}"' in body
+    assert 'aria-describedby="explore-hint-confidence"' in body
+    assert 'aria-describedby="explore-hint-suspect"' in body
+    assert '<li id="explore-hint-confidence"><strong>Low confidence:</strong> lines where' in body
+    assert '<li id="explore-hint-suspect"><strong>Suspect:</strong> lines that repeat' in body
+    assert '<span class="cb-search-label">Search</span>' in body
+    assert ".cb-search .cb-search-label, .cb-search kbd { display: none; }" not in body

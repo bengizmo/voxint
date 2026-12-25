@@ -12,11 +12,16 @@ Settings are organized into tabs along the top of the page:
 
 - **General**: appearance, feature toggles, the guided tutorial.
 - **Media**: your media folders, automatic ingest, and sources and research.
-- **AI**: LLM enhancement, corrections, glossary, and semantic search.
+- **AI**: AI clean-up, translation, glossary, search by meaning, and corrections.
 
 Below the tabs, several read-only pages (Status, Hardware, Database, Plugins)
 show what is running and how the system is doing. You reach those from the same
 tab bar.
+
+Expert settings (your own AI endpoint, environment keys, service addresses,
+database table sizes, the accuracy benchmark) sit in a closed **Advanced**
+section at the bottom of each tab that has them. Click **Advanced** to open it.
+Nothing in there is required for everyday use.
 
 Changes you save do **not** touch runs that are already in progress. They apply
 to your **next** run or job. That is by design: a run's settings are locked in
@@ -73,38 +78,45 @@ three settings:
 The optional features are:
 
 - **Speaker name suggestions**: scans finished transcripts for likely speaker
-  names. This runs fully on your machine and needs no LLM.
-- **LLM name pass**: additionally asks the enhancement LLM to propose speaker
-  names. This one needs both LLM enhancement (on the AI tab) and Speaker name
+  names. This runs fully on your machine and needs no AI model.
+- **Download media from a URL**: lets you add media by pasting a web address,
+  which Voxint downloads with yt-dlp. This does not use the AI features.
+  Downloading reaches out to the network (see the last troubleshooting entry).
+
+The features that need an AI model sit under **Advanced** at the bottom of the
+General tab. Click **Advanced** to open it. They save with the same **Save
+settings** button:
+
+- **Ask the AI model for names too**: also asks the AI clean-up model to suggest
+  speaker names. This one needs both AI clean-up (on the AI tab) and Speaker name
   suggestions to be on.
-- **Run assets (summary, topics, entities)**: generates a summary, a topic
-  list, and grounded entity mentions for each run. Needs LLM enhancement.
-- **Use the bundled local model**: routes transcript enhancement and run-asset
-  summaries + entities to a local model that ships with Voxint, so they work
-  with **no external API key**. It powers only those; topics, web research, and
-  LLM name suggestions still need your own endpoint. If you configure both the
-  bundled model and your own endpoint, topics run on your endpoint automatically.
-  Needs LLM enhancement on and
-  the bundled model service running (the `compose.llm.yaml` overlay; see
-  [setup.md](../setup.md#optional-bundled-local-llm-no-api-key)).
-- **Auto-generate run assets**: starts that run-asset generation automatically
-  the moment a run is finalized, instead of you asking for it. Needs Run assets
+- **Summaries and topics**: writes a summary, a topic list, and the people,
+  places and organizations mentioned in each recording. Needs AI clean-up.
+- **Make summaries automatically**: starts the summary and topics as soon as a
+  recording finishes, instead of you asking for them. Needs Summaries and topics
   to be on.
-- **Download media from a URL**: lets you submit media by pasting a URL, which
-  Voxint fetches with yt-dlp. This is independent of the LLM features. Fetching a
-  URL reaches out to the network (see the last troubleshooting entry).
+- **Use the bundled local model**: sends AI clean-up and the summaries and
+  mentions to a local model that ships with Voxint, so they work with **no
+  external API key**. It covers only those two; topics, web research, and AI name
+  suggestions still need your own AI endpoint. If you configure both the bundled
+  model and your own endpoint, topics run on your endpoint automatically. Needs
+  AI clean-up on and the bundled model service running (the `compose.llm.yaml`
+  overlay; see [setup.md](../setup.md#optional-bundled-local-llm-no-api-key)).
+
+The same **Advanced** section holds the **Benchmark**, which measures
+transcription accuracy as a word error rate (WER) from the command line.
 
 Features that depend on another feature are visually grouped under their
 prerequisite. When a prerequisite is off, the dependent features are greyed out
 and cannot be toggled until the prerequisite is turned on. If you try to reset a
-feature flag that is held in place by a dependency (for example, turning off LLM
-enhancement while Run assets is still On), the page shows a plain-language notice
+feature flag that is held in place by a dependency (for example, turning off AI
+clean-up while Summaries and topics is still On), the page shows a plain-language notice
 explaining which feature prevents the reset, rather than silently ignoring the
 change.
 
-If LLM enhancement is off, the page reminds you that the LLM-dependent features
-above stay inactive even if you switch them On here; turn on LLM enhancement
-first (on the AI tab).
+If AI clean-up is off, the page reminds you that the features that need it stay
+inactive even if you switch them On here; turn on AI clean-up first (on the AI
+tab).
 
 ### Guided tutorial
 
@@ -156,12 +168,16 @@ Voxint can research the people in your recordings **on the web** to suggest
 names and background. This is off unless you turn it on, and it is the one part
 of Voxint that deliberately reaches out to the internet.
 
-- **Web research**: the master switch. When **On**, Voxint makes outbound web
-  requests to the search provider you configure to research speakers. When
-  **Off**, Voxint never touches the network for research. Like the Features
-  toggles, it also offers **Use installation setting**.
-- **Web-research enrichment producer**: generates researched background for
-  each run. It needs both Web research (above) and LLM enhancement to be on.
+- **Web research**: the master switch. When **On**, Voxint sends web searches
+  about your speakers to the search provider you configure. When **Off**, Voxint
+  never touches the network for research. Like the Features toggles, it also
+  offers **Use installation setting**.
+
+The rest of the research setup is under **Advanced** at the bottom of the Media
+tab, and saves with **Save media settings**:
+
+- **Research each recording**: writes researched background for each run. It
+  needs both Web research and AI clean-up to be on.
 - **Search provider endpoint**: the address of the search instance Voxint
   queries. Enter just the endpoint address, with no query string, fragment, or
   embedded credentials.
@@ -173,21 +189,28 @@ of Voxint that deliberately reaches out to the internet.
   anything: other domains are still used and researched normally. Enter bare
   domains separated by commas, spaces, or new lines.
 
-If LLM enhancement is off, this section reminds you that web-research enrichment
-stays inactive until you enable it.
+If AI clean-up is off, this section reminds you that research stays inactive
+until you turn it on.
 
 ---
 
 ## AI tab
 
-### LLM enhancement *(optional)*
+### AI clean-up *(optional)*
 
-When enabled, Voxint sends transcript segments to an OpenAI-compatible model to
-clean them up and suggest likely speaker names. This is **best-effort**: a slow
-or failing model never blocks a run; the run still completes, just without the
-enhancement.
+When **Turn on AI clean-up** is on, Voxint sends transcript lines to an AI
+language model (an OpenAI-compatible model, sometimes called an LLM) to tidy them
+up and suggest likely speaker names. This is **best-effort**: a slow or failing
+model never blocks a run; the run still completes, just without the clean-up.
+While it is off, the **Runs** page shows one quiet line, "Optional AI clean-up is
+off. Turn it on in Settings > AI." The Runs page shows a warning instead in two
+cases where runs finish without clean-up: it is on but no model is set up, or its
+time budget no longer fits the time limit for the **Enhance & match** step.
+Settings is for admins only, so people with other roles see "ask an admin" in
+place of the Settings links.
 
-You configure three things:
+To use your own model, open **Advanced** at the bottom of the AI tab
+(**Your own AI model**). You configure three things there:
 
 - **Endpoint base URL**: the address of your OpenAI-compatible model, for
   example `https://llm.example.com/v1`. Leave it blank to use the installation
@@ -202,13 +225,13 @@ A key you save here **wins over** a key set in the environment. If you saved one
 and want to fall back to the environment key, tick **Remove saved key**.
 
 Before enhancement can be enabled you need a key configured (either saved here or
-in the environment), and the LLM time budget has to fit within the transcription
-stage's lease; the page tells you if it does not.
+in the environment), and the LLM time budget has to fit within the time limit for
+the Enhance & match step; the page tells you if it does not.
 
 If you would rather not run an external endpoint at all, turn on **Use the
-bundled local model** (on the General tab, under Features) instead: it needs no
-endpoint URL and no key. It covers enhancement and run-asset summaries + entities
-only; keep a configured endpoint here if you also want the LLM name pass or web
+bundled local model** (on the General tab, under Advanced) instead: it needs no
+endpoint URL and no key. It covers AI clean-up and the summaries and mentions
+only; keep a configured endpoint here if you also want AI name suggestions or web
 research.
 
 ### Corrections *(optional)*
@@ -282,11 +305,12 @@ not fixed a recurring, identical mistake.
 On the run's detail page, the **Glossary applied** section shows the exact hint
 that run decoded with, so you can confirm which names it was told to expect.
 
-### Semantic search *(optional)*
+### Search by meaning *(optional)*
 
 Meaning search lets you find a passage by what it means, across every transcript,
-even when you cannot remember the exact words. You use it from the **Meaning** tab
-beside the runs search box; to learn how, see [Add media and manage runs → Search
+even when you cannot remember the exact words. You use it from the **Search** box
+at the top of most pages, and Explore uses it for its meaning map and similar
+passages; to learn how, see [Add media and manage runs → Search
 your transcripts by meaning](add-media-and-manage-runs.md#search-your-transcripts-by-meaning).
 This section controls whether it is available and how the index behind it is built.
 
@@ -294,11 +318,11 @@ Both controls use the same three settings as the Features section (**On**, **Off
 or **Use installation setting**, which hands the choice back to the installation
 default and tells you what that default is).
 
-- **Semantic search**: turns meaning search on or off. It runs fully on your
-  machine with a bundled model, so it uses no LLM and reaches no network.
+- **Search by meaning**: turns meaning search on or off. It runs fully on your
+  machine with a bundled model, so it uses no AI service and reaches no network.
 - **Index new runs automatically**: builds the index for each recording as its run
   finishes. With this off, nothing is indexed on its own; you index runs on demand
-  from the command line instead. This needs semantic search itself to be on.
+  from the command line instead. This needs Search by meaning itself to be on.
 
 > Meaning search works only when the small model that powers it is installed. A
 > normal Docker install includes it. If you installed Voxint another way and the
@@ -336,7 +360,7 @@ down.](../images/setup-wizard.png)
 
 - **Enhancement won't turn on.** Either no API key is configured (neither a saved
   key nor one in the environment), or the LLM time budget does not fit the
-  transcription stage's lease. The LLM section (on the AI tab) tells you which.
+  time limit for the Enhance & match step. The LLM section (on the AI tab) tells you which.
   Enter a key to fix the first; the second is an installation setting your
   maintainer can adjust.
 
@@ -390,7 +414,9 @@ pipeline is running right now for transcription, speaker diarization, and speake
 embedding. It reads this live from each service as the page loads, so it reflects
 what is actually running, not what a config file claims. You cannot change models
 here; that is an advanced task covered in [Changing pipeline
-models](changing-pipeline-models.md).
+models](changing-pipeline-models.md). The environment keys, service addresses
+and the short "How to change a model" note are under **Advanced** on the same
+tab.
 
 The status page speaks up in only two cases, each with one plain fix:
 

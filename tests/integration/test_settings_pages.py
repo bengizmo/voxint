@@ -403,5 +403,5 @@ def test_status_page_default_install_shows_both_ai_rows_off(
     body = client.get("/settings/status").text
     assert "Bundled AI model" in body
     assert "Your own AI endpoint" in body
-    assert "off -- used for polish &amp; profiles" in body
+    assert "off (optional AI clean-up and speaker profiles)" in body
     assert "Turn on" in body

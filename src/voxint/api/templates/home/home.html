@@ -102,19 +102,21 @@
   {% if activity %}
   <div class="recent-feed">
     {% for entry in activity %}
-    {# Grouped failures carry a .count and .item; single items are ActivityItem directly. #}
+    {# Grouped rows (identical failures, or repeat completions of one recording)
+       carry a .count and .item; single items are ActivityItem directly. #}
     {% set is_group = entry.count is defined and entry.count > 1 %}
     {% set item = entry.item if is_group else entry %}
+    {% set is_failed_group = is_group and item.kind == "run_failed" %}
     {% set editor_url = "/media/" ~ item.media_item_id ~ "/editor?run=" ~ item.run_id if item.media_item_id else "/runs/" ~ item.run_id %}
     <div class="recent-row">
       <span class="recent-time" title="{{ item.at.strftime('%Y-%m-%d %H:%M UTC') }}">{{ format_clock_time(item.at, now=now) }}</span>
       <div class="recent-body">
-        {% if is_group %}
+        {% if is_failed_group %}
         {% set nerr = normalize_error(item.error) %}
         {{ entry.count }} runs failed: {{ nerr.label if nerr else "unknown error" }}
         {% if nerr and nerr.hint %}<br><span class="oc-muted text-sm">{{ nerr.hint }}</span>{% endif %}
         {% elif item.kind == "run_completed" %}
-        Processing finished: <a href="{{ editor_url }}">{{ friendly_media_label(item.title, item.source_path) }}</a>{% if item.unresolved_count %} {{ needs_review_chip(item.unresolved_count) }}{% endif %}
+        Processing finished: <a href="{{ editor_url }}">{{ friendly_media_label(item.title, item.source_path) }}</a>{% if is_group %} <span class="oc-muted" data-finished-count="{{ entry.count }}">({{ entry.count }} runs)</span>{% endif %}{% if item.unresolved_count %} {{ needs_review_chip(item.unresolved_count) }}{% endif %}
         {% elif item.kind == "run_failed" %}
         {% set nerr = normalize_error(item.error) %}
         Processing failed: <a href="{{ editor_url }}">{{ friendly_media_label(item.title, item.source_path) }}</a>
@@ -131,7 +133,7 @@
         {% endif %}
       </div>
       <span class="recent-action">
-        {% if is_group %}
+        {% if is_failed_group %}
         <a href="/runs?view=failed">View all →</a>
         {% elif item.run_id %}
         <a href="{{ editor_url }}">Open →</a>

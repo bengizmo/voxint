@@ -104,7 +104,7 @@ _CASES = [
         True,
         {"enrichment_web_research_enabled": "on", "voxint_web_research": "off"},
         False,
-        "needs Web research turned on above",
+        "needs “Web research” turned on",
     ),
     (
         "producer_needs_llm",
@@ -115,7 +115,7 @@ _CASES = [
             "web_search_base_url": _VALID_URL,
         },
         False,
-        "needs LLM transcript enhancement turned on",
+        "needs AI clean-up turned on",
     ),
     (
         "master_needs_endpoint",

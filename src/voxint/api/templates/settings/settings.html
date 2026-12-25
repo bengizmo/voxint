@@ -24,7 +24,7 @@
 <section id="setup" aria-labelledby="setup-heading">
 <h2 id="setup-heading">First-run setup</h2>
 <p class="muted">Onboarding is complete. You can walk through the setup wizard again
-   at any time — it never resets your existing preferences unless you change them.</p>
+   at any time. It never resets your existing preferences unless you change them.</p>
 <p><a href="/setup">Re-run the setup wizard →</a></p>
 </section>
 
@@ -46,6 +46,7 @@
   <p class="notice error" role="alert">{{ ai_save_summary }}</p>
   {% endif %}
   {% include "settings/_llm.html" %}
+  {% include "settings/_llm_endpoint.html" %}
   {% include "settings/_semantic.html" %}
   {% include "settings/_translation.html" %}
   {% include "settings/_glossary.html" %}
@@ -76,6 +77,7 @@
     ) }}
   </section>
   {% include "settings/_sources.html" %}
+  {% include "settings/_sources_advanced.html" %}
   <div class="switch-save"><button type="submit">Save media settings</button></div>
 </form>
 

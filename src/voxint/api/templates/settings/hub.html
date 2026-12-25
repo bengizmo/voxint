@@ -21,15 +21,16 @@
 <section id="setup" aria-labelledby="setup-heading">
 <h2 id="setup-heading">First-run setup</h2>
 <p class="muted">Onboarding is complete. You can walk through the setup wizard again
-   at any time — it never resets your existing preferences unless you change them.</p>
+   at any time. It never resets your existing preferences unless you change them.</p>
 <p><a href="/setup">Re-run the setup wizard →</a></p>
 </section>
 
 {% include "settings/_appearance.html" %}
 
-<form method="post" action="/settings">
+<form method="post" action="/settings" id="settings-general-form">
   <input type="hidden" name="csrf_token" value="{{ csrf_settings }}">
   <button type="submit" hidden aria-hidden="true" tabindex="-1"></button>
+  {% set features_split_advanced = true %}
   {% include "settings/_features.html" %}
   <div class="switch-save">
     <button type="submit">Save settings</button>
@@ -38,8 +39,16 @@
 
 {% include "settings/_fillers.html" %}
 
-{% include "settings/_benchmark.html" %}
 {% include "settings/_tutorial.html" %}
+
+{# Open when a Features save or reset failed: the switch the error names may sit in
+   here, holding the submitted state. #}
+<details class="settings-advanced" data-settings-advanced{% if features_errors %} open{% endif %}>
+  <summary>Advanced <span class="muted">(AI features and accuracy benchmark)</span></summary>
+  {% set form_id = "settings-general-form" %}
+  {% include "settings/_features_advanced.html" %}
+  {% include "settings/_benchmark.html" %}
+</details>
 </div>
 {# Preserve old fragment links. URL fragments never reach the server, so route
    them in the browser after the General page has loaded. #}
@@ -47,8 +56,8 @@
 (function () {
   var tabs = {
     llm: "ai", translation: "ai", corrections: "ai", glossary: "ai",
-    "semantic-search": "ai", folders: "media", sources: "media",
-    "watch-folder": "media"
+    "semantic-search": "ai", "llm-endpoint": "ai", folders: "media",
+    sources: "media", "sources-advanced": "media", "watch-folder": "media"
   };
   {% for section in plugin_settings_sections %}
   if (!tabs[{{ section.section_id | tojson }}]) {

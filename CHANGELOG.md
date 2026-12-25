@@ -6,6 +6,35 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Changed
+- **Calmer Runs, Settings, Explore, Home and Speakers pages** (UX audit, second
+  batch). With AI clean-up switched off, the Runs page shows one quiet line
+  linking to **Settings > AI** instead of two amber "paused" banners, and it now
+  reads the setting saved in the console, not only the installation default. It
+  warns only when AI clean-up is on but no model is set up, or when its time
+  budget no longer fits the Enhance & match step's time limit (the worker then
+  skips clean-up on every run). Settings links on the Runs page show only to
+  admins; other roles are told to ask an admin. The strip no longer
+  claims **Enhance & match** is paused, since clean-up never holds a run back.
+  The Exact / Meaning tabs left the Runs page: `/search` already led to Explore,
+  and ranked meaning search lives in the header **Search** box. Run rows no
+  longer print the short run id (it stays in the tooltip, a data attribute and
+  the run page). Each Settings tab moves its expert sections (your own AI
+  endpoint, environment keys and service addresses, table sizes, retention keys,
+  the benchmark, web-research setup) into one closed **Advanced** section. The
+  fields still save with their tab's form. Several labels use plain words
+  ("AI clean-up", "Summaries and topics", "Search by meaning");
+  setting keys and form field names are unchanged. Settings copy drops its
+  dashes, and textarea labels sit above their boxes. Explore's **Low confidence
+  only** and **Suspect only** filters explain themselves. The header search
+  keeps its **Search** label on phones. Home's Recent feed folds nearby
+  "Processing finished" rows for one recording into one row with a count, also
+  when each run started after the last one finished (those runs' "Processing
+  started" rows fold in too). The Speakers page hides voices that Voxint saved
+  itself, still on a placeholder name, that no current recording uses, behind
+  **Show unused voices**, without deleting them. Settings fragment links open
+  the Advanced section they point into.
+
 ### Fixed
 - **Translation job times** (#791). A finished translation and its job now
   record when the model actually finished. They used the time the job started,
