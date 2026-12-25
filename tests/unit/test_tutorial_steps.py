@@ -9,6 +9,7 @@ DONE step.
 import pytest
 
 from voxint.tutorial.steps import (
+    FIRST_STEP,
     STEP_COPY,
     STEP_PAGE,
     WALKTHROUGH_STEPS,
@@ -23,7 +24,7 @@ from voxint.tutorial.steps import (
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        ("run", TutorialStep.RUN),
+        ("record", TutorialStep.RUN),
         ("review", TutorialStep.REVIEW),
         ("adjudicate", TutorialStep.ADJUDICATE),
         ("check_words", TutorialStep.CHECK_WORDS),
@@ -35,7 +36,9 @@ def test_parse_valid_steps(raw: str, expected: TutorialStep) -> None:
     assert parse_tutorial_step(raw) is expected
 
 
-@pytest.mark.parametrize("raw", [None, "", "bogus", "RUN", "adjudicate ", "0"])
+# "run" is the retired pre-#833 first-step token: it must not parse to the last
+# step (the run page redirects it to the tour's start instead).
+@pytest.mark.parametrize("raw", [None, "", "bogus", "RUN", "adjudicate ", "0", "run"])
 def test_parse_absent_or_unknown_is_none(raw: str | None) -> None:
     # A stray/typo'd/absent value is a quiet no-banner, never an exception — the
     # tutorial is a navigational overlay that must not break the underlying page.
@@ -60,11 +63,12 @@ def test_run_and_done_pages() -> None:
 
 
 def test_walkthrough_numbering() -> None:
-    assert walkthrough_number(TutorialStep.RUN) == 1
-    assert walkthrough_number(TutorialStep.REVIEW) == 2
-    assert walkthrough_number(TutorialStep.ADJUDICATE) == 3
-    assert walkthrough_number(TutorialStep.CHECK_WORDS) == 4
-    assert walkthrough_number(TutorialStep.EXPORT) == 5
+    # The tour starts in the editor; the run page is the last numbered step.
+    assert walkthrough_number(TutorialStep.REVIEW) == 1
+    assert walkthrough_number(TutorialStep.ADJUDICATE) == 2
+    assert walkthrough_number(TutorialStep.CHECK_WORDS) == 3
+    assert walkthrough_number(TutorialStep.EXPORT) == 4
+    assert walkthrough_number(TutorialStep.RUN) == 5
     # DONE is terminal — not one of the five numbered steps.
     assert walkthrough_number(TutorialStep.DONE) is None
 
@@ -72,13 +76,19 @@ def test_walkthrough_numbering() -> None:
 def test_walkthrough_total_and_order() -> None:
     assert WALKTHROUGH_TOTAL == 5
     assert WALKTHROUGH_STEPS == (
-        TutorialStep.RUN,
         TutorialStep.REVIEW,
         TutorialStep.ADJUDICATE,
         TutorialStep.CHECK_WORDS,
         TutorialStep.EXPORT,
+        TutorialStep.RUN,
     )
     assert TutorialStep.DONE not in WALKTHROUGH_STEPS
+
+
+def test_first_step_is_in_the_editor() -> None:
+    # P4: a new operator must land on the review loop, not the run admin page.
+    assert FIRST_STEP is TutorialStep.REVIEW
+    assert STEP_PAGE[FIRST_STEP] is TutorialPage.EDITOR
 
 
 def test_every_step_has_nonempty_copy() -> None:

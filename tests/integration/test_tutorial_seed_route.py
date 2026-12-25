@@ -80,6 +80,15 @@ def _count(session_factory: sessionmaker[Session], model: type) -> int:
         return session.execute(select(func.count()).select_from(model)).scalar_one()
 
 
+def _tour_start(session_factory: sessionmaker[Session], run_id: object) -> str:
+    """The tour's first step: the editor for the tutorial recording (P4)."""
+    with session_factory() as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        media_id = run.media_item_id
+    return f"/media/{media_id}/editor?run={run_id}&tutorial=review"
+
+
 # --------------------------------------------------------- settings seed route
 
 
@@ -93,7 +102,7 @@ def test_seed_route_seeds_and_enters_run(
     assert resp.status_code == 303
     run_id = _tutorial_run_id(session_factory)
     assert run_id is not None
-    assert resp.headers["location"] == f"/runs/{run_id}?tutorial=run"
+    assert resp.headers["location"] == _tour_start(session_factory, run_id)
     # The live "Start" control now renders (the CLI hint is gone).
     page = client.get("/settings")
     assert "Start the guided tutorial" in page.text
@@ -114,7 +123,7 @@ def test_seed_route_is_idempotent(
     assert first.status_code == second.status_code == 303
     # Same run, and exactly one tutorial run built — no duplicate on repost.
     assert _tutorial_run_id(session_factory) == run_id
-    assert second.headers["location"] == f"/runs/{run_id}?tutorial=run"
+    assert second.headers["location"] == _tour_start(session_factory, run_id)
     assert _count(session_factory, PipelineRun) == 1
 
 
@@ -251,7 +260,7 @@ def test_setup_finish_seeds_and_launches_when_requested(
     assert resp.status_code == 303
     run_id = _tutorial_run_id(session_factory)
     assert run_id is not None
-    assert resp.headers["location"] == f"/runs/{run_id}?tutorial=run"
+    assert resp.headers["location"] == _tour_start(session_factory, run_id)
     with session_factory() as session:
         assert is_onboarded(session)
 

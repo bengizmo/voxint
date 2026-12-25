@@ -18,6 +18,25 @@
 {% endblock %}
 
 {% block body %}
+{% if tour_notice %}<p class="notice" role="status">{{ tour_notice }}</p>{% endif %}
+{% if tour_card %}
+{# First-run cue for the guided tour. Shown while the tutorial run exists and the
+   tour is neither finished nor closed; "Hide this" stamps the same completion
+   flag the tour's Finish does, so it stays hidden. Settings keeps a start link. #}
+<section class="tutorial-banner" aria-labelledby="tour-card-heading" id="tour-card">
+  <h2 id="tour-card-heading">New here? Take the 5-minute tour</h2>
+  <p>A short sample recording with three speakers walks you through one full
+     review in the editor: name the voices, check the words, and save a
+     transcript. You can also start it later from Settings.</p>
+  <div class="tutorial-actions">
+    <a class="cb-btn cb-btn-primary" href="{{ tour_card.start_href }}">Start the tour →</a>
+    <form method="post" action="/settings/tutorial/dismiss" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ tour_card.csrf_tutorial }}">
+      <button type="submit" class="cb-btn cb-btn-secondary">Hide this</button>
+    </form>
+  </div>
+</section>
+{% endif %}
 <section class="oc-section" aria-label="Needs your attention">
   <h2 class="oc-section-title">NEEDS YOUR ATTENTION</h2>
   <div class="attention-cards">
