@@ -222,10 +222,14 @@ def create_job(
 
 
 def _db_now(session: Session) -> datetime:
-    """The database's clock. Both run_translations stamps must come from one
-    clock (the claim writes started_at with the DB's now()) or the table's
-    completed_at >= started_at CHECK can fail under DB/app clock skew."""
-    return session.execute(select(func.now())).scalar_one()
+    """The database's wall clock. Both run_translations stamps must come from
+    one clock (the claim writes started_at with the DB's now()) or the table's
+    completed_at >= started_at CHECK can fail under DB/app clock skew.
+
+    clock_timestamp(), not now(): the executor holds one transaction across
+    every model call, and now() is that transaction's start (#791)."""
+    now: datetime = session.execute(select(func.clock_timestamp())).scalar_one()
+    return now
 
 
 def claim_job(session: Session, job_id: uuid.UUID) -> TranslationJob | None:
@@ -345,7 +349,8 @@ def _finish(
         .values(
             status=resolved,
             error=error[:MAX_ERROR_CHARS] if error else None,
-            finished_at=func.now(),
+            # Wall clock: this can run late in a transaction opened at claim.
+            finished_at=func.clock_timestamp(),
         )
     )
     session.commit()
@@ -549,7 +554,7 @@ def execute_job(
                     .values(
                         status=TranslationJobStatus.SUCCEEDED.value,
                         translation_id=row.id,
-                        finished_at=func.now(),
+                        finished_at=func.clock_timestamp(),
                     )
                 ),
             )
