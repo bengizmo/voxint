@@ -10,6 +10,7 @@ from voxint.clients.base import (
     EnhancementBatchResult,
     EnhancementRequestSegment,
     SpeakerNameHint,
+    TranscriptionBatching,
     TranscriptionResult,
     TranscriptionSegment,
     TranscriptionWord,
@@ -43,6 +44,7 @@ class FakeASR:
         *,
         language: str | None = "en",
         language_probability: float | None = None,
+        batching: TranscriptionBatching | None = None,
     ) -> None:
         # Records the initial_prompt of the most recent transcribe call so tests
         # can assert which vocabulary actually reached ASR.
@@ -51,6 +53,9 @@ class FakeASR:
         # defaults mirror a pre-#124 service (en, no score).
         self.language = language
         self.language_probability = language_probability
+        # What the fake reports as the batched decode's provenance (#838);
+        # None mirrors a pre-#838 service.
+        self.batching = batching
 
     def transcribe(
         self, audio_path: Path, initial_prompt: str | None = None
@@ -71,6 +76,7 @@ class FakeASR:
             language=self.language,
             language_probability=self.language_probability,
             words=words,
+            batching=self.batching,
         )
 
 

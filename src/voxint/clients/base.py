@@ -41,6 +41,37 @@ class TranscriptionWord:
 
 
 @dataclass(frozen=True)
+class TranscriptionBatching:
+    """How the whisper service ran its batched decode (#838). Provenance only.
+
+    ``batch_size_used`` differs from ``batch_size_requested`` only when the
+    first attempt ran out of GPU memory and the service redid the whole decode
+    once at half the batch (``attempts == 2``); the first attempt's error text
+    and wall time are then set. A retried transcript equals a fresh decode at
+    ``batch_size_used``.
+    """
+
+    batch_size_requested: int
+    batch_size_used: int
+    attempts: int = 1
+    first_attempt_error: str | None = None
+    first_attempt_wall_seconds: float | None = None
+
+    def as_metrics(self) -> dict[str, object]:
+        """The JSON shape stored on the transcribe attempt's stage metrics."""
+        payload: dict[str, object] = {
+            "v": 1,
+            "batch_size_requested": self.batch_size_requested,
+            "batch_size_used": self.batch_size_used,
+            "attempts": self.attempts,
+        }
+        if self.attempts > 1:
+            payload["first_attempt_error"] = self.first_attempt_error
+            payload["first_attempt_wall_seconds"] = self.first_attempt_wall_seconds
+        return payload
+
+
+@dataclass(frozen=True)
 class TranscriptionResult:
     segments: tuple[TranscriptionSegment, ...]
     language: str | None = None
@@ -55,6 +86,9 @@ class TranscriptionResult:
     # into segments by time; never inferred when absent. Order is preserved as
     # received, not re-sorted.
     words: tuple[TranscriptionWord, ...] = ()
+    # Batch sizes and any out-of-memory retry of the batched decode (#838).
+    # None when the service predates the field or the decode did not batch.
+    batching: TranscriptionBatching | None = None
 
 
 @dataclass(frozen=True)

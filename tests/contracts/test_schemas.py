@@ -84,6 +84,43 @@ class TestWhisperSchemas:
         with pytest.raises(ValidationError):
             self._response(whisper_schemas, language_probability=value)
 
+    def test_batching_defaults_none(self, whisper_schemas: ModuleType) -> None:
+        # Additive within v1 (#838): an older payload without it still parses.
+        assert self._response(whisper_schemas).batching is None
+
+    def test_batching_accepts_first_attempt_and_retry(
+        self, whisper_schemas: ModuleType
+    ) -> None:
+        first = {"batch_size_requested": 16, "batch_size_used": 16, "attempts": 1}
+        assert self._response(whisper_schemas, batching=first).batching.oom_retry is None
+        retry = {
+            "batch_size_requested": 16,
+            "batch_size_used": 8,
+            "attempts": 2,
+            "oom_retry": {
+                "first_attempt_error": "CUDA failed with error out of memory",
+                "first_attempt_wall_seconds": 7.5,
+            },
+        }
+        parsed = self._response(whisper_schemas, batching=retry).batching
+        assert parsed.oom_retry.first_attempt_wall_seconds == 7.5
+
+    @pytest.mark.parametrize(
+        "batching",
+        [
+            {"batch_size_requested": 0, "batch_size_used": 1, "attempts": 1},
+            {"batch_size_requested": 16, "batch_size_used": 8, "attempts": 3},
+            {"batch_size_requested": 16, "batch_size_used": 8, "attempts": 0},
+            {"batch_size_requested": 16, "batch_size_used": 8, "attempts": 2,
+             "oom_retry": {"first_attempt_error": "x", "first_attempt_wall_seconds": -1}},
+        ],
+    )
+    def test_batching_rejects_out_of_contract(
+        self, whisper_schemas: ModuleType, batching: dict[str, Any]
+    ) -> None:
+        with pytest.raises(ValidationError):
+            self._response(whisper_schemas, batching=batching)
+
     def test_oversized_initial_prompt_rejected(self, whisper_schemas: ModuleType) -> None:
         with pytest.raises(ValidationError):
             whisper_schemas.TranscribeRequest.model_validate(

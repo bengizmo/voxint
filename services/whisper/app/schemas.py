@@ -52,6 +52,32 @@ class Segment(BaseModel):
     suspect_span: str | None = None
 
 
+class OomRetry(BaseModel):
+    """The discarded first attempt of a decode retried after CUDA OOM (#838)."""
+
+    # The CTranslate2 exception text of the first attempt.
+    first_attempt_error: str
+    # Wall time spent in the first attempt before it failed.
+    first_attempt_wall_seconds: float = Field(ge=0.0, allow_inf_nan=False)
+
+
+class Batching(BaseModel):
+    """How the batched decode ran (#838). Provenance only, never numerics input.
+
+    ``batch_size_requested`` is the service's configured ``BATCH_SIZE``;
+    ``batch_size_used`` is the batch of the attempt that produced this
+    transcript. They differ only when the first attempt ran out of GPU memory
+    and the whole decode was redone once at half the batch (``attempts == 2``,
+    ``oom_retry`` set). A retried transcript equals a fresh decode at
+    ``batch_size_used``.
+    """
+
+    batch_size_requested: int = Field(ge=1)
+    batch_size_used: int = Field(ge=1)
+    attempts: int = Field(ge=1, le=2)
+    oom_retry: OomRetry | None = None
+
+
 class TranscribeResponse(BaseModel):
     language: str
     # Additive v1 field (#124): faster-whisper's language-detection score for
@@ -68,6 +94,10 @@ class TranscribeResponse(BaseModel):
     segments: list[Segment]
     words: list[Word]
     suspect_segment_count: int = 0
+    # Additive v1 field (#838): batch sizes and the out-of-memory retry for the
+    # batched (``vad_filter: true``) decode. ``null`` on the non-VAD sequential
+    # path, which does not batch; absent on older services.
+    batching: Batching | None = None
 
 
 class HealthResponse(BaseModel):

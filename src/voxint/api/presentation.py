@@ -336,7 +336,22 @@ _ERROR_PATTERNS: list[tuple[re.Pattern[str], str, str | None]] = [
      "cancelled", None),
     (re.compile(r"StageDeferError|active operation", re.IGNORECASE),
      "waiting on another operation", "Retry after the other operation finishes."),
-    (re.compile(r"CUDA out of memory|OutOfMemoryError", re.IGNORECASE),
+    # The whisper service's own out-of-memory text (#838), after its retry at a
+    # smaller batch also failed. Its advice depends on whether a vocabulary
+    # prompt was in play, and is hedged: neither cause is certain.
+    (re.compile(r"GPU ran out of memory\. A long vocabulary can increase memory use",
+                re.IGNORECASE),
+     "GPU ran out of memory",
+     "A long vocabulary can increase memory use; a shorter one may help. "
+     "Other programs using the same GPU can also cause this."),
+    (re.compile(r"The GPU ran out of memory\.", re.IGNORECASE),
+     "GPU ran out of memory",
+     "Other programs using the same GPU can cause this, and a smaller "
+     "BATCH_SIZE may help."),
+    (re.compile(
+        r"CUDA out of memory|OutOfMemoryError|CUDA failed with error out of memory",
+        re.IGNORECASE,
+    ),
      "GPU ran out of memory", "Try a shorter recording or restart the model service."),
     (re.compile(r"torch\.cuda.*error|CUBLAS_STATUS|CUDNN", re.IGNORECASE),
      "GPU error", "Restart the model service and retry."),

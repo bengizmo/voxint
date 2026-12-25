@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from app.backends import TranscribeOptions
+from app.oom import DecodeBatching
 
 if TYPE_CHECKING:
     from app.backends import LegacyFileBackend, SharedWindowsBackend
@@ -226,6 +227,10 @@ class TranscriptionOutput:
     # actually ran; None when the language was forced, the model is
     # English-only, or a fallback language was substituted.
     language_probability: float | None = None
+    # How the batched decode ran (#838): requested vs used batch size and the
+    # out-of-memory retry, if any. None on the non-VAD sequential path, which
+    # does not batch.
+    batching: DecodeBatching | None = None
 
 
 def assemble_transcription_output(
@@ -234,6 +239,7 @@ def assemble_transcription_output(
     language: str,
     duration_seconds: float,
     language_probability: float | None = None,
+    batching: DecodeBatching | None = None,
 ) -> TranscriptionOutput:
     """Assemble a ``TranscriptionOutput`` from faster-whisper ``Segment``s.
 
@@ -306,6 +312,7 @@ def assemble_transcription_output(
         segments=seg_annotations,
         suspect_segment_count=suspect_count,
         language_probability=language_probability,
+        batching=batching,
     )
 
 
@@ -510,4 +517,5 @@ class WhisperTranscriber:
             language_probability=(
                 raw.language_probability if raw.language else None
             ),
+            batching=raw.batching,
         )
