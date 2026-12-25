@@ -16,10 +16,40 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   partial". Before, a half-cleaned transcript looked the same as a fully
   cleaned one. Each clean-up attempt records its counts in its stage metrics.
 
+### Changed
+- **No stray comma when a filler is removed** (#792). When commas set a
+  removed filler off on both sides, both now go: `I will, um, call` becomes
+  `I will call` instead of `I will, call`. The first comma stays after the
+  opening word of a sentence (`So, um, I think` becomes `So, I think`), after
+  short words such as `yeah`, `okay` and `well`, between two numbers and inside
+  a quotation. This applies to filler removal in exports, per-word omits and
+  the LLM clean-up text alike, so exports made with fillers removed can differ
+  from earlier ones by these commas.
+
 ### Fixed
+- **Review console polish from a first-time-user check.** A finished run's
+  Summary now says when it finished (or, for a failed run, where it stopped)
+  instead of "Current stage: Not started". The media root shows as **Media
+  folder** rather than ".", its **Open** link works, and the Runs list no
+  longer prints it under every run. Totals under an hour count minutes, and
+  under a minute seconds, so Home and Explore no longer say "0 min" or
+  "0 hours". Voice cards say "1 turn". The sidebar fills the window height,
+  and recording and speaker names in the page header use the normal font,
+  where "i" no longer looks like "1". The voice picker reads **Name this
+  voice…**, and naming someone shows "Named Priya." with **Undo**. Verified
+  lines in the editor carry a check mark. Transcript downloads are named after
+  the recording and the copy (`interview - reading.txt`,
+  `interview - timed.txt`, `interview.srt`), so the reading and timed copies
+  no longer save under the same name. File contents are unchanged.
 - **Translation job times** (#791). A finished translation and its job now
   record when the model actually finished. They used the time the job started,
   so a translation that took minutes looked almost instant.
+
+### Security
+- **New API keys are never cached** (#739). The reply to `POST /api/v1/keys`,
+  which shows the new key's plaintext token once, now carries
+  `Cache-Control: no-store`, and so does every `/api/v1` request-validation
+  error (422), which used to miss it.
 
 ## [0.52.0] - 2026-12-17
 

@@ -12,8 +12,20 @@
     {{ chip(run.status) }}
     {% if run_archived %}{{ chip("archived") }}{% endif %}
   </dd>
+  {# A finished run has no current stage, so the row says when it finished
+     (completed) or where it stopped (failed or cancelled) instead. #}
+  {% if run.status == "completed" %}
+  <dt>Finished</dt>
+  <dd>{% if run_finished_at %}<time datetime="{{ run_finished_at.isoformat() }}">{{ run_finished_at.strftime("%Y-%m-%d %H:%M") }} UTC</time>{% else %}<span class="oc-muted">Time not recorded</span>{% endif %}</dd>
+  {% elif run_terminal %}
+  {% if run.current_stage %}
+  <dt>Stopped at</dt>
+  <dd>{{ humanize_stage(run.current_stage) }}</dd>
+  {% endif %}
+  {% else %}
   <dt>Current stage</dt>
   <dd>{{ humanize_stage(run.current_stage) if run.current_stage else "Not started" }}</dd>
+  {% endif %}
 </dl>
 
 {% if run.error %}

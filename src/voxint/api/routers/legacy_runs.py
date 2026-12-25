@@ -1144,6 +1144,20 @@ def runs_live_rows(
     return response
 
 
+def run_finished_at(run: PipelineRun, stage_runs: list[StageRun]) -> datetime | None:
+    """When a completed run's last stage attempt finished; ``None`` otherwise.
+
+    Only a completed run gets a finish time: a failed or cancelled run did not
+    finish, and its latest stage timestamp would not say when it stopped.
+    ``None`` also covers a completed run with no recorded stage times (a seeded
+    tutorial run), which the template renders as "not recorded".
+    """
+    if run.status != RunStatus.COMPLETED.value:
+        return None
+    finished = [s.finished_at for s in stage_runs if s.finished_at is not None]
+    return max(finished) if finished else None
+
+
 def build_run_detail_context(
     run_id: uuid.UUID,
     request: Request,
@@ -1195,6 +1209,10 @@ def build_run_detail_context(
         "request": request,
         "run": run,
         "stage_runs": stage_runs,
+        # When a completed run's last stage finished, for the Summary card. A
+        # completed run has no current stage, so "Current stage" would only ever
+        # read "Not started" there.
+        "run_finished_at": run_finished_at(run, stage_runs),
         # Which model actually answered each stage, from that stage's
         # latest completed attempt (A1 provenance). "Not recorded" for
         # legacy runs stamped before this existed.

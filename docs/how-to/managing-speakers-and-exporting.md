@@ -201,6 +201,13 @@ at the bottom of the picker:
 Plain text and Markdown also offer a **reading copy** (no timestamps) alongside
 the **timed** version.
 
+Each file is named after the recording and the copy it is, so two downloads
+never overwrite each other. For a recording called `interview.wav`, the reading
+copy saves as `interview - reading.txt`, the timed copy as
+`interview - timed.txt`, and the subtitles as `interview.srt`. Enhanced, raw
+and translated copies add a note in brackets, such as
+`interview - reading (raw).txt` or `interview - timed (fr).md`.
+
 If you have translated the transcript, the menu also lists a row of downloads
 per translated language. See
 [Translate transcripts](translating-transcripts.md).
