@@ -984,8 +984,25 @@ How it is built:
   A filler directly followed by a closing quotation mark is a quoted word and
   stays. This is English only: `uh-huh`, `mm-hmm`, `hmm`, `like` and `you
   know` stay with the default list.
+  The run's detected language (`pipeline_runs.detected_language`, #124) selects
+  the preset (#756). Only English (`en`) has one. A run with no detected
+  language (transcribed before #124 stored it) keeps the English preset, as the
+  LLM clean-up does. A run detected in any other language gets no preset
+  entries and no environment entries: only the saved settings entries under its
+  own language code (`fillers_add["de"]`, say) apply, and the saved English
+  lists do not. The console has no editor for those entries yet. Every surface
+  states the reason, so nothing falls back to English silently:
+  the md comment reads `<!-- Filler words left out: 0. No built-in filler list
+  for German (de) yet, so no filler words were removed. The saved transcript is
+  unchanged. -->`, or `...; only your own additions are removed: äh. ...` when
+  that language has saved additions; `voxint export --drop-fillers` prints
+  `Left out 0 filler words. No built-in filler list for German (de) yet, so no
+  filler words were removed.`; read mode adds the same sentence; and the media
+  editor detects no filler to keep. A new language is enabled in
+  `src/voxint/export/filler_lists.py` together with native-speaker reviewed
+  fixtures, pinned by `tests/contracts/test_filler_language_registry.py`.
   `VOXINT_FILLERS_ADD` and `VOXINT_FILLERS_KEEP` accept comma-separated English
-  entries and default to blank. Use letters, apostrophes and single inner hyphens,
+  entries, applied to English and undetected runs only, and default to blank. Use letters, apostrophes and single inner hyphens,
   with at most 5 words and 40 characters per entry and 100 entries per list.
   A list saved on the settings page wins over the corresponding environment list;
   an unset list inherits it. The API reads these variables at start-up, so restart
@@ -1018,7 +1035,7 @@ How it is built:
   `Left out 12 filler words (preset en-1, 2 added, 1 kept).` The added and kept
   numbers count the same entries the comment names. Stdout carries only
   the document (or the `wrote PATH` line with `-o`).
-  `voxint fillers show` prints the preset version, tier 1, the tier 2
+  `voxint fillers show` prints the English preset version, tier 1, the tier 2
   suggestions (`*` marks the added ones), the add and keep lists with their
   sources, any keep entries with no effect, and the effective list. It reads the
   saved lists from the database and exits 2 if the database is unreachable or
@@ -1126,7 +1143,10 @@ a download with the same options hold the same words. With a filter on:
   The count is of words: punctuation that went with a filler is not counted.
   Repeats are counted after fillers are removed. When the filler list in effect
   differs from the preset, the line adds "Filler words are matched using your
-  filler list." with a link to the settings section (`/settings#fillers`). In a
+  filler list." with a link to the settings section (`/settings#fillers`). For
+  a run whose language has no preset, the line instead adds the reason, for
+  example "No built-in filler list for German (de) yet, so no filler words were
+  removed." In a
   multi-user install, only an admin sees the link; others see plain text,
   because Settings is admin-only.
 - If the filters remove every word, the page says "The filters left out every

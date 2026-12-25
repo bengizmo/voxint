@@ -152,7 +152,7 @@ from voxint.app_settings import (
     get_app_settings,
     ready_tutorial_run_id,
     resolve_effective_enrichment_names_enabled,
-    resolve_effective_filler_list,
+    resolve_run_filler_list,
 )
 from voxint.config import Settings
 from voxint.db.models import (
@@ -1541,7 +1541,7 @@ def _export_transcript(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
         filler_list = (
-            resolve_effective_filler_list(get_app_settings(session), request.app.state.settings)
+            resolve_run_filler_list(session, run_id, request.app.state.settings)
             if drop_fillers
             else None
         )
