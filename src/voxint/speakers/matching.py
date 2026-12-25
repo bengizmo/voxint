@@ -651,7 +651,8 @@ def _unit(vector: np.ndarray) -> np.ndarray | None:
     norm = float(np.linalg.norm(vector))
     if not math.isfinite(norm) or norm == 0.0:
         return None
-    return vector / norm
+    unit: np.ndarray = vector / norm
+    return unit
 
 
 @dataclass(frozen=True)
