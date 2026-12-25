@@ -216,7 +216,9 @@
                gap: 2px; padding: var(--space-3) var(--space-2);
                background: var(--surface); border-right: 1px solid var(--line);
                position: sticky; top: 0; align-self: flex-start;
-               max-height: 100vh; overflow: visible; }
+               /* Full viewport height so the rail's surface reaches the bottom
+                  of the window on short pages, not just the end of its links. */
+               height: 100vh; max-height: 100vh; overflow: visible; }
     .icon-rail .brand-square { display: flex; align-items: center;
                justify-content: center; width: 32px; height: 32px;
                border-radius: var(--r-sm); background: var(--accent);
@@ -278,6 +280,9 @@
     .command-bar .cb-breadcrumb { font-family: var(--font-mono); font-weight: 500;
               font-size: var(--t-xs); color: var(--ink); white-space: nowrap; }
     .command-bar .cb-breadcrumb .cb-sep { color: var(--ink-3); padding: 0 .35em; }
+    /* Names people read (a recording, a speaker, a project) use the body font:
+       in mono an "i" reads as a "1". Mono stays for ids and the section path. */
+    .command-bar .cb-breadcrumb .cb-name { font-family: var(--font-ui); }
     .command-bar .cb-summary { font-size: var(--t-sm); color: var(--ink-2);
               white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .command-bar .cb-spacer { flex: 1; }
@@ -385,7 +390,7 @@
       :root.js .icon-rail { display: none; }
       :root.js[data-mobile-nav="open"] .icon-rail { display: flex;
               flex-direction: row; justify-content: center; flex-wrap: wrap;
-              position: static; width: auto; max-height: none; gap: var(--space-2);
+              position: static; width: auto; height: auto; max-height: none; gap: var(--space-2);
               border-right: 0; border-bottom: 1px solid var(--line);
               padding: var(--space-2); }
       :root.js[data-mobile-nav="open"] .icon-rail nav { flex-direction: row;
@@ -393,7 +398,7 @@
       :root.js[data-mobile-nav="open"] .rail-bottom { margin-top: 0;
               flex-direction: row; }
       :root.js[data-mobile-nav="open"] .icon-rail .rail-tip { display: none; }
-      .icon-rail { position: static; width: auto; max-height: none;
+      .icon-rail { position: static; width: auto; height: auto; max-height: none;
               flex-direction: row; justify-content: center; flex-wrap: wrap;
               border-right: 0; border-bottom: 1px solid var(--line); }
       .icon-rail nav { flex-direction: row; flex-wrap: wrap;
@@ -832,6 +837,8 @@
        through on a soft danger wash so it reads as removed in both themes. */
     .cleanup-removed { text-decoration: line-through; color: var(--ink-3);
                  background: var(--danger-soft); }
+    /* Verified line marker (P11): a quiet green check beside the timecode. */
+    .tp-verified-mark { color: var(--ok); font-weight: 600; margin-right: .4rem; user-select: none; }
     .tp-uncertain-chip { font-size: .68rem; text-transform: uppercase; letter-spacing: .03em;
                  color: var(--uncertain); border: 1px solid var(--uncertain); border-radius: var(--r-sm);
                  padding: 0 .35rem; margin-right: .4rem; white-space: nowrap; }
