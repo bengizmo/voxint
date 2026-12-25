@@ -227,6 +227,31 @@ def format_clock_time(at: datetime, *, now: datetime) -> str:
     return format_age(at, now=now)
 
 
+def total_duration_parts(seconds: float | None) -> tuple[str, str]:
+    """A total amount of audio as a ``(value, unit)`` pair for stat tiles.
+
+    Below a minute it counts seconds, below an hour whole minutes, and from an
+    hour up hours (one decimal under ten hours). So an 11-second first upload
+    reads "11 s", not "0 min", and eight minutes reads "8 min", not "0 hours".
+    Nothing at all (zero, unknown or a nonsense value) reads "0 min".
+    """
+    if seconds is None or not math.isfinite(seconds) or seconds <= 0:
+        return ("0", "min")
+    if seconds < 60:
+        return (str(max(1, int(seconds))), "s")
+    if seconds < 3600:
+        return (str(int(seconds // 60)), "min")
+    hours = seconds / 3600
+    value = f"{hours:.1f}".removesuffix(".0") if hours < 10 else f"{hours:,.0f}"
+    return (value, "hour" if value == "1" else "hours")
+
+
+def format_total_duration(seconds: float | None) -> str:
+    """:func:`total_duration_parts` as one phrase: "11 s", "8 min", "2.5 hours"."""
+    value, unit = total_duration_parts(seconds)
+    return f"{value} {unit}"
+
+
 def format_compact_duration(seconds: float | None) -> str:
     """A run wall-clock as ``XmYYs`` or ``XhYYm``; ``...`` when unknown."""
     if seconds is None or not math.isfinite(seconds) or seconds < 0:
@@ -467,6 +492,26 @@ def confidence_band(score: float | None) -> str:
     if score >= 0.5:
         return "possible"
     return "low"
+
+
+MEDIA_ROOT_DISPLAY_NAME = "Media folder"
+
+
+def is_media_root_path(path: str | None) -> bool:
+    """True when a folder path is the media root itself (stored as ``"."``)."""
+    return path is not None and path.strip() in ("", ".")
+
+
+def folder_display_name(path: str) -> str:
+    """A registered folder's media-root-relative path as the operator reads it.
+
+    The media root itself is stored as ``"."`` (the relative path of the root),
+    which reads as a stray dot in a table or a picker; it shows as "Media
+    folder" instead. Every other folder keeps its path unchanged.
+    """
+    if is_media_root_path(path):
+        return MEDIA_ROOT_DISPLAY_NAME
+    return path
 
 
 def folder_label(source_path: str) -> str | None:

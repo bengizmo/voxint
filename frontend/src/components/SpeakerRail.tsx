@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, apiFetch } from "../lib/api-client";
 import type { WordMarkUndo } from "../lib/word-marks";
 import type { WriteGuard } from "../lib/editor-mutations";
+import { withEnrolledName } from "../lib/enroll-undo";
+import { countNoun } from "../lib/format";
 import { makeNonce } from "../lib/nonce";
 import { SpeakerCombobox } from "./SpeakerCombobox";
 import {
@@ -28,7 +30,9 @@ export interface LabelsResult {
 
 export type UndoPayload =
   | WordMarkUndo
-  | { kind: "enroll"; decisionId: string; expiresAt: string }
+  // speakerName is filled in client-side from the enroll response, so the
+  // toast can name the person the operator just created.
+  | { kind: "enroll"; decisionId: string; expiresAt: string; speakerName?: string }
   | { kind: "merge"; mergeNonce: string; expiresAt: string }
   | { kind: "decide"; decisionId: string; expiresAt: string }
   | { kind: "relabel"; decisionId: string; expiresAt: string };
@@ -78,7 +82,7 @@ function RulingRow({
       ? "Reassign to…"
       : confirmable
         ? "Someone else…"
-        : "Known person…";
+        : "Name this voice…";
 
   return (
     <>
@@ -98,8 +102,9 @@ function RulingRow({
         <SpeakerCombobox
           speakers={speakers}
           mode="command"
-          label={`${state.label}: choose who this is`}
+          label={`Name this voice (${state.label})`}
           placeholder={placeholder}
+          hint="Pick someone or type a new name"
           disabled={busy}
           onSelect={(id) => onDecide(state.label, "assign", id)}
           onCreate={(name) => onEnroll(state.label, name)}
@@ -173,7 +178,7 @@ function SpeakerCard({
       <p className="muted text-sm">{copy.detail}</p>
       <div className="flex items-center">
         <p className="muted text-sm">
-          {state.turnCount} turns, {Math.round(state.totalSeconds)}s.
+          {countNoun(state.turnCount, "turn")}, {Math.round(state.totalSeconds)}s.
           {state.llmHintName && (
             <> Heard name (unverified): &ldquo;{state.llmHintName}&rdquo;.</>
           )}
@@ -444,7 +449,7 @@ function MergePanel({
               {s.label}
               <span className="muted">
                 {" "}
-                ({s.turnCount} turns
+                ({countNoun(s.turnCount, "turn")}
                 {s.speakerName ? `, ${s.speakerName}` : ""})
               </span>
             </label>
@@ -492,7 +497,7 @@ function MergePanel({
           <div className="my-1" aria-live="polite">
             <p className="text-sm">
               Merge {preview.labels.join(", ")} → {preview.speakerName} (
-              {preview.turnsMoved} turns moved).
+              {countNoun(preview.turnsMoved, "turn")} moved).
             </p>
             <button
               type="button"
@@ -643,7 +648,7 @@ export function SpeakerRail({
           },
         );
         const data = (await res.json()) as LabelsResult;
-        adoptResult(data);
+        adoptResult(withEnrolledName(data, label, displayName));
         return true;
       } catch (err) {
         if (err instanceof ApiError && err.conflictKind === "claim") {

@@ -7,14 +7,18 @@ import pytest
 from voxint.api.home_query import ActivityItem
 from voxint.api.presentation import (
     confidence_band,
+    folder_display_name,
     folder_label,
     format_age,
     format_duration,
     format_size,
+    format_total_duration,
     friendly_media_label,
     humanize_stage,
     humanize_stage_progress,
     humanize_status,
+    is_media_root_path,
+    total_duration_parts,
 )
 
 # ---- friendly_media_label ---------------------------------------------------
@@ -614,3 +618,56 @@ def test_recorded_from_snapshot() -> None:
 
     assert recorded_from_snapshot({"recorded": "2026-10-02"}) == date(2026, 10, 2)
     assert recorded_from_snapshot({"recorded": " 2026-10-02 "}) == date(2026, 10, 2)
+
+
+# ---- folder_display_name / is_media_root_path (UX audit B4) ----------------
+
+
+@pytest.mark.parametrize("path", [".", " . ", ""])
+def test_media_root_reads_as_media_folder(path: str) -> None:
+    assert is_media_root_path(path)
+    assert folder_display_name(path) == "Media folder"
+
+
+@pytest.mark.parametrize("path", ["interviews", "2026/council", "./x", ".hidden"])
+def test_registered_subfolder_keeps_its_path(path: str) -> None:
+    assert not is_media_root_path(path)
+    assert folder_display_name(path) == path
+
+
+def test_no_folder_is_not_the_media_root() -> None:
+    assert not is_media_root_path(None)
+
+
+# ---- total_duration_parts / format_total_duration (UX audit B7) ------------
+
+
+@pytest.mark.parametrize(
+    "seconds, expected",
+    [
+        (None, ("0", "min")),
+        (0.0, ("0", "min")),
+        (-3.0, ("0", "min")),
+        (float("nan"), ("0", "min")),
+        (float("inf"), ("0", "min")),
+        (0.4, ("1", "s")),
+        (11.2, ("11", "s")),
+        (59.9, ("59", "s")),
+        (60.0, ("1", "min")),
+        (8 * 60 + 30, ("8", "min")),
+        (3599.0, ("59", "min")),
+        (3600.0, ("1", "hour")),
+        (5400.0, ("1.5", "hours")),
+        (9.99 * 3600, ("10", "hours")),
+        (12.4 * 3600, ("12", "hours")),
+        (1234 * 3600, ("1,234", "hours")),
+    ],
+)
+def test_total_duration_parts(seconds: float | None, expected: tuple[str, str]) -> None:
+    assert total_duration_parts(seconds) == expected
+
+
+def test_format_total_duration_joins_value_and_unit() -> None:
+    assert format_total_duration(11) == "11 s"
+    assert format_total_duration(8 * 60) == "8 min"
+    assert format_total_duration(2.5 * 3600) == "2.5 hours"

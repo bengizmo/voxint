@@ -4,7 +4,7 @@
     <span>
       <a href="/runs/{{ it.run_id }}" class="media-title" style="color:var(--ink);text-decoration:none"
          title="{{ it.source_path }}">{{ friendly_media_label(it.title, it.source_path) }}</a>
-      {% if it.folder_path %}<br><span class="oc-muted" style="font-size:var(--t-sm)">{{ it.folder_path }}</span>{% endif %}
+      {% if it.folder_path and not is_media_root_path(it.folder_path) %}<br><span class="oc-muted" style="font-size:var(--t-sm)">{{ it.folder_path }}</span>{% endif %}
       <br><span class="run-id-secondary oc-muted" style="font-size:var(--t-sm)"><code>{{ it.run_id.hex[:8] }}</code></span>
     </span>
     <span>

@@ -2,7 +2,7 @@
 {% from "fragments/export_menu.html" import export_menu %}
 {% block title %}Voxint — {{ media_label }}{% endblock %}
 
-{% block cb_breadcrumb %}media / <strong>{{ media_label|lower|replace(" ", "-") }}</strong>{% endblock %}
+{% block cb_breadcrumb %}media / <strong class="cb-name">{{ media_label }}</strong>{% endblock %}
 {% block cb_summary %}
 {%- if selected_run -%}
   {{ selected_run.status }}

@@ -2,7 +2,7 @@
 {% from "fragments/_chips.html" import chip %}
 {% block title %}Voxint — {{ speaker.display_name }}{% endblock %}
 
-{% block cb_breadcrumb %}speakers / <strong>{{ speaker.display_name|lower|replace(" ", "-") }}</strong>{% endblock %}
+{% block cb_breadcrumb %}speakers / <strong class="cb-name">{{ speaker.display_name }}</strong>{% endblock %}
 {% block cb_summary %}
 {%- if aggregate.verified %}{{ chip("verified by you") }}{% elif aggregate.files > 0 %}{{ chip("needs review") }}{% endif -%}
 {% endblock %}
@@ -160,7 +160,7 @@ and web research is off. Restore the speaker from the
       <span>
         {%- set run = runs_by_id.get(a.run_id) -%}
         {%- if run and run.media_item and run.media_item.media_folder -%}
-          {{ run.media_item.media_folder.path }}
+          {{ folder_display_name(run.media_item.media_folder.path) }}
         {%- else -%}<span class="oc-muted">–</span>{%- endif -%}
       </span>
       <span class="num">{{ format_duration(a.seconds) }}</span>

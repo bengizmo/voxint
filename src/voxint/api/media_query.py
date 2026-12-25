@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select, Subquery
 
 from voxint.adjudication.resolver import review_needed_label_count
+from voxint.api.presentation import format_total_duration
 from voxint.db.models import (
     MediaFolder,
     MediaItem,
@@ -221,18 +222,10 @@ def media_summary(
         for r in ungrouped
         if r.duration_seconds is not None and math.isfinite(r.duration_seconds)
     )
-    hours = total_seconds / 3600
-    if hours >= 10:
-        total_hours = f"{hours:.0f} hrs"
-    elif hours >= 1:
-        total_hours = f"{hours:.1f} hrs"
-    else:
-        minutes = total_seconds / 60
-        total_hours = f"{minutes:.0f} min"
     return MediaSummary(
         folder_count=folder_count,
         file_count=file_count,
-        total_hours=total_hours,
+        total_hours=format_total_duration(total_seconds),
     )
 
 

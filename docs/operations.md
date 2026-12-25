@@ -1036,8 +1036,12 @@ How it is built:
 - **Fillers.** `--drop-fillers` or `?fillers=drop` removes standalone `um`, `uh`,
   `umm`, `uhh`, `uhm` and `erm`, ignoring case. A following comma, semicolon or
   colon goes with the word. A following period, question mark or exclamation
-  mark moves to preceding text when needed. A comma before a filler stays:
-  `I think, um, that` becomes `I think, that`. When a filler starts a sentence,
+  mark moves to preceding text when needed. When commas set a filler off on
+  both sides, both go: `I think, um, that` becomes `I think that`. The first
+  comma stays after the opening word of a sentence (`So, um, I` becomes `So,
+  I`), after a short word such as `yeah`, `okay` or `well`, between two numbers
+  and inside a quotation. A semicolon or colon before a filler stays. Per-word
+  omits and the LLM clean-up text follow the same rules. When a filler starts a sentence,
   the next word is re-capitalised. An utterance made only of fillers disappears.
   A filler directly followed by a closing quotation mark is a quoted word and
   stays. This is English only: `uh-huh`, `mm-hmm`, `hmm`, `like` and `you
