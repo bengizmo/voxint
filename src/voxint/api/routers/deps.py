@@ -45,19 +45,23 @@ from voxint.api.languages import language_label
 from voxint.api.palette import palette_destinations
 from voxint.api.presentation import (
     confidence_band,
+    folder_display_name,
     folder_label,
     format_age,
     format_clock_time,
     format_compact_duration,
     format_duration,
     format_size,
+    format_total_duration,
     friendly_media_label,
     humanize_error,
     humanize_stage,
     humanize_stage_progress,
     humanize_status,
+    is_media_root_path,
     normalize_error,
     title_from_snapshot,
+    total_duration_parts,
 )
 from voxint.api.resource_status import (
     device_state,
@@ -483,6 +487,8 @@ templates.env.globals["format_size"] = format_size
 templates.env.globals["format_age"] = format_age
 templates.env.globals["format_clock_time"] = format_clock_time
 templates.env.globals["format_compact_duration"] = format_compact_duration
+templates.env.globals["format_total_duration"] = format_total_duration
+templates.env.globals["total_duration_parts"] = total_duration_parts
 templates.env.globals["humanize_stage"] = humanize_stage
 templates.env.globals["humanize_stage_progress"] = humanize_stage_progress
 templates.env.globals["humanize_status"] = humanize_status
@@ -497,6 +503,8 @@ templates.env.globals["short_uuid"] = short_uuid
 templates.env.globals["device_state"] = device_state
 templates.env.globals["confidence_band"] = confidence_band
 templates.env.globals["folder_label"] = folder_label
+templates.env.globals["folder_display_name"] = folder_display_name
+templates.env.globals["is_media_root_path"] = is_media_root_path
 
 
 # Plugin template loading (issue #138, rule 10). Plugin settings sections and

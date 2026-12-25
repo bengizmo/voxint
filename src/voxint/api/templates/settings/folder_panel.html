@@ -17,7 +17,7 @@
     <ul class="registered-folders">
       {% for f in folder_rows %}
       <li>
-        <code>{{ "your media root" if f.rel == "." else f.rel }}</code>
+        {% if is_media_root_path(f.rel) %}{{ folder_display_name(f.rel) }}{% else %}<code>{{ f.rel }}</code>{% endif %}
         {% if f.missing %}<span class="muted">(no longer on disk)</span>{% endif %}
 
         <form method="post" action="{{ folders_mutate_action }}"

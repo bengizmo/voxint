@@ -178,7 +178,8 @@ def test_llm_punctuation_and_casing_are_ignored() -> None:
     assert isinstance(outcome, Accepted)
     # Latest occurrences are kept on ties, so the restart's "I" survives.
     assert _deleted_texts(line, outcome) == ["I", "mean,", "uh,"]
-    assert render_cleaned(line, outcome.deleted) == "I think it's, fine."
+    # #792: the comma that only set off "uh" goes with it.
+    assert render_cleaned(line, outcome.deleted) == "I think it's fine."
 
 
 def test_protection_preferring_alignment_keeps_the_protected_occurrence() -> None:

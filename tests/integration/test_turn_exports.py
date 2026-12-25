@@ -1003,7 +1003,7 @@ def test_custom_filler_list_all_surfaces_and_storage(
     )
     assert console.status_code == public.status_code == 200
     assert streamed.out.encode() == path.read_bytes() == console.content == public.content
-    cleaned = "It was, big. um I mean, we left."
+    cleaned = "It was big. um I mean, we left."
     assert cleaned in console.text
     comment = (
         "<!-- Filler words left out: 3. Preset en-1; also removed: you know; kept: um. "
