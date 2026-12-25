@@ -180,6 +180,75 @@ def test_media_fetch_matches_the_ingest_backend(
     assert published == [media_run_id]
 
 
+def test_media_upload_json_replay_returns_same_media_id(
+    client: TestClient, published: list[uuid.UUID]
+) -> None:
+    """A same-submission re-POST (a retried upload) names the same recording."""
+    body = _wav_bytes()
+    sub_id = uuid.uuid4().hex
+    ids = []
+    for _ in range(2):
+        resp = client.post(
+            "/media/submit",
+            files={"file": ("clip.wav", body, "audio/wav")},
+            data=_data(CSRF_MEDIA_SUBMIT, submission_id=sub_id),
+            headers={"Accept": "application/json"},
+            follow_redirects=False,
+        )
+        assert resp.status_code == 200
+        ids.append((resp.json()["media_id"], resp.json()["run_id"]))
+    assert ids[0] == ids[1]
+    # The library region the panel re-fetches now lists the upload.
+    page = client.get("/media").text
+    assert "clip.wav" in page[page.index('<div id="media-library">') :]
+
+
+def _panel_tag(body: str, panel_id: str) -> str:
+    start = body.index(f'<div id="{panel_id}"')
+    return body[start : body.index(">", start) + 1]
+
+
+@pytest.mark.parametrize("add", ["upload", "server", "fetch"])
+def test_media_add_param_opens_that_panel(client: TestClient, add: str) -> None:
+    """?add=<panel> renders that Add-media panel open server-side (no JS needed);
+    the other panels stay hidden."""
+    body = client.get(f"/media?add={add}").text
+    for panel in ("upload", "server", "fetch"):
+        tag = _panel_tag(body, f"{panel}-panel")
+        assert ("hidden" in tag) is (panel != add), tag
+
+
+@pytest.mark.parametrize("add", ["", "bogus", "upload-panel"])
+def test_media_add_param_unknown_opens_nothing(client: TestClient, add: str) -> None:
+    body = client.get(f"/media?add={add}").text
+    for panel in ("upload", "server", "fetch"):
+        assert "hidden" in _panel_tag(body, f"{panel}-panel")
+
+
+def test_media_upload_choose_button_markup(client: TestClient) -> None:
+    """The styled "Choose files" control is a real button, rendered hidden for the
+    no-JS page (the script reveals it). The drop zone is a div and only its text
+    is the file input's label, since a label may not also contain the button."""
+    body = client.get("/media?add=upload").text
+    assert (
+        '<button type="button" class="dropzone-button" data-dropzone-button hidden>'
+        "Choose files</button>"
+    ) in body
+    assert (
+        '<div class="dropzone" data-dropzone><label for="upload-file" data-dropzone-label>'
+    ) in body
+    assert '<input id="upload-file" type="file" name="file" required>' in body
+
+
+def test_media_library_region_wraps_empty_state(client: TestClient) -> None:
+    """The upload panel re-fetches #media-library after a batch, so the region
+    must exist even for an empty library (a first upload) and hold the rows."""
+    body = client.get("/media").text
+    assert '<div id="media-library">' in body
+    region = body[body.index('<div id="media-library">') :]
+    assert "No media yet." in region
+
+
 def test_media_forms_render_with_picker(client: TestClient) -> None:
     body = client.get("/media").text
     assert 'action="/media/submit"' in body
@@ -210,9 +279,11 @@ def test_media_upload_json_success(
     assert data["enqueue"] == "published"
     run_id = uuid.UUID(data["run_id"])
     with session_factory() as session:
-        _, run = _media_and_run(session, f"incoming/{sub_id}/clip.wav")
+        media, run = _media_and_run(session, f"incoming/{sub_id}/clip.wav")
         assert run.id == run_id
         assert run.status == RunStatus.QUEUED.value
+        # The upload panel builds each finished row's "Open" link from this id.
+        assert data["media_id"] == str(media.id)
 
 
 def test_media_upload_json_deferred(

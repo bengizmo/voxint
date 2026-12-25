@@ -115,6 +115,8 @@ router = APIRouter(dependencies=[Depends(require_onboarded)])
 # convention), so a bookmarked value never breaks the page.
 _VIEWS: Final[tuple[str, ...]] = ("table", "cards")
 _DEFAULT_VIEW: Final[str] = "table"
+# Add-media panels a ``?add=`` deep link may open (Home's upload buttons use "upload").
+_ADD_PANELS: Final[tuple[str, ...]] = ("upload", "server", "fetch")
 
 
 MEDIA_BULK_LIMIT: Final[int] = 500
@@ -377,6 +379,7 @@ def _library_context(
     search: str = "",
     status: str = "",
     cursor: MediaCursor | None = None,
+    open_panel: str = "",
 ) -> dict[str, Any]:
     """The full /media render context, shared by the GET page and every error
     re-render.
@@ -389,7 +392,9 @@ def _library_context(
     ``trashed`` selects the trash item view and is mutually exclusive with archived
     at the GET route. ``selected_ids``/``attempted_folder_id`` let a rejected bulk
     action re-check the operator's boxes and target instead of silently dropping
-    them. ``search`` and ``status`` narrow the listing.
+    them. ``search`` and ``status`` narrow the listing. ``open_panel`` names the
+    Add-media panel to render already open (``?add=upload`` from Home), so the
+    deep link works without JavaScript; any other value opens nothing.
     """
     selected_sort = _safe_sort(sort)
     selected_view = _safe_view(view)
@@ -496,6 +501,7 @@ def _library_context(
         "status": selected_status,
         "statuses": STATUS_LABELS,
         "is_filtered": bool(clean_search or selected_status),
+        "open_panel": open_panel if open_panel in _ADD_PANELS else "",
     }
     if open_folder and selected_view == "cards":
         for g in folder_groups:
@@ -530,6 +536,7 @@ def media_library_page(
     q: str | None = None,
     status: str | None = None,
     cursor: str | None = None,
+    add: str | None = None,
 ) -> Response:
     settings: Settings = request.app.state.settings
     show_trashed = trashed == "1"
@@ -566,6 +573,7 @@ def media_library_page(
         search=q or "",
         status=status or "",
         cursor=parsed_cursor,
+        open_panel=add or "",
     )
     if request.headers.get("HX-Request"):
         return templates.TemplateResponse(request, "media/_results.html", context)
@@ -620,9 +628,14 @@ def media_submit_upload(
     session.commit()
     published = result.publish()
     if "application/json" in (request.headers.get("accept") or ""):
+        media_id = session.execute(
+            select(PipelineRun.media_item_id).where(PipelineRun.id == result.run_id)
+        ).scalar_one()
         return JSONResponse({
             "ok": True,
             "run_id": str(result.run_id),
+            # The upload panel links the finished row to this recording's editor.
+            "media_id": str(media_id),
             "enqueue": "published" if published else "deferred",
         })
     return _media_redirect(published=published)

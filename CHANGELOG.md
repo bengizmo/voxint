@@ -7,6 +7,28 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 ## [Unreleased]
 
 ### Fixed
+- **Adding media from Home takes one click**. Home's **+ Add media** and
+  **Upload a recording** buttons (and the Runs page's **+ Add media**) open
+  `/media?add=upload`, which renders the upload area already open, with or
+  without JavaScript. `?add=server` and `?add=fetch` open the other two panels.
+- **Uploads show where they went**. When a batch finishes, the library below
+  the upload area refreshes in place, so the new recordings appear without a
+  reload, and each finished file gets an **Open →** link to its editor. If you
+  have rows ticked, a folder expanded, **Move to folder...** open, or focus in
+  the list, the refresh waits for a **Show new recordings** click instead. The
+  summary says when the current sort, search or folder view keeps a new
+  recording out of the list. The
+  JSON answer from `POST /media/submit` now includes `media_id` for that link.
+  The row's "Finalizing…" label now reads **Saving to the library…**, which is
+  what the server is doing at that point (storing and checksumming the file,
+  adding it to the library and queueing its run). When the broker is down the
+  row says the file is saved and that transcription will start on its own
+  later (the recovery sweep re-sends it), instead of claiming it is queued as
+  normal.
+- **No stale "No file chosen" text** next to queued uploads: the native file
+  input is visually hidden behind a real **Choose files** button that opens the
+  same picker, so it is one Tab stop in every browser. Without JavaScript the
+  native control stays.
 - **Translation job times** (#791). A finished translation and its job now
   record when the model actually finished. They used the time the job started,
   so a translation that took minutes looked almost instant.
