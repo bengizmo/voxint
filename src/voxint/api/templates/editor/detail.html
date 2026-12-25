@@ -6,6 +6,8 @@
 {% block cb_summary %}
 {%- if selected_run -%}
   {{ selected_run.status }}
+{%- elif run_progress -%}
+  {{ run_progress.status }}
 {%- else -%}
   no runs
 {%- endif -%}
@@ -47,7 +49,9 @@
       <dt>Status</dt>
       <dd>
         <span class="chip {{ selected_run.status }}" role="status">{{ selected_run.status }}</span>
-        {% if selected_run.current_stage %}
+        {% if run_progress and run_progress.current_label %}
+          <span class="muted text-sm">{{ run_progress.current_label }}</span>
+        {% elif selected_run.current_stage %}
           <span class="muted text-sm">{{ selected_run.current_stage }}</span>
         {% endif %}
       </dd>
@@ -201,21 +205,14 @@
   </section>
   {% endif %}
 
-{% elif selected_run %}
-  <div class="card">
-    <p>Run <code>{{ selected_run.id.hex[:8] }}</code> is
-    <strong>{{ selected_run.status }}</strong>. The transcript will be
-    available once the run completes.</p>
-    <p><a href="/runs/{{ selected_run.id }}">View run details</a></p>
-  </div>
+{% elif run_progress %}
+  {% with progress = run_progress, media_id = detail.media.id %}
+  {% include "editor/_run_progress.html" %}
+  {% endwith %}
 
 {% else %}
   <div class="card">
-    {% if detail.chooser %}
-    <p>No completed runs yet. Select a run above to view its status.</p>
-    {% else %}
     <p>No runs for this media file yet.</p>
-    {% endif %}
     <p><a href="/media">Back to the library</a></p>
   </div>
 {% endif %}

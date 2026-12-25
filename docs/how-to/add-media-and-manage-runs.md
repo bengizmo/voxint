@@ -264,6 +264,29 @@ the **transcribe** or **diarize & embed** stage, the most common cause is that
 the model services were not running; the run page says so and tells you how to
 start them.
 
+### While a recording is being processed
+
+If you open a recording from the **Media** page before its first run has
+finished, its page shows the same six stages in plain words: **Getting the
+recording**, **Preparing audio**, **Transcribing**, **Separating voices**,
+**Identifying voices** and **Finishing**. Each one is marked **Done**,
+**Working** or **Waiting**. The card says which stage is running, how long that
+stage has taken, and how long the whole run has taken so far. If no worker has
+picked the run up yet, it says the run is waiting for the worker.
+
+The page checks again every few seconds. When the run finishes, it opens the
+transcript by itself. If the run fails or is cancelled, the card says so and
+links to the run page, where you can see the error and try again. If a failed
+run is tried again, the page goes back to showing its progress. A paused run
+stays paused until you click **Resume run** on its run page.
+
+If a run waits in the queue for more than a few minutes, the card suggests
+checking that Voxint's services are running on the **Status** page in
+**Settings**.
+
+The first run after Voxint starts can take a few minutes while the models load
+into memory.
+
 ### Understand a failure
 
 A failed run shows a plain-language reason and a hint for what to do next. If

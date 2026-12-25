@@ -1,0 +1,106 @@
+{#- Run progress card on the editor page (UX audit P2).
+
+   Rendered inline by editor/detail.html when the selected (or latest) run has
+   not completed, and served alone by GET /media/{id}/editor/progress. The card
+   re-polls itself every `poll_seconds`: 3 s while the run is live, 15 s while
+   it is failed (a retry or requeue can still revive it). A settled render
+   (cancelled, or archived) carries no hx-get, so swapping it in stops polling.
+   Each poll sends the status it was rendered with (`seen`); when the status
+   has changed, or the run has completed, the poll answers with HX-Refresh so
+   the whole page (header and run chips included) re-renders, which for a
+   completed run means the editor.
+-#}
+{%- set p = progress -%}
+{%- set run_href = "/runs/" ~ p.run_id -%}
+<section id="run-progress" class="card run-progress" aria-labelledby="run-progress-title"
+  {%- if p.poll_seconds %}
+     hx-get="/media/{{ media_id }}/editor/progress?run={{ p.run_id }}&amp;seen={{ p.status }}"
+     hx-trigger="every {{ p.poll_seconds }}s" hx-swap="outerHTML"{% endif %}>
+  <h2 id="run-progress-title">
+    {%- if p.phase == "failed" -%}The run stopped
+    {%- elif p.phase == "cancelled" -%}The run was cancelled
+    {%- elif p.phase == "completed" -%}The run has finished
+    {%- elif p.phase == "paused" -%}The run is paused
+    {%- elif p.phase == "needs_review" -%}The run is on hold
+    {%- else -%}Working on this recording
+    {%- endif -%}
+  </h2>
+
+  <p class="run-progress-now">
+    {%- if p.phase == "waiting_to_start" -%}
+      Waiting for the worker to start <a href="{{ run_href }}">the run</a>.
+    {%- elif p.phase == "waiting_for_worker" -%}
+      Waiting for the worker to start the next step: {{ p.current_label }}.
+    {%- elif p.phase == "running" -%}
+      Now: <strong>{{ p.current_label }}</strong>
+      {%- if p.stage_seconds is not none %}, running for {{ format_elapsed(p.stage_seconds) }}{% endif %}.
+    {%- elif p.phase == "paused" -%}
+      It is waiting at {{ p.current_label or "the start" }} and will not go on by itself.
+      {%- if progress_can_write %}
+      To continue, click <strong>Resume run</strong> on <a href="{{ run_href }}">the run page</a>.
+      {%- else %}
+      Ask someone who can make changes to resume it on <a href="{{ run_href }}">the run page</a>.
+      {%- endif %}
+    {%- elif p.phase == "needs_review" -%}
+      It is waiting at {{ p.current_label }} and will not go on by itself.
+      <a href="{{ run_href }}">Open the run page</a> to see what it needs.
+    {%- elif p.phase == "failed" -%}
+      It stopped at {{ p.current_label or "the start" }} because of an error{% if p.error %}: {{ p.error }}{% endif %}.
+      {% if p.archived -%}
+      <a href="{{ run_href }}">Open the run page</a> to see what happened.
+      {%- else -%}
+      <a href="{{ run_href }}">Open the run page</a> to see what happened and try again.
+      {%- endif %}
+    {%- elif p.phase == "cancelled" -%}
+      No further steps will run.
+      {% if p.archived -%}
+      <a href="{{ run_href }}">Open the run page</a> for details.
+      {%- else -%}
+      You can restart it from <a href="{{ run_href }}">the run page</a>.
+      {%- endif %}
+    {%- else -%}
+      <a href="/media/{{ media_id }}/editor?run={{ p.run_id }}">Open the transcript</a>.
+    {%- endif -%}
+  </p>
+
+  {% if p.phase != "completed" %}
+  <ol class="run-steps" aria-label="Steps">
+    {% for step in p.steps %}
+    <li class="run-step run-step-{{ step.state }}"{% if step.state == "current" %} aria-current="step"{% endif %}>
+      <span class="run-step-mark" aria-hidden="true"></span>
+      <span class="run-step-label">{{ step.label }}</span>
+      <span class="run-step-state">
+        {%- if step.state == "done" -%}Done{% if step.seconds is not none %}, {{ format_elapsed(step.seconds) }}{% endif %}
+        {%- elif step.state == "current" -%}
+          {%- if p.phase == "running" -%}Working{% if step.seconds is not none %}, {{ format_elapsed(step.seconds) }}{% endif %}
+          {%- elif p.phase == "paused" -%}Paused
+          {%- elif p.phase == "needs_review" -%}Needs review
+          {%- else -%}Next{%- endif -%}
+        {%- elif step.state == "failed" -%}Failed
+        {%- elif step.state == "stopped" -%}Stopped
+        {%- else -%}Waiting
+        {%- endif -%}
+      </span>
+    </li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+
+  {% if p.phase in ("waiting_to_start", "waiting_for_worker", "running") %}
+  <p class="oc-muted text-sm">
+    {%- if p.total_seconds is not none %}Time so far: {{ format_elapsed(p.total_seconds) }}. {% endif -%}
+    This page updates by itself and opens the transcript when the run finishes.
+  </p>
+  <p class="oc-muted text-sm">The first run after start-up can take a few minutes while models load.</p>
+  {% if p.waiting_long %}
+  {% if progress_is_admin %}
+  <p class="oc-muted text-sm">If it does not start, check that Voxint's services are running on the
+    <a href="/settings/status">Status</a> page.</p>
+  {% else %}
+  <p class="oc-muted text-sm">If it does not start, ask your Voxint admin to check that its services are running.</p>
+  {% endif %}
+  {% endif %}
+  {% elif p.phase == "failed" and p.poll_seconds %}
+  <p class="oc-muted text-sm">If the run is tried again, this page goes back to showing its progress.</p>
+  {% endif %}
+</section>

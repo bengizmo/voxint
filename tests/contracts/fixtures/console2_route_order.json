@@ -192,6 +192,12 @@
     ]
   ],
   [
+    "/media/{media_id}/editor/progress",
+    [
+      "GET"
+    ]
+  ],
+  [
     "/media/{media_id}/editor/claim",
     [
       "POST"

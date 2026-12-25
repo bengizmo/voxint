@@ -6,6 +6,20 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Changed
+- **Progress while a recording is processed.** A recording's page used to say
+  only "No completed runs yet" while its first run worked, which could last a
+  few silent minutes. It now lists the six stages in plain words (Getting the
+  recording, Preparing audio, Transcribing, Separating voices, Identifying
+  voices, Finishing), marks each one done, working or waiting, and shows how
+  long the current stage and the whole run have taken. It checks again every
+  3 seconds and opens the transcript by itself when the run finishes. A failed
+  or cancelled run says so and links to its run page; a failed run is still
+  checked every 15 seconds, so a retry brings the progress back. A paused run
+  says it will not go on until you resume it. The card also notes that the
+  first run after start-up can take a few minutes while models load, and after
+  5 minutes in the queue it points to the **Status** page.
+
 ### Fixed
 - **Translation job times** (#791). A finished translation and its job now
   record when the model actually finished. They used the time the job started,

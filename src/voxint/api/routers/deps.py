@@ -65,6 +65,7 @@ from voxint.api.resource_status import (
     short_uuid,
     vram_percent,
 )
+from voxint.api.run_progress import format_elapsed
 from voxint.app_settings import is_onboarded
 from voxint.config import Settings
 from voxint.db.models import PipelineRun, Stage, TranslationJobStatus, UserRole
@@ -475,6 +476,7 @@ templates.env.globals["format_age"] = format_age
 templates.env.globals["format_clock_time"] = format_clock_time
 templates.env.globals["format_compact_duration"] = format_compact_duration
 templates.env.globals["humanize_stage"] = humanize_stage
+templates.env.globals["format_elapsed"] = format_elapsed
 templates.env.globals["humanize_stage_progress"] = humanize_stage_progress
 templates.env.globals["humanize_status"] = humanize_status
 templates.env.globals["humanize_error"] = humanize_error
