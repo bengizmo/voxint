@@ -91,7 +91,8 @@
       <div class="tile-label">SPEAKERS IDENTIFIED</div>
     </div>
     <div class="oc-stat-tile">
-      <div class="tile-value">{{ counts.minutes_transcribed }}<span class="tile-unit">min</span></div>
+      {% set transcribed = total_duration_parts(counts.seconds_transcribed) %}
+      <div class="tile-value">{{ transcribed[0] }}<span class="tile-unit">{{ transcribed[1] }}</span></div>
       <div class="tile-label">TRANSCRIBED</div>
     </div>
   </div>

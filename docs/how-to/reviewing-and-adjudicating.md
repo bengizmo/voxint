@@ -160,7 +160,7 @@ Use the actions on the card:
 | Action | What it does |
 |---|---|
 | **Confirm Jordan** | Records your ruling that this voice is the suggested known person. It does not add a voice sample. |
-| **Someone else…** or **Known person…** | This voice is a different person from your roster: a searchable speaker picker opens where you can type to filter by name, use arrow keys to navigate, and press Enter to select. Type a name that does not exist yet and choose **Create "[name]"** to add them to your roster on the fly; that keeps this voice as their sample. Press **Escape** to close the picker. |
+| **Someone else…** or **Name this voice…** | This voice is a different person from your roster: a searchable speaker picker opens where you can type to filter by name, use arrow keys to navigate, and press Enter to select. Type a name that does not exist yet and choose **Create "[name]"** to add them to your roster on the fly; that keeps this voice as their sample. A note such as "Named Priya." confirms it, with **Undo** beside it. Press **Escape** to close the picker. |
 | **Not a person** | This "voice" is background noise, music, a TV, or someone you do not want in the results. Leaves it out. |
 | **Can't tell** | You genuinely cannot tell who this is. An honest ruling that settles the voice; you can change it later. |
 

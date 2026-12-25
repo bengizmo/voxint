@@ -1,20 +1,35 @@
 """Synthetic F1-F6 cases for word-level, coarse and mixed turns."""
 
 import re
+import uuid
 from collections.abc import Callable
 from dataclasses import replace
 
 import pytest
 
 from tests.unit.filter_inputs import seeded_filler_soups
-from voxint.adjudication.turns import PieceRule, SpeakerTurn, TextMapping, TurnPiece, join_pieces
+from voxint.adjudication.turns import (
+    PieceRule,
+    SpeakerTurn,
+    TextMapping,
+    TurnPiece,
+    WordAnchor,
+    join_pieces,
+)
 from voxint.export import to_markdown_turns
-from voxint.export.filler_lists import DEFAULT_FILLER_LIST, TIER_1, effective_filler_list
+from voxint.export.filler_lists import (
+    DEFAULT_FILLER_LIST,
+    TIER_1,
+    FillerList,
+    effective_filler_list,
+)
 from voxint.export.fillers import (
     _clean_indexed,
     _word_pattern,
+    delete_spans,
     drop_fillers,
     drop_fillers_with_seams,
+    drop_fillers_with_trace,
 )
 from voxint.export.reading import layout_turns
 from voxint.export.turn_filters import apply_turn_filters
@@ -103,7 +118,7 @@ def test_f1_not_fillers(text: str) -> None:
         ("Um. So we start", "So we start"),
         ("Uh? So we start", "So we start"),
         ("Erm! So we start", "So we start"),
-        ("I think, um, that", "I think, that"),
+        ("I think, um, that", "I think that"),
         ("and um; then", "and then"),
         ("and uh: then", "and then"),
         ('"Yes" um.', '"Yes".'),
@@ -144,6 +159,39 @@ def test_f1_not_fillers(text: str) -> None:
     ],
 )
 def test_f2_f3_f4_coarse(text: str, expected: str) -> None:
+    assert cleaned(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # #792: Whisper sets a pause filler off with commas on both sides, so
+        # the comma before it is the pause's, not the sentence's.
+        ("I will, um, call", "I will call"),
+        ("we will, um, call them", "we will call them"),
+        ("I will, um, uh, call", "I will call"),
+        ("this is the, um, the plan", "this is the the plan"),
+        # A sentence-initial word keeps its comma (markers, names, adverbs).
+        ("So, um, I think", "So, I think"),
+        ("Well, uh, maybe", "Well, maybe"),
+        ("John, um, can you", "John, can you"),
+        ("It ended. Yesterday, um, we left", "It ended. Yesterday, we left"),
+        ("Okay, um, uh, next", "Okay, next"),
+        ('"So, um, then', '"So, then'),
+        # A discourse marker keeps its comma mid-sentence too.
+        ("I mean, yeah, um, it works", "I mean, yeah, it works"),
+        ("and then, okay, um, we", "and then, okay, we"),
+        # Digits on both sides keep the separating comma.
+        ("3, um, 4", "3, 4"),
+        ("item 3, um, then", "item 3 then"),
+        # Only a comma on both sides: semicolons and colons keep F2.
+        ("said, um; then", "said, then"),
+        ("said; um, then", "said; then"),
+        # A comma hidden behind a closing quote is the quotation's.
+        ('He said "yes," um, then', 'He said "yes," then'),
+    ],
+)
+def test_f2_comma_sandwich(text: str, expected: str) -> None:
     assert cleaned(text) == expected
 
 
@@ -346,7 +394,7 @@ def test_default_pattern_equality_and_seeded_soups() -> None:
 @pytest.mark.parametrize(
     "text, expected, count",
     [
-        ("It was, you know, big. You know the rules.", "It was, big. You know the rules.", 2),
+        ("It was, you know, big. You know the rules.", "It was big. You know the rules.", 2),
         ("Do you know, sir?", "Do you know, sir?", 0),
         ("And you know, we left.", "And you know, we left.", 0),
         (
@@ -364,13 +412,13 @@ def test_default_pattern_equality_and_seeded_soups() -> None:
         ("It was \u2014 you know, big.", "It was \u2014 you know, big.", 0),
         ("It was \u2013 you know, big.", "It was \u2013 you know, big.", 0),
         ("It was, you know,, big.", "It was, you know,, big.", 0),
-        ("It was,, you know, big.", "It was,, big.", 2),
-        ("It was, you know, I mean, big.", "It was, big.", 4),
+        ("It was,, you know, big.", "It was, big.", 2),
+        ("It was, you know, I mean, big.", "It was big.", 4),
         ("And you know, I mean, big.", "And you know, big.", 2),
-        ("It was, you\t\nknow, big.", "It was, big.", 2),
+        ("It was, you\t\nknow, big.", "It was big.", 2),
         ("It was, you know.", "It was.", 2),
         ("You know, it works.", "It works.", 2),
-        ("It was, You Know, big.", "It was, big.", 2),
+        ("It was, You Know, big.", "It was big.", 2),
         ("It was, you know", "It was,", 2),
         ("You know", "You know", 0),
         ("It was, you know; big.", "It was, big.", 2),
@@ -395,10 +443,12 @@ def test_phrase_piece_ownership_and_pass_composition(boundary: bool) -> None:
     )
     fillers = effective_filler_list(["you know"])
     indexed = _clean_indexed(original.pieces, fillers=fillers)
-    assert indexed == ((0, original.pieces[0]), (4, original.pieces[4]))
+    # F2c (#792): the comma before the removed phrase only set it off.
+    first = replace(original.pieces[0], text="It was")
+    assert indexed == ((0, first), (4, original.pieces[4]))
     result = apply_turn_filters([original], fillers=fillers, drop_repeats=False)
-    assert result.turns == [turn(original.pieces[0], original.pieces[4])]
-    assert join_pieces(result.turns[0].pieces) == "It was, big."
+    assert result.turns == [turn(first, original.pieces[4])]
+    assert join_pieces(result.turns[0].pieces) == "It was big."
     assert result.fillers_removed == 3
 
 
@@ -470,7 +520,7 @@ def test_phrases_only_skip_empty_word_alternation() -> None:
         fillers=effective_filler_list(["you know"], TIER_1),
         drop_repeats=False,
     )
-    assert join_pieces(result.turns[0].pieces) == "It was, big."
+    assert join_pieces(result.turns[0].pieces) == "It was big."
     assert result.fillers_removed == 2
 
 
@@ -510,3 +560,106 @@ def test_phrase_alternation_is_longest_first_for_any_list() -> None:
 def test_entry_with_expanding_case_mapping_matches_its_spelling(entry: str, text: str) -> None:
     result = drop_fillers([turn(piece(text))], fillers=effective_filler_list([entry]))
     assert [join_pieces(t.pieces) for t in result] == ["Well, yes."]
+
+
+# --- F2c (#792) review regressions: omits, keeps, chains, pairs -------------
+
+_SEG = uuid.UUID(int=792)
+
+
+def _anchored(text: str) -> tuple[WordAnchor, ...]:
+    return tuple(
+        WordAnchor(_SEG, i, i + 1, m.start(), m.end())
+        for i, m in enumerate(re.finditer(r"\S+", text))
+    )
+
+
+def _unit(text: str, word: str) -> tuple[uuid.UUID, int, int]:
+    for i, m in enumerate(re.finditer(r"\S+", text)):
+        if m.group() == word:
+            return (_SEG, i, i + 1)
+    raise KeyError(word)
+
+
+def _marked(text: str, marks: dict[str, str], fillers: FillerList = DEFAULT_FILLER_LIST) -> str:
+    anchored = replace(piece(text, coarse=True), anchors=_anchored(text))
+    out, _ = drop_fillers_with_trace(
+        [turn(anchored)], fillers=fillers,
+        marks={_unit(text, word): action for word, action in marks.items()},  # type: ignore[misc]
+    )
+    return "".join(join_pieces(t.pieces) for t, _ in out)
+
+
+_PHRASES = effective_filler_list(["you know", "i mean", "kind of"])
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # A rejected phrase ends the comma context (review H1). The comma
+        # before "you know" is judged before "I mean" is kept: a known edge.
+        ("It was, you know, I mean kind of, big.", "It was I mean kind of, big."),
+        ("It was, you know, I mean, kind of, big.", "It was big."),
+        ("And you know, I mean, big.", "And you know, big."),
+    ],
+)
+def test_f2c_phrase_chains(text: str, expected: str) -> None:
+    assert cleaned_with(text, _PHRASES) == expected
+
+
+def cleaned_with(text: str, fillers: FillerList) -> str:
+    return "".join(
+        join_pieces(t.pieces)
+        for t in drop_fillers([turn(piece(text, coarse=True))], fillers=fillers)
+    )
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # Chained fillers still see the digit after the run (review M2).
+        ("x 3, um, uh, 4", "x 3, 4"),
+        ("x 3, um, uh, then", "x 3 then"),
+        # A one-word parenthetical or list item keeps its closing comma (M4).
+        ("My brother, John, um, came", "My brother, John, came"),
+        ("I think, however, um, that", "I think, however, that"),
+        ("we need red, green, um, blue", "we need red, green, blue"),
+        # A joining word closes no parenthetical (delta review D2).
+        ("I went home, and, um, slept", "I went home, and slept"),
+        ("we tried, but, uh, failed", "we tried, but failed"),
+        ("It was, um, so, uh, big", "It was so, big"),
+        # Known trade-offs, pinned: a vocative or two-item list loses it.
+        ("Hi John, um, how are you", "Hi John how are you"),
+        ("We bought apples, um, pears and bread", "We bought apples pears and bread"),
+    ],
+)
+def test_f2c_guards(text: str, expected: str) -> None:
+    assert cleaned(text) == expected
+
+
+def test_f2c_spares_content_omits() -> None:
+    # An omitted content word is not a pause: list commas stay (review M3).
+    text = "We need red, green, blue, and yellow"
+    assert delete_spans(text, _anchored(text), [_unit(text, "green,")]) == (
+        "We need red, blue, and yellow"
+    )
+    text = "I will, um, call"
+    assert delete_spans(text, _anchored(text), [_unit(text, "um,")]) == "I will call"
+    # The clean-up deletes a phrase word by word; the run is judged (delta D1).
+    text = "I think, I mean, it's fine"
+    assert delete_spans(
+        text, _anchored(text), [(_SEG, 2, 3), _unit(text, "mean,")]
+    ) == "I think it's fine"
+
+
+@pytest.mark.parametrize(
+    "text, marks, expected",
+    [
+        # A kept unit's own comma stays, in every pass (review M1).
+        ("I will, um, you know, call", {"um,": "keep"}, "I will, um, call"),
+        ("I will, um, call", {"will,": "keep", "um,": "omit"}, "I will, call"),
+        ("I will, um, call", {"um,": "omit"}, "I will call"),
+    ],
+)
+def test_f2c_respects_keep_marks(text: str, marks: dict[str, str], expected: str) -> None:
+    assert _marked(text, marks, _PHRASES) == expected
