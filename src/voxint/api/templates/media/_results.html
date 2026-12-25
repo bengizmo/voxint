@@ -84,13 +84,13 @@
     <div class="gt-row gt-folder-row" data-folder="{{ group.folder_id }}" role="row">
       <span>
         <input type="checkbox" class="folder-check" data-folder-check="{{ group.folder_id }}"
-               aria-label="Select all in {{ group.folder_path }}">
+               aria-label="Select all in {{ folder_display_name(group.folder_path) }}">
       </span>
       <span class="gt-folder-name">
         <button type="button" class="folder-toggle" data-expand="{{ group.folder_id }}"
-                aria-expanded="false" aria-label="Expand {{ group.folder_path }}">▸</button>
+                aria-expanded="false" aria-label="Expand {{ folder_display_name(group.folder_path) }}">▸</button>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="var(--ink-2)" aria-hidden="true"><path d="M1.5 2A1.5 1.5 0 000 3.5v9A1.5 1.5 0 001.5 14h13a1.5 1.5 0 001.5-1.5V5a1.5 1.5 0 00-1.5-1.5H7.71L6.85 2.64A1.5 1.5 0 005.57 2H1.5z"/></svg>
-        <span>{{ group.folder_path }}</span>
+        <span>{{ folder_display_name(group.folder_path) }}</span>
         {% if not archived and not trashed %}{{ chip("watched") }}{% endif %}
       </span>
       <span class="num">{{ group.item_count }}</span>
@@ -109,7 +109,7 @@
         {% endif %}
       </span>
       <span class="num">{% if group.latest_date %}{{ format_age(group.latest_date, now=now) }}{% endif %}</span>
-      <span class="gt-action"><a href="#" data-expand="{{ group.folder_id }}" class="folder-open">Open →</a></span>
+      <span class="gt-action"><a href="/media?view=cards&amp;open={{ group.folder_id }}" data-expand="{{ group.folder_id }}" class="folder-open">Open →</a></span>
     </div>
     {% for row in group.items %}
     <div class="gt-row gt-child-row" data-parent="{{ group.folder_id }}" hidden>
@@ -149,7 +149,7 @@
     <span>
       {{ friendly_media_label(row.source_title, row.source_path) }}
       {% if paginated and row.folder_path %}
-      <span class="chip chip-neutral" style="margin-left:var(--space-1)">{{ row.folder_path }}</span>
+      <span class="chip chip-neutral" style="margin-left:var(--space-1)">{{ folder_display_name(row.folder_path) }}</span>
       {% endif %}
       {{ file_missing_notice(row) }}
     </span>
@@ -197,7 +197,7 @@
         <a class="media-folder-card" href="/media?sort={{ sort }}&view=cards&open={{ group.folder_id }}{% if trashed %}&trashed=1{% elif archived %}&archived=1{% endif %}{{ filter_qs }}">
           <div class="mfc-icon">
             <svg width="24" height="24" viewBox="0 0 16 16" fill="var(--ink-2)" aria-hidden="true"><path d="M1.5 2A1.5 1.5 0 000 3.5v9A1.5 1.5 0 001.5 14h13a1.5 1.5 0 001.5-1.5V5a1.5 1.5 0 00-1.5-1.5H7.71L6.85 2.64A1.5 1.5 0 005.57 2H1.5z"/></svg>
-            <span class="mfc-name">{{ group.folder_path }}</span>
+            <span class="mfc-name">{{ folder_display_name(group.folder_path) }}</span>
           </div>
           <p class="mfc-stats">
             {{ group.item_count }} recording{{ "s" if group.item_count != 1 }}

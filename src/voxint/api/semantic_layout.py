@@ -111,7 +111,8 @@ def pca_2d(matrix: np.ndarray) -> np.ndarray:
         pivot = np.argmax(np.abs(components[:, j]))
         if components[pivot, j] < 0:
             components[:, j] = -components[:, j]
-    return centered @ components
+    projected: np.ndarray = centered @ components
+    return projected
 
 
 def stratified_sample(

@@ -2,7 +2,7 @@
 {% from "fragments/_chips.html" import chip %}
 {% block title %}Voxint — {{ detail.name }}{% endblock %}
 
-{% block cb_breadcrumb %}projects / <strong>{{ detail.name }}</strong>{% endblock %}
+{% block cb_breadcrumb %}projects / <strong class="cb-name">{{ detail.name }}</strong>{% endblock %}
 {% block cb_summary %}{{ chip("archived" if detail.archived_at else "active") }}{% endblock %}
 {% block cb_actions %}
 {% if not detail.archived_at %}
@@ -151,7 +151,7 @@
 
 {% if assigned %}
 <p class="notice" role="status">
-  Assigned <code>{{ assigned.path }}</code> to this project.
+  Assigned {% if is_media_root_path(assigned.path) %}the {{ folder_display_name(assigned.path) }}{% else %}<code>{{ assigned.path }}</code>{% endif %} to this project.
   {% if assigned.domain_pack %}
     {% if detail.has_own_config %}
     This project now applies its own {{ own_fields }} instead of the folder's "{{ assigned.domain_pack }}" pack for its recordings; the pack still supplies everything else.
@@ -548,7 +548,7 @@
       <li class="pd-sidebar-item">
         <div class="pd-folder-info">
           <svg class="pd-folder-icon" width="16" height="16" viewBox="0 0 16 16" fill="var(--ink-2)" aria-hidden="true"><path d="M1.5 2A1.5 1.5 0 000 3.5v9A1.5 1.5 0 001.5 14h13a1.5 1.5 0 001.5-1.5V5a1.5 1.5 0 00-1.5-1.5H7.71L6.85 2.64A1.5 1.5 0 005.57 2H1.5z"/></svg>
-          <strong>{{ folder.path }}</strong>
+          <strong>{{ folder_display_name(folder.path) }}</strong>
           <span class="oc-muted">{{ folder.media_count }} item{{ "" if folder.media_count == 1 else "s" }}</span>
           {% if shell.can_write %}
           <form class="inline" method="post"
@@ -578,7 +578,7 @@
           <select name="folder_id" required>
             <option value="" disabled selected>Choose a folder</option>
             {% for folder in detail.assignable %}
-            <option value="{{ folder.id }}">{{ folder.path }}{% if folder.domain_pack %} ({{ folder.domain_pack }} pack){% endif %}</option>
+            <option value="{{ folder.id }}">{{ folder_display_name(folder.path) }}{% if folder.domain_pack %} ({{ folder.domain_pack }} pack){% endif %}</option>
             {% endfor %}
           </select>
         </label>
