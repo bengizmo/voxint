@@ -7,9 +7,11 @@ exactly; do not refactor or "clean up" the assembly loop here. Shared
 post-processing is deduplicated only in Slice 2b, and only after fixture replay
 proves the anchor is stable.
 
-The only additions over the pre-seam code are the ``kind`` descriptor and the
-fail-closed ``verify_device`` hook — both no-ops for the shipped cpu/cuda/rocm
-paths.
+The only additions over the pre-seam code are the ``kind`` descriptor, the
+fail-closed ``verify_device`` hook (both no-ops for the shipped cpu/cuda/rocm
+paths), and the #743 prompt provenance: the load-time ``prompt_budget`` and
+``initial_prompt_used`` read back from the kwargs the decode receives. None of
+them changes what is passed to faster-whisper.
 """
 
 import logging
@@ -19,6 +21,7 @@ import time
 from typing import Any, Literal
 
 from app.backends import TranscribeOptions
+from app.prompt import PromptBudget, budget_from_model
 from app.transcription import (
     DecodeError,
     TranscriptionOutput,
@@ -67,6 +70,8 @@ class Ct2LegacyBackend:
         self.engine_version: str | None = None
         self.runtime: str | None = "ctranslate2"
         self.runtime_version: str | None = None
+        # Prompt token counter + window from the loaded model (#743).
+        self.prompt_budget: PromptBudget | None = None
 
     def verify_device(self) -> None:
         """Fail closed when the requested device has no CT2 backend.
@@ -117,6 +122,7 @@ class Ct2LegacyBackend:
                 revision=revision,
             )
             self.pipeline = BatchedInferencePipeline(model=self.model)
+            self.prompt_budget = budget_from_model(self.model)
             # CT2 got the raw device string above; only the reported name is
             # rewritten to the honest label.
             self.device = resolve_device_name(self.device)
@@ -204,6 +210,7 @@ class Ct2LegacyBackend:
             language=info.language,
             language_probability=language_probability,
             duration_seconds=info.duration,
+            initial_prompt_used=transcribe_kwargs.get("initial_prompt"),
         )
 
     def cleanup_memory(self) -> None:
