@@ -150,6 +150,7 @@ from voxint.embeddings.onnx_embedder import minilm_artifacts_available
 from voxint.enrichment.translation_jobs import translation_gates_open
 from voxint.enrichment.triage import validate_authority_domains
 from voxint.export.filler_lists import (
+    ENGLISH,
     PRESET_VERSION,
     TIER_1,
     TIER_2,
@@ -2134,7 +2135,7 @@ def _fillers_context(row: AppSettings | None, settings: Settings) -> dict[str, A
     )
     context["fillers_keep_text"] = "\n".join(saved["keep"])
     try:
-        filler_list = resolve_effective_filler_list(row, settings)
+        filler_list = resolve_effective_filler_list(row, settings, language=ENGLISH)
     except FillerListError as exc:
         context["fillers_error"] = str(exc)
     else:

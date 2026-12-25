@@ -290,3 +290,28 @@ def test_cancel_during_a_failing_last_call_wins_over_the_failure(failure: Except
     with pytest.raises(CleanupCancelled):
         _run(llm, _lines("Um a"), should_cancel=lambda: flag["cancel"])
     assert len(llm.batches) == 1
+
+
+def test_prompt_version_2_keeps_the_deletions_only_contract() -> None:
+    """#794: v2 adds filler guidance but never relaxes the contract lines the
+    validator relies on; any wording change must bump the version."""
+    from hashlib import sha256
+
+    from voxint.enrichment.producers import cleanup_llm
+
+    system = cleanup_llm._SYSTEM
+    assert cleanup_llm.CLEANUP_PROMPT_VERSION == 2
+    for clause in (
+        "You may only DELETE words.",
+        "Never add, change, respell, reorder or merge words.",
+        "Never delete numbers, negations or names.",
+        "Never merge, drop or reorder lines.",
+        '"you know", "I mean", "kind of"',
+        'Leave "like", "so", "well" and "right" alone.',
+        "Any word the operator asked to keep, even if it is listed above.",
+    ):
+        assert clause in system
+    # The measured text (scored on held-out podcast lines for #794). Changing it
+    # means a new measurement and CLEANUP_PROMPT_VERSION 3.
+    measured = "c71531b0bfc003eb9fb1c350d505cb3d9ff78e0cf19230aab75a9215b3d94e5f"
+    assert sha256(system.encode()).hexdigest() == measured

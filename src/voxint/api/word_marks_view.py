@@ -23,7 +23,7 @@ from voxint.adjudication.turns import (
     selected_text,
 )
 from voxint.adjudication.word_marks import effective_marks
-from voxint.app_settings import get_app_settings, resolve_effective_filler_list
+from voxint.app_settings import resolve_run_filler_list
 from voxint.config import Settings
 from voxint.db.models import SegmentWordMark, TranscriptSegment
 from voxint.export.filler_lists import FillerListError
@@ -57,7 +57,7 @@ def build_word_marks_payload(
     placeable = {key: action for key, action in marks.items() if key in anchored}
     detection_error: str | None = None
     try:
-        filler_list = resolve_effective_filler_list(get_app_settings(session), settings)
+        filler_list = resolve_run_filler_list(session, run_id, settings)
     except FillerListError as exc:
         filler_list, detection_error = None, str(exc)
     filtered = apply_turn_filters(

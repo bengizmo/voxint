@@ -289,7 +289,12 @@ By default, removing filler words leaves out "um", "uh", "umm", "uhh", "uhm" and
 5. Click **Save filler words**. The line **Removed now** shows the full list in
    use.
 
-The list is English and applies to every recording. It changes what the reading
+The list is for recordings Voxint detected as English, and for older recordings
+that have no detected language. Voxint has no built-in filler list for other
+languages yet. For a recording detected as German, for example, it removes no
+filler words, and the reading view and the Markdown download say so: "No
+built-in filler list for German (de) yet, so no filler words were removed." Your
+English list does not apply to it either. The list changes what the reading
 view and the reading-copy downloads leave out. Your saved transcript never
 changes. When your own list is in use, the reading view says so and links back
 to this section.
