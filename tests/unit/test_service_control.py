@@ -65,7 +65,7 @@ def test_noop_controller() -> None:
             elif kind == "native":
                 assert controller.terminal_hint(key, "start") == (
                     f"launchctl bootstrap gui/$(id -u) "
-                    f"~/.voxint-metal/run/{service.launchd_label}.plist"
+                    f"~/Library/LaunchAgents/{service.launchd_label}.plist"
                 )
                 assert controller.terminal_hint(key, "stop") == (
                     f"launchctl bootout gui/$(id -u)/{service.launchd_label}"

@@ -5,8 +5,10 @@
    preserves both. Operator refusals (RosterError) arrive as roster_error.
 
    #245, UX audit B1: the roster splits into three groups. "Waiting for a
-   name" (unverified, still on a "Voice N" placeholder), "Named, not yet
-   confirmed" (unverified, with a real name) and "Known speakers" (verified).
+   name" (unverified, an auto-saved "Voice N" no person has renamed: the
+   naming path's rule, #861), "Named, not yet confirmed" (unverified, any
+   other name, including a "Voice N" a person chose) and "Known speakers"
+   (verified).
    Section headings count their own cards; the TO DO strip is #159's short
    nudge (5+ minutes or saved automatically, capped). Heard-name annotation
    shows the machine-proposed name for unverified speakers. #}
@@ -218,11 +220,13 @@
 <p class="oc-muted">No speakers yet. Voices join the roster when you name them while reviewing a recording.</p>
 {% endif %}
 
-{# Unused voices (UX audit P12): unnamed placeholders no current recording
-   uses, kept (they still match future runs) but out of the default view. #}
+{# Unused voices (UX audit P12): "Voice N" speakers no current recording
+   uses (see is_unused_voice; a hand-made "Voice N" heard only on trashed
+   recordings counts too, so the copy does not call them unnamed), kept
+   (they still match future runs) but out of the default view. #}
 {% if unused_count %}
 <p class="oc-muted spk-unused-toggle" data-unused-voices="{{ unused_count }}">
-  {{ unused_count }} unused voice{{ "s" if unused_count != 1 }} hidden: unnamed, and no current recording uses {{ "them" if unused_count != 1 else "it" }}.
+  {{ unused_count }} unused voice{{ "s" if unused_count != 1 }} hidden: no current recording uses {{ "them" if unused_count != 1 else "it" }}.
   <a href="/speakers?sort={{ sort }}&view={{ view }}&unused=1">Show unused voices</a>
 </p>
 {% elif show_unused %}

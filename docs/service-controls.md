@@ -103,7 +103,7 @@ the services:
 
 ```bash
 # Start (load the job)
-launchctl bootstrap gui/$(id -u) ~/.voxint-metal/run/com.voxint.metal.whisper.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.voxint.metal.whisper.plist
 
 # Stop (unload the job)
 launchctl bootout gui/$(id -u)/com.voxint.metal.whisper

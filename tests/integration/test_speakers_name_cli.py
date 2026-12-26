@@ -31,7 +31,7 @@ from voxint.db.models import (
 def cli_db(session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "voxint.cli._engine_or_report",
-        lambda: (
+        lambda **_kwargs: (
             create_engine(session_factory.kw["bind"].url),
             0,
         ),
@@ -85,8 +85,12 @@ def rule(
         )
 
 
-def invoke(run: uuid.UUID, voice: str = "SPEAKER_00", name: str = "Sam") -> int:
-    return main(["speakers", "name", str(run), voice, name])
+def invoke(
+    run: uuid.UUID, voice: str = "SPEAKER_00", name: str = "Sam", *, everywhere: bool = False
+) -> int:
+    return main(
+        ["speakers", "name", str(run), voice, name, *(["--everywhere"] if everywhere else [])]
+    )
 
 
 def test_list(session_factory: sessionmaker[Session], capsys: pytest.CaptureFixture[str]) -> None:
@@ -190,9 +194,18 @@ def test_placeholder_detection(
         add_turn(s, other, 0, "SPEAKER_00")
         rule(s, other, speaker, Decision.AUTO_ENROLL, evidence="linked")
         s.commit()
-    assert invoke(run) == 0
-    out = capsys.readouterr().out
+        before = snapshot(s)
     placeholder = initial == "Voice 3" and decision == Decision.AUTO_ENROLL
+    if placeholder:
+        # Renaming an auto-saved voice reaches other recordings: listed, refused
+        # until --everywhere confirms it, and nothing written.
+        assert invoke(run) == 2
+        refused = capsys.readouterr().out
+        assert "add --everywhere" in refused and "1 other recording" in refused
+        with session_factory() as s:
+            assert snapshot(s) == before
+    assert invoke(run, everywhere=placeholder) == 0
+    out = capsys.readouterr().out
     with session_factory() as s:
         rows, speakers = snapshot(s)
         assert len(rows) == 3 and len(speakers) == (1 if placeholder else 2)
@@ -291,7 +304,7 @@ def test_rename_rollback(
         raise RuntimeError("synthetic failure after rename")
 
     monkeypatch.setattr("voxint.adjudication.naming.record_decision", fail)
-    assert invoke(run) == 1
+    assert invoke(run, everywhere=True) == 1
     assert "synthetic failure after rename" in capsys.readouterr().out
     with session_factory() as s:
         assert snapshot(s) == before
@@ -362,7 +375,7 @@ def test_other_recording_count(
         undo_decision(s, revoked, row.id, "seed", f"undo:{row.id}", 600)
         s.commit()
         before = snapshot(s)
-    assert invoke(run) == 0
+    assert invoke(run, everywhere=True) == 0
     assert "2 other recordings" in capsys.readouterr().out
     with session_factory() as s:
         rows, speakers = snapshot(s)
@@ -457,7 +470,7 @@ def test_identity_creation_provenance(
         if not linked:
             assert label_states(s, run)[0].effective_decision is None
             assert label_states(s, run)[0].speaker_id == old_id
-    assert invoke(run) == 0
+    assert invoke(run, everywhere=True) == 0
     out = capsys.readouterr().out
     closing = "a later ruling in the console supersedes this assignment"
     # Only a rename branch may claim that a rename stays.

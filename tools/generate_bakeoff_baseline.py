@@ -167,7 +167,7 @@ def _verify_running_batch_size() -> str:
     is authoritative for this host; if absent we warn rather than block (the
     value is contract-tested in the launcher).
     """
-    plist = Path.home() / ".voxint-metal" / "run" / "com.voxint.metal.whisper.plist"
+    plist = Path.home() / "Library" / "LaunchAgents" / "com.voxint.metal.whisper.plist"
     if not plist.exists():
         print(
             f"WARNING: {plist} not found — cannot verify the live service batch "

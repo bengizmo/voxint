@@ -28,6 +28,9 @@ export interface LabelStateShape {
   // A self-introduction heard in this voice's own lines (#833), or null. The
   // server's rule decides; see lib/heard-name.ts for when the card shows it.
   heardName?: HeardNameShape | null;
+  // A word the console adds to the voice's name when two voices in this
+  // recording read the same (#846): "saved voice" on the auto-saved one.
+  displayQualifier?: string | null;
 }
 
 export interface HeardQuote {
@@ -51,6 +54,9 @@ export interface HeardNameShape {
   lineText: string;
   // Why the card shows the line without the button, or null for the button.
   blocked: "name_taken" | "name_unavailable" | "voice_match" | "voice_agrees" | null;
+  // The voice is an auto-saved "Voice N": the chip renames it, after a
+  // confirm that names the other recordings it is in.
+  placeholder?: boolean;
 }
 
 export type Group = "needsYou" | "tooShort" | "matchedAutomatically" | "yourRulings";
@@ -176,7 +182,7 @@ export function headline(state: LabelStateShape): Headline {
   if (state.resolution === "auto_enroll") {
     return {
       title: `Saved as ${voiceName(state.speakerName)}`,
-      detail: "Saved automatically so Voxint can recognise this voice later. Name them on the Speakers page.",
+      detail: "Saved automatically so Voxint can recognise this voice later. To name them, choose Change and type their name.",
       linkSpeakerId: state.speakerId,
     };
   }

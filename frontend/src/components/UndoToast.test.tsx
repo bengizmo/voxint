@@ -240,6 +240,42 @@ describe("UndoToast", () => {
     expect(idle.disabled).toBe(false);
   });
 
+  const nameUndo = {
+    kind: "name" as const,
+    eventId: "ev-1",
+    expiresAt: inMinutes(60),
+    speakerName: "Priya",
+    oldName: "Voice 7",
+    otherRecordings: 2,
+  };
+
+  it("says what a rename changed and undoes it by its event", async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse(labels));
+    const { props } = setup({ undo: nameUndo });
+    expect(screen.getByRole("status").textContent).toContain(
+      "Renamed Voice 7 to Priya here and in 2 other recordings.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(props.onUndone).toHaveBeenCalledWith(labels));
+    expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe("/review/run-1/undo/name");
+    const body = postedBody();
+    expect(body.get("event_id")).toBe("ev-1");
+    expect(body.get("nonce")).toBe("undo:ev-1");
+    expect(body.get("csrf_token")).toBe("claim-csrf");
+  });
+
+  it("shows the server's reason when a rename's undo is refused", async () => {
+    const reason =
+      "Can't undo: this name has been used since. To change the name back, rename Priya on the Speakers page.";
+    vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(409, reason));
+    const onConflict = vi.fn(async () => {});
+    setup({ undo: nameUndo, onConflict });
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain(reason));
+    expect(onConflict).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
   it("reports a drift 409 inside the window as too late to undo", async () => {
     // Pin the clock so a slow run cannot cross the deadline mid-test.
     vi.useFakeTimers({ toFake: ["Date"] });

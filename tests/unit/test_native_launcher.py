@@ -13,11 +13,13 @@ the same plist/env-parity discipline, so they share a test shape.
 
 from __future__ import annotations
 
+import json
 import os
 import plistlib
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -36,6 +38,10 @@ def run_lib(
     env = os.environ.copy()
     env["VOXINT_NATIVE_LIB"] = "1"
     env["VOXINT_NATIVE_HOME"] = str(home)
+    # HOME too: plist_path is $HOME/Library/LaunchAgents, and the agent removal
+    # paths delete files there. A test must never touch the developer's real
+    # LaunchAgents (on a Mac that would unregister a live preview).
+    env["HOME"] = str(home)
     # Scrub the caller-overridable knobs so a developer's shell env cannot
     # perturb the asserted defaults.
     for key in (
@@ -434,32 +440,242 @@ def test_secrets_only_emitted_when_set(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- #
 # launchd plist generation
 # --------------------------------------------------------------------------- #
-def render(tmp_path: Path, svc: str, media: str = "/media/root") -> dict:
+def render(tmp_path: Path, svc: str) -> dict:
     out = tmp_path / "out.plist"
-    proc = run_lib(tmp_path, f'render_plist {svc} "{media}" "{out}"')
+    proc = run_lib(tmp_path, f'render_plist {svc} "{out}"')
     assert proc.returncode == 0, proc.stderr
     with out.open("rb") as fh:
         return plistlib.load(fh)
 
 
+def loader(tmp_path: Path, name: str = "AGENT_ENV_LOADER") -> str:
+    proc = run_lib(tmp_path, f'printf "%s" "${name}"')
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout
+
+
+def venv_python(home: Path) -> None:
+    """The core venv Python that stage_console_assets validates manifests with."""
+    vbin = home / "venv" / "bin"
+    vbin.mkdir(parents=True, exist_ok=True)
+    if not (vbin / "python").exists():
+        (vbin / "python").symlink_to(sys.executable)
+
+
+def stamp_migrations(home: Path) -> None:
+    """What `up` does after a successful `alembic upgrade head`."""
+    proc = run_lib(home, "write_migration_stamp")
+    assert proc.returncode == 0, proc.stderr
+
+
+def write_env_file(
+    tmp_path: Path,
+    svc: str,
+    media: str = "/media/root",
+    extra_env: dict[str, str] | None = None,
+) -> Path:
+    proc = run_lib(
+        tmp_path,
+        f"write_service_env_file {svc} {shlex.quote(media)}",
+        extra_env=extra_env,
+    )
+    assert proc.returncode == 0, proc.stderr
+    return tmp_path / "run" / f"{svc}.env"
+
+
+def file_env(path: Path) -> dict[str, str]:
+    return dict(line.split("=", 1) for line in path.read_text().splitlines() if line)
+
+
 def test_plist_label_program_and_workingdir(tmp_path: Path) -> None:
     plist = render(tmp_path, "worker")
     assert plist["Label"] == "com.voxint.native.worker"
-    assert plist["ProgramArguments"] == argv_lines(
-        run_lib(tmp_path, "native_program_args worker")
-    )
+    # /bin/sh checks the migration stamp, loads run/worker.env, then execs
+    # exactly native_program_args.
+    assert plist["ProgramArguments"] == [
+        "/bin/sh",
+        "-c",
+        loader(tmp_path, "AGENT_CORE_LOADER"),
+        f"{tmp_path}/run/worker.env",
+        f"{tmp_path}/run/migrated.stamp",
+        str(REAL_REPO / "alembic" / "versions"),
+        *argv_lines(run_lib(tmp_path, "native_program_args worker")),
+    ]
     # alembic.ini + the package live at the repo root; celery/alembic config
     # discovery expects to run from there.
     assert plist["WorkingDirectory"] == str(REAL_REPO)
 
 
+def test_plist_carries_no_environment_or_secrets(tmp_path: Path) -> None:
+    # The plist lives in ~/Library/LaunchAgents; DATABASE_URL (with the DB
+    # password), VOXINT_PASSWORD and CSRF_SECRET must stay out of it.
+    secrets = {
+        "VOXINT_NATIVE_DB_PASSWORD": "dbpw-9f8e7d",
+        "VOXINT_NATIVE_PASSWORD": "consolepw-1a2b3c",
+        "VOXINT_NATIVE_CSRF_SECRET": "csrf-4d5e6f",
+    }
+    for svc in ("postgres", "redis", *CORE_SERVICES):
+        out = tmp_path / f"{svc}.plist"
+        proc = run_lib(tmp_path, f'render_plist {svc} "{out}"', extra_env=secrets)
+        assert proc.returncode == 0, proc.stderr
+        raw = out.read_text()
+        for value in secrets.values():
+            assert value not in raw
+        assert "EnvironmentVariables" not in plistlib.loads(out.read_bytes())
+
+
 def test_plist_env_matches_service_env_exactly(tmp_path: Path) -> None:
-    # launchd inherits no shell environment; the dict must carry everything
-    # native_service_env assembles, with no drift between the two code paths.
+    # launchd inherits no shell environment; the env file the agent loads must
+    # carry everything native_service_env assembles, with no drift between the
+    # supervised path and `run --foreground` (which uses native_service_env).
     for svc in CORE_SERVICES:
-        plist = render(tmp_path, svc)
+        envf = write_env_file(tmp_path, svc)
         expected = env_lines(run_lib(tmp_path, f"native_service_env {svc} /media/root"))
-        assert plist["EnvironmentVariables"] == expected
+        assert file_env(envf) == expected
+        assert envf.stat().st_mode & 0o777 == 0o600
+
+
+def test_env_file_rejects_control_chars_in_media_root(tmp_path: Path) -> None:
+    # A newline in MEDIA_ROOT would forge a second KEY=VALUE line (PYTHONPATH).
+    proc = run_lib(tmp_path, "write_service_env_file api $'/media/a\\nPYTHONPATH=/evil'")
+    assert proc.returncode != 0
+    assert not (tmp_path / "run" / "api.env").exists()
+
+
+# macOS /bin/sh is bash 3.2 in POSIX mode; Linux CI's /bin/sh is usually dash.
+# Run the loaders under both (with whatever `bash` is on PATH; the Bash 3.2
+# container run covers 3.2 itself).
+SHELLS = [["/bin/sh"], ["bash", "--posix"]]
+
+
+def run_agent(
+    tmp_path: Path,
+    plist: dict,
+    program: list[str],
+    shell: list[str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run the agent's loader the way launchd does (empty environment, the
+    plist's WorkingDirectory), but exec ``program`` instead of the service."""
+    args = plist["ProgramArguments"]
+    # Loader prefix: sh -c LOADER envfile [stamp versions-dir]
+    n = 6 if len(args) > 4 and args[4].endswith("/migrated.stamp") else 4
+    sh = shell or [args[0]]
+    if sh[0] == "bash":
+        sh = [shutil.which("bash") or "bash", *sh[1:]]
+    return subprocess.run(
+        ["env", "-i", *sh, *args[1:n], *program],
+        cwd=plist["WorkingDirectory"],
+        capture_output=True,
+        text=True,
+    )
+
+
+PRINT_ENV = [
+    sys.executable,
+    "-I",
+    "-c",
+    "import json, os; print(json.dumps(dict(os.environ)))",
+]
+
+
+@pytest.mark.parametrize("shell", SHELLS, ids=["sh", "bash-posix"])
+@pytest.mark.parametrize("svc", ["postgres", "redis", *CORE_SERVICES])
+def test_agent_loader_exports_the_env_file_verbatim(
+    tmp_path: Path, svc: str, shell: list[str]
+) -> None:
+    # Values with shell metacharacters reach the service byte-for-byte: the
+    # loader never evaluates quotes, `$`, backslashes or spaces.
+    media = "/media/a&b<c>d $HOME 'sq' \"dq\" back\\slash  two  spaces"
+    envf = write_env_file(
+        tmp_path,
+        svc,
+        media=media,
+        extra_env={"VOXINT_NATIVE_PASSWORD": "p$w'd\"x`y`\\z"},
+    )
+    expected = file_env(envf)
+    stamp_migrations(tmp_path)
+    plist = render(tmp_path, svc)
+    proc = run_agent(tmp_path, plist, PRINT_ENV, shell)
+    assert proc.returncode == 0, proc.stderr
+    seen = json.loads(proc.stdout)
+    for key, value in expected.items():
+        assert seen[key] == value, key
+    if svc in CORE_SERVICES:
+        assert seen["MEDIA_ROOT"] == media
+        assert seen["VOXINT_PASSWORD"] == "p$w'd\"x`y`\\z"
+    # Nothing beyond the env file except what sh itself sets, plus the
+    # LC_CTYPE that Python's own PEP 538 locale coercion adds to its environ
+    # when it starts under the C locale (the printer, not the loader), and
+    # the __CF_USER_TEXT_ENCODING that macOS gives every process.
+    assert set(seen) - set(expected) <= {
+        "PWD", "SHLVL", "_", "OLDPWD", "LC_CTYPE", "__CF_USER_TEXT_ENCODING"
+    }
+
+
+@pytest.mark.parametrize("shell", SHELLS, ids=["sh", "bash-posix"])
+@pytest.mark.parametrize("svc", ["postgres", "api"])
+def test_agent_loader_fails_without_env_file(
+    tmp_path: Path, svc: str, shell: list[str]
+) -> None:
+    # A missing env file must not start the service with an empty environment
+    # (the app would fall back to default credentials): the job exits non-zero,
+    # and KeepAlive retries it.
+    stamp_migrations(tmp_path)
+    plist = render(tmp_path, svc)
+    marker = tmp_path / "ran"
+    proc = run_agent(tmp_path, plist, ["touch", str(marker)], shell)
+    assert proc.returncode != 0
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("shell", SHELLS, ids=["sh", "bash-posix"])
+@pytest.mark.parametrize("bad", [" LEADING_SPACE=x", "1BAD=x", "NO-DASH=x"])
+def test_agent_loader_fails_closed_on_a_malformed_key(
+    tmp_path: Path, bad: str, shell: list[str]
+) -> None:
+    # A key that is not a valid identifier makes `export` fail; the loader must
+    # stop there (non-zero, program never runs) under dash and bash POSIX mode.
+    envf = write_env_file(tmp_path, "postgres")
+    envf.write_text(envf.read_text() + bad + "\n")
+    plist = render(tmp_path, "postgres")
+    marker = tmp_path / "ran"
+    proc = run_agent(tmp_path, plist, ["touch", str(marker)], shell)
+    assert proc.returncode != 0
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("shell", SHELLS, ids=["sh", "bash-posix"])
+@pytest.mark.parametrize("stamp", ["missing", "stale", "current"])
+def test_core_loader_refuses_unmigrated_code(
+    tmp_path: Path, stamp: str, shell: list[str]
+) -> None:
+    # After `git pull` without `up`, a login start must not run new code
+    # against the old schema: the loader exits 78 with a plain line until `up`
+    # migrates and rewrites the stamp.
+    write_env_file(tmp_path, "worker")
+    if stamp != "missing":
+        stamp_migrations(tmp_path)
+    if stamp == "stale":  # the pull brought a migration the DB has not seen
+        f = tmp_path / "run" / "migrated.stamp"
+        f.write_text("\n".join(f.read_text().splitlines()[:-1]) + "\n")
+    plist = render(tmp_path, "worker")
+    marker = tmp_path / "ran"
+    proc = run_agent(tmp_path, plist, ["touch", str(marker)], shell)
+    if stamp == "current":
+        assert proc.returncode == 0, proc.stderr
+        assert marker.exists()
+    else:
+        assert proc.returncode == 78
+        assert not marker.exists()
+        assert "database changes that have not been applied yet" in proc.stderr
+        assert "voxint-native.sh up" in proc.stderr
+
+
+def test_migration_stamp_lists_the_checkout_migrations(tmp_path: Path) -> None:
+    stamp_migrations(tmp_path)
+    expected = sorted(p.name for p in (REAL_REPO / "alembic" / "versions").glob("*.py"))
+    lines = (tmp_path / "run" / "migrated.stamp").read_text().splitlines()
+    assert lines == sorted(lines, key=lambda n: n.encode()) and set(lines) == set(expected)
 
 
 def test_plist_supervision_matches_restart_doctrine(tmp_path: Path) -> None:
@@ -472,15 +688,34 @@ def test_plist_supervision_matches_restart_doctrine(tmp_path: Path) -> None:
     assert plist["StandardErrorPath"] == f"{tmp_path}/logs/api.log"
 
 
-def test_plist_xml_escapes_hostile_media_root(tmp_path: Path) -> None:
-    plist = render(tmp_path, "worker", media="/media/a&b<c>d")
-    assert plist["EnvironmentVariables"]["MEDIA_ROOT"] == "/media/a&b<c>d"
+def test_plist_xml_escapes_loader_and_hostile_home(tmp_path: Path) -> None:
+    # The loader itself carries `<` and `&&`; a home path may carry `&`/`<`.
+    home = tmp_path / "a&b<c>d"
+    home.mkdir()
+    plist = render(home, "worker")
+    assert plist["ProgramArguments"][2] == loader(home, "AGENT_CORE_LOADER")
+    assert "&&" in plist["ProgramArguments"][2] and '"$2"' in plist["ProgramArguments"][2]
+    assert plist["ProgramArguments"][3] == f"{home}/run/worker.env"
+    assert plist["StandardOutPath"] == f"{home}/logs/worker.log"
+
+
+def test_plist_carries_the_ownership_marker(tmp_path: Path) -> None:
+    for svc in ("postgres", "api"):
+        out = tmp_path / f"{svc}.plist"
+        assert run_lib(tmp_path, f'render_plist {svc} "{out}"').returncode == 0
+        assert (
+            "<!-- Managed by Voxint (scripts/native/voxint-native.sh)." in out.read_text()
+        )
+    out = tmp_path / "lr.plist"
+    assert run_lib(tmp_path, f'render_logrotate_plist "{out}"').returncode == 0
+    assert "Managed by Voxint (scripts/native/voxint-native.sh)" in out.read_text()
+    plistlib.loads(out.read_bytes())  # the comment keeps it a valid plist
 
 
 @pytest.mark.skipif(shutil.which("plutil") is None, reason="plutil is macOS-only")
 def test_plist_passes_plutil_lint(tmp_path: Path) -> None:
     out = tmp_path / "out.plist"
-    proc = run_lib(tmp_path, f'render_plist api /media/root "{out}"')
+    proc = run_lib(tmp_path, f'render_plist api "{out}"')
     assert proc.returncode == 0, proc.stderr
     lint = subprocess.run(
         ["plutil", "-lint", "-s", str(out)], capture_output=True, text=True
@@ -567,13 +802,14 @@ def test_postgres_carries_only_locale_env(tmp_path: Path) -> None:
 def test_datastore_plist_env_and_argv(tmp_path: Path) -> None:
     pg = render(tmp_path, "postgres")
     assert pg["Label"] == "com.voxint.native.postgres"
-    assert pg["EnvironmentVariables"] == {"LC_ALL": "C", "LANG": "C"}
-    assert pg["ProgramArguments"] == argv_lines(
-        run_lib(tmp_path, "native_program_args postgres")
-    )
+    assert file_env(write_env_file(tmp_path, "postgres")) == {"LC_ALL": "C", "LANG": "C"}
+    assert pg["ProgramArguments"][3:] == [
+        f"{tmp_path}/run/postgres.env",
+        *argv_lines(run_lib(tmp_path, "native_program_args postgres")),
+    ]
     assert pg["KeepAlive"] == {"SuccessfulExit": False}
-    redis = render(tmp_path, "redis")
-    assert redis["EnvironmentVariables"] == {}
+    render(tmp_path, "redis")
+    assert write_env_file(tmp_path, "redis").read_text() == ""
 
 
 def test_generate_secret_is_64_hex(tmp_path: Path) -> None:
@@ -885,6 +1121,7 @@ def test_app_asset_paths_honour_overrides(tmp_path: Path) -> None:
 
 
 def test_stage_frontend_dist_overlays_and_keeps_gitkeep(tmp_path: Path) -> None:
+    venv_python(tmp_path)
     dist = tmp_path / "frontend" / "dist"
     (dist / ".vite").mkdir(parents=True)
     (dist / ".vite" / "manifest.json").write_text('{"main":{"file":"new.js"}}')
@@ -982,15 +1219,23 @@ def test_stage_frontend_dist_fails_without_manifest(tmp_path: Path) -> None:
 
 
 def test_build_frontend_skips_gracefully_without_frontend_dir(tmp_path: Path) -> None:
-    # No frontend/ dir -> setup degrades (returns 0, says it skipped) rather than
-    # failing the whole install.
+    # No frontend/ dir -> build_frontend reports it cannot build (3, says it
+    # skipped), and the setup step (install_console) still returns 0 rather
+    # than failing the whole install.
     proc = run_lib(
         tmp_path,
         "build_frontend",
         extra_env={"VOXINT_NATIVE_FRONTEND_DIR": str(tmp_path / "nope")},
     )
-    assert proc.returncode == 0, proc.stderr
+    assert proc.returncode == 3, proc.stderr
     assert "skipping island build" in proc.stderr
+    proc = run_lib(
+        tmp_path,
+        f"REPO_ROOT={shlex.quote(str(tmp_path))}\ninstall_console",
+        extra_env={"VOXINT_NATIVE_FRONTEND_DIR": str(tmp_path / "nope")},
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "will not load until its islands are staged" in proc.stderr
 
 
 def test_rotate_log_file_rotates_when_oversized(tmp_path: Path) -> None:
@@ -1364,6 +1609,7 @@ def test_fresh_restore_uses_safe_restore_flags(tmp_path: Path) -> None:
     assert proc.returncode == 0, proc.stderr
     assert "EMPTY_DB PASS" in proc.stderr
     assert "restore --fresh complete" in proc.stderr
+    assert not (tmp_path / ".restore-in-progress").exists()  # cleared on success
     # The destructive drop did happen (marker present) after preflight.
     assert (tmp_path / "stublog" / "dropped").exists()
     restore_argv = (tmp_path / "stublog" / "pg_restore.log").read_text()
@@ -2232,6 +2478,10 @@ def test_upgrade_happy_path(tmp_path: Path) -> None:
     proc = _upg_run(tmp_path, "", extra_env=env)
     assert proc.returncode == 0, proc.stderr
     assert "Upgrade complete: Postgres 17 -> 18" in proc.stderr
+    assert not (tmp_path / ".upgrade-in-progress").exists()  # cleared on success
+    assert not (tmp_path / ".restore-in-progress").exists()
+    # The maintenance Postgres was never a login agent.
+    assert not list((tmp_path / "Library" / "LaunchAgents").glob("*postgres*"))
     # The old cluster is retained as a rollback; a NEW cluster is live at pgdata.
     retained = list(tmp_path.glob("pgdata.pg17-*"))
     assert len(retained) == 1, f"expected one retained cluster, got {retained}"
@@ -2272,6 +2522,9 @@ def test_upgrade_rolls_back_when_restore_fails(tmp_path: Path) -> None:
     # Rolled back: pgdata is the OLD cluster again (v17), retained dir consumed.
     assert (tmp_path / "pgdata" / "PG_VERSION").read_text() == "17\n"
     assert not list(tmp_path.glob("pgdata.pg17-*"))
+    # The old cluster is whole again, so `up` is no longer blocked.
+    assert not (tmp_path / ".upgrade-in-progress").exists()
+    assert not (tmp_path / ".restore-in-progress").exists()
     # The partial new cluster was preserved, never deleted.
     assert list(tmp_path.glob("pgdata.failed-*"))
 
@@ -2544,3 +2797,889 @@ def test_check_asset_freshness_manifests(
         )
     else:
         assert proc.stderr == ""
+
+
+# --------------------------------------------------------------------------- #
+# Reboot recovery: agents live in ~/Library/LaunchAgents (#68 validation gate).
+# launchd loads that directory at every login; a job bootstrapped from any other
+# path is gone after logout or a restart.
+# --------------------------------------------------------------------------- #
+def _agents(home: Path) -> Path:
+    return home / "Library" / "LaunchAgents"
+
+
+def _launchd_stub(tmp_path: Path) -> dict[str, str]:
+    """A stateful, hermetic launchctl + plutil (never the host's).
+
+    Behaves like launchd where it matters here: `bootstrap` REFUSES a label that
+    is already loaded (real launchd fails with "service already loaded"), so an
+    `up` that skipped the bootout would fail; `bootout` unloads; `print`
+    succeeds only for a loaded label. Every call is appended to calls.log.
+    `print-disabled` prints disabled.txt when present.
+    """
+    binp = tmp_path / "launchd-stub"
+    binp.mkdir()
+    state = tmp_path / "launchd-state"
+    state.mkdir()
+    (binp / "launchctl").write_text(
+        "#!/usr/bin/env bash\n"
+        f'S="{state}"\n'
+        'printf "%s\\n" "$*" >> "$S/calls.log"\n'
+        'touch "$S/loaded"\n'
+        'cmd=$1; shift\n'
+        'case $cmd in\n'
+        '  print) grep -qxF "${1##*/}" "$S/loaded" ;;\n'
+        '  bootout)\n'
+        '    label=${1##*/}\n'
+        '    grep -qxF "$label" "$S/loaded" || exit 3\n'
+        '    grep -vxF "$label" "$S/loaded" > "$S/loaded.new" || true\n'
+        '    mv "$S/loaded.new" "$S/loaded" ;;\n'
+        '  bootstrap)\n'
+        '    [ -f "$2" ] || exit 2\n'
+        # The job's label is the plist's Label key, not its file name.
+        "    label=$(sed -n 's|.*<key>Label</key><string>\\(.*\\)</string>.*|\\1|p' \"$2\")\n"
+        '    if grep -qxF "$label" "$S/loaded"; then echo "already loaded" >&2; exit 5; fi\n'
+        '    printf "%s\\n" "$label" >> "$S/loaded" ;;\n'
+        '  print-disabled) [ -f "$S/disabled.txt" ] && cat "$S/disabled.txt"; exit 0 ;;\n'
+        "  *) exit 0 ;;\n"
+        "esac\n"
+    )
+    (binp / "plutil").write_text("#!/usr/bin/env bash\nexit 0\n")
+    for name in ("launchctl", "plutil"):
+        (binp / name).chmod(0o755)
+    return {
+        "PATH": f"{binp}:{os.environ.get('PATH', '')}",
+        "VOXINT_NATIVE_WITH_MODELS": "0",
+    }
+
+
+def _loaded(tmp_path: Path) -> list[str]:
+    f = tmp_path / "launchd-state" / "loaded"
+    return f.read_text().splitlines() if f.exists() else []
+
+
+def test_plist_path_is_the_user_launch_agents_dir(tmp_path: Path) -> None:
+    proc = run_lib(
+        tmp_path,
+        "plist_path api; echo; legacy_plist_path api; echo; service_env_file api",
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.splitlines() == [
+        f"{tmp_path}/Library/LaunchAgents/com.voxint.native.api.plist",
+        f"{tmp_path}/run/com.voxint.native.api.plist",
+        f"{tmp_path}/run/api.env",
+    ]
+
+
+def test_bootstrap_service_installs_into_launch_agents_idempotently(
+    tmp_path: Path,
+) -> None:
+    env = _launchd_stub(tmp_path)
+    # A pre-move plist (with secrets in it) from an older release.
+    (tmp_path / "run").mkdir()
+    legacy = tmp_path / "run" / "com.voxint.native.api.plist"
+    legacy.write_text("<plist>old DATABASE_URL=...</plist>")
+    # `up` deletes it first, before any step that can fail.
+    assert run_lib(tmp_path, "remove_legacy_plists").returncode == 0
+    assert not legacy.exists()
+    for _ in range(2):  # re-running `up` replaces, never duplicates
+        proc = run_lib(tmp_path, "bootstrap_service api /media/root", extra_env=env)
+        assert proc.returncode == 0, proc.stderr
+    plist = _agents(tmp_path) / "com.voxint.native.api.plist"
+    assert plist.is_file()
+    assert plistlib.loads(plist.read_bytes())["Label"] == "com.voxint.native.api"
+    assert _loaded(tmp_path) == ["com.voxint.native.api"]
+    assert not legacy.exists()
+    assert (tmp_path / "run" / "api.env").stat().st_mode & 0o777 == 0o600
+    calls = (tmp_path / "launchd-state" / "calls.log").read_text().splitlines()
+    uid = str(os.getuid())
+    # Each `up`: bootout first, then bootstrap from ~/Library/LaunchAgents.
+    assert [c.split()[0] for c in calls if c.split()[0] in ("bootout", "bootstrap")] == [
+        "bootout", "bootstrap", "bootout", "bootstrap",
+    ]
+    assert f"bootstrap gui/{uid} {plist}" in calls
+
+
+def test_install_logrotate_installs_into_launch_agents(tmp_path: Path) -> None:
+    env = _launchd_stub(tmp_path)
+    proc = run_lib(tmp_path, "install_logrotate", extra_env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert (_agents(tmp_path) / "com.voxint.native.logrotate.plist").is_file()
+    assert _loaded(tmp_path) == ["com.voxint.native.logrotate"]
+
+
+def test_down_removes_every_agent_so_nothing_returns_after_restart(
+    tmp_path: Path,
+) -> None:
+    env = _launchd_stub(tmp_path)
+    for svc in ("postgres", "redis", "api", "worker", "beat"):
+        proc = run_lib(tmp_path, f"bootstrap_service {svc} /media/root", extra_env=env)
+        assert proc.returncode == 0, proc.stderr
+    assert run_lib(tmp_path, "install_logrotate", extra_env=env).returncode == 0
+    (tmp_path / "run" / "com.voxint.native.beat.plist").write_text("legacy")
+    # An agent of ours for a service this release no longer runs.
+    gone = _agents(tmp_path) / "com.voxint.native.retired.plist"
+    gone.write_text("<!-- Managed by Voxint (scripts/native/voxint-native.sh). -->")
+    # The model launcher's agents are not ours to remove.
+    metal = _agents(tmp_path) / "com.voxint.metal.whisper.plist"
+    metal.write_text("<!-- Managed by Voxint (scripts/metal/voxint-metal.sh). -->")
+
+    proc = run_lib(tmp_path, "cmd_down", extra_env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert _loaded(tmp_path) == []
+    assert sorted(p.name for p in _agents(tmp_path).iterdir()) == [
+        "com.voxint.metal.whisper.plist"
+    ]
+    leftovers = sorted(
+        p.name for p in (tmp_path / "run").iterdir() if p.suffix in (".plist", ".env")
+    )
+    assert leftovers == []
+    assert "stopped com.voxint.native.api" in proc.stderr
+    # A second `down` is harmless.
+    proc = run_lib(tmp_path, "cmd_down", extra_env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert "com.voxint.native.api was not running" in proc.stderr
+
+
+def test_stale_agent_files_only_lists_our_marked_agents(tmp_path: Path) -> None:
+    agents = _agents(tmp_path)
+    agents.mkdir(parents=True)
+    marker = "<!-- Managed by Voxint (scripts/native/voxint-native.sh). -->\n"
+    for name in ("api", "postgres", "retired"):
+        (agents / f"com.voxint.native.{name}.plist").write_text(marker)
+    # Same prefix but not written by us: never touched.
+    (agents / "com.voxint.native.custom.plist").write_text("<plist/>")
+    (agents / "com.voxint.metal.whisper.plist").write_text(marker)
+    (agents / "com.voxint.nativeish.api.plist").write_text(marker)
+    proc = run_lib(tmp_path, "stale_agent_files api worker beat logrotate")
+    assert proc.returncode == 0, proc.stderr
+    assert sorted(proc.stdout.splitlines()) == [
+        f"{agents}/com.voxint.native.postgres.plist",
+        f"{agents}/com.voxint.native.retired.plist",
+    ]
+
+
+def test_up_sweep_removes_datastore_agents_without_a_managed_cluster(
+    tmp_path: Path,
+) -> None:
+    # A managed cluster that is gone leaves postgres/redis agents that would
+    # crash-loop at every login; `up` (operator-provided datastores) drops them.
+    env = _launchd_stub(tmp_path)
+    for svc in ("postgres", "redis", "api"):
+        assert run_lib(tmp_path, f"bootstrap_service {svc} /m", extra_env=env).returncode == 0
+    proc = run_lib(
+        tmp_path,
+        "remove_stale_agents $(expected_agent_services) logrotate",
+        extra_env=env,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert _loaded(tmp_path) == ["com.voxint.native.api"]
+    assert [p.name for p in _agents(tmp_path).iterdir()] == ["com.voxint.native.api.plist"]
+    # With a managed cluster the datastores are expected and stay.
+    (tmp_path / "pgdata").mkdir()
+    (tmp_path / "pgdata" / "PG_VERSION").write_text("17\n")
+    proc = run_lib(tmp_path, "expected_agent_services")
+    assert proc.stdout.split() == ["postgres", "redis", "api", "worker", "beat"]
+
+
+def test_stop_managed_postgres_removes_its_agent(tmp_path: Path) -> None:
+    # restore/upgrade-db start a maintenance Postgres through launchd; stopping
+    # it must not leave an agent that starts Postgres alone at the next login.
+    env = _launchd_stub(tmp_path)
+    assert run_lib(tmp_path, "bootstrap_service postgres /m", extra_env=env).returncode == 0
+    proc = run_lib(tmp_path, "_stop_managed_postgres", extra_env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert not (_agents(tmp_path) / "com.voxint.native.postgres.plist").exists()
+    assert not (tmp_path / "run" / "postgres.env").exists()
+    assert _loaded(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("installed", "disabled", "expected"),
+    [
+        ((), "", "none"),
+        (("api", "worker", "beat"), "", "ok"),
+        (("api", "beat"), "", "missing worker"),
+        (
+            ("api", "worker", "beat"),
+            '\t"com.voxint.native.worker" => disabled\n\t"com.apple.x" => enabled\n',
+            "disabled worker",
+        ),
+        (  # older macOS spells it `=> true`
+            ("api", "worker", "beat"),
+            '\t"com.voxint.native.api" => true\n\t"com.voxint.native.beat" => false\n',
+            "disabled api",
+        ),
+        (  # enabled overrides are not "disabled"
+            ("api", "worker", "beat"),
+            '\t"com.voxint.native.api" => enabled\n',
+            "ok",
+        ),
+        (("api", "worker", "beat"), "", "noenv beat"),  # every start would fail
+    ],
+)
+def test_restart_state(
+    tmp_path: Path, installed: tuple[str, ...], disabled: str, expected: str
+) -> None:
+    agents = _agents(tmp_path)
+    agents.mkdir(parents=True)
+    (tmp_path / "run").mkdir()
+    for svc in installed:
+        (agents / f"com.voxint.native.{svc}.plist").write_text("x")
+        (tmp_path / "run" / f"{svc}.env").write_text("A=b\n")
+    if expected == "noenv beat":
+        (tmp_path / "run" / "beat.env").unlink()
+    stamp_migrations(tmp_path)  # what `up` leaves behind
+    proc = run_lib(
+        tmp_path,
+        'restart_state "$DIS" api worker beat',
+        extra_env={"DIS": disabled},
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout == expected + "\n"
+
+
+@pytest.mark.parametrize(
+    ("state", "needle"),
+    [
+        ("ok", "will start again on its own after a restart, once you log in"),
+        ("none", "will not start after a restart"),
+        ("missing worker beat", "no login agent for worker beat. Run: "),
+        ("disabled api", "launchctl enable gui/"),
+    ],
+)
+def test_restart_message_is_plain(tmp_path: Path, state: str, needle: str) -> None:
+    proc = run_lib(tmp_path, f'restart_message "{state}"')
+    assert proc.returncode == 0, proc.stderr
+    assert needle in proc.stdout
+    if state == "disabled api":
+        assert f"gui/{os.getuid()}/com.voxint.native.api;" in proc.stdout
+
+
+def test_status_says_whether_voxint_returns_after_restart(tmp_path: Path) -> None:
+    env = {
+        **_launchd_stub(tmp_path),
+        "VOXINT_NATIVE_PG_PORT": "59991",
+        "VOXINT_NATIVE_REDIS_PORT": "59992",
+        "VOXINT_NATIVE_API_PORT": "59993",
+    }
+    proc = run_lib(tmp_path, "cmd_status", extra_env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert "== After a restart" in proc.stderr
+    assert "Voxint will not start after a restart" in proc.stderr
+    for svc in ("api", "worker", "beat"):
+        assert run_lib(tmp_path, f"bootstrap_service {svc} /m", extra_env=env).returncode == 0
+    stamp_migrations(tmp_path)
+    proc = run_lib(tmp_path, "cmd_status", extra_env=env)
+    # No managed cluster: Postgres and Redis are the operator's own.
+    assert "The Voxint services will start again on their own" in proc.stderr
+    assert "Your own Postgres and Redis are not managed by Voxint" in proc.stderr
+    (tmp_path / "pgdata").mkdir()
+    (tmp_path / "pgdata" / "PG_VERSION").write_text("17\n")
+    for svc in ("postgres", "redis"):
+        assert run_lib(tmp_path, f"bootstrap_service {svc} /m", extra_env=env).returncode == 0
+    proc = run_lib(tmp_path, "cmd_status", extra_env=env)
+    assert "Voxint will start again on its own after a restart" in proc.stderr
+
+
+# --------------------------------------------------------------------------- #
+# Review console without Node: the prebuilt islands from the release wheel.
+# --------------------------------------------------------------------------- #
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        [
+            "git", "-C", str(repo),
+            "-c", "user.name=Native Launcher Test",
+            "-c", "user.email=native-launcher@example.invalid",
+            "-c", "commit.gpgsign=false",
+            "-c", "core.hooksPath=/dev/null",
+            "-c", "tag.gpgsign=false",
+            *args,
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def _release_checkout(tmp_path: Path, version: str = "1.2.3") -> Path:
+    """A tiny git checkout at tag v<version> with a frontend/ tree."""
+    repo = tmp_path / "checkout"
+    (repo / "frontend" / "src").mkdir(parents=True)
+    (repo / "pyproject.toml").write_text(
+        f'[project]\nname = "voxint"\nversion = "{version}"\n'
+    )
+    (repo / "frontend" / "src" / "main.ts").write_text("export {}\n")
+    (repo / "frontend" / ".gitignore").write_text("node_modules/\ndist/\n")
+    (repo / "README").write_text("x\n")
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "release")
+    _git(repo, "tag", f"v{version}")
+    return repo
+
+
+def test_checkout_version_reads_pyproject(tmp_path: Path) -> None:
+    proc = run_lib(tmp_path, "checkout_version")
+    assert proc.returncode == 0, proc.stderr
+    pyproject = (REAL_REPO / "pyproject.toml").read_text()
+    assert f'version = "{proc.stdout.strip()}"' in pyproject
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n")
+    assert run_lib(tmp_path, f'checkout_version "{tmp_path}"').returncode != 0
+
+
+@pytest.mark.parametrize(
+    ("change", "matches"),
+    [
+        ("none", True),
+        ("outside-frontend", True),  # only frontend/ decides the build output
+        ("ignored", True),  # node_modules/dist are build state, not source
+        ("tracked-edit", False),
+        ("untracked-source", False),
+        ("committed-after-tag", False),
+        ("no-tag", False),  # shallow clone / tag not fetched
+    ],
+)
+def test_frontend_matches_release(tmp_path: Path, change: str, matches: bool) -> None:
+    repo = _release_checkout(tmp_path)
+    fe = repo / "frontend"
+    if change == "outside-frontend":
+        (repo / "README").write_text("changed\n")
+    elif change == "ignored":
+        (fe / "node_modules").mkdir()
+        (fe / "node_modules" / "x.js").write_text("x")
+        (fe / "dist").mkdir()
+    elif change == "tracked-edit":
+        (fe / "src" / "main.ts").write_text("export const x = 1\n")
+    elif change == "untracked-source":
+        (fe / "src" / "new.ts").write_text("export {}\n")
+    elif change == "committed-after-tag":
+        (fe / "src" / "main.ts").write_text("export const y = 2\n")
+        _git(repo, "commit", "-q", "-am", "dev")
+    elif change == "no-tag":
+        _git(repo, "tag", "-d", "v1.2.3")
+    proc = run_lib(tmp_path, f'frontend_matches_release "{repo}" 1.2.3')
+    assert (proc.returncode == 0) is matches, proc.stderr
+
+
+def _uv_stub(tmp_path: Path, *, rc: int = 0, with_manifest: bool = True) -> Path:
+    """A fake `uv` whose `pip install --target DIR` lays out a wheel's console."""
+    binp = tmp_path / "uv-stub"
+    binp.mkdir(exist_ok=True)
+    log = tmp_path / "uv.log"
+    manifest = (
+        'm="$t/voxint/api/static/app/.vite"; mkdir -p "$m"\n'
+        'printf \'{"main":{"file":"assets/rel.js"}}\' > "$m/manifest.json"\n'
+        if with_manifest
+        else ""
+    )
+    (binp / "uv").write_text(
+        "#!/usr/bin/env bash\n"
+        f'printf "%s\\n" "$*" >> "{log}"\n'
+        f"[ {rc} -eq 0 ] || exit {rc}\n"
+        't=""; prev=""\n'
+        'for a in "$@"; do [ "$prev" = "--target" ] && t=$a; prev=$a; done\n'
+        'mkdir -p "$t/voxint/api/static/app/assets"\n'
+        'printf "rel" > "$t/voxint/api/static/app/assets/rel.js"\n'
+        f"{manifest}"
+        "exit 0\n"
+    )
+    (binp / "uv").chmod(0o755)
+    return binp
+
+
+def test_stage_release_console_fetches_exactly_the_wheel(tmp_path: Path) -> None:
+    venv_python(tmp_path)
+    binp = _uv_stub(tmp_path)
+    app = tmp_path / "app"
+    proc = run_lib(
+        tmp_path,
+        "stage_release_console 1.2.3",
+        extra_env={
+            "PATH": f"{binp}:{os.environ['PATH']}",
+            "VOXINT_NATIVE_APP_ASSETS_DIR": str(app),
+        },
+    )
+    assert proc.returncode == 0, proc.stderr
+    argv = (tmp_path / "uv.log").read_text().split()
+    assert argv[:2] == ["pip", "install"]
+    # Pinned to PyPI, wheel only, no config files, no cached copy.
+    for flag in ("--no-deps", "--no-config", "--no-cache"):
+        assert flag in argv
+    assert argv[argv.index("--only-binary") + 1] == ":all:"
+    assert argv[argv.index("--default-index") + 1] == "https://pypi.org/simple"
+    assert argv[argv.index("--index-strategy") + 1] == "first-index"
+    assert argv[argv.index("--target") + 1] == f"{tmp_path}/cache/console-1.2.3"
+    assert argv[argv.index("--python") + 1] == f"{tmp_path}/venv/bin/python"
+    assert argv[-1] == "voxint==1.2.3"
+    assert (app / ".vite" / "manifest.json").is_file()
+    assert (app / "assets" / "rel.js").read_text() == "rel"
+    assert not (tmp_path / "cache" / "console-1.2.3").exists()  # scratch removed
+
+
+@pytest.mark.parametrize("failure", ["download", "no-manifest"])
+def test_stage_release_console_failure_stages_nothing(
+    tmp_path: Path, failure: str
+) -> None:
+    venv_python(tmp_path)
+    binp = _uv_stub(
+        tmp_path,
+        rc=1 if failure == "download" else 0,
+        with_manifest=failure != "no-manifest",
+    )
+    app = tmp_path / "app"
+    proc = run_lib(
+        tmp_path,
+        "stage_release_console 1.2.3",
+        extra_env={
+            "PATH": f"{binp}:{os.environ['PATH']}",
+            "VOXINT_NATIVE_APP_ASSETS_DIR": str(app),
+        },
+    )
+    assert proc.returncode != 0
+    assert not app.exists()
+    assert not (tmp_path / "cache" / "console-1.2.3").exists()
+
+
+def _tool_path(tmp_path: Path, *, node: bool) -> str:
+    """A PATH holding only the tools install_console needs, so a host Node
+    install cannot leak in. Optionally adds stub node/npm that build dist/."""
+    binp = tmp_path / "tools"
+    binp.mkdir(exist_ok=True)
+    for tool in (
+        "bash", "git", "sed", "head", "cp", "mkdir", "rm", "cat", "grep",
+        "dirname", "basename", "chmod", "mv", "uname", "id", "env",
+    ):
+        found = shutil.which(tool)
+        assert found, tool
+        (binp / tool).symlink_to(found)
+    if node:
+        (binp / "node").write_text("#!/usr/bin/env bash\necho v22.12.0\n")
+        (binp / "npm").write_text(
+            "#!/usr/bin/env bash\n"
+            f'printf "%s\\n" "$*" >> "{tmp_path}/npm.log"\n'
+            'if [ "$1" = run ]; then\n'
+            '  mkdir -p dist/.vite\n'
+            "  printf '{\"main\":{\"file\":\"src.js\"}}' > dist/.vite/manifest.json\n"
+            "  printf src > dist/src.js\n"
+            "fi\n"
+        )
+        (binp / "node").chmod(0o755)
+        (binp / "npm").chmod(0o755)
+    return f"{_uv_stub(tmp_path)}:{binp}"
+
+
+def _install_console(
+    tmp_path: Path, repo: Path, *, node: bool
+) -> subprocess.CompletedProcess[str]:
+    venv_python(tmp_path)
+    return run_lib(
+        tmp_path,
+        f"REPO_ROOT={shlex.quote(str(repo))}\ninstall_console",
+        extra_env={
+            "PATH": _tool_path(tmp_path, node=node),
+            "VOXINT_NATIVE_FRONTEND_DIR": str(repo / "frontend"),
+            "VOXINT_NATIVE_APP_ASSETS_DIR": str(tmp_path / "app"),
+        },
+    )
+
+
+@pytest.mark.parametrize("node", [False, True])
+def test_install_console_uses_the_release_wheel_without_node(
+    tmp_path: Path, node: bool
+) -> None:
+    # A checkout whose frontend/ matches its release tag gets the wheel's
+    # prebuilt console, whether or not Node is installed. npm never runs.
+    repo = _release_checkout(tmp_path)
+    proc = _install_console(tmp_path, repo, node=node)
+    assert proc.returncode == 0, proc.stderr
+    assert "Node not needed" in proc.stderr
+    assert (tmp_path / "app" / "assets" / "rel.js").is_file()
+    assert (tmp_path / ".console-source").read_text() == "release 1.2.3\n"
+    assert (tmp_path / ".setup-head-stamp").read_text().strip() == _git(
+        repo, "rev-parse", "HEAD"
+    )
+    assert not (tmp_path / "npm.log").exists()
+
+
+def test_install_console_builds_a_development_checkout_with_node(
+    tmp_path: Path,
+) -> None:
+    repo = _release_checkout(tmp_path)
+    (repo / "frontend" / "src" / "main.ts").write_text("export const dev = 1\n")
+    proc = _install_console(tmp_path, repo, node=True)
+    assert proc.returncode == 0, proc.stderr
+    assert "differs from release v1.2.3" in proc.stderr
+    assert (tmp_path / "npm.log").read_text().splitlines() == ["ci", "run build"]
+    assert "src.js" in (tmp_path / "app" / ".vite" / "manifest.json").read_text()
+    assert (tmp_path / ".console-source").read_text() == "checkout\n"
+    assert not (tmp_path / "uv.log").exists()  # no wheel fetch for a dev tree
+
+
+def test_install_console_development_checkout_without_node_says_so(
+    tmp_path: Path,
+) -> None:
+    repo = _release_checkout(tmp_path)
+    (repo / "frontend" / "src" / "main.ts").write_text("export const dev = 1\n")
+    proc = _install_console(tmp_path, repo, node=False)
+    assert proc.returncode == 0, proc.stderr  # setup carries on
+    assert "node/npm not found" in proc.stderr
+    assert "install Node 22" in proc.stderr
+    assert "git checkout v<version>" in proc.stderr
+    assert not (tmp_path / "app").exists()
+    assert not (tmp_path / ".console-source").exists()
+
+
+def test_install_console_falls_back_to_node_when_the_wheel_is_unavailable(
+    tmp_path: Path,
+) -> None:
+    venv_python(tmp_path)
+    repo = _release_checkout(tmp_path)
+    path = _tool_path(tmp_path, node=True)
+    _uv_stub(tmp_path, rc=1)  # rewrite the stub: PyPI unreachable
+    proc = run_lib(
+        tmp_path,
+        f"REPO_ROOT={shlex.quote(str(repo))}\ninstall_console",
+        extra_env={
+            "PATH": path,
+            "VOXINT_NATIVE_FRONTEND_DIR": str(repo / "frontend"),
+            "VOXINT_NATIVE_APP_ASSETS_DIR": str(tmp_path / "app"),
+        },
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "could not download the voxint 1.2.3 wheel" in proc.stderr
+    assert "falling back to building the console from source" in proc.stderr
+    assert (tmp_path / ".console-source").read_text() == "checkout\n"
+
+
+def test_check_asset_freshness_skips_dist_compare_for_release_console(
+    tmp_path: Path,
+) -> None:
+    # An old local dev build in frontend/dist must not nag forever once setup
+    # staged the release console.
+    for path, contents in (
+        (tmp_path / "frontend" / "dist" / ".vite" / "manifest.json", '{"old": 1}'),
+        (tmp_path / "assets" / ".vite" / "manifest.json", '{"release": 1}'),
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents)
+    (tmp_path / ".console-source").write_text("release 1.2.3\n")
+    proc = _run_asset_freshness(tmp_path)
+    assert proc.stderr == ""
+
+
+# --------------------------------------------------------------------------- #
+# Review round 1: timeouts, maintenance agents, unfinished maintenance,
+# console staging atomicity, and the remaining restart-recovery details.
+# --------------------------------------------------------------------------- #
+def _stuck_launchd(tmp_path: Path, stuck: tuple[str, ...]) -> dict[str, str]:
+    """The stateful stub, but `bootout` never takes effect for ``stuck``
+    labels (launchctl print keeps finding them), as with a job that ignores
+    SIGTERM past launchd's timeout."""
+    env = {
+        "PATH": f"{tmp_path / 'launchd-stub'}:{os.environ.get('PATH', '')}",
+        "VOXINT_NATIVE_WITH_MODELS": "0",
+    }
+    (tmp_path / "launchd-state" / "stuck").write_text("".join(f"{x}\n" for x in stuck))
+    lc = tmp_path / "launchd-stub" / "launchctl"
+    lc.write_text(
+        lc.read_text().replace(
+            "  bootout)\n",
+            "  bootout)\n"
+            '    grep -qxF "${1##*/}" "$S/stuck" && exit 0\n',
+        )
+    )
+    return env
+
+
+def test_down_keeps_the_file_of_a_job_that_will_not_stop(tmp_path: Path) -> None:
+    env = _launchd_stub(tmp_path)
+    for svc in ("api", "worker"):
+        assert run_lib(tmp_path, f"bootstrap_service {svc} /m", extra_env=env).returncode == 0
+    env = _stuck_launchd(tmp_path, ("com.voxint.native.api",))
+    proc = run_lib(tmp_path, "cmd_down", extra_env=env)
+    assert proc.returncode != 0  # automation must not read this as success
+    assert "com.voxint.native.api did not stop within 10s" in proc.stderr
+    # The still-running job keeps its agent; the rest of the cleanup went on.
+    assert (_agents(tmp_path) / "com.voxint.native.api.plist").exists()
+    assert not (_agents(tmp_path) / "com.voxint.native.worker.plist").exists()
+    assert "stopped com.voxint.native.worker" in proc.stderr
+
+
+def test_stale_sweep_keeps_an_agent_that_will_not_unload(tmp_path: Path) -> None:
+    env = _launchd_stub(tmp_path)
+    for svc in ("redis", "api"):
+        assert run_lib(tmp_path, f"bootstrap_service {svc} /m", extra_env=env).returncode == 0
+    env = _stuck_launchd(tmp_path, ("com.voxint.native.redis",))
+    proc = run_lib(tmp_path, "remove_stale_agents api", extra_env=env)
+    assert proc.returncode != 0
+    assert (_agents(tmp_path) / "com.voxint.native.redis.plist").exists()
+    assert "did not unload within 10s" in proc.stderr
+
+
+def test_maintenance_postgres_is_never_a_login_agent(tmp_path: Path) -> None:
+    env = _launchd_stub(tmp_path)
+    # A login agent for Postgres from a normal `up`...
+    assert run_lib(tmp_path, "bootstrap_service postgres /m", extra_env=env).returncode == 0
+    login = _agents(tmp_path) / "com.voxint.native.postgres.plist"
+    assert login.exists()
+    # ...is replaced by a run/-only job for maintenance (same label, one load).
+    proc = run_lib(tmp_path, "bootstrap_service postgres /m maintenance", extra_env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert not login.exists()
+    maint = tmp_path / "run" / "com.voxint.native.postgres.maintenance.plist"
+    assert maint.exists()
+    assert _loaded(tmp_path) == ["com.voxint.native.postgres"]
+    calls = (tmp_path / "launchd-state" / "calls.log").read_text()
+    assert f"bootstrap gui/{os.getuid()} {maint}" in calls
+    # Stopping it (end of restore / upgrade) leaves nothing behind.
+    assert run_lib(tmp_path, "_stop_managed_postgres", extra_env=env).returncode == 0
+    assert not maint.exists()
+    # A normal `up` afterwards goes back to the login agent.
+    assert run_lib(tmp_path, "bootstrap_service postgres /m", extra_env=env).returncode == 0
+    assert login.exists() and not maint.exists()
+
+
+@pytest.mark.parametrize("marker", ["upgrade", "restore"])
+def test_up_refuses_after_unfinished_maintenance(tmp_path: Path, marker: str) -> None:
+    venvbin = tmp_path / "venv" / "bin"
+    venvbin.mkdir(parents=True)
+    (venvbin / "voxint").write_text("#!/bin/sh\n")
+    (venvbin / "voxint").chmod(0o755)
+    (tmp_path / "run").mkdir()
+    legacy = tmp_path / "run" / "com.voxint.native.api.plist"
+    legacy.write_text("DATABASE_URL=secret")
+    if marker == "upgrade":
+        (tmp_path / ".upgrade-in-progress").write_text(f"{tmp_path}/pgdata.pg17-x\n")
+    else:
+        (tmp_path / ".restore-in-progress").write_text("/b/voxint.dump\n")
+    env = _launchd_stub(tmp_path)
+    proc = run_lib(tmp_path, "cmd_up", extra_env=env)
+    assert proc.returncode != 0
+    if marker == "upgrade":
+        assert "an upgrade-db run did not finish" in proc.stderr
+        assert f"{tmp_path}/pgdata.pg17-x" in proc.stderr
+        assert "upgrade-db --rollback" in proc.stderr
+    else:
+        assert "a restore --fresh did not finish" in proc.stderr
+        assert "restore --fresh /b/voxint.dump" in proc.stderr
+    # Nothing was started, but the secret-bearing legacy plist went first.
+    assert _loaded(tmp_path) == []
+    assert not legacy.exists()
+
+
+def test_fresh_restore_failure_leaves_the_restore_marker(tmp_path: Path) -> None:
+    # pg_restore fails after the DROP: the database is empty, so `up` must
+    # refuse until a restore succeeds (or the operator deletes the marker).
+    _prime_install(tmp_path)
+    bindir = _make_stub_bindir(tmp_path, list_rc=0, restore_rc=1)
+    dump = tmp_path / "good.dump"
+    dump.write_text("archive")
+    proc = run_lib(tmp_path, f"cmd_restore --fresh {dump}", extra_env=_stub_env(bindir))
+    assert proc.returncode != 0
+    assert (tmp_path / ".restore-in-progress").read_text().strip() == str(dump)
+    proc = run_lib(tmp_path, "unfinished_maintenance")
+    assert proc.returncode == 0 and "restore --fresh did not finish" in proc.stdout
+
+
+def test_rollback_clears_the_maintenance_markers(tmp_path: Path) -> None:
+    (tmp_path / "pgdata").mkdir()
+    retained = tmp_path / "pgdata.pg17-2026-08-18-10-30-00"
+    retained.mkdir()
+    (retained / "PG_VERSION").write_text("17\n")
+    (tmp_path / ".upgrade-in-progress").write_text(f"{retained}\n")
+    (tmp_path / ".restore-in-progress").write_text("x.dump\n")
+    proc = run_lib(
+        tmp_path,
+        "_upgrade_rollback 17 2026-08-18-10-30-00",
+        extra_env=_hermetic_launchctl_env(tmp_path),
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert not (tmp_path / ".upgrade-in-progress").exists()
+    assert not (tmp_path / ".restore-in-progress").exists()
+    assert run_lib(tmp_path, "unfinished_maintenance").returncode != 0
+
+
+def test_rollback_that_refuses_keeps_the_upgrade_marker(tmp_path: Path) -> None:
+    (tmp_path / "pgdata").mkdir()
+    retained = tmp_path / "pgdata.pg17-2026-08-18-10-30-00"
+    retained.mkdir()
+    (tmp_path / ".upgrade-in-progress").write_text(f"{retained}\n")
+    binp = tmp_path / "stuck"
+    binp.mkdir()
+    (binp / "launchctl").write_text("#!/usr/bin/env bash\nexit 0\n")
+    (binp / "launchctl").chmod(0o755)
+    env = {"PATH": f"{binp}:{os.environ.get('PATH', '')}"}
+    proc = run_lib(tmp_path, "_upgrade_rollback 17 2026-08-18-10-30-00", extra_env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert (tmp_path / ".upgrade-in-progress").exists()
+
+
+def test_agent_install_explains_a_switched_off_agent(tmp_path: Path) -> None:
+    env = _launchd_stub(tmp_path)
+    lc = tmp_path / "launchd-stub" / "launchctl"
+    lc.write_text(
+        lc.read_text().replace(
+            "  bootstrap)\n",
+            "  bootstrap)\n"
+            '    grep -qF "$(basename "$2" .plist)\\" => disabled" "$S/disabled.txt" 2>/dev/null && exit 119\n',  # noqa: E501
+        )
+    )
+    (tmp_path / "launchd-state" / "disabled.txt").write_text(
+        '\t"com.voxint.native.api" => disabled\n'
+    )
+    proc = run_lib(tmp_path, "bootstrap_service api /m", extra_env=env)
+    assert proc.returncode != 0
+    assert "macOS has com.voxint.native.api switched off" in proc.stderr
+    assert f"launchctl enable gui/{os.getuid()}/com.voxint.native.api" in proc.stderr
+    # Another bootstrap failure points at Login Items in plain words.
+    (tmp_path / "launchd-state" / "disabled.txt").write_text("")
+    lc.write_text(lc.read_text().replace("  bootstrap)\n", "  bootstrap)\n    exit 5\n", 1))
+    proc = run_lib(tmp_path, "bootstrap_service api /m", extra_env=env)
+    assert proc.returncode != 0
+    assert "Login Items" in proc.stderr
+
+
+@pytest.mark.parametrize(
+    ("state", "mode", "needle"),
+    [
+        ("ok", "operator", "Your own Postgres and Redis are not managed by Voxint"),
+        ("noenv api", "", "the settings file for api is missing"),
+    ],
+)
+def test_restart_message_operator_and_noenv(
+    tmp_path: Path, state: str, mode: str, needle: str
+) -> None:
+    proc = run_lib(tmp_path, f'restart_message "{state}" "{mode}"')
+    assert proc.returncode == 0, proc.stderr
+    assert needle in proc.stdout
+
+
+def _staged(tmp_path: Path) -> Path:
+    """An asset dir holding a previously staged console (old manifest + bundle)."""
+    app = tmp_path / "app"
+    (app / ".vite").mkdir(parents=True)
+    (app / "assets").mkdir()
+    (app / "assets" / "old.js").write_text("old")
+    (app / ".vite" / "manifest.json").write_text('{"main":{"file":"assets/old.js"}}')
+    return app
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        '{"main":{"file":"assets/new.js","css":["assets/missing.css"]}}',
+        '{"main":{"file":"../../escape.js"}}',
+        '{"main":{"file":"/etc/passwd"}}',
+        "{not json",
+        "{}",
+    ],
+    ids=["missing-bundle", "dotdot", "absolute", "unparsable", "empty"],
+)
+def test_staging_a_bad_console_leaves_the_previous_one(
+    tmp_path: Path, manifest: str
+) -> None:
+    venv_python(tmp_path)
+    app = _staged(tmp_path)
+    src = tmp_path / "new"
+    (src / ".vite").mkdir(parents=True)
+    (src / "assets").mkdir()
+    (src / "assets" / "new.js").write_text("new")
+    (src / ".vite" / "manifest.json").write_text(manifest)
+    proc = run_lib(
+        tmp_path,
+        f'stage_console_assets "{src}"',
+        extra_env={"VOXINT_NATIVE_APP_ASSETS_DIR": str(app)},
+    )
+    assert proc.returncode != 0
+    assert (app / ".vite" / "manifest.json").read_text() == '{"main":{"file":"assets/old.js"}}'
+    assert (app / "assets" / "old.js").read_text() == "old"
+
+
+def test_staging_copies_bundles_before_swapping_the_manifest(tmp_path: Path) -> None:
+    venv_python(tmp_path)
+    app = _staged(tmp_path)
+    src = tmp_path / "new"
+    (src / ".vite").mkdir(parents=True)
+    (src / "assets").mkdir()
+    (src / "assets" / "new.js").write_text("new")
+    (src / "assets" / "new.css").write_text("css")
+    (src / ".vite" / "manifest.json").write_text(
+        '{"main":{"file":"assets/new.js","css":["assets/new.css"]}}'
+    )
+    proc = run_lib(
+        tmp_path,
+        f'stage_console_assets "{src}"',
+        extra_env={"VOXINT_NATIVE_APP_ASSETS_DIR": str(app)},
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "new.js" in (app / ".vite" / "manifest.json").read_text()
+    assert (app / "assets" / "new.css").is_file()
+    assert (app / "assets" / "old.js").is_file()  # still there for a running api
+    assert not list((app / ".vite").glob(".manifest.json.tmp.*"))
+
+
+def test_install_console_falls_back_to_node_when_the_wheel_console_is_broken(
+    tmp_path: Path,
+) -> None:
+    # The wheel's manifest names a bundle the wheel lacks: nothing is staged
+    # from it, and setup builds from source instead.
+    venv_python(tmp_path)
+    repo = _release_checkout(tmp_path)
+    path = _tool_path(tmp_path, node=True)
+    uv = tmp_path / "uv-stub" / "uv"
+    uv.write_text(uv.read_text().replace('printf "rel" > ', ": > /dev/null; true "))
+    proc = run_lib(
+        tmp_path,
+        f"REPO_ROOT={shlex.quote(str(repo))}\ninstall_console",
+        extra_env={
+            "PATH": path,
+            "VOXINT_NATIVE_FRONTEND_DIR": str(repo / "frontend"),
+            "VOXINT_NATIVE_APP_ASSETS_DIR": str(tmp_path / "app"),
+        },
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "console files missing" in proc.stderr
+    assert "falling back to building the console from source" in proc.stderr
+    assert (tmp_path / ".console-source").read_text() == "checkout\n"
+
+
+def test_frontend_matches_release_counts_ignored_env_files(tmp_path: Path) -> None:
+    repo = _release_checkout(tmp_path)
+    (repo / "frontend" / ".gitignore").write_text("node_modules/\ndist/\n.env*.local\n")
+    _git(repo, "commit", "-q", "-am", "ignore env")
+    _git(repo, "tag", "-f", "v1.2.3")
+    assert run_lib(tmp_path, f'frontend_matches_release "{repo}" 1.2.3').returncode == 0
+    (repo / "frontend" / ".env.production.local").write_text("VITE_X=1\n")
+    assert run_lib(tmp_path, f'frontend_matches_release "{repo}" 1.2.3').returncode != 0
+
+
+@pytest.mark.parametrize("stamp", ["missing", "stale"])
+def test_restart_state_reports_unmigrated_code(tmp_path: Path, stamp: str) -> None:
+    # After a git pull that adds (or removes) a migration, AGENT_CORE_LOADER
+    # exits 78 at every login, so status/doctor must not promise a restart.
+    agents = _agents(tmp_path)
+    agents.mkdir(parents=True)
+    (tmp_path / "run").mkdir()
+    for svc in ("postgres", "api", "worker", "beat"):
+        (agents / f"com.voxint.native.{svc}.plist").write_text("x")
+        (tmp_path / "run" / f"{svc}.env").write_text("A=b\n")
+    if stamp == "stale":
+        stamp_migrations(tmp_path)
+        f = tmp_path / "run" / "migrated.stamp"
+        f.write_text(f.read_text() + "9999_pulled_but_not_applied.py\n")
+    proc = run_lib(
+        tmp_path,
+        'st=$(restart_state "" postgres api worker beat); printf "%s\\n" "$st"; '
+        'restart_message "$st"',
+    )
+    assert proc.returncode == 0, proc.stderr
+    state, message = proc.stdout.split("\n", 1)
+    assert state == "unmigrated api worker beat"
+    assert "api worker beat will refuse to start" in message
+    assert "Run: scripts/native/voxint-native.sh up" in message
+    # The check is the loader's own: once `up` restamps, both agree again.
+    stamp_migrations(tmp_path)
+    proc = run_lib(tmp_path, 'restart_state "" postgres api worker beat')
+    assert proc.stdout == "ok\n"
+    assert run_lib(tmp_path, "migrations_current").returncode == 0

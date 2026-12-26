@@ -24,9 +24,27 @@ whisper/pyannote/titanet.
   `pgvector`, and `redis` (their binaries only; the cluster it runs is its own).
 - [uv](https://docs.astral.sh/uv/): builds the Python venvs.
 - `ffmpeg` / `ffprobe` on `PATH` (`brew install ffmpeg`): the PREPARE stage.
-- **Node + npm** (`brew install node`): builds the review-console islands. If
-  absent, `setup` still completes but the console will not hydrate until you
-  build the frontend and re-run `setup`.
+- **Node is not needed for a release checkout.** The review console is
+  JavaScript that has to be built once. When your checkout's `frontend/`
+  folder is identical to the release tag for its version (for example, you
+  cloned the repo and ran `git checkout v0.52.0`), `setup` copies the prebuilt
+  console from that release's `voxint` package on PyPI instead of building it.
+  A development checkout whose console code differs from the release is built
+  from source, and that needs **Node 22** (`brew install node@22`, then put it
+  on your `PATH`). Without Node in that case, `setup` still completes, but the
+  console will not load until you install Node and re-run `setup`, or check out
+  a release tag. A shallow clone (`git clone --depth 1`) has no tags, so it
+  always counts as a development checkout, and so does one with a git-ignored
+  `frontend/.env*` file (Vite reads those when it builds).
+
+  **What you are trusting.** `setup` fetches exactly `voxint==<version>` from
+  PyPI (`https://pypi.org/simple`) over HTTPS. It ignores your own uv and pip
+  index settings, accepts a wheel only, and checks that every file the
+  console's manifest names is present before it swaps the console in. It does
+  not compare the wheel against an independent checksum, because the release
+  does not publish one: the wheel is built and uploaded after the tag. That is
+  the same trust you place in PyPI when you run `pip install voxint`. There is
+  no switch to build from source instead while `frontend/` matches the tag.
 
 Run `scripts/native/voxint-native.sh doctor` at any time; it checks all of the
 above (plus the cluster, the pgvector extension, port reachability, staged
@@ -65,8 +83,55 @@ scripts/native/voxint-native.sh down
 ```
 
 Everything the launcher owns lives under `~/.voxint-native/`
-(`venv`, `pgdata`, `logs`, `run`, `backups`, and `state.env`). Uninstalling is
-`down` followed by `rm -rf ~/.voxint-native`.
+(`venv`, `pgdata`, `logs`, `run`, `backups`, and `state.env`), plus one small
+`launchd` file per service in `~/Library/LaunchAgents/`
+(`com.voxint.native.*.plist` and, for the model services,
+`com.voxint.metal.*.plist`). Uninstalling is `down` (which removes the
+`LaunchAgents` files) followed by `rm -rf ~/.voxint-native ~/.voxint-metal`.
+
+### After a restart
+
+`up` installs each service as a login agent in `~/Library/LaunchAgents/`. macOS
+loads that folder every time you log in, so after a restart or a log-out the
+whole preview starts again on its own **once you log in**. It does not start at
+the login window before anyone has logged in. For a Mac that should come back
+unattended after a power cut, turn on automatic login for your account
+(**System Settings**, **Users & Groups**, **Automatically log in as**).
+
+`down` removes the login agents, so a stack you stopped stays stopped after a
+restart. `status` and `doctor` both say in one sentence whether Voxint will
+start again after a restart, and what to run if it will not.
+
+The first `up` makes macOS show a **Background Items Added** notification, and
+the services appear under **System Settings**, **General**, **Login Items**,
+**Allow in the Background**. The core services start through the system shell,
+so they may be listed as **sh**; the model services may be listed as
+**python**. Leave them switched on: a service switched off there does not
+start at login, and the next `up` stops with an error that says so. If a
+service was switched off with `launchctl disable`, `doctor` reports it and
+prints the `launchctl enable` command that turns it back on.
+
+If your Postgres and Redis are your own rather than the private ones `setup`
+creates, Voxint does not start them: they must also be running by the time
+you log in. `status` and `doctor` say so in that case.
+
+**After `git pull`, run `up` before the next restart.** The API, worker and
+beat run the code in your checkout. If a pull brings database changes and the
+Mac restarts before you run `up`, those three services do not start: each one
+writes `not starting: this checkout has database changes that have not been
+applied yet` to its log under `~/.voxint-native/logs/` and tries again about
+every 10 seconds. `status` shows them as `restarting (last exit 78)`. Run
+`up`, which applies the changes and starts them.
+
+**`down` reports a service that will not stop.** If a service is still
+running 10 seconds after `down` asks it to stop, `down` says which one, keeps
+that service's login agent (removing the file would not stop it), finishes the
+rest, and exits non-zero. Run `down` again.
+
+> Upgrading from an earlier preview: older releases kept these files in
+> `~/.voxint-native/run/` and `~/.voxint-metal/run/`, where macOS does not look
+> at login, so those installs did not come back after a restart. Run `up` once
+> after updating; it moves the agents and deletes the old files.
 
 **Next: the first-run walkthrough.** Once the console is up, the in-browser
 onboarding is the same for every deployment: follow the setup wizard and guided
@@ -75,11 +140,13 @@ tutorial in [onboarding.md](onboarding.md), then the day-to-day operator guides 
 
 **Secret hygiene.** The `~/.voxint-native` tree is created mode `0700`, and every
 file that carries a secret is `0600`: `state.env` (the generated `DB_PASSWORD` /
-`VOXINT_PASSWORD` / `CSRF_SECRET`), the launchd plists under `run/` (they bake the
-`DATABASE_URL` (password included) plus `VOXINT_PASSWORD` and `CSRF_SECRET` into
-their env), and the `pg_dump` archives under `backups/` (a full copy of the
+`VOXINT_PASSWORD` / `CSRF_SECRET`), the per-service env files `run/<service>.env`
+(the `DATABASE_URL` with its password, plus `VOXINT_PASSWORD` and `CSRF_SECRET`),
+and the `pg_dump` archives under `backups/` (a full copy of the
 database in the clear). So credentials and data stay readable only by your own
-account, not by other local users. This hardening is tracked in
+account, not by other local users. The `launchd` files in
+`~/Library/LaunchAgents/` carry no secrets: each one starts its service through
+`/bin/sh`, which reads that service's `run/<service>.env` and then runs it. This hardening is tracked in
 [the 2026-08-18 security audit](https://github.com/bengizmo/voxint/blob/main/docs/security/audit-2026-08-18.md).
 
 ### Ports and isolation
@@ -96,8 +163,8 @@ Pass `--no-models` (or set `VOXINT_NATIVE_WITH_MODELS=0`) on
 when the model services run on other hardware. Point the core at them by setting
 `VOXINT_NATIVE_ASR_URL` / `VOXINT_NATIVE_DIARIZER_URL` /
 `VOXINT_NATIVE_EMBEDDER_URL` before `up` (these default to the metal launcher's
-loopback ports and are baked into the service plist; launchd inherits no
-ambient env, so a bare `ASR_URL` in your shell would be ignored). **Submissions
+loopback ports and are written into each service's env file at `up`; launchd
+inherits no ambient env, so a bare `ASR_URL` in your shell would be ignored). **Submissions
 fail until the model services are reachable**, whichever way you run them.
 
 Both the flag and any URL override are read on every `up`, so re-run `up` after
@@ -107,7 +174,7 @@ The launcher validates the operator-settable `VOXINT_NATIVE_*` values on every
 subcommand and **fails closed with a clear message** on an unsafe one: ports must
 be `1..65535`, `VOXINT_NATIVE_DB_USER` / `VOXINT_NATIVE_DB_NAME` must be plain SQL
 identifiers (`[A-Za-z_][A-Za-z0-9_]*`), the log-rotation sizes must be positive
-integers, and no override that is written into a plist (the model URLs, the DB
+integers, and no override that is written into a service env file or plist (the model URLs, the DB
 password, `VOXINT_NATIVE_HOME`, the brew prefix / PG bindir) may contain a
 newline. This keeps a stray or malformed value from reaching a shell, the
 database, or a launchd env record: you will get an `ERROR:` line instead of a
@@ -138,12 +205,13 @@ Upgrading is re-running the same two commands after pulling new code:
 
 ```bash
 git pull
-scripts/native/voxint-native.sh setup   # rebuilds venv + islands (idempotent)
+scripts/native/voxint-native.sh setup   # updates the venv + re-stages the console (idempotent)
 scripts/native/voxint-native.sh up       # alembic upgrade head runs first
 ```
 
-`setup` reuses the existing ports and secrets from `state.env` and only rebuilds
-what changed; `up` runs `alembic upgrade head`, which **no-ops when already at
+Run `down` first, or at least `up` before the Mac next restarts (see
+[After a restart](#after-a-restart)). `setup` reuses the existing ports and
+secrets from `state.env` and only rebuilds what changed; `up` runs `alembic upgrade head`, which **no-ops when already at
 head**, so your data survives the upgrade untouched. Take a backup first if you
 want a safety net (below).
 
@@ -262,6 +330,20 @@ nothing else can undo, hence the pre-image on every restore.)
   If a restore ever goes wrong, recover with `restore --fresh` on the
   `SAFETY_BACKUP` path it printed.
 
+**If the Mac restarts or loses power during `upgrade-db` or `restore --fresh`.**
+The Postgres these commands start for maintenance is never a login agent, so
+nothing starts on its own at the next login. Until the interrupted command is
+finished, `up` refuses to start the app (a half-built database would otherwise
+look like an empty one), and `doctor` reports it under **Unfinished
+maintenance**:
+
+- After `upgrade-db`: your pre-upgrade data is in the `pgdata.pg<old>-<stamp>`
+  folder the message names. Restore it with `upgrade-db --rollback`.
+- After `restore --fresh`: the database may be empty. Run the same `restore
+  --fresh <file>` again (or restore the safety backup it took first, under
+  `backups/`). The marker is `~/.voxint-native/.restore-in-progress`; delete it
+  only if you accept the database as it is.
+
 Postgres major-version **skew is detected** at `up`/`doctor`, and a guided,
 data-preserving major-version **upgrade** is available via `upgrade-db` (see
 [Upgrading the Postgres major](#upgrading-the-postgres-major-upgrade-db) above).
@@ -307,9 +389,14 @@ can rotate on demand with `scripts/native/voxint-native.sh rotate-logs`.
   Postgres job for exactly this reason.
 - **`CREATE EXTENSION vector` failed.** `pgvector` must be built against
   `postgresql@17`: `brew reinstall pgvector`.
-- **The console loads but does not hydrate.** The islands are not staged.
-  Install Node and re-run `setup`; `doctor` reports whether
-  `static/app/.vite/manifest.json` is present.
+- **The console loads but does not hydrate.** The islands are not staged. Run
+  `doctor`: it says whether your checkout can use the prebuilt console (a
+  release tag, no Node) or has to build it (Node 22), and whether
+  `static/app/.vite/manifest.json` is present. Then re-run `setup`.
+- **Voxint did not come back after a restart.** Log in first; the services start
+  at login, not before. Then run `doctor` and follow its **Restart recovery**
+  line: usually `up` once (an install from before the `LaunchAgents` move, or one
+  stopped with `down`), or the `launchctl enable` command it prints.
 - **Submissions fail.** The model services are not up. `status` shows the
   delegated model state; `scripts/metal/voxint-metal.sh doctor` diagnoses them.
 - **The pyannote service exits at startup with "torch >= 2.6 refuses to unpickle

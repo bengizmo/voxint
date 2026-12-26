@@ -30,6 +30,7 @@ export interface HeardNameView {
   // Index of the evidence line in the editor's segments.
   segmentIndex: number;
   blocked: HeardNameShape["blocked"];
+  placeholder: boolean;
 }
 
 /** The server's name comparison key, ``fold_name`` in Python: NFKC, straight
@@ -65,7 +66,10 @@ export function heardNameViews(
   );
   for (const state of labelStates) {
     const heard = state.heardName;
-    if (!heard || state.resolution !== "unresolved") continue;
+    // The server sends a suggestion only for a voice the operator can name:
+    // an unresolved one, or an auto-saved "Voice N" (heard.placeholder).
+    if (!heard) continue;
+    if (state.resolution !== "unresolved" && !heard.placeholder) continue;
     const index = segments.findIndex(
       (segment) =>
         segment.segmentId === heard.segmentId &&
@@ -89,6 +93,7 @@ export function heardNameViews(
       blocked:
         heard.blocked ??
         (taken.has(foldName(heard.name)) ? "name_taken" : null),
+      placeholder: heard.placeholder ?? false,
     });
   }
   return views;

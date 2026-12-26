@@ -156,6 +156,32 @@ def _ground(session: Session, run_id: uuid.UUID, label: str, speaker_id: uuid.UU
     )
 
 
+def _auto_created(
+    session: Session, run_id: uuid.UUID, label: str, speaker_id: uuid.UUID
+) -> None:
+    """Auto-enrollment's provenance for a "Voice N": the ledger row plus the
+    "created" evidence, which makes it an unnamed voice by the naming path's
+    rule (#861). Written on a superseded run's unused label, so no recording's
+    review work or numbers change."""
+    record_decision(
+        session,
+        pipeline_run_id=run_id,
+        diarization_label=label,
+        speaker_id=speaker_id,
+        decision=Decision.AUTO_ENROLL,
+        operator="system:auto_enroll",
+        idempotency_key=f"auto_enroll:{run_id}:{label}",
+    )
+    session.add(
+        AutoEnrollEvidence(
+            pipeline_run_id=run_id,
+            diarization_label=label,
+            decision="created",
+            reason="synthetic",
+        )
+    )
+
+
 def seed_library(session_factory: sessionmaker[Session]) -> Library:
     lib = Library()
     with session_factory() as session:
@@ -175,9 +201,13 @@ def seed_library(session_factory: sessionmaker[Session]) -> Library:
             session, interview, at=BASE + timedelta(hours=2), labels=("S0", "S1")
         )
         _ground(session, third, "S1", jordan.id)
-        _ground(session, first, "S2", stale.id)  # only on a superseded run
+        # Made by hand (no auto-enroll provenance) and heard only on a
+        # superseded run: named by the naming rule, never hidden as unused.
+        _ground(session, first, "S2", stale.id)
         lib.counted["interview"] = third
         lib.older |= {first, second}
+        # Voice 1 was saved automatically and nobody has named it.
+        _auto_created(session, second, "S8", voice.id)
 
         # Lecture: re-run in progress. The finished run still counts.
         lecture = _media(session, "lecture", at=BASE + timedelta(days=1))
@@ -239,6 +269,7 @@ def seed_library(session_factory: sessionmaker[Session]) -> Library:
         session.add(trash_voice)
         session.flush()
         _ground(session, lib.trashed_run, "S1", trash_voice.id)
+        _auto_created(session, second, "S9", trash_voice.id)
         lib.trash_only_voice = trash_voice.id
         session.get_one(MediaItem, trashed).trashed_at = BASE + timedelta(days=6)
         bench = _media(

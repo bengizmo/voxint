@@ -1,5 +1,5 @@
 # Pins for the native macOS arm64 ("metal" tier) venv — Python 3.11, matching
-# the CUDA/CPU images. Installed by scripts/metal/voxint-metal.sh into the
+# the CPU image (the CUDA image is Python 3.10). Installed by scripts/metal/voxint-metal.sh into the
 # metal home's whisper venv via uv.
 #
 # Torch-free like the rocm flavor (which proves torch is optional here):

@@ -606,6 +606,36 @@
     ]
   ],
   [
+    "/review/{run_id}/labels/{label}/name-plan",
+    [
+      "GET"
+    ]
+  ],
+  [
+    "/review/{run_id}/speakers/{speaker_id}/rename-plan",
+    [
+      "GET"
+    ]
+  ],
+  [
+    "/review/{run_id}/labels/{label}/name",
+    [
+      "POST"
+    ]
+  ],
+  [
+    "/review/{run_id}/speakers/{speaker_id}/rename",
+    [
+      "POST"
+    ]
+  ],
+  [
+    "/review/{run_id}/undo/name",
+    [
+      "POST"
+    ]
+  ],
+  [
     "/review/{run_id}/export.txt",
     [
       "GET"
@@ -1021,6 +1051,18 @@
   ],
   [
     "/speakers/{speaker_id}/rename",
+    [
+      "POST"
+    ]
+  ],
+  [
+    "/speakers/{speaker_id}/rename",
+    [
+      "GET"
+    ]
+  ],
+  [
+    "/speakers/name-events/{event_id}/undo",
     [
       "POST"
     ]

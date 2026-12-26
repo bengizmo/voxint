@@ -169,7 +169,7 @@ class NoopController:
             if action == "start":
                 return (
                     f"launchctl bootstrap gui/$(id -u) "
-                    f"~/.voxint-metal/run/{svc.launchd_label}.plist"
+                    f"~/Library/LaunchAgents/{svc.launchd_label}.plist"
                 )
             if action == "stop":
                 return f"launchctl bootout gui/$(id -u)/{svc.launchd_label}"

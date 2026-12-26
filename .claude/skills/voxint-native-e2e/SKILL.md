@@ -119,7 +119,8 @@ rm -rf "$H1"
 - Reserved chars pass the launcher's input gate (only control chars are rejected); the role
   is created with the password as a psql `-v` variable (never string-interpolated). Optional
   cross-check: `grep '^DB_PASSWORD=' "$H1/state.env"` shows the literal password and the
-  baked plist / `env` DSN shows `%40%3A%2F%3F%23%26%25%2B` encoding.
+  `DATABASE_URL` line in `"$H1/run/api.env"` (the api's env file; the plist carries none)
+  shows `%40%3A%2F%3F%23%26%25%2B` encoding.
 
 ### Rung 2 — crash-loop fault gate (#6)
 
@@ -132,7 +133,7 @@ export VOXINT_NATIVE_E2E=1
 H2="$(mktemp -d)/voxint-native-p2r2"
 VOXINT_NATIVE_HOME="$H2" scripts/native/voxint-native.sh setup --no-models
 VOXINT_NATIVE_HOME="$H2" scripts/native/voxint-native.sh up --no-models
-label=com.voxint.native.beat; plist="$H2/run/$label.plist"
+label=com.voxint.native.beat; plist="$HOME/Library/LaunchAgents/$label.plist"
 launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
 while launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; do sleep 0.2; done
 # rewrite ONLY beat's ProgramArguments to a fast non-zero exit; keep Label + KeepAlive
@@ -193,6 +194,24 @@ uv run python tools/native_e2e_lifecycle.py env   # wait for /healthz 200
 uv run python tools/native_e2e_lifecycle.py verify --run-id "<RUN_ID>"   # survived the restart
 scripts/native/voxint-native.sh down
 ```
+
+## Part B2 — reboot recovery (#68 gate, manual)
+
+Needs a real restart, so it is never automated. With the stack `up` and a green
+`<RUN_ID>`:
+
+```bash
+ls ~/Library/LaunchAgents/com.voxint.native.*.plist ~/Library/LaunchAgents/com.voxint.metal.*.plist
+scripts/native/voxint-native.sh doctor   # "Restart recovery" must be PASS
+sudo shutdown -r now                     # then log back in to the same account
+scripts/native/voxint-native.sh status   # every job [supervised], /healthz ok, models healthy
+uv run python tools/native_e2e_lifecycle.py verify --run-id "<RUN_ID>"
+scripts/native/voxint-native.sh down
+ls ~/Library/LaunchAgents/com.voxint.native.* ~/Library/LaunchAgents/com.voxint.metal.* 2>/dev/null  # → nothing
+```
+
+Then restart once more and confirm nothing Voxint started (`status` shows every job
+`NOT loaded`). A failure in the first half is the bug this rung exists for.
 
 ## Part C — destructive restore rung (`--with-restore`, opt-in)
 

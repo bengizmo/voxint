@@ -30,7 +30,7 @@ non-baked model downloads at startup and needs network plus a writable cache).
 ## Image matrix
 
 **CUDA** (`Dockerfile`): Python 3.10 · CUDA 12.8.1 runtime (sm_86 through
-sm_120) · CTranslate2 4.8.x, which loads `libcublas.so.12` from the base image ·
+sm_120) · CTranslate2 4.9.3 (pinned), which loads `libcublas.so.12` from the base image ·
 torch-free · faster-whisper 1.2.1 · numpy 1.24.3. VRAM: ~1.5 GB (large-v2
 int8) + batch overhead.
 
