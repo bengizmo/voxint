@@ -112,6 +112,11 @@ export interface Segment {
   // segment when the export's word-level turns split it between speakers;
   // null or absent otherwise (always on a split child). Read-only.
   exportTurns?: ExportTurn[] | null;
+  // On a split piece (issue #833): the name of the line's speaker, which the
+  // piece follows while it has no speaker of its own, and the line's revision a
+  // join sends back. Null or absent on a whole line.
+  lineSpeaker?: string | null;
+  splitRevision?: string | null;
 }
 
 export interface ExportTurn {
@@ -636,14 +641,15 @@ const TranscriptRow = memo(function TranscriptRow({
             className="tp-reassign muted ml-2 text-xs"
             onClick={(e) => e.stopPropagation()}
           >
-            {" · "}speaker:{" "}
+            {" · "}
             <SpeakerCombobox
               speakers={reassignSpeakers}
               groups={reassignGroups}
               mode="controlled"
               value={seg.wordRangeSpeakerId ?? ""}
-              label={`Reassign speaker for "${seg.text}"`}
-              placeholder="↺ inherit"
+              label={`Speaker for "${seg.text}"`}
+              placeholder={`Same as the line: ${seg.lineSpeaker?.trim() || seg.speaker}`}
+              inheritLabel="Follow the line's speaker"
               disabled={reassignBusy}
               onSelect={(id) => onReassign(seg, id)}
               onInherit={() => onReassign(seg, null)}

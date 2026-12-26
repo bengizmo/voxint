@@ -4,8 +4,11 @@ A split is stored as an append-only CUT — "split before word i" on the immutab
 parent segment (:class:`~voxint.db.models.SegmentSplitBoundary`) — never as a new
 row and never as a mutable overlay the append-only ledger would point at.
 Children are DERIVED here at read time from the parent's immutable ``words``
-tokens and the cut set ``{0, cuts…, word_count}``. The parent row is never
-mutated; ``raw_text`` stays the ASR evidence of record.
+tokens and the ACTIVE cut set ``{0, cuts…, word_count}``. The parent row is never
+mutated; ``raw_text`` stays the ASR evidence of record. Joining a line back
+(issue #833, :mod:`voxint.adjudication.split_join`) stamps a write-once tombstone
+on its cuts instead of deleting them; only cuts with ``joined_at IS NULL`` derive
+pieces (:data:`ACTIVE_CUT`).
 
 Splittability is deliberately conservative (correctness over reach — Voxint's
 doctrine). A segment is splittable only when the derived children reproduce its
@@ -44,7 +47,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -76,6 +79,15 @@ class DerivedChild:
     start_seconds: float
     end_seconds: float
     text: str
+
+
+# The one predicate every read of the cut set uses (issue #833): a joined cut is
+# history, never a piece boundary.
+ACTIVE_CUT: ColumnElement[bool] = SegmentSplitBoundary.joined_at.is_(None)
+
+
+class SplitReplayConflictError(ValueError):
+    """A split idempotency key was replayed for a different line or word."""
 
 
 class UnsplittableError(ValueError):
@@ -223,7 +235,7 @@ def boundaries_for_run(
             SegmentSplitBoundary.parent_segment_id,
             SegmentSplitBoundary.word_index,
         )
-        .where(SegmentSplitBoundary.pipeline_run_id == run_id)
+        .where(SegmentSplitBoundary.pipeline_run_id == run_id, ACTIVE_CUT)
         .order_by(SegmentSplitBoundary.parent_segment_id, SegmentSplitBoundary.word_index)
     ).all()
     grouped: dict[uuid.UUID, list[int]] = {}
@@ -232,22 +244,51 @@ def boundaries_for_run(
     return grouped
 
 
+def active_cut_indices(session: Session, segment_id: uuid.UUID) -> set[int]:
+    """The word indices of a segment's active (not joined) cuts."""
+    return set(
+        session.execute(
+            select(SegmentSplitBoundary.word_index).where(
+                SegmentSplitBoundary.parent_segment_id == segment_id, ACTIVE_CUT
+            )
+        ).scalars()
+    )
+
+
 def record_split(
     session: Session,
     *,
     parent: TranscriptSegment,
     word_index: int,
     operator: str,
-) -> None:
+    idempotency_key: str | None = None,
+) -> bool:
     """Insert one split boundary, idempotently (issue #59, the sole split writer).
 
     Validates ``0 < word_index < word_count`` against the parent's splittable word
     count and raises :class:`UnsplittableError` when the segment cannot be split or
-    the index is out of range. The insert is ``ON CONFLICT DO NOTHING`` on
-    ``(parent_segment_id, word_index)`` — a replayed / double-clicked "split before
-    word i" is a structural no-op, so no client nonce is needed. The caller owns
-    the claim lock and the corrected-segment guard.
+    the index is out of range. Returns True when a new cut was written.
+
+    Two replay guards (issue #833): a known ``idempotency_key`` adopts the cut it
+    wrote (False, even if that cut was joined back since, so a retried split
+    never re-cuts a joined line) and is a :class:`SplitReplayConflictError` for
+    any other line or word. Without a key, the insert is ``ON CONFLICT DO
+    NOTHING`` on the active ``(parent_segment_id, word_index)``: a double-click
+    on a live cut is a structural no-op. The caller owns the claim lock and the
+    corrected-segment guard.
     """
+    if idempotency_key is not None:
+        prior = session.execute(
+            select(SegmentSplitBoundary).where(
+                SegmentSplitBoundary.idempotency_key == idempotency_key
+            )
+        ).scalar_one_or_none()
+        if prior is not None:
+            if prior.parent_segment_id != parent.id or prior.word_index != word_index:
+                raise SplitReplayConflictError(
+                    f"split key {idempotency_key!r} was used for another split"
+                )
+            return False
     count = word_count(parent)
     if count is None:
         raise UnsplittableError(
@@ -259,7 +300,7 @@ def record_split(
         raise UnsplittableError(
             f"split word_index must be in (0, {count}); got {word_index}"
         )
-    session.execute(
+    inserted = session.execute(
         pg_insert(SegmentSplitBoundary)
         .values(
             id=uuid.uuid4(),
@@ -267,12 +308,16 @@ def record_split(
             parent_segment_id=parent.id,
             word_index=word_index,
             operator=operator,
+            idempotency_key=idempotency_key,
         )
         .on_conflict_do_nothing(
-            constraint="segment_split_boundaries_parent_word_key"
+            index_elements=["parent_segment_id", "word_index"],
+            index_where=text("joined_at IS NULL"),
         )
-    )
+        .returning(SegmentSplitBoundary.id)
+    ).first()
     session.flush()
+    return inserted is not None
 
 
 def child_ranges(session: Session, segment: TranscriptSegment) -> set[tuple[int, int]]:
@@ -284,13 +329,7 @@ def child_ranges(session: Session, segment: TranscriptSegment) -> set[tuple[int,
     write a ledger row nothing applies. The reassign route validates against this
     set, and the undo of a ranged ruling (issue #573) re-checks it. Empty for an
     unsplit or unsplittable segment."""
-    cuts = list(
-        session.execute(
-            select(SegmentSplitBoundary.word_index).where(
-                SegmentSplitBoundary.parent_segment_id == segment.id
-            )
-        ).scalars()
-    )
+    cuts = sorted(active_cut_indices(session, segment.id))
     if not cuts:
         return set()
     children = derive_children(segment, cuts)
