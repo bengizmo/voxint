@@ -80,6 +80,7 @@ def test_shell_context_requires_flag_and_route() -> None:
             "current_user": None,
             "csrf_logout_token": "",
             "can_write": False,
+            "can_open_settings": True,
             "palette_enabled": False,
             "palette_destinations": [],
         }
@@ -96,6 +97,7 @@ def test_shell_context_requires_flag_and_route() -> None:
             "current_user": None,
             "csrf_logout_token": "",
             "can_write": False,
+            "can_open_settings": True,
             "palette_enabled": False,
             "palette_destinations": [],
         }
@@ -110,6 +112,7 @@ def test_shell_context_requires_flag_and_route() -> None:
             "current_user": None,
             "csrf_logout_token": "",
             "can_write": False,
+            "can_open_settings": True,
             "palette_enabled": False,
             "palette_destinations": [],
         }
@@ -125,6 +128,7 @@ def test_shell_context_requires_flag_and_route() -> None:
             "current_user": None,
             "csrf_logout_token": "",
             "can_write": False,
+            "can_open_settings": True,
             "palette_enabled": False,
             "palette_destinations": [],
         }

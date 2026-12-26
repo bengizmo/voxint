@@ -3,11 +3,12 @@
    _settings_context. #}
 {% from "settings/_switch.html" import tri_switch %}
 <section id="semantic-search" aria-labelledby="semantic-search-heading">
-<h2 id="semantic-search-heading">Semantic search</h2>
-<p class="muted">Meaning search finds a passage by what it means, across every
-   transcript, from the <a href="/search">Meaning</a> tab beside the runs search box.
-   It builds a private on-device index as runs finish; nothing leaves this machine.
-   Changes here apply to your next run, no restart needed.</p>
+<h2 id="semantic-search-heading">Search by meaning</h2>
+<p class="muted">Finds passages by what they mean, across every transcript, even when
+   the exact words differ. Use it from the <strong>Search</strong> box at the top of
+   most pages; Explore uses it for its meaning map and for finding similar passages.
+   It builds a private index on this computer as runs finish, and nothing leaves
+   this machine. Changes here apply to your next run, no restart needed.</p>
 {% for error in semantic_index_errors %}
   <p class="notice" role="alert">{{ error }}</p>
 {% endfor %}
@@ -18,8 +19,8 @@
 {% endif %}
 {{ tri_switch(
      name="semantic_index_enabled",
-     label="Semantic search",
-     help_text="Index finished transcripts so you can search them by meaning. Runs fully on-device with the bundled embedding model — no LLM, no network.",
+     label="Search by meaning",
+     help_text="Index finished transcripts so you can search them by meaning. Runs on this computer with the bundled model, with no AI service and no network.",
      state=semantic_index_enabled_state,
      effective=semantic_index_enabled_env_default if semantic_index_enabled_state == "inherit" else (semantic_index_enabled_state == "on"),
      env_default=semantic_index_enabled_env_default,
@@ -27,11 +28,11 @@
 {{ tri_switch(
      name="semantic_index_autogenerate",
      label="Index new runs automatically",
-     help_text="Build the index for each run as it finishes. With this off, index existing or new runs on demand with voxint embed backfill.",
+     help_text="Build the index for each run as it finishes. With this off, a new run stays out of search by meaning until the index is built by hand (the voxint embed backfill command).",
      state=semantic_index_autogenerate_state,
      effective=semantic_index_autogenerate_env_default if semantic_index_autogenerate_state == "inherit" else (semantic_index_autogenerate_state == "on"),
      env_default=semantic_index_autogenerate_env_default,
      disabled=not (semantic_index_effective_enabled),
-     disabled_reason="Needs semantic search to be on.",
+     disabled_reason="Needs search by meaning to be on.",
 ) }}
 </section>

@@ -1,5 +1,6 @@
 """Deterministic fake providers satisfying the client protocols."""
 
+import dataclasses
 from pathlib import Path
 
 from tests.contracts.conftest import load_service_module
@@ -11,6 +12,7 @@ from voxint.clients.base import (
     EnhancementBatchResult,
     EnhancementRequestSegment,
     SpeakerNameHint,
+    TranscriptionBatching,
     TranscriptionResult,
     TranscriptionSegment,
     TranscriptionWord,
@@ -62,6 +64,8 @@ class FakeASR:
         *,
         language: str | None = "en",
         language_probability: float | None = None,
+        batching: TranscriptionBatching | None = None,
+        word_counts: bool = True,
     ) -> None:
         # Records the terms of the most recent transcribe call and the prompt
         # the fake reported using, so tests can assert which vocabulary actually
@@ -73,6 +77,12 @@ class FakeASR:
         # defaults mirror a pre-#124 service (en, no score).
         self.language = language
         self.language_probability = language_probability
+        # What the fake reports as the batched decode's provenance (#838);
+        # None mirrors a pre-#838 service.
+        self.batching = batching
+        # Whether segments carry their word_count (#832), as a current service
+        # does; False mirrors a service older than #832.
+        self.word_counts = word_counts
 
     def transcribe(
         self,
@@ -84,22 +94,27 @@ class FakeASR:
         self.last_prompt_terms = prompt_terms
         self.last_reserved_terms = reserved_terms
         self.last_initial_prompt = render_fake_prompt(prompt_terms, reserved_terms)
-        segments = (
+        segments: tuple[TranscriptionSegment, ...] = (
             TranscriptionSegment(0.0, 4.0, "hello and welcome to the show"),
             TranscriptionSegment(4.0, 8.0, "thanks for having me"),
             TranscriptionSegment(8.0, 9.0, "mm", suspect=True),
         )
-        words = tuple(
-            w
-            for seg in segments
-            for w in _fake_words(seg.text, seg.start_seconds, seg.end_seconds)
-        )
+        per_segment = [
+            _fake_words(seg.text, seg.start_seconds, seg.end_seconds) for seg in segments
+        ]
+        words = tuple(w for seg_words in per_segment for w in seg_words)
+        if self.word_counts:
+            segments = tuple(
+                dataclasses.replace(seg, word_count=len(seg_words))
+                for seg, seg_words in zip(segments, per_segment, strict=True)
+            )
         return TranscriptionResult(
             segments=segments,
             language=self.language,
             language_probability=self.language_probability,
             words=words,
             initial_prompt_used=self.last_initial_prompt,
+            batching=self.batching,
         )
 
 

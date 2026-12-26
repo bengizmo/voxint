@@ -361,7 +361,22 @@ _ERROR_PATTERNS: list[tuple[re.Pattern[str], str, str | None]] = [
      "cancelled", None),
     (re.compile(r"StageDeferError|active operation", re.IGNORECASE),
      "waiting on another operation", "Retry after the other operation finishes."),
-    (re.compile(r"CUDA out of memory|OutOfMemoryError", re.IGNORECASE),
+    # The whisper service's own out-of-memory text (#838), after its retry at a
+    # smaller batch also failed. Its advice depends on whether a vocabulary
+    # prompt was in play, and is hedged: neither cause is certain.
+    (re.compile(r"GPU ran out of memory\. A long vocabulary can increase memory use",
+                re.IGNORECASE),
+     "GPU ran out of memory",
+     "A long vocabulary can increase memory use; a shorter one may help. "
+     "Other programs using the same GPU can also cause this."),
+    (re.compile(r"The GPU ran out of memory\.", re.IGNORECASE),
+     "GPU ran out of memory",
+     "Other programs using the same GPU can cause this, and a smaller "
+     "BATCH_SIZE may help."),
+    (re.compile(
+        r"CUDA out of memory|OutOfMemoryError|CUDA failed with error out of memory",
+        re.IGNORECASE,
+    ),
      "GPU ran out of memory", "Try a shorter recording or restart the model service."),
     (re.compile(r"torch\.cuda.*error|CUBLAS_STATUS|CUDNN", re.IGNORECASE),
      "GPU error", "Restart the model service and retry."),
@@ -424,6 +439,17 @@ _ERROR_PATTERNS: list[tuple[re.Pattern[str], str, str | None]] = [
         re.compile(r"\bpath_violation\b", re.IGNORECASE),
         "recording location is not accessible",
         "Ask an administrator to check the media folder configuration.",
+    ),
+    # The transcribe stage's check on the whisper service's per-segment word
+    # counts (#832, voxint.clients.base.WORD_COUNT_MISMATCH_MESSAGE).
+    # Retrying sends the same response back, so the advice is about versions.
+    (
+        re.compile(
+            r"word timings that do not line up with its segments", re.IGNORECASE
+        ),
+        "transcription service sent inconsistent word timings",
+        "No transcript was saved from this attempt. Check that the whisper service "
+        "runs the same Voxint release as the rest of the stack, then retry.",
     ),
     (
         re.compile(r"\binference_failed\b", re.IGNORECASE),

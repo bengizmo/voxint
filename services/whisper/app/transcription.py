@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from app.backends import TranscribeOptions
+from app.oom import DecodeBatching
 from app.prompt import render_prompt
 
 if TYPE_CHECKING:
@@ -234,6 +235,10 @@ class TranscriptionOutput:
     # Token count of ``initial_prompt_used`` (larger of the two decode-path
     # encodings), set by the facade; None when no prompt was passed.
     prompt_tokens: int | None = None
+    # How the batched decode ran (#838): requested vs used batch size and the
+    # out-of-memory retry, if any. None on the non-VAD sequential path, which
+    # does not batch.
+    batching: DecodeBatching | None = None
 
 
 def assemble_transcription_output(
@@ -243,6 +248,7 @@ def assemble_transcription_output(
     duration_seconds: float,
     language_probability: float | None = None,
     initial_prompt_used: str | None = None,
+    batching: DecodeBatching | None = None,
 ) -> TranscriptionOutput:
     """Assemble a ``TranscriptionOutput`` from faster-whisper ``Segment``s.
 
@@ -251,7 +257,10 @@ def assemble_transcription_output(
     word list, per-segment annotations with repetition soft-tagging, and the
     mean-of-``exp(avg_logprob)`` confidence (0.8 when no segment carried a
     logprob — e.g. no speech). ``segments`` are consumed once; on the VAD path
-    the caller has already restored them to the original timeline. Byte-identity
+    the caller has already restored them to the original timeline. Each segment
+    record carries ``word_count``, the number of consecutive ``words`` entries
+    it produced, so a consumer can split the flat list back into segments
+    exactly (#832). Byte-identity
     with the frozen #33 CT2-CPU oracle is guarded by
     ``tests/parity/test_whisper_ct2_legacy_replay.py``.
     """
@@ -273,6 +282,10 @@ def assemble_transcription_output(
             total_confidence += seg_conf
             confidence_count += 1
 
+        # ``word_count`` (#832) is counted in this same append loop, never as a
+        # separate ``len(segment.words)``, so it is by construction the number
+        # of entries this segment added to the flat list (0 when it had none).
+        word_count = 0
         if getattr(segment, "words", None):
             for word in segment.words:
                 words.append(
@@ -283,6 +296,7 @@ def assemble_transcription_output(
                         "confidence": getattr(word, "probability", 0.8),
                     }
                 )
+                word_count += 1
 
         record, flagged = build_segment_annotation(
             start_seconds=float(getattr(segment, "start", 0.0) or 0.0),
@@ -290,6 +304,7 @@ def assemble_transcription_output(
             text=segment.text,
             confidence=seg_conf,
         )
+        record["word_count"] = word_count
         if flagged:
             suspect_count += 1
         seg_annotations.append(record)
@@ -316,6 +331,7 @@ def assemble_transcription_output(
         suspect_segment_count=suspect_count,
         language_probability=language_probability,
         initial_prompt_used=initial_prompt_used,
+        batching=batching,
     )
 
 
@@ -546,4 +562,5 @@ class WhisperTranscriber:
                 raw.language_probability if raw.language else None
             ),
             initial_prompt_used=raw.initial_prompt_used,
+            batching=raw.batching,
         )

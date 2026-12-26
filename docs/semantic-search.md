@@ -17,12 +17,14 @@ cost, and nothing leaves the machine.
 
 ## Searching by meaning
 
-The console has two search modes, switched by the **Exact** / **Meaning** tab
-strip beside the runs search box. **Exact** is the chronological `/runs` browse
-that finds a run by the words it contains. **Meaning** is the ranked `/search`
-page: it reads the embedding index and returns a finite top list of passages from
-across every transcript, each with the run, the speaker, the time range, and a
-link that opens the transcript scrolled to that passage.
+Ranked meaning search runs from the header **Search** box (the command palette,
+`GET /palette/passages`), which calls the same `search_passages` query the old
+`/search` page used; `/search` itself now redirects to Explore. It reads the
+embedding index and returns a finite top list of passages from across every
+transcript, each with the run, the speaker, the start time, and a link that opens
+the transcript scrolled to that passage. Exact word lookup is Explore's
+concordance (and the `/runs` transcript filter); Explore also reads the index for
+its meaning map and similar passages.
 
 A Meaning query fuses three signals over the index in one snapshot:
 

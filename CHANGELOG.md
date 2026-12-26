@@ -77,6 +77,34 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   The cut still waits for your click. Once the piece has a speaker, the card
   says who it went to and moves on to the voice's next turn.
 
+- **Calmer Runs, Settings, Explore, Home and Speakers pages** (UX audit, second
+  batch). With AI clean-up switched off, the Runs page shows one quiet line
+  linking to **Settings > AI** instead of two amber "paused" banners, and it now
+  reads the setting saved in the console, not only the installation default. It
+  warns only when AI clean-up is on but no model is set up, or when its time
+  budget no longer fits the Enhance & match step's time limit (the worker then
+  skips clean-up on every run). Settings links on the Runs page show only to
+  admins; other roles are told to ask an admin. The strip no longer
+  claims **Enhance & match** is paused, since clean-up never holds a run back.
+  The Exact / Meaning tabs left the Runs page: `/search` already led to Explore,
+  and ranked meaning search lives in the header **Search** box. Run rows no
+  longer print the short run id (it stays in the tooltip, a data attribute and
+  the run page). Each Settings tab moves its expert sections (your own AI
+  endpoint, environment keys and service addresses, table sizes, retention keys,
+  the benchmark, web-research setup) into one closed **Advanced** section. The
+  fields still save with their tab's form. Several labels use plain words
+  ("AI clean-up", "Summaries and topics", "Search by meaning");
+  setting keys and form field names are unchanged. Settings copy drops its
+  dashes, and textarea labels sit above their boxes. Explore's **Low confidence
+  only** and **Suspect only** filters explain themselves. The header search
+  keeps its **Search** label on phones. Home's Recent feed folds nearby
+  "Processing finished" rows for one recording into one row with a count, also
+  when each run started after the last one finished (those runs' "Processing
+  started" rows fold in too). The Speakers page hides voices that Voxint saved
+  itself, still on a placeholder name, that no current recording uses, behind
+  **Show unused voices**, without deleting them. Settings fragment links open
+  the Advanced section they point into.
+
 - **Progress while a recording is processed.** A recording's page used to say
   only "No completed runs yet" while its first run worked, which could last a
   few silent minutes. It now lists the six stages in plain words (Getting the
@@ -145,6 +173,42 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   languages get built-in lists once native speakers have reviewed them.
 
 ### Fixed
+- **Long vocabularies no longer fail long recordings on small GPUs** (#838).
+  On the CUDA images, when a batched transcription runs out of GPU memory
+  (seen on a 12 GB card shared with the other model services, with a long
+  vocabulary on a 10-minute recording), the whisper service now discards that attempt and
+  transcribes the whole recording again once at half the batch size. The
+  result equals a fresh transcription at that smaller batch. Transcriptions
+  that succeed on the first try are handled exactly as before, so their
+  output is unchanged byte for byte. The service also clears a CUDA error
+  that an out-of-memory left pending, which used to fail the next request
+  with `invalid device ordinal`. If the retry also runs out of memory, the
+  run fails as before, but the console now says the GPU ran out of memory
+  and, when a vocabulary was used, that a long vocabulary can increase
+  memory use. The ROCm and CPU images keep the old behaviour (not yet
+  measured there). The whisper response gains an additive `batching` object
+  (requested and used batch size, attempts, and the first attempt's error
+  and time on a retry), stored on the transcribe attempt's stage metrics
+  under `asr_batching`. No migration.
+- **Lines next to an overlapping segment keep their word timings** (#832).
+  On the batched path, whisper segments can overlap in time, and a word in the
+  overlap could be placed in the wrong segment. Neither line then had usable
+  word timings, which blocked clean-up anchoring, word marks and word-level
+  splits on 10 of 359 lines (about 3%) across 20 English test recordings, all
+  of them next to an overlap. Each segment in the
+  whisper response now carries an additive `word_count`, the number of entries
+  it added to the flat `words` list, and the transcribe stage cuts the list by
+  those counts, so every segment gets exactly the words whisper produced for
+  it. Nothing else in the response changes (words, text, timings, contract
+  `v1`, `decode_config_hash`). This applies to every new transcription; on the
+  same recordings no other line's words changed.
+  With a whisper service older than this release, words are placed by time
+  as before. Counts that do not add up fail the transcribe stage with
+  **transcription service sent inconsistent word timings** instead of
+  quietly falling back. The method used is stored on the transcribe attempt's
+  stage metrics under `asr_word_partition`. Stored runs are not changed. No
+  migration.
+
 - **Adding media from Home takes one click**. Home's **+ Add media** and
   **Upload a recording** buttons (and the Runs page's **+ Add media**) open
   `/media?add=upload`, which renders the upload area already open, with or

@@ -113,13 +113,16 @@ from voxint.api.stats_query import (
 from voxint.api.transcript_view import _transcript_island_props, _wants_island_json
 from voxint.api.tutorial_view import _tutorial_banner, legacy_start_redirect
 from voxint.app_settings import (
+    byo_llm_configured,
     get_app_settings,
     is_queue_paused,
+    llm_bundled_active,
+    resolve_effective_llm_enabled,
     resolve_effective_translation_target_language,
     resolve_run_filler_list,
     set_queue_paused,
 )
-from voxint.config import Settings
+from voxint.config import Settings, llm_budget_fits_stage_lease
 from voxint.db.models import (
     GPU_SEGMENT,
     CleanupJob,
@@ -829,7 +832,6 @@ def _degraded_with_gpu_sharing(
     )
     degraded = degraded_stages(
         ((service.name, service.up) for service in snapshot.services),
-        llm_enabled=settings.llm_enabled,
         expected_stop_reason=reason,
         expected_stop_services=expected,
     )
@@ -860,9 +862,22 @@ def runs(
     archived: str | None = None,
 ) -> Response:
     from voxint.api.jobs_query import recent_aux_jobs
-    from voxint.api.routers.jobs import _detect_degraded, _pipeline_summary
+    from voxint.api.routers.jobs import (
+        AiCleanupState,
+        _detect_degraded,
+        _pipeline_summary,
+        ai_cleanup_state,
+    )
 
     settings: Settings = request.app.state.settings
+    # Effective (row-over-env) enablement, the same source every LLM gate uses,
+    # so the page never warns about a feature the operator switched off.
+    _app_row = get_app_settings(session)
+    ai_cleanup = ai_cleanup_state(
+        enabled=resolve_effective_llm_enabled(_app_row, settings),
+        has_model=llm_bundled_active(_app_row, settings) or byo_llm_configured(_app_row, settings),
+        budget_ok=llm_budget_fits_stage_lease(settings),
+    )
     # ?archived=1 flips to the archived-only view (issue #5); anything else
     # (absent / "0" / blank) is the default listing that hides archived runs.
     show_archived = archived == "1"
@@ -1004,9 +1019,11 @@ def runs(
             ),
             "degraded": _detect_degraded(
                 ((service.name, service.up) for service in snapshot.services),
-                llm_enabled=settings.llm_enabled,
+                ai_cleanup=ai_cleanup,
                 expected_stop_services=expected_stops,
             ),
+            "ai_cleanup_off": ai_cleanup is AiCleanupState.OFF,
+            "settings_ai_url": str(request.url_for("settings_ai")),
             "gpu_sharing": gpu_sharing,
             "aux_jobs": recent_aux_jobs(session),
             "settings_status_url": str(request.url_for("settings_status")),

@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from voxint.clients.asr import HttpASRClient
+from voxint.clients.base import TranscriptionBatching
 from voxint.clients.diarize import HttpDiarizerClient
 from voxint.clients.embed import MAX_WINDOWS_PER_REQUEST, HttpEmbedderClient
 from voxint.clients.errors import ProtocolError, ServiceError, error_from_transport
@@ -693,3 +694,163 @@ def test_owned_client_closed_via_context_manager() -> None:
     with HttpASRClient("http://test", MEDIA_ROOT, timeout_seconds=5.0) as client:
         pass
     assert client._client.is_closed
+
+
+# ------------------------------------------------- ASR batching provenance (#838)
+
+
+def _batching_body(batching: object) -> dict[str, object]:
+    return {
+        "language": "en",
+        "segments": [{"start_seconds": 0.0, "end_seconds": 1.0, "text": "hi"}],
+        "batching": batching,
+    }
+
+
+@pytest.mark.parametrize("shape", ["absent", "null"])
+def test_transcribe_missing_batching_maps_to_none(shape: str) -> None:
+    # Absent: an older service. Null: the non-VAD decode, which does not batch.
+    body = _batching_body(None)
+    if shape == "absent":
+        del body["batching"]
+    client = make_client(HttpASRClient, lambda r: httpx.Response(200, json=body))
+    assert client.transcribe(AUDIO).batching is None
+
+
+def test_transcribe_maps_first_attempt_batching() -> None:
+    body = _batching_body(
+        {"batch_size_requested": 16, "batch_size_used": 16, "attempts": 1, "oom_retry": None}
+    )
+    client = make_client(HttpASRClient, lambda r: httpx.Response(200, json=body))
+    batching = client.transcribe(AUDIO).batching
+    assert batching == TranscriptionBatching(16, 16, 1)
+    assert batching.as_metrics() == {
+        "v": 1,
+        "batch_size_requested": 16,
+        "batch_size_used": 16,
+        "attempts": 1,
+    }
+
+
+def test_transcribe_maps_oom_retry_batching() -> None:
+    body = _batching_body(
+        {
+            "batch_size_requested": 16,
+            "batch_size_used": 8,
+            "attempts": 2,
+            "oom_retry": {
+                "first_attempt_error": "CUDA failed with error out of memory",
+                "first_attempt_wall_seconds": 41.25,
+            },
+        }
+    )
+    client = make_client(HttpASRClient, lambda r: httpx.Response(200, json=body))
+    batching = client.transcribe(AUDIO).batching
+    assert batching is not None
+    assert batching.as_metrics() == {
+        "v": 1,
+        "batch_size_requested": 16,
+        "batch_size_used": 8,
+        "attempts": 2,
+        "first_attempt_error": "CUDA failed with error out of memory",
+        "first_attempt_wall_seconds": 41.25,
+    }
+
+
+_RETRY = {"first_attempt_error": "oom", "first_attempt_wall_seconds": 1.0}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "16",
+        [16],
+        {"batch_size_used": 16, "attempts": 1},
+        {"batch_size_requested": 0, "batch_size_used": 16, "attempts": 1},
+        {"batch_size_requested": True, "batch_size_used": 16, "attempts": 1},
+        {"batch_size_requested": 16.0, "batch_size_used": 16, "attempts": 1},
+        # One attempt must use the requested batch and carry no retry.
+        {"batch_size_requested": 16, "batch_size_used": 8, "attempts": 1},
+        {"batch_size_requested": 16, "batch_size_used": 16, "attempts": 1, "oom_retry": _RETRY},
+        # A retry halves the batch, once, and reports the first attempt.
+        {"batch_size_requested": 16, "batch_size_used": 16, "attempts": 2, "oom_retry": _RETRY},
+        {"batch_size_requested": 16, "batch_size_used": 4, "attempts": 3, "oom_retry": _RETRY},
+        {"batch_size_requested": 16, "batch_size_used": 8, "attempts": 2},
+        {"batch_size_requested": 16, "batch_size_used": 8, "attempts": 2,
+         "oom_retry": {"first_attempt_error": 1, "first_attempt_wall_seconds": 1.0}},
+        {"batch_size_requested": 16, "batch_size_used": 8, "attempts": 2,
+         "oom_retry": {"first_attempt_error": "oom", "first_attempt_wall_seconds": -1.0}},
+        {"batch_size_requested": 16, "batch_size_used": 8, "attempts": 2,
+         "oom_retry": {"first_attempt_error": "oom", "first_attempt_wall_seconds": "1"}},
+    ],
+)
+def test_transcribe_malformed_batching_is_dropped_not_fatal(
+    bad: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Provenance only: a successful decode must never fail over it (#838).
+    client = make_client(
+        HttpASRClient, lambda r: httpx.Response(200, json=_batching_body(bad))
+    )
+    with caplog.at_level("WARNING", logger="voxint.clients.asr"):
+        result = client.transcribe(AUDIO)
+    assert result.batching is None
+    assert result.segments[0].text == "hi"
+    assert "ignoring unrecognised whisper batching provenance" in caplog.text
+
+
+# ------------------------------------------- segment word counts (#832)
+
+
+def _word_count_body(*counts: object) -> dict[str, object]:
+    segments: list[dict[str, object]] = []
+    for i, count in enumerate(counts):
+        segment: dict[str, object] = {
+            "start_seconds": float(i),
+            "end_seconds": float(i + 1),
+            "text": "hi",
+        }
+        if count != "absent":
+            segment["word_count"] = count
+        segments.append(segment)
+    return {"language": "en", "segments": segments, "words": []}
+
+
+def test_transcribe_maps_segment_word_counts() -> None:
+    client = make_client(
+        HttpASRClient, lambda r: httpx.Response(200, json=_word_count_body(2, 0, 5))
+    )
+    assert [s.word_count for s in client.transcribe(AUDIO).segments] == [2, 0, 5]
+
+
+@pytest.mark.parametrize("shape", ["absent", None])
+def test_transcribe_missing_word_count_maps_to_none(shape: object) -> None:
+    # Absent: a service older than #832. The stage decides what a partial set
+    # of counts means; the client only reports what each segment carried.
+    client = make_client(
+        HttpASRClient, lambda r: httpx.Response(200, json=_word_count_body(shape, 3))
+    )
+    assert [s.word_count for s in client.transcribe(AUDIO).segments] == [None, 3]
+
+
+@pytest.mark.parametrize("bad", [-1, 1.0, 2.5, "3", True, False, [1], {"n": 1}])
+def test_transcribe_malformed_word_count_raises_protocol_error(bad: object) -> None:
+    # Loud, never dropped: dropping a count would quietly send the run back to
+    # time-based word placement.
+    client = make_client(
+        HttpASRClient, lambda r: httpx.Response(200, json=_word_count_body(bad))
+    )
+    with pytest.raises(ProtocolError, match="word_count"):
+        client.transcribe(AUDIO)
+
+
+def test_malformed_word_count_error_gets_the_plain_console_label() -> None:
+    from voxint.api.presentation import normalize_error
+
+    client = make_client(
+        HttpASRClient, lambda r: httpx.Response(200, json=_word_count_body(2.5))
+    )
+    with pytest.raises(ProtocolError) as caught:
+        client.transcribe(AUDIO)
+    shown = normalize_error(f"protocol_violation: {caught.value}")
+    assert shown is not None
+    assert shown.label == "transcription service sent inconsistent word timings"
