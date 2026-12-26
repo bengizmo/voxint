@@ -134,3 +134,50 @@ def test_media_root_resolution_agrees(tmp_path: Path) -> None:
     n = native(f'resolve_media_root "{rel}"', tmp_path).strip()
     m = metal(f'resolve_media_root "{rel}"', tmp_path).strip()
     assert n == m == str(media.resolve())
+
+
+# --------------------------------------------------------------------------- #
+# launchd agent paths: the login-time agent dir, bound across every consumer
+# --------------------------------------------------------------------------- #
+def test_both_launchers_install_agents_where_launchd_loads_them_at_login(
+    tmp_path: Path,
+) -> None:
+    # launchd loads ~/Library/LaunchAgents into the user's gui domain at every
+    # login; a plist bootstrapped from anywhere else does not survive a restart
+    # (the #68 reboot-recovery gate). Labels keep their Voxint-specific prefix.
+    env = {"HOME": str(tmp_path)}
+    agents = tmp_path / "Library" / "LaunchAgents"
+    for script, lib, home_var, svc, label in (
+        (NATIVE, "VOXINT_NATIVE_LIB", "VOXINT_NATIVE_HOME", "api", "com.voxint.native.api"),
+        (METAL, "VOXINT_METAL_LIB", "VOXINT_METAL_HOME", "whisper", "com.voxint.metal.whisper"),
+    ):
+        out = _run(
+            script,
+            lib,
+            f"plist_label {svc}; echo; plist_path {svc}",
+            {**env, home_var: str(tmp_path / "home")},
+        ).splitlines()
+        assert out == [label, f"{agents}/{label}.plist"]
+
+
+def test_console_terminal_hint_and_bakeoff_tool_use_the_metal_agent_path(
+    tmp_path: Path,
+) -> None:
+    # The Status page's "start it yourself" hint and the bakeoff tool's live
+    # batch-size check both name the metal plist; they must name the file the
+    # launcher actually writes.
+    from voxint.api.service_control import SERVICES, NoopController
+
+    controller = NoopController("test", install_kind="native")
+    for key, svc in SERVICES.items():
+        short = svc.launchd_label.rsplit(".", 1)[1]
+        real = _run(
+            METAL,
+            "VOXINT_METAL_LIB",
+            f"plist_path {short}",
+            {"HOME": "~", "VOXINT_METAL_HOME": str(tmp_path)},
+        )
+        hint = controller.terminal_hint(key, "start")
+        assert hint == f"launchctl bootstrap gui/$(id -u) {real}"
+    tool = (REPO / "tools" / "generate_bakeoff_baseline.py").read_text()
+    assert '"Library" / "LaunchAgents" / "com.voxint.metal.whisper.plist"' in tool
