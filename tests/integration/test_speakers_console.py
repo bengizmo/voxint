@@ -19,7 +19,15 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tests.integration.conftest import seed_onboarded
 from voxint.adjudication.ledger import record_decision
+from voxint.adjudication.naming import (
+    UndoWindows,
+    is_placeholder,
+    plan_rename,
+    rename_speaker_recorded,
+    undo_naming,
+)
 from voxint.api.app import create_app
+from voxint.api.speakers_query import is_unused_voice, speakers_overview
 from voxint.config import Settings
 from voxint.db.models import (
     EMBEDDING_DIM,
@@ -34,6 +42,7 @@ from voxint.db.models import (
     SpeakerEmbedding,
     TranscriptSegment,
 )
+from voxint.speakers.matching import gates_from_settings
 
 CREDS = ("reviewer", "s3cret")
 SPACE = "titanet-large-v2"
@@ -1110,3 +1119,146 @@ def test_duplicate_reminder_marks_a_hidden_voice(
     assert "(unused, hidden below)" in page.text
     shown = client.get("/speakers?view=cards&unused=1")
     assert "(unused, hidden below)" not in shown.text
+
+
+# ---- #861: one rule for "unnamed voice" --------------------------------------
+
+_WINDOWS = UndoWindows(grace_seconds=300, cross_recording_seconds=3600)
+
+
+def _rename_by_person(session: Session, speaker_id: uuid.UUID, new_name: str) -> uuid.UUID:
+    """Rename through the shared naming service from the Speakers page (no
+    recording), as a person would; returns the rename event's id."""
+    plan = plan_rename(session, speaker_id, new_name)
+    outcome = rename_speaker_recorded(
+        session,
+        speaker_id,
+        new_name,
+        run_id=None,
+        operator="ben",
+        user_id=None,
+        idempotency_key=uuid.uuid4().hex,
+        expected=plan.fingerprint,
+        windows=_WINDOWS,
+    )
+    return outcome.event_id
+
+
+def _groups(
+    session_factory: sessionmaker[Session], speaker_id: uuid.UUID
+) -> tuple[bool, bool, bool]:
+    """(in Unnamed, in Named-not-confirmed, hidden as unused) for one speaker."""
+    with session_factory() as session:
+        overview = speakers_overview(session, gates_from_settings(Settings()))
+    (row,) = [r for r in overview.rows if r.entry.speaker.id == speaker_id]
+    return row in overview.unnamed, row in overview.named_unconfirmed, is_unused_voice(row)
+
+
+def _unnamed_heading_ids(page_text: str) -> str:
+    """The HTML of the "Waiting for a name" group alone."""
+    start = page_text.index('id="unnamed-voices"')
+    end = page_text.find('id="named-unconfirmed"', start)
+    return page_text[start:] if end == -1 else page_text[start:end]
+
+
+def test_auto_created_voice_never_renamed_is_unnamed(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    client = _make_client(session_factory, tmp_path, speakers_enabled=True)
+    with session_factory() as session:
+        voice_id = _auto_enrolled_placeholder(session, "Voice 7")
+        session.commit()
+    assert _groups(session_factory, voice_id) == (True, False, True)
+    page = client.get("/speakers?view=cards&unused=1")
+    assert f'href="/speakers/{voice_id}"' in _unnamed_heading_ids(page.text)
+
+
+def test_voice_a_person_renamed_to_a_placeholder_shape_is_named(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """A person chose "Voice 40": the editor treats it as named, so the
+    Speakers page does too, and it is not hidden as an unused voice."""
+    client = _make_client(session_factory, tmp_path, speakers_enabled=True)
+    with session_factory() as session:
+        voice_id = _auto_enrolled_placeholder(session, "Voice 2")
+        session.commit()
+        _rename_by_person(session, voice_id, "Voice 40")
+        session.commit()
+        speaker = session.get(Speaker, voice_id)
+        assert speaker is not None and speaker.display_name == "Voice 40"
+        assert not is_placeholder(session, speaker)
+    assert _groups(session_factory, voice_id) == (False, True, False)
+    page = client.get("/speakers?view=cards")
+    assert f'href="/speakers/{voice_id}"' in page.text
+    assert 'id="unnamed-voices"' not in page.text
+
+
+def test_hand_created_placeholder_shaped_voice_is_named(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    client = _make_client(session_factory, tmp_path, speakers_enabled=True)
+    with session_factory() as session:
+        hand_made = Speaker(display_name="Voice 3")
+        session.add(hand_made)
+        session.commit()
+        voice_id = hand_made.id
+    assert _groups(session_factory, voice_id) == (False, True, False)
+    page = client.get("/speakers?view=cards")
+    assert f'href="/speakers/{voice_id}"' in page.text
+    assert 'id="unnamed-voices"' not in page.text
+
+
+def test_hand_created_voice_heard_only_in_the_trash_hides_but_stays_named(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """A hand-made "Voice N" heard only on a trashed recording is out of review
+    (hidden as unused), and shown on request under the named group."""
+    client = _make_client(session_factory, tmp_path, speakers_enabled=True)
+    with session_factory() as session:
+        voice_id = _seed_speaker_with_activity(
+            session, "Voice 6", minutes_rank=1, human=False
+        )
+        media = session.scalars(
+            select(MediaItem)
+            .join(PipelineRun, PipelineRun.media_item_id == MediaItem.id)
+            .join(SpeakerAssignment, SpeakerAssignment.pipeline_run_id == PipelineRun.id)
+            .where(SpeakerAssignment.speaker_id == voice_id)
+        ).one()
+        media.trashed_at = BASE + timedelta(days=30)
+        session.commit()
+    assert _groups(session_factory, voice_id) == (False, True, True)
+    default = client.get("/speakers?view=cards")
+    assert f'href="/speakers/{voice_id}"' not in default.text
+    assert "1 unused voice hidden: no current recording uses it." in default.text
+    shown = client.get("/speakers?view=cards&unused=1").text
+    assert 'id="unnamed-voices"' not in shown
+    named = shown[shown.index('id="named-unconfirmed"') :]
+    assert f'href="/speakers/{voice_id}"' in named
+
+
+def test_undone_rename_puts_the_voice_back_under_unnamed(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    client = _make_client(session_factory, tmp_path, speakers_enabled=True)
+    with session_factory() as session:
+        voice_id = _auto_enrolled_placeholder(session, "Voice 5")
+        session.commit()
+        event_id = _rename_by_person(session, voice_id, "Voice 41")
+        session.commit()
+    assert _groups(session_factory, voice_id) == (False, True, False)
+    with session_factory() as session:
+        undo_naming(
+            session,
+            event_id,
+            operator="ben",
+            user_id=None,
+            idempotency_key=f"undo:{uuid.uuid4().hex}",
+            run_id=None,
+            allow_decision=True,
+        )
+        session.commit()
+        speaker = session.get(Speaker, voice_id)
+        assert speaker is not None and speaker.display_name == "Voice 5"
+    assert _groups(session_factory, voice_id) == (True, False, True)
+    page = client.get("/speakers?view=cards&unused=1")
+    assert f'href="/speakers/{voice_id}"' in _unnamed_heading_ids(page.text)

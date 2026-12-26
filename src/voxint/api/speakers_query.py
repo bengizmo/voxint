@@ -16,7 +16,7 @@ from typing import TypeGuard
 from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
-from voxint.adjudication.naming import auto_created_speaker_ids
+from voxint.adjudication.naming import unnamed_placeholder_ids
 from voxint.db.models import (
     SpeakerAssignment,
 )
@@ -64,9 +64,10 @@ class OverviewRow:
     aggregate: SpeakerAggregate
     tier: TierSummary
     heard_name: str | None = None
-    # Auto-enrollment created this identity (ledger provenance, the same check
-    # the naming path uses), as opposed to an operator adding it by hand.
-    auto_created: bool = False
+    # Still an unnamed voice by the naming path's rule
+    # (``adjudication.naming.unnamed_placeholder_ids``): "Voice N"-shaped,
+    # auto-enrollment created it, and no person renamed it (#861).
+    unnamed: bool = False
 
 
 # Reminders (#159, #181): flat caps + honest truncation (the lib-kit convention).
@@ -100,10 +101,11 @@ class SpeakersOverview:
     # Action reminders (#159): capped lists plus true totals so the strip can
     # say "and N more" honestly.
     # The two unverified groups the page lists (UX audit B1), in ``rows``
-    # order. ``unnamed``: still on a "Voice N" placeholder name, so they are
-    # waiting for a name. ``named_unconfirmed``: they have a real name (typed
-    # by a person, seeded by the tutorial, or heard) that no ruling has
-    # confirmed yet.
+    # order, split on ``OverviewRow.unnamed`` (the naming path's rule, #861).
+    # ``unnamed``: auto-saved "Voice N" voices no person has renamed, so they
+    # are waiting for a name. ``named_unconfirmed``: every other unverified
+    # voice (typed by a person, seeded by the tutorial, heard, or a "Voice N"
+    # a person chose) that no ruling has confirmed yet.
     unnamed: tuple[OverviewRow, ...] = ()
     named_unconfirmed: tuple[OverviewRow, ...] = ()
     # The TO DO strip's nudge (#159): unverified voices with at least
@@ -211,9 +213,12 @@ def _sort_rows(rows: list[OverviewRow], sort: str) -> list[OverviewRow]:
 
 
 # The placeholder names auto-enrollment gives a new voice ("Voice 1", ...).
-# This checks the name shape only. adjudication.naming also requires that
-# auto-enrollment created the voice and no person renamed it, so a hand-made
-# "Voice 40" is unnamed here but named in the editor (#861 tracks one rule).
+# This checks the name shape only. Whether a voice is *unnamed* is the naming
+# path's rule (``OverviewRow.unnamed``): the shape, plus auto-enrollment
+# created it and no person renamed it, so a hand-made or hand-renamed
+# "Voice 40" counts as named here and in the editor alike (#861). The shape
+# alone is only the cheap pre-filter for that lookup and the unused-voice
+# check below.
 _PLACEHOLDER_NAME = re.compile(re.escape(NAME_PREFIX) + r"[0-9]+")
 
 
@@ -227,23 +232,33 @@ def _unverified_groups(
 ) -> tuple[tuple[OverviewRow, ...], tuple[OverviewRow, ...]]:
     """Split the unverified rows into (unnamed, named but unconfirmed)."""
     unverified = [r for r in rows if not r.aggregate.verified]
-    unnamed = tuple(r for r in unverified if is_placeholder_name(r.entry.speaker.display_name))
-    named = tuple(r for r in unverified if not is_placeholder_name(r.entry.speaker.display_name))
+    unnamed = tuple(r for r in unverified if r.unnamed)
+    named = tuple(r for r in unverified if not r.unnamed)
     return unnamed, named
 
 
 def is_unused_voice(row: OverviewRow) -> bool:
-    """An unverified voice still on its placeholder name that no current
-    library recording attributes speech to.
+    """An unverified voice with a "Voice N" name that no current library
+    recording attributes speech to.
 
-    These are auto-enrolled voices whose only appearances were on runs that are
-    no longer the canonical run for their recording (a re-run replaced them, or
-    the label was reassigned). The speaker row and its voiceprint stay, so it
-    can still match future runs; the overview just keeps the card out of the
-    default view because there is nothing to act on. A speaker the operator
-    created (even one they named "Voice 2") has no auto-enroll provenance, so it
-    always shows, unless every recording it is heard on is in the trash or
-    is a benchmark recording: those are out of review on Home too.
+    Two cases, both with no speech on a recording Home counts:
+
+    * An unnamed voice (``row.unnamed``, the naming path's rule): auto-enrolled,
+      never renamed by a person, and its only appearances were on runs that are
+      no longer the canonical run for their recording (a re-run replaced them,
+      or the label was reassigned). It is hidden even with no appearances at
+      all, because there is nothing to act on.
+    * Any other "Voice N" (an operator created it by that name, or a person
+      renamed a voice to it) heard only on recordings in the trash or on
+      benchmark ones: those are out of review on Home too, and restoring the
+      recording brings it back.
+
+    A person-chosen "Voice N" with no appearances at all always shows. Before
+    #861 that rule keyed on auto-enroll provenance alone, so a voice a person
+    renamed to "Voice 40" was hidden like an untouched one; the naming path
+    counts it as named, so it now shows like any hand-made voice. The speaker
+    row and its voiceprint always stay, so a hidden voice can still match
+    future runs.
     """
     return (
         not row.aggregate.verified
@@ -251,9 +266,9 @@ def is_unused_voice(row: OverviewRow) -> bool:
         # Review scope: no recording Home counts (in the library, not trashed
         # or benchmark) attributes speech to it.
         and row.aggregate.review_files == 0
-        # Auto-enrolled, or heard only on recordings now in the trash or
+        # Still unnamed, or heard only on recordings now in the trash or
         # benchmark ones (restoring the recording brings it back).
-        and (row.auto_created or row.aggregate.files > 0)
+        and (row.unnamed or row.aggregate.files > 0)
     )
 
 
@@ -305,9 +320,10 @@ def speakers_overview(
     evidence_by_key = {
         (item.run_id, item.label): item for item in evidence_for(session, all_keys)
     }
-    # Only placeholder-named speakers can be "unused voices"; look up creation
-    # provenance for those alone, in one query.
-    auto_created = auto_created_speaker_ids(
+    # Which "Voice N"-shaped speakers are still unnamed by the naming path's
+    # rule (auto-created, not renamed by a person): one batched lookup for the
+    # page, never one per row (#861).
+    unnamed_ids = unnamed_placeholder_ids(
         session,
         (
             e.speaker.id
@@ -326,7 +342,7 @@ def speakers_overview(
                 entry=entry,
                 aggregate=aggregate,
                 tier=tier_for(evidence, gates),
-                auto_created=entry.speaker.id in auto_created,
+                unnamed=entry.speaker.id in unnamed_ids,
             )
         )
     heard_names = _heard_names_for_speakers(session, rows)

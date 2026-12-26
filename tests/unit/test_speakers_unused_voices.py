@@ -12,6 +12,7 @@ from voxint.api.speakers_query import (
     OverviewRow,
     SpeakersOverview,
     hide_unused_voices,
+    is_placeholder_name,
     is_unused_voice,
 )
 from voxint.db.models import Speaker
@@ -25,11 +26,13 @@ def _row(
     *,
     files: int = 0,
     verified: bool = False,
-    auto_created: bool = True,
+    unnamed: bool | None = None,
     in_library: bool = True,
 ) -> OverviewRow:
     """``files`` recordings that attribute speech to the speaker; with
-    ``in_library=False`` they are all in the trash (or benchmark ones)."""
+    ``in_library=False`` they are all in the trash (or benchmark ones).
+    ``unnamed`` is the naming path's verdict; by default an auto-created voice
+    no person renamed, so it follows the "Voice N" shape."""
     speaker = Speaker(id=uuid.uuid4(), display_name=name)
     appearances = tuple(
         SpeakerAppearance(
@@ -60,7 +63,7 @@ def _row(
         ),
         aggregate=aggregate,
         tier=TierSummary(tier=None, strong=0, moderate=0, weak=0, unavailable=0, evidence=()),
-        auto_created=auto_created,
+        unnamed=is_placeholder_name(name) if unnamed is None else unnamed,
     )
 
 
@@ -72,14 +75,15 @@ def _row(
         (_row("Voice 2", files=1), False),  # a recording still uses it
         (_row("Voice 2", verified=True), False),  # an operator confirmed it
         (_row("Dana Lopez"), False),  # renamed by the operator
-        # Created by hand and named "Voice 2" by the operator: not a placeholder.
-        (_row("Voice 2", auto_created=False), False),
+        # Created by hand as "Voice 2", or renamed to it by a person: named by
+        # the naming path's rule (#861), so not hidden.
+        (_row("Voice 2", unnamed=False), False),
         (_row("Voice two"), False),
         (_row("Voice 2 (old)"), False),
         # Heard only on recordings in the trash: out of review, as on Home,
         # whoever created it.
         (_row("Voice 2", files=1, in_library=False), True),
-        (_row("Voice 2", files=1, in_library=False, auto_created=False), True),
+        (_row("Voice 2", files=1, in_library=False, unnamed=False), True),
         # A confirmed or named speaker is never hidden for it.
         (_row("Voice 2", files=1, in_library=False, verified=True), False),
         (_row("Dana Lopez", files=1, in_library=False), False),
@@ -131,11 +135,14 @@ def test_hide_unused_voices_recounts_the_groups_from_the_kept_rows() -> None:
     ("row", "group"),
     [
         (_row("Voice 1", files=1), "unnamed"),
-        (_row("Voice 7", files=0, auto_created=False), "unnamed"),
+        # A "Voice N" a person chose (created by hand or renamed to it) is
+        # named, as in the editor (#861).
+        (_row("Voice 7", files=0, unnamed=False), "named"),
+        (_row("Voice 7", files=1, unnamed=False), "named"),
         # A named but unverified voice (the tutorial's seeded speaker, or one a
         # person typed) is not "unnamed".
         (_row("Jordan Rivera (Tutorial)", files=1), "named"),
-        (_row("Dana Lopez", files=0, auto_created=False), "named"),
+        (_row("Dana Lopez", files=0, unnamed=False), "named"),
         (_row("Dana Lopez", files=1, verified=True), None),
         (_row("Voice 3", files=1, verified=True), None),
     ],
