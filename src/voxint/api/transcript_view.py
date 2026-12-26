@@ -336,7 +336,7 @@ def _run_island_segments(
 def _island_segments(
     session: Session,
     run_id: uuid.UUID,
-    lines: list[TranscriptLine],
+    lines: Sequence[TranscriptLine],
     palette: dict[str, int],
     rule_index: DeclaredRuleIndex | None,
     export_turns: ExportTurns | None,
