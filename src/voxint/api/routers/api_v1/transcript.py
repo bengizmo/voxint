@@ -9,7 +9,7 @@ from voxint.adjudication.transcript import (
     parse_transcript_text,
 )
 from voxint.api.api_app import ApiKeyDep, ApiSessionDep
-from voxint.app_settings import get_app_settings, resolve_effective_filler_list
+from voxint.app_settings import resolve_run_filler_list
 from voxint.db.models import PipelineRun
 from voxint.export import MEDIA_TYPES, TranscriptFormat
 from voxint.export.filler_lists import FillerListError
@@ -68,7 +68,7 @@ def export_transcript(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
         filler_list = (
-            resolve_effective_filler_list(get_app_settings(session), request.app.state.settings)
+            resolve_run_filler_list(session, run_id, request.app.state.settings)
             if drop_fillers
             else None
         )

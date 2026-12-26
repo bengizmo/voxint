@@ -6,42 +6,22 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
-### Fixed
-- **One rule for "needs review" on Home, Media, Runs and Speakers** (UX audit
-  B1). The pages used to count differently: Home counted every finished run,
-  including the older runs of a recording processed again, while the Media
-  folder badge counted only runs paused for a ruling and so read "all reviewed"
-  over a folder of unreviewed files. Now every page counts one run per
-  recording, the newest one that finished and is not archived, and leaves out
-  recordings in the trash and benchmark media. A newer run still processing or
-  one that failed replaces nothing. On **Runs**, a run that a newer run
-  replaced shows a muted **Older run** in place of "N voices need review", has
-  no **Review** link, and is left out of the **Needs attention** tab (runs of
-  trashed, removed or benchmark recordings say so too). Home's card now reads
-  **recordings to review**. When a re-run failed, Media shows **Latest run
-  failed** beside the earlier run's count, the folder badge counts the file
-  once, and opening the recording shows that earlier run: the editor now opens
-  the run the counts use, never a newer archived one. The rule lives in one
-  module (`voxint.adjudication.review_scope`). Speakers uses it two ways: the
-  review work (the TO DO strip and the voices waiting for a name) leaves out
-  trashed and benchmark recordings as Home does, so a placeholder voice heard
-  only on a trashed recording is hidden with the unused voices. Confirmation,
-  **Known speakers**, lifetime numbers and insights still count every
-  recording that has not been removed, so trashing the recording a person was
-  confirmed on does not unconfirm them. A recording permanently removed from
-  the trash no longer counts: its audio is gone, so a confirmation made only
-  on it no longer makes that person confirmed.
-- **Speakers sections match the TO DO strip** (UX audit B1). "Unnamed voices"
-  held named speakers such as the tutorial's "Jordan Rivera (Tutorial)" and
-  counted differently from "N voices waiting for a name". The page now has
-  **Waiting for a name** (voices still called "Voice N") and **Named, not yet
-  confirmed**, each heading counting its own cards. The TO DO strip keeps its
-  short nudge (5 minutes or more of speech, or saved automatically, up to
-  five) and now names those voices as "N voices to check first".
-- **Home no longer says "Speaker verified" for new speaker rows** (UX audit
-  B1). The feed listed every new speaker row that way, including the voices
-  Voxint saves by itself, so it contradicted Speakers' "0 verified by you". It
-  now reads **Voice saved automatically** or **Speaker added**.
+### Added
+- **The editor shows where the Markdown export will change speaker inside a
+  line** (#742). The Markdown export and the reading view work out speakers
+  word by word, so they can divide one transcribed line between two people.
+  The editor now says so under that line, in the transcript and in walk mode:
+  each person's name, start time and words, with how to keep the line whole or
+  move the change. Read-only; nothing new is written.
+
+- **Incomplete text clean-up is now visible** (#769). When the language model
+  stops answering partway through a recording, runs out of its time budget or
+  cannot process some parts, the run page and the editor say so: how many
+  transcript segments it processed, why it stopped, and how to try again
+  (Restart from **Enhance + match**, which keeps the transcription and your
+  review work). The run page's stage ledger marks that attempt "LLM clean-up
+  partial". Before, a half-cleaned transcript looked the same as a fully
+  cleaned one. Each clean-up attempt records its counts in its stage metrics.
 
 ### Changed
 - **"Why no match?" in plain words** (UX audit P10). The editor's explanation
@@ -80,6 +60,43 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   **Show unused voices**, without deleting them. Settings fragment links open
   the Advanced section they point into.
 
+- **The guided tour is easier to find and starts in the editor.** Home now shows
+  a "New here? Take the 5-minute tour" card while the tutorial sample is set up
+  and the tour is neither finished nor closed. **Hide this** closes it for good:
+  it sets the same saved flag as finishing the tour, so Settings now reads
+  "Finished or closed" with the date and still offers Replay. Settings keeps its
+  start link. Every way into the tour (the Home card, Settings, the setup
+  wizard's Finish button, set-up and replay) now opens step 1 in the editor
+  for the sample recording instead of the run page. The run page is the last
+  of the five steps, described in plain words, and carries **Finish
+  tutorial**. While that step shows, the run page hides its Manage card
+  (restart, archive, delete derived audio files); outside the tour it is
+  unchanged. Only admins see the Home card and **Finish tutorial**; a reviewer
+  who reaches the last step keeps the Manage card and reads that an admin can
+  finish the tour. Once the tour is finished or hidden, its banners stop and the
+  Manage card is back. The last step's address is now `?tutorial=record`; an
+  old `/runs/<id>?tutorial=run` link opens the tour's start. A new
+  `POST /settings/tutorial/dismiss` route backs the Home card: a stale page
+  returns to Home with a plain sentence instead of an error. Finish, replay and
+  dismiss now use their own form token, so Home and the tour banner no longer
+  carry the token that unlocks the other Settings forms.
+
+- **LLM clean-up removes more contextual fillers** (#794, prompt version 2).
+  The prompt now names the padding phrases it should remove ("you know",
+  "I mean", "kind of", "sort of", "basically", "literally"), with a meaning
+  test, keep rules and worked examples. Scored with the same local model as
+  version 1 on 180 transcript lines from three podcast recordings the prompt
+  was not written from, it removed 25 of 33 "you know" (was 12) and 12 of 15
+  "I mean" (was 0), and 47 contextual fillers in all (was 15), with no
+  removal judged harmful. It still leaves most "kind of", which often softens
+  a claim rather than padding it. Two things got worse on that sample: it
+  removed 9 plain stutters where version 1 removed 15, and 4 lines were
+  rejected (was 0), which keeps those lines unchanged. There were no
+  malformed replies, and the deletions-only validator and the protected words
+  are unchanged. An operator keep entry is respected: with "you know" kept,
+  none were removed. New generations record
+  `prompt_version: 2`; earlier ones keep version 1.
+
 - **No stray comma when a filler is removed** (#792). When commas set a
   removed filler off on both sides, both now go: `I will, um, call` becomes
   `I will call` instead of `I will, call`. The first comma stays after the
@@ -88,8 +105,69 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   a quotation. This applies to filler removal in exports, per-word omits and
   the LLM clean-up text alike, so exports made with fillers removed can differ
   from earlier ones by these commas.
+- **Filler words follow the recording's language** (#756). The filler list is
+  now chosen by the language Voxint detected for the recording. English is the
+  only language with a built-in list, and recordings with no detected language
+  keep it, so their exports are unchanged. A recording detected in another
+  language, German for example, no longer has English fillers such as `um`
+  removed, and your English additions do not apply to it. The reading view, the
+  Markdown download and `voxint export --drop-fillers` say why: "No built-in
+  filler list for German (de) yet, so no filler words were removed." Other
+  languages get built-in lists once native speakers have reviewed them.
 
 ### Fixed
+- **One rule for "needs review" on Home, Media, Runs and Speakers** (UX audit
+  B1). The pages used to count differently: Home counted every finished run,
+  including the older runs of a recording processed again, while the Media
+  folder badge counted only runs paused for a ruling and so read "all reviewed"
+  over a folder of unreviewed files. Now every page counts one run per
+  recording, the newest one that finished and is not archived, and leaves out
+  recordings in the trash and benchmark media. A newer run still processing or
+  one that failed replaces nothing. On **Runs**, a run that a newer run
+  replaced shows a muted **Older run** in place of "N voices need review", has
+  no **Review** link, and is left out of the **Needs attention** tab (runs of
+  trashed, removed or benchmark recordings say so too). Home's card now reads
+  **recordings to review**. When a re-run failed, Media shows **Latest run
+  failed** beside the earlier run's count, the folder badge counts the file
+  once, and opening the recording shows that earlier run: the editor now opens
+  the run the counts use, never a newer archived one. The rule lives in one
+  module (`voxint.adjudication.review_scope`). Speakers uses it two ways: the
+  review work (the TO DO strip and the voices waiting for a name) leaves out
+  trashed and benchmark recordings as Home does, so a placeholder voice heard
+  only on a trashed recording is hidden with the unused voices. Confirmation,
+  **Known speakers**, lifetime numbers and insights still count every
+  recording that has not been removed, so trashing the recording a person was
+  confirmed on does not unconfirm them. A recording permanently removed from
+  the trash no longer counts: its audio is gone, so a confirmation made only
+  on it no longer makes that person confirmed.
+- **Speakers sections match the TO DO strip** (UX audit B1). "Unnamed voices"
+  held named speakers such as the tutorial's "Jordan Rivera (Tutorial)" and
+  counted differently from "N voices waiting for a name". The page now has
+  **Waiting for a name** (voices still called "Voice N") and **Named, not yet
+  confirmed**, each heading counting its own cards. The TO DO strip keeps its
+  short nudge (5 minutes or more of speech, or saved automatically, up to
+  five) and now names those voices as "N voices to check first".
+- **Home no longer says "Speaker verified" for new speaker rows** (UX audit
+  B1). The feed listed every new speaker row that way, including the voices
+  Voxint saves by itself, so it contradicted Speakers' "0 verified by you". It
+  now reads **Voice saved automatically** or **Speaker added**.
+- **Long vocabularies reach the transcriber** (#743). Voxint capped the
+  vocabulary hint at 2000 characters, but the transcriber only reads the last
+  223 tokens of it. With a long vocabulary (around 30 or more names), the first
+  terms in the list were sent and never used, and the run's **Glossary
+  applied** block listed terms the transcriber never saw. The whisper service
+  now picks the terms itself, measured with the model's own tokenizer: sidecar
+  terms first, then the vocabulary in order, whole terms only, until the hint
+  fits. The first terms now reach the transcriber, and the terms that do not
+  fit are left out at the end of the list. **Glossary applied** shows the hint
+  the transcriber actually received. A vocabulary that already fit produces the
+  same hint, byte for byte, as before. The service accepts the vocabulary as
+  new `prompt_terms` and `reserved_terms` request fields and reports
+  `initial_prompt_used` and `prompt_tokens` in the response; the
+  `initial_prompt` string field works as before. Update the whisper service
+  together with the app: an older service rejects the new fields, so
+  transcription fails until both are upgraded.
+
 - **Review console polish from a first-time-user check.** A finished run's
   Summary now says when it finished (or, for a failed run, where it stopped)
   instead of "Current stage: Not started". The media root shows as **Media

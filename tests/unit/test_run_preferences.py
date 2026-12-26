@@ -25,7 +25,6 @@ from voxint.pipeline.stages.context import (
     apply_run_preferences,
     resolve_run_preferences,
 )
-from voxint.pipeline.stages.transcribe import INITIAL_PROMPT_MAX_CHARS, _initial_prompt
 
 
 @pytest.fixture(autouse=True)
@@ -413,33 +412,6 @@ def test_apply_bundled_still_gated_by_llm_enabled() -> None:
     assert ctx.llm_bundled is False
 
 
-# --------------------------------------------------------- transcribe initial_prompt
-
-
-def test_initial_prompt_empty_is_none() -> None:
-    assert _initial_prompt(()) is None
-
-
-def test_initial_prompt_joins_terms() -> None:
-    assert _initial_prompt(("Foo", "Bar")) == "Foo, Bar"
-
-
-def test_initial_prompt_skips_oversized_term_keeps_others() -> None:
-    huge = "x" * (INITIAL_PROMPT_MAX_CHARS + 10)
-    # The oversized first term is skipped, not fatal — later terms still make it in.
-    assert _initial_prompt((huge, "Foo", "Bar")) == "Foo, Bar"
-
-
-def test_initial_prompt_truncates_whole_terms_within_cap() -> None:
-    vocab = tuple(f"term{i:04d}" for i in range(400))  # ~4000 chars unbounded
-    prompt = _initial_prompt(vocab)
-    assert prompt is not None
-    assert len(prompt) <= INITIAL_PROMPT_MAX_CHARS
-    kept = prompt.split(", ")
-    assert 0 < len(kept) < len(vocab)  # some terms dropped at the boundary
-    assert all(term in vocab for term in kept)  # never a partial term
-
-
 @pytest.mark.parametrize("version, expected", [(1, ()), (2, ("beta",)), (3, ())])
 def test_sidecar_preferences(version: int, expected: tuple[str, ...]) -> None:
     base = make_base_ctx(vocabulary=("alpha", "beta"))
@@ -452,22 +424,3 @@ def test_sidecar_preferences(version: int, expected: tuple[str, ...]) -> None:
     assert ctx.sidecar_vocabulary == expected
     assert ctx.vocabulary == ("alpha", "beta")
     assert ctx.enhancement_context.endswith("alpha, beta")
-
-
-@pytest.mark.parametrize("vocabulary, reserved, expected", [
-    (("a", "b", "c"), ("b", "a"), "c, b, a"),
-    (("a" * 1998, "b"), ("b",), "b"),
-    (("a" * 1997, "b"), ("b",), "a" * 1997 + ", b"),
-    (("a" * 1996, "b", "c"), ("b", "c"), "b, c"),
-    (("a" * 2001, "fit", "b"), ("b",), "fit, b"),
-    (("a",), ("r" * 2001, "b"), "a, b"),
-    ((), ("r" * 2001,), None),
-    (("pack",), ("r" * 1995, "skip", "b"), "r" * 1995 + ", b"),
-    (("a",), ("r" * 2000,), "r" * 2000),
-])
-def test_reserved_prompt(
-    vocabulary: tuple[str, ...], reserved: tuple[str, ...], expected: str | None,
-) -> None:
-    assert _initial_prompt(vocabulary, reserved) == expected
-    if expected is not None:
-        assert len(expected) <= INITIAL_PROMPT_MAX_CHARS

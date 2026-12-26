@@ -5,7 +5,7 @@
 <section id="fillers" aria-labelledby="fillers-heading">
 <h2 id="fillers-heading">Filler words</h2>
 {% if fillers_error %}<p class="notice" role="alert">{{ fillers_error }}</p>{% endif %}
-<p class="muted">When you remove filler words from a reading view or an export, Voxint leaves out the words below. The saved transcript never changes. The list is English and applies to every recording.</p>
+<p class="muted">When you remove filler words from a reading view or an export, Voxint leaves out the words below. The saved transcript never changes. This list is for recordings Voxint detected as English, and for older recordings with no detected language. Voxint has no built-in list for other languages yet, so it removes no filler words from them.</p>
 <p>Removed by default (preset {{ fillers_preset }}): {{ fillers_tier1 | join(', ') }}. A word you keep below comes off this list.</p>
 <form method="post" action="/settings/fillers">
   <input type="hidden" name="csrf_token" value="{{ csrf_settings }}">

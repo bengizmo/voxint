@@ -1308,6 +1308,14 @@
     true
   ],
   [
+    "/settings/tutorial/dismiss",
+    [
+      "POST"
+    ],
+    "onboarding",
+    true
+  ],
+  [
     "/settings/tutorial/replay",
     [
       "POST"

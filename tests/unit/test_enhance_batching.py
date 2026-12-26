@@ -3,6 +3,8 @@ pure objects, no database, no network."""
 
 import uuid
 
+import pytest
+
 from tests.fakes import FakeLLM
 from voxint.clients.base import (
     EnhancementBatchResult,
@@ -11,6 +13,7 @@ from voxint.clients.base import (
 )
 from voxint.clients.llm import LLMError
 from voxint.db.models import TranscriptSegment
+from voxint.pipeline.enhancement_outcome import EnhancementOutcome, index_ranges
 from voxint.pipeline.stages.context import LLMPolicy
 from voxint.pipeline.stages.enhance_match import _build_batches, _enhance, _select_hints
 
@@ -164,3 +167,86 @@ def test_budget_exhaustion_stops_before_any_call() -> None:
     _enhance(llm, one_per_batch(run_budget_seconds=-1.0), "", segments, RUN_ID)
     assert llm.calls == 0
     assert segments[0].enhanced_text is None
+
+
+# ------------------------------------------------- recorded outcome (#769)
+
+
+def test_outcome_of_a_full_pass_is_complete() -> None:
+    segments = [seg(i, "t") for i in range(3)]
+    _, outcome = _enhance(ScriptedLLM(failures=0), one_per_batch(), "", segments, RUN_ID)
+    assert (outcome.batches_total, outcome.batches_succeeded, outcome.batches_failed) == (3, 3, 0)
+    assert outcome.complete and outcome.stopped is None and outcome.unprocessed == ()
+
+
+def test_outcome_counts_an_isolated_failed_batch_without_a_stop() -> None:
+    segments = [seg(0, "a"), seg(1, "b"), seg(2, "c")]
+    _, outcome = _enhance(ScriptedLLM(failures=2), one_per_batch(), "", segments, RUN_ID)
+    assert (outcome.segments_succeeded, outcome.segments_failed, outcome.segments_skipped) == (
+        2, 1, 0,
+    )
+    assert outcome.stopped is None and not outcome.complete
+    assert outcome.unprocessed == ((0, 0),)
+
+
+def test_outcome_records_the_circuit_and_the_skipped_tail() -> None:
+    segments = [seg(i, "t") for i in range(10)]
+    _, outcome = _enhance(
+        ScriptedLLM(failures=100), one_per_batch(consecutive_failure_limit=3), "", segments,
+        RUN_ID,
+    )
+    assert outcome.stopped == "circuit"
+    assert (outcome.batches_failed, outcome.batches_skipped) == (3, 7)
+    assert (outcome.segments_failed, outcome.segments_skipped) == (3, 7)
+    assert outcome.unprocessed == ((0, 9),)
+
+
+def test_outcome_records_the_budget_stop() -> None:
+    _, outcome = _enhance(
+        ScriptedLLM(failures=0), one_per_batch(run_budget_seconds=-1.0), "", [seg(0, "t")],
+        RUN_ID,
+    )
+    assert outcome.stopped == "budget" and outcome.segments_skipped == 1
+
+
+def test_outcome_counts_segments_by_batch_and_round_trips() -> None:
+    policy = LLMPolicy(batch_max_segments=2, batch_max_chars=10_000, attempts_per_batch=1)
+    segments = [seg(i, "t") for i in range(5)]
+    _, outcome = _enhance(ScriptedLLM(failures=1), policy, "", segments, RUN_ID)
+    assert outcome.batches_total == 3 and outcome.segments_total == 5
+    assert (outcome.segments_succeeded, outcome.segments_failed) == (3, 2)
+    assert outcome.unprocessed == ((0, 1),)
+    assert EnhancementOutcome.from_metrics(outcome.as_metrics()) == outcome
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        None,
+        {},
+        {"version": 2},
+        {"version": 1, "batches": {"total": 1, "succeeded": 1, "failed": 0}},
+        {
+            "version": 1, "batches": {"total": 1, "succeeded": 2, "failed": 0},
+            "segments": {"total": 1, "succeeded": 1, "failed": 0},
+            "stopped": None, "unprocessed": [],
+        },
+        {
+            "version": 1, "batches": {"total": 1, "succeeded": 1, "failed": 0},
+            "segments": {"total": 1, "succeeded": 1, "failed": 0},
+            "stopped": "tired", "unprocessed": [],
+        },
+        {
+            "version": 1, "batches": {"total": 1, "succeeded": True, "failed": 0},
+            "segments": {"total": 1, "succeeded": 1, "failed": 0},
+            "stopped": None, "unprocessed": [],
+        },
+    ],
+)
+def test_malformed_records_read_as_no_record(data: object) -> None:
+    assert EnhancementOutcome.from_metrics(data) is None
+
+
+def test_index_ranges_collapse_runs() -> None:
+    assert index_ranges([5, 1, 2, 3, 9, 2]) == ((1, 3), (5, 5), (9, 9))
+    assert index_ranges([]) == ()
