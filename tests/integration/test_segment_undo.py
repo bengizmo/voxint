@@ -657,6 +657,7 @@ def _enroll(session: Session, seeded: _Seeded, name: str) -> AdjudicationDecisio
 def _undo_enrollment(session: Session, seeded: _Seeded, enrolled: AdjudicationDecision) -> bool:
     result = undo_enrollment(
         session,
+        grace_seconds=600,
         run_id=seeded.run_id,
         decision_id=enrolled.id,
         operator="ben",

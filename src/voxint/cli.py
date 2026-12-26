@@ -32,7 +32,9 @@ if TYPE_CHECKING:
 # touch — any of them.
 
 
-def _engine_or_report(*, connect_timeout: int | None = None) -> "tuple[Engine | None, int]":
+def _engine_or_report(
+    *, connect_timeout: int | None = None, as_json: bool = False
+) -> "tuple[Engine | None, int]":
     """Build the DB engine, turning a config/URL failure into a sanitized exit 2.
 
     A malformed ``DATABASE_URL`` (bad driver, unparseable DSN) or an invalid
@@ -59,11 +61,14 @@ def _engine_or_report(*, connect_timeout: int | None = None) -> "tuple[Engine | 
             0,
         )
     except SettingsError as exc:
-        print(f"error: {exc}")  # already credential-sanitized by get_settings
+        _report_error(exc, as_json=as_json)  # already credential-sanitized by get_settings
         return None, 2
     except Exception:
         # Never interpolate the exception — a SQLAlchemy URL error can carry the DSN.
-        print("error: could not initialize the database engine (check DATABASE_URL)")
+        _report_error(
+            RuntimeError("could not initialize the database engine (check DATABASE_URL)"),
+            as_json=as_json,
+        )
         return None, 2
 
 
@@ -1713,15 +1718,151 @@ def _media_backfill_recorded_dates(args: argparse.Namespace) -> int:
 
 
 def _speakers_name(args: argparse.Namespace) -> int:
-    """List voices or name one voice in a single transaction."""
-    from voxint.adjudication.naming import NamingError, list_voices, name_voice
+    """List voices or name one voice in a single transaction.
+
+    Naming an auto-saved "Voice N" renames it in every recording it is linked
+    to, so it needs ``--everywhere``. Without it the command prints what the
+    rename would reach and refuses; ``--json`` prints that plan, or the outcome,
+    as JSON. ``--everywhere`` never overrides the ambiguity refusal: a name
+    that two voices share must be given as a label.
+    """
+    import json as _json
+
+    from voxint.adjudication.naming import (
+        NamingError,
+        UndoWindows,
+        list_voices,
+        name_label,
+        plan_naming,
+        resolve_voice,
+    )
+    from voxint.adjudication.resolver import label_states
+    from voxint.adjudication.slots import ClaimUnavailableError, require_unclaimed
     from voxint.config import SettingsError, get_settings
     from voxint.db.session import build_session_factory
     from voxint.speakers.matching import gates_from_settings
 
+    # JSON mode first, so every failure below, the early ones too, is JSON.
+    as_json = bool(getattr(args, "json", False))
     if (args.voice is None) != (args.name is None):
-        print("error: provide both voice and name")
+        _report_error(ValueError("provide both voice and name"), as_json=as_json)
         return 2
+    try:
+        settings = get_settings()
+    except SettingsError as exc:
+        _report_error(exc, as_json=as_json)
+        return 2
+    engine, code = _engine_or_report(as_json=as_json)
+    if engine is None:
+        return code
+    try:
+        factory = build_session_factory(engine)
+        if args.voice is None:
+            with factory.begin() as session:
+                rows = list_voices(session, args.run_id)
+            if as_json:
+                print(_json.dumps([r.__dict__ for r in rows], indent=2))
+                return 0
+            table = [("Label", "Name", "Resolution", "Talk time")]
+            table.extend((r.label, r.name, r.resolution, r.talk_time) for r in rows)
+            widths = [max(len(row[i]) for row in table) for i in range(4)]
+            for row in table:
+                print("  ".join(
+                    value.ljust(width) for value, width in zip(row, widths, strict=True)
+                ).rstrip())
+            return 0
+        with factory() as session:
+            try:
+                require_unclaimed(session, args.run_id)
+            except ClaimUnavailableError as exc:
+                raise NamingError(str(exc)) from exc
+            state = resolve_voice(label_states(session, args.run_id), args.voice)
+            plan = plan_naming(session, args.run_id, state.label, args.name, existing="assign")
+            if plan.needs_confirmation and not args.everywhere:
+                session.rollback()
+                if as_json:
+                    print(_json.dumps({"applied": False, "plan": plan.to_json()}, indent=2))
+                else:
+                    count = len(plan.others)
+                    print(
+                        f'"{plan.old_name}" is an auto-saved voice. Naming it renames it'
+                        f" here and in {count} other recording{'s' if count != 1 else ''}"
+                        " (in their transcripts and future exports):"
+                    )
+                    for other in plan.others:
+                        print(f"  - {other.title} ({other.run_id})")
+                    print("add --everywhere to rename it")
+                return 2
+            outcome = name_label(
+                session,
+                args.run_id,
+                state.label,
+                args.name,
+                operator=settings.voxint_user,
+                user_id=None,
+                idempotency_key=str(uuid.uuid4()),
+                existing="assign",
+                expected=plan.fingerprint,
+                gates=gates_from_settings(settings),
+                windows=UndoWindows(
+                    grace_seconds=settings.UNDO_GRACE_SECONDS,
+                    cross_recording_seconds=settings.UNDO_CROSS_RECORDING_GRACE_SECONDS,
+                ),
+                activity_enabled=settings.console_activity_enabled,
+            )
+            session.commit()
+        if as_json:
+            print(_json.dumps({
+                "applied": True,
+                "plan": outcome.plan.to_json(),
+                "effects": list(outcome.effects),
+                "eventId": str(outcome.event_id) if outcome.event_id else None,
+                "undoExpiresAt": (
+                    outcome.undo_expires_at.isoformat() if outcome.undo_expires_at else None
+                ),
+            }, indent=2))
+            return 0
+        closing = "a later ruling in the console supersedes this assignment"
+        if outcome.renamed:
+            closing += "; the rename stays"
+        lines = [*outcome.effects, closing]
+        if outcome.event_id is not None and outcome.undo_expires_at is not None:
+            lines.append(
+                f"to undo the rename until {outcome.undo_expires_at.isoformat(timespec='seconds')}:"
+                f" voxint speakers undo-name {outcome.event_id}"
+            )
+        for line in lines:
+            print(line.replace("\u2014", ";"))
+        return 0
+    except NamingError as exc:
+        _report_error(exc, as_json=as_json)
+        return 2
+    except Exception as exc:
+        _report_error(exc, as_json=as_json)
+        return 1
+    finally:
+        engine.dispose()
+
+
+def _report_error(exc: Exception, *, as_json: bool) -> None:
+    """A refusal or failure, as JSON under ``--json`` so a script can parse it."""
+    import json as _json
+
+    message = str(exc).replace("\u2014", ";")
+    if as_json:
+        print(_json.dumps({"applied": False, "error": message}, indent=2))
+    else:
+        print(f"error: {message}")
+
+
+def _speakers_undo_name(args: argparse.Namespace) -> int:
+    """Undo one rename by its event id, within its undo window."""
+    from voxint.adjudication.naming import NamingError, name_event, undo_naming
+    from voxint.adjudication.slots import ClaimUnavailableError, require_unclaimed
+    from voxint.adjudication.undo import UndoError
+    from voxint.config import SettingsError, get_settings
+    from voxint.db.session import build_session_factory
+
     try:
         settings = get_settings()
     except SettingsError as exc:
@@ -1731,32 +1872,35 @@ def _speakers_name(args: argparse.Namespace) -> int:
     if engine is None:
         return code
     try:
-        with build_session_factory(engine).begin() as session:
-            if args.voice is None:
-                rows = list_voices(session, args.run_id)
-                table = [("Label", "Name", "Resolution", "Talk time")]
-                table.extend((r.label, r.name, r.resolution, r.talk_time) for r in rows)
-                widths = [max(len(row[i]) for row in table) for i in range(4)]
-                lines = [
-                    "  ".join(value.ljust(width)
-                              for value, width in zip(row, widths, strict=True)).rstrip()
-                    for row in table
-                ]
-            else:
-                result = name_voice(
-                    session, args.run_id, args.voice, args.name,
-                    operator=settings.voxint_user, gates=gates_from_settings(settings),
-                    activity_enabled=settings.console_activity_enabled,
-                )
-                closing = "a later ruling in the console supersedes this assignment"
-                if result.renamed:
-                    closing += "; the rename stays"
-                lines = [*result.effects, closing]
-        for line in lines:
-            print(line.replace("\u2014", ";"))
+        with build_session_factory(engine)() as session:
+            event = name_event(session, args.event_id)
+            if event.decision_id is not None and event.pipeline_run_id is not None:
+                try:
+                    require_unclaimed(session, event.pipeline_run_id)
+                except ClaimUnavailableError as exc:
+                    raise NamingError(str(exc)) from exc
+            outcome = undo_naming(
+                session,
+                args.event_id,
+                operator=settings.voxint_user,
+                user_id=None,
+                idempotency_key=f"undo-name:{args.event_id}",
+                run_id=None,
+                allow_decision=True,
+            )
+            session.commit()
+        verb = "was already undone" if outcome.replay else "undone"
+        print(
+            f'rename {verb}: "{outcome.replaced_name}" is "{outcome.restored_name}" again'
+        )
+        if outcome.assets_restored or outcome.assets_regenerated:
+            print(
+                f"summaries and topic lists: {outcome.assets_restored} up to date again,"
+                f" {outcome.assets_regenerated} made again since the rename (out of date now)"
+            )
         return 0
-    except NamingError as exc:
-        print(f"error: {exc}")
+    except (UndoError, NamingError) as exc:
+        print(f"error: {exc}".replace("\u2014", ";"))
         return 2
     except Exception as exc:
         print(f"error: {exc}".replace("\u2014", ";"))
@@ -3514,14 +3658,38 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "With a run id alone, list each voice with its current name, how it was"
             " decided and its talk time. With a voice and a name, assign, rename or"
-            " enroll through the same ledger the console writes. Refuses while anyone"
-            " holds a review claim on the run."
+            " enroll through the same naming path the console uses. Naming an"
+            " auto-saved \"Voice N\" renames it in every recording it is linked to:"
+            " without --everywhere the command lists those recordings and changes"
+            " nothing. A name two voices share is refused; give the label instead."
+            " Refuses while anyone holds a review claim on the run."
         ),
     )
     name_p.add_argument("run_id", type=uuid.UUID)
-    name_p.add_argument("voice", nargs="?", help="a label (SPEAKER_01) or the current name")
+    name_p.add_argument(
+        "voice", nargs="?", help="a label (SPEAKER_01) or a name no other voice shares"
+    )
     name_p.add_argument("name", nargs="?", help="the name to give the voice")
+    name_p.add_argument(
+        "--everywhere",
+        action="store_true",
+        help="confirm renaming an auto-saved voice in every recording it is linked to",
+    )
+    name_p.add_argument(
+        "--json", action="store_true", help="print the voices, the plan or the outcome as JSON"
+    )
     name_p.set_defaults(fn=_speakers_name)
+    undo_name_p = speakers_sub.add_parser(
+        "undo-name",
+        help="undo a rename made by `speakers name`, within its undo window",
+        description=(
+            "Put a renamed voice's old name back and withdraw the assignment made"
+            " with it. Refused once the window has passed, or when the name was"
+            " changed or used since; rename the speaker again instead."
+        ),
+    )
+    undo_name_p.add_argument("event_id", type=uuid.UUID, help="the id the rename printed")
+    undo_name_p.set_defaults(fn=_speakers_undo_name)
     backfill_ae_p = speakers_sub.add_parser(
         "auto-enroll-backfill",
         help="auto-enroll unmatched voices on completed runs",

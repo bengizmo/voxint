@@ -205,7 +205,7 @@ says: "Hi, I'm Priya, I run the lab."** Beside the quote are three buttons:
 
 | Button | What it does |
 |---|---|
-| **It's Priya** | Names the voice Priya. It does exactly what typing "Priya" in the picker and choosing **Create "Priya"** does, and the **Undo** note appears the same way. Nothing is named until you click. |
+| **It's Priya** | Names the voice Priya. It does exactly what typing "Priya" in the picker and choosing **Create "Priya"** does, including the check before renaming a saved voice (see [Name a saved voice](#name-a-saved-voice)), and the **Undo** note appears the same way. Nothing is named until you click. |
 | **Play that line** | Plays the line the name was heard in, so you can check it first. |
 | **Hide** | Hides the suggestion until you reload the page. The voice is not changed. |
 
@@ -228,7 +228,8 @@ the quote with no **It's Priya** button:
 - **The voice sounds like the person with that name.** The card says the name
   was heard too, and **Confirm** names them.
 
-Suggestions appear only on voices that still need you, and only on recordings
+Suggestions appear only on voices that still need you or that Voxint saved
+automatically under a placeholder name such as **Voice 7**, and only on recordings
 Voxint detected as English. They read your own corrections of a line, or else
 the words as first transcribed, never the text from LLM clean-up. A suggestion
 disappears as soon as you edit, split or reassign its line. The **Speaker name
@@ -251,8 +252,42 @@ Open **Matched automatically** to see voices already shown as a known person.
 A voice match has a **voice match** pill and reads **Shown as Jordan**, with the
 reason **Matched by voice.** An automatically saved voice has a **saved
 automatically** pill and reads **Saved as Voice 4**. Its reason is **Saved
-automatically so Voxint can recognise this voice later. Name them on the
-Speakers page.** The **Speakers page** link takes you there.
+automatically so Voxint can recognise this voice later. To name them, choose
+Change and type their name.** The **Speakers page** link takes you to the
+roster.
+
+### Name a saved voice
+
+A voice Voxint saved automatically keeps its placeholder name, such as
+**Voice 4**, until you name it. The saved voice can already be linked to other
+recordings, so naming it here renames it in all of them. Before anything
+changes, Voxint asks you to check:
+
+- The question lists the other recordings that use this voice (the first five,
+  then how many more), with links you can open to check.
+- It says that summaries and topic lists already made for these recordings
+  will be marked out of date.
+- It says how long you have to undo: one hour when other recordings are
+  affected, five minutes otherwise.
+
+Choose **Name it Priya everywhere** to go ahead, or **Cancel** to change
+nothing. If something changed while the question was open, for example another
+recording was linked to the voice, Voxint says so and shows the new list
+instead of renaming. Check it and confirm again.
+
+The new name shows in the linked transcripts and in exports made from now on.
+Activity notes and saved quotes keep the old name, because they record what was
+shown at the time.
+
+Renaming someone who already has a real name, from a line's speaker menu, needs
+no check: it is an ordinary rename, with the same undo.
+
+If you type a name that someone on your list already has, Voxint does not
+create a second person with that name. It offers a **Choose Priya** button
+instead, which assigns the voice to that person.
+
+When a saved voice and another voice in the same recording would both read
+**Voice 2**, the saved one is marked **(saved voice)** on its card.
 
 Open **Your rulings** to see rows with a **your ruling** pill. They read the
 person's name with **Your ruling.**, **Left out** with **Your ruling: not a
@@ -306,6 +341,28 @@ showed before you changed it.
 The undo window is enforced on the server: if the label or line was changed
 again before you click Undo, the toast tells you so. Closing the toast, waiting
 past the deadline, or making another ruling dismisses it.
+
+Naming a saved voice shows the same toast, for example **Renamed Voice 7 to
+Priya here and in 2 other recordings.** An undo of a name can be refused, and
+the toast says why:
+
+- the voice was renamed again since;
+- the new name has been used since, for example another voice was assigned to
+  it or someone was merged into it;
+- the voice was merged or archived since, or another voice now has the old
+  name;
+- Voxint has matched the voice in another recording since, one the rename did
+  not list;
+- the voice was changed again in this recording;
+- the recording has been deleted;
+- the time to undo has passed.
+
+In each case, rename the person on the **Speakers** page to change the name
+back.
+
+After an undo, the note says what happened to the recording's summaries and
+topic lists. Ones made before the rename are up to date again. Ones made again
+under the new name are now out of date, so make them again if you need them.
 
 ### Merge suggestions
 

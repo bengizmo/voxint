@@ -91,6 +91,7 @@ def test_undo_enrollment_restores_prior_ruling_and_replays(
 
         result = undo_enrollment(
             session,
+            grace_seconds=600,
             run_id=run_id,
             decision_id=enrolled.id,
             operator="ben",
@@ -104,6 +105,7 @@ def test_undo_enrollment_restores_prior_ruling_and_replays(
         assert session.get(Speaker, speaker.id).deleted_at is not None  # type: ignore[union-attr]
         replay = undo_enrollment(
             session,
+            grace_seconds=600,
             run_id=run_id,
             decision_id=enrolled.id,
             operator="ben",
@@ -129,6 +131,7 @@ def test_undo_enrollment_rejects_a_later_ruling(
         with pytest.raises(UndoDriftError):
             undo_enrollment(
                 session,
+                grace_seconds=600,
                 run_id=run_id,
                 decision_id=enrolled.id,
                 operator="ben",

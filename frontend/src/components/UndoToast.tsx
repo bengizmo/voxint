@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, apiFetch } from "../lib/api-client";
 import type { WriteGuard } from "../lib/editor-mutations";
+import { nameUndoText } from "../lib/naming";
 import type { WordMarksPayload } from "../lib/word-marks";
 import type { LabelsResult } from "./SpeakerRail";
 
@@ -21,7 +22,8 @@ interface UndoToastProps {
   onUndoSettled?: (success: boolean) => void;
   onDismiss: () => void;
   // Called after a non-claim 409 (the action was re-ruled, the window ran
-  // out, or the speaker it would restore is archived), while the write guard is still held, so the caller can refetch
+  // out, the speaker it would restore is archived, or a rename's undo was
+  // refused: an undo is never guaranteed), while the write guard is still held, so the caller can refetch
   // server truth before any other edit runs (issue #718). It must settle
   // promptly and never reject: the guard stays held until it does.
   onConflict?: () => Promise<void>;
@@ -34,6 +36,7 @@ interface UndoToastProps {
 const UNDO_COPY: Record<UndoPayload["kind"], string> = {
   "word-mark": "Clean-up mark saved.",
   enroll: "Named this voice.",
+  name: "Renamed this voice.",
   decide: "Decision applied.",
   merge: "Labels merged.",
   relabel: "Segment speaker changed.",
@@ -44,6 +47,9 @@ const UNDO_COPY: Record<UndoPayload["kind"], string> = {
 function undoRequest(undo: UndoPayload): [string, Record<string, string>] {
   if (undo.kind === "word-mark") {
     return ["word-mark", { mark_id: undo.markId, nonce: `undo:${undo.markId}` }];
+  }
+  if (undo.kind === "name") {
+    return ["name", { event_id: undo.eventId, nonce: `undo:${undo.eventId}` }];
   }
   if (undo.kind === "merge") {
     return [
@@ -142,6 +148,12 @@ export function UndoToast({
         setError(`Can't undo: ${err.detail}`);
         setRetryable(true);
         await onConflict?.();
+      } else if (err instanceof ApiError && err.status === 409 && undo.kind === "name") {
+        // A rename's undo can be refused (renamed again, the name used since,
+        // the window closed): the server's reason says which, and how to
+        // change the name back instead.
+        setError(err.detail);
+        await onConflict?.();
       } else if (err instanceof ApiError && err.status === 409) {
         const expired = Date.now() >= new Date(undo.expiresAt).getTime();
         setError(
@@ -176,9 +188,11 @@ export function UndoToast({
   ]);
 
   const label =
-    undo.kind === "enroll" && undo.speakerName
-      ? `Named ${undo.speakerName}.`
-      : UNDO_COPY[undo.kind];
+    undo.kind === "name"
+      ? nameUndoText(undo)
+      : undo.kind === "enroll" && undo.speakerName
+        ? `Named ${undo.speakerName}.`
+        : UNDO_COPY[undo.kind];
 
   return (
     <div

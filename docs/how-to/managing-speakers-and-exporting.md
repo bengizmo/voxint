@@ -60,10 +60,22 @@ Here is what you can do from these pages.
 
 ### Rename a speaker
 
-Type the corrected name into the name box and click **Rename**. Use this to fix
-a typo, or to replace a placeholder like "Interviewer" with a real name once
-you know it. Renaming only changes the label; it does not disturb any
-recording's decisions.
+On a person's page, open **Rename**, type the corrected name and click
+**Rename**. Use this to fix a typo, or to replace a placeholder like
+"Interviewer" with a real name once you know it. Renaming only changes the
+name; it does not disturb any recording's decisions.
+
+Renaming a voice Voxint saved automatically (a **Voice 4**) first shows a page
+listing the other recordings that use it, because the new name applies to all
+of them. Choose **Rename it to Priya everywhere** to go ahead.
+
+After a rename, the person's page shows **Undo** until the time to undo runs
+out: one hour for a saved voice that other recordings use, five minutes
+otherwise. An undo is refused if the name has been changed or used since, or if
+the recording it was made in has been deleted; the page then says why. After an
+undo, the page also says how many summaries and topic lists are up to date
+again, and how many were made again under the new name and are now out of date. Renames made while reviewing a recording are undone from
+that recording's undo note instead.
 
 > If you work from a terminal, `voxint speakers name <run-id> "Voice 3" "Sam Ortiz"`
 > names a voice in one recording without opening the console. See
@@ -128,8 +140,9 @@ existing speakers by name and select one with the arrow keys and Enter.
 new person choice, and the Not a person and Can't tell actions.](../images/review-workbench.png)
 
 Voxint can also save a clear new voice automatically under a temporary name such
-as **Voice 4**. The **Matched automatically** group links to the **Speakers
-page**, where you can give that person their name.
+as **Voice 4**. Name that person from the voice's card (**Change**, then type
+the name) or on the **Speakers page**. Either way Voxint first lists the other
+recordings the new name reaches.
 
 From that point on, the enrolled voice becomes a **match candidate**: on later
 recordings, Voxint compares each voice against your roster. A strong match is

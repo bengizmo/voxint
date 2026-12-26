@@ -122,8 +122,8 @@ function setup(overrides: Partial<MediaEditorProps> = {}) {
     reviewToken="claim"
     initialProgress={{ verified: 0, total: 2 }}
     speakers={[{ id: "alice", displayName: "Alice" }, { id: "bob", displayName: "Bob" }]}
-    renameCsrf="rename-token"
     labelStates={defaultLabelStates}
+    claimCsrf="claim-csrf"
     {...overrides}
   />);
   fireEvent.click(screen.getByRole("button", { name: "Speaker 1: Alice" }));
@@ -131,8 +131,18 @@ function setup(overrides: Partial<MediaEditorProps> = {}) {
 // jsdom has no scrollIntoView, so give vi.spyOn a function to wrap.
 Element.prototype.scrollIntoView ??= () => {};
 
-function body() {
-  return new URLSearchParams(String(vi.mocked(apiFetch).mock.calls[0][1]?.body));
+function body(call = 0) {
+  return new URLSearchParams(String(vi.mocked(apiFetch).mock.calls[call][1]?.body));
+}
+// The plan the server answers for an ordinary name or rename: no confirm step.
+function planResponse(over: Record<string, unknown> = {}) {
+  return {
+    json: async () => ({
+      runId: "run", label: null, name: "x", action: "enroll", speakerId: null, oldName: null,
+      placeholder: false, needsConfirmation: false, otherRecordings: [], assetRecordings: 0,
+      fingerprint: "fp-0", ...over,
+    }),
+  } as Response;
 }
 
 beforeEach(() => {
@@ -560,15 +570,21 @@ it("encodes label-scope assignment paths", async () => {
   expect(await screen.findByText("Assigned 2 segments to Bob.")).toBeTruthy();
 });
 
-it("enrolls at label scope and hides Create in segment scope", async () => {
+it("names at label scope through the shared naming path", async () => {
+  vi.mocked(apiFetch).mockResolvedValueOnce(planResponse());
   setup({ labelStates: [{
     ...defaultLabelStates[0], resolution: "unresolved", speakerId: null, speakerName: null,
   }] });
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "Mara" } });
   fireEvent.click(screen.getByRole("option", { name: 'Create "Mara"' }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe("/review/run/labels/VOICE%2FA/enroll");
-  expect(body().get("display_name")).toBe("Mara");
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe(
+    "/review/run/labels/VOICE%2FA/name-plan?token=claim&display_name=Mara",
+  );
+  expect(vi.mocked(apiFetch).mock.calls[1][0]).toBe("/review/run/labels/VOICE%2FA/name");
+  expect(body(1).get("display_name")).toBe("Mara");
+  expect(body(1).get("csrf_token")).toBe("claim-csrf");
+  expect(body(1).get("expected")).toBe("fp-0");
 });
 
 it("suppresses Create option when segment scope is selected", () => {
@@ -580,19 +596,46 @@ it("suppresses Create option when segment scope is selected", () => {
   expect(screen.queryByRole("option", { name: 'Create "Mara"' })).toBeNull();
 });
 
-it("sends rename CSRF and adopts the server's normalized name", async () => {
+it("renames a person with the claim CSRF and adopts the server's labels and undo", async () => {
+  const undo = {
+    kind: "name", eventId: "ev-1", expiresAt: "2099-01-01T00:00:00Z",
+    speakerName: "Alicia", oldName: "Alice", otherRecordings: 0,
+  };
+  vi.mocked(apiFetch).mockResolvedValueOnce(planResponse({ action: "rename" }));
   vi.mocked(apiFetch).mockResolvedValue({
-    json: async () => ({ id: "alice", displayName: "Alicia" }),
+    json: async () => ({
+      labels: [{ ...defaultLabelStates[0], displayName: "Alicia", speakerName: "Alicia" }],
+      segments: segments.map((seg) => ({ ...seg, speaker: "Alicia" })),
+      progress: { verified: 0, total: 2 },
+      undo,
+      speakers: [{ id: "alice", displayName: "Alicia" }, { id: "bob", displayName: "Bob" }],
+    }),
   } as Response);
   setup({ segments: segments.map((seg, index) =>
     index === 0 ? { ...seg, label: "VOICE/B" } : seg) });
   fireEvent.click(screen.getByRole("button", { name: /Rename/ }));
   fireEvent.change(screen.getByLabelText("Rename “Alice”"), { target: { value: " Alicia " } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await screen.findByRole("button", { name: "Speaker 0: Alicia" });
-  expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe("/speakers/alice/rename");
-  expect(body().get("csrf_token")).toBe("rename-token");
-  expect(screen.getByText("Renamed speaker to Alicia.")).toBeTruthy();
+  await screen.findByText("Renamed speaker to Alicia.");
+  expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe(
+    "/review/run/speakers/alice/rename-plan?token=claim&display_name=Alicia&label=VOICE%2FA",
+  );
+  expect(vi.mocked(apiFetch).mock.calls[1][0]).toBe("/review/run/speakers/alice/rename");
+  // The voice the popover was opened on goes with the write too.
+  expect(body(1).get("label")).toBe("VOICE/A");
+  expect(body(1).get("csrf_token")).toBe("claim-csrf");
+  expect(body(1).get("token")).toBe("claim");
+  expect(rail.props?.labelStates?.[0]).toMatchObject({ displayName: "Alicia", speakerName: "Alicia" });
+  expect(screen.getByText("Renamed Alice to Alicia.")).toBeTruthy();
+  // The undo's answer says what happened to summaries and topic lists.
+  vi.mocked(apiFetch).mockResolvedValueOnce({
+    json: async () => ({
+      labels: defaultLabelStates, segments, progress: { verified: 0, total: 2 },
+      undone: { assetsRestored: 1, assetsRegenerated: 0, note: "1 summary or topic list is up to date again." },
+    }),
+  } as Response);
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(await screen.findByText("1 summary or topic list is up to date again.")).toBeTruthy();
 });
 
 it("explains unsupported label reset without sending a mutation", () => {
@@ -1270,12 +1313,22 @@ it("keeps the picker groups' identity across a verify, so rows do not all re-ren
   expect(player.reassignGroups).toBe(before);
 });
 
-it("renames a voice everywhere it shows, and it is no longer a placeholder", async () => {
-  vi.mocked(apiFetch).mockResolvedValue({
-    json: async () => ({ id: "alice", displayName: "Dana" }),
-  } as Response);
-  // The mocked transcript row is labelled by the line's speaker, which setup
-  // clicks as "Alice"; the placeholder flag is what matters here.
+it("asks before renaming a saved voice, then sends the confirmed plan", async () => {
+  const plan = {
+    runId: "run", label: null, name: "Dana", action: "rename", speakerId: "alice",
+    oldName: "Voice 3", placeholder: true, needsConfirmation: true,
+    otherRecordings: [{ runId: "r2", title: "standup.wav", href: "/media/m2" }],
+    assetRecordings: 1, fingerprint: "fp-9", undoSeconds: 3600,
+  };
+  vi.mocked(apiFetch)
+    .mockResolvedValueOnce({ json: async () => plan } as Response)
+    .mockResolvedValueOnce({
+      json: async () => ({
+        labels: [{ ...defaultLabelStates[0], displayName: "Dana", speakerName: "Dana" }],
+        segments, progress: { verified: 0, total: 2 },
+        speakers: [{ id: "alice", displayName: "Dana", placeholder: false }],
+      }),
+    } as Response);
   setup({
     speakers: [{ id: "alice", displayName: "Alice", placeholder: true }],
     labelStates: [{ ...defaultLabelStates[0], resolution: "auto_enroll" }],
@@ -1283,7 +1336,13 @@ it("renames a voice everywhere it shows, and it is no longer a placeholder", asy
   fireEvent.click(screen.getByRole("button", { name: /Rename/ }));
   fireEvent.change(screen.getByLabelText("Rename “Alice”"), { target: { value: "Dana" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  const confirm = await screen.findByRole("button", { name: "Name it Dana everywhere" });
+  expect(screen.getByText("standup.wav")).toBeTruthy();
+  expect(screen.getByText(/marked out of date/)).toBeTruthy();
+  fireEvent.click(confirm);
   await screen.findByText("Renamed speaker to Dana.");
+  const second = new URLSearchParams(String(vi.mocked(apiFetch).mock.calls[1][1]?.body));
+  expect(second.get("expected")).toBe("fp-9");
   expect(rail.props?.labelStates?.[0]).toMatchObject({ displayName: "Dana", speakerName: "Dana" });
   expect(rail.props?.speakers).toEqual([{ id: "alice", displayName: "Dana", placeholder: false }]);
 });

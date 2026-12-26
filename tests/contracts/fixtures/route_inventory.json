@@ -562,6 +562,18 @@
     ]
   ],
   [
+    "/review/{run_id}/labels/{label}/name",
+    [
+      "POST"
+    ]
+  ],
+  [
+    "/review/{run_id}/labels/{label}/name-plan",
+    [
+      "GET"
+    ]
+  ],
+  [
     "/review/{run_id}/merge",
     [
       "POST"
@@ -622,6 +634,18 @@
     ]
   ],
   [
+    "/review/{run_id}/speakers/{speaker_id}/rename",
+    [
+      "POST"
+    ]
+  ],
+  [
+    "/review/{run_id}/speakers/{speaker_id}/rename-plan",
+    [
+      "GET"
+    ]
+  ],
+  [
     "/review/{run_id}/transcript",
     [
       "GET"
@@ -641,6 +665,12 @@
   ],
   [
     "/review/{run_id}/undo/merge",
+    [
+      "POST"
+    ]
+  ],
+  [
+    "/review/{run_id}/undo/name",
     [
       "POST"
     ]
@@ -1112,6 +1142,12 @@
     ]
   ],
   [
+    "/speakers/name-events/{event_id}/undo",
+    [
+      "POST"
+    ]
+  ],
+  [
     "/speakers/{speaker_id}",
     [
       "GET"
@@ -1145,6 +1181,12 @@
     "/speakers/{speaker_id}/profile",
     [
       "POST"
+    ]
+  ],
+  [
+    "/speakers/{speaker_id}/rename",
+    [
+      "GET"
     ]
   ],
   [

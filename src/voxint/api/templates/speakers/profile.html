@@ -9,6 +9,20 @@
 {% block cb_actions %}
 {% if not archived and shell.can_write %}
 <a href="#profile-panel" class="cb-btn cb-btn-secondary">Edit profile</a>
+<details class="cb-overflow" data-rename>
+  <summary class="cb-btn cb-btn-secondary">Rename ▾</summary>
+  <div class="cb-overflow-menu">
+    <form method="post" action="/speakers/{{ speaker.id }}/rename?return=profile"
+          style="padding: var(--space-2) var(--space-3); display: grid; gap: var(--space-2);">
+      <input type="hidden" name="nonce" value="{{ rename_nonce }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_rename }}">
+      <label for="rename-name" class="text-sm">New name</label>
+      <input id="rename-name" type="text" name="display_name" value="{{ speaker.display_name }}"
+             minlength="1" maxlength="120" required>
+      <button type="submit">Rename</button>
+    </form>
+  </div>
+</details>
 <details class="cb-overflow">
   <summary class="cb-btn cb-btn-secondary">Merge ▾</summary>
   <div class="cb-overflow-menu">
@@ -75,6 +89,26 @@
 <p class="notice error" role="alert">This speaker is archived: the profile is read-only
 and web research is off. Restore the speaker from the
 <a href="/speakers">speakers page</a> to edit again.</p>
+{% endif %}
+
+{% if name_notice %}
+{% if name_notice.kind == "renamed" %}
+<div class="notice success" role="status" data-name-notice="renamed">
+  <p>{{ name_notice.text }}</p>
+  {% if name_notice.undoable %}
+  <form method="post" action="/speakers/name-events/{{ name_notice.event_id }}/undo" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ name_notice.csrf_rename }}">
+    <button type="submit">Undo</button>
+    <span class="oc-muted text-sm">You can undo this until {{ name_notice.expires.strftime("%H:%M UTC") }}.
+      An undo is refused if the name has been changed or used since.</span>
+  </form>
+  {% endif %}
+</div>
+{% elif name_notice.kind == "undone" %}
+<p class="notice success" role="status" data-name-notice="undone">{{ name_notice.text }}</p>
+{% else %}
+<p class="notice error" role="alert" data-name-notice="undo-error">{{ name_notice.text }}</p>
+{% endif %}
 {% endif %}
 
 <div class="spk-profile-header">

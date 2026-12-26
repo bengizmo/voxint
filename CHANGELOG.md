@@ -7,6 +7,31 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 ## [Unreleased]
 
 ### Added
+- **One undoable way to name a voice.** The voice card's **Create**, the
+  **It's Priya** button, a line's speaker menu (**Create** and **Rename**), the
+  Speakers page's **Rename** and `voxint speakers name` now share one naming
+  path. Naming a voice Voxint saved automatically (a "Voice 7") renames that
+  saved voice in place, keeping its voice samples, instead of creating a second
+  person. Every such rename asks first: the question lists the other
+  recordings that use the voice, says that their summaries and topic lists will
+  be marked out of date, and that activity notes and saved quotes keep the old
+  name. If anything changed while the question was open, the fresh list is
+  shown instead of renaming. A rename can be undone for an hour when it reached
+  other recordings and for five minutes otherwise, from the editor's undo note,
+  the person's Speakers page or `voxint speakers undo-name`; the undo is
+  refused, with the reason, if the name was changed or used since or the voice
+  was matched in a recording the rename did not list. Summaries and topic
+  lists the rename made out of date are up to date again after the undo,
+  unless they were made again under the new name in between. **It's
+  Priya** now also appears on saved "Voice N" voices. Typing a name someone on
+  your list already has offers **Choose Priya** instead of creating a
+  namesake. When a saved voice and an unnamed one in the same recording would
+  both read "Voice 2", the saved one's card says "(saved voice)". New settings
+  `UNDO_GRACE_SECONDS` (300) and `UNDO_CROSS_RECORDING_GRACE_SECONDS` (3600)
+  are now documented in `.env.example`. Migration `0075` adds the append-only
+  `speaker_name_events` history and the `speaker_voice_counter` row, so a
+  renamed voice's number is never handed out again. The history keeps run and
+  ruling ids without foreign keys, so it never blocks deleting a recording.
 - **"It's Priya": naming a voice that introduced itself** (#833). When a voice
   says its own name in one of its lines ("Hi, I'm Priya", "My name is Priya
   Sharma", "Hello, this is Priya"), its card in the editor quotes the line and
@@ -41,6 +66,12 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   cleaned one. Each clean-up attempt records its counts in its stage metrics.
 
 ### Changed
+- **`voxint speakers name` asks before renaming a saved voice.** Renaming a
+  placeholder now prints the recordings it reaches and exits 2 unless you add
+  `--everywhere`. `--json` prints the plan or the result. A current name that
+  matches more than one voice in the run, in any letter case, is refused as
+  ambiguous, `--everywhere` or not. The search index's speaker names follow a
+  rename and its undo.
 - **The Speakers page no longer shows "N name suggestions to review".** It
   linked to the retired review workbench, which now opens the editor, where
   those stored suggestions (from `voxint enrich names`) were not shown, so the
@@ -173,6 +204,9 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   languages get built-in lists once native speakers have reviewed them.
 
 ### Fixed
+- **Undoing a new person's enrollment now honours the undo window.** The
+  server accepted an enroll undo at any time after the toast closed; it now
+  refuses one past `UNDO_GRACE_SECONDS`, as the other undos do.
 - **Long vocabularies no longer fail long recordings on small GPUs** (#838).
   On the CUDA images, when a batched transcription runs out of GPU memory
   (seen on a 12 GB card shared with the other model services, with a long

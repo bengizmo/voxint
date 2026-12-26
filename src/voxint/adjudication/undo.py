@@ -164,8 +164,14 @@ def undo_enrollment(
     operator: str,
     idempotency_key: str,
     user_id: uuid.UUID | None = None,
+    *,
+    grace_seconds: float,
 ) -> dict[str, object]:
-    """Undo one label enrollment; the caller owns the transaction."""
+    """Undo one label enrollment; the caller owns the transaction.
+
+    A replay of a completed undo succeeds after the window, like every undo;
+    a fresh undo past ``grace_seconds`` is refused, so an old toast can never
+    revoke a name that has been relied on since."""
     original = session.get(AdjudicationDecision, decision_id)
     if original is None:
         raise UndoError(f"no adjudication decision {decision_id}")
@@ -192,6 +198,8 @@ def undo_enrollment(
             ),
             "is_replay": True,
         }
+
+    _check_grace(original.created_at, grace_seconds, "the undo grace window has passed")
 
     current = effective_decisions(session, run_id).get(original.diarization_label)
     if current is None or current.id != original.id:

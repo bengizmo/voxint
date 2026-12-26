@@ -2185,6 +2185,10 @@ With only a run id, the command prints each diarization label, its current
 name, how that name was decided (`human_assign`, `auto_enroll`,
 `grounded_cosine`, `unresolved`, and so on) and its talk time.
 
+The voice is a diarization label or the voice's current name. A current name
+that matches more than one voice in the run, in any letter case, is refused as
+ambiguous: name one by its label instead.
+
 With a voice and a name it runs one transaction and reports each effect:
 
 - The name belongs to an active speaker on the roster: the label is assigned to
@@ -2192,8 +2196,11 @@ With a voice and a name it runs one transaction and reports each effect:
 - The voice is a placeholder, a `Voice N` speaker that Voxint created
   automatically (not one it merely matched) and nobody has renamed: the
   speaker is renamed and the label gets a human assignment, whichever way
-  the label reached that speaker. The output says how many other recordings carry
-  that speaker, because the rename applies there too.
+  the label reached that speaker. Because the rename reaches every recording
+  that carries the speaker, the command first prints those recordings and
+  stops (exit 2) unless you add `--everywhere`. The rename prints the
+  `voxint speakers undo-name <event-id>` command that undoes it, and until
+  when.
 - Otherwise a new speaker is enrolled from the voice's audio, as the console's
   enroll action does. A voice with no usable audio cannot be enrolled.
 
@@ -2202,8 +2209,30 @@ review claim on the run, you included (a command-line claim would log the
 console tab out of its review); the voice is unknown or ambiguous; the name
 belongs to a merged or archived speaker. The command never claims the run.
 
-A later ruling in the console supersedes the assignment. A rename stays, as
-it does when you rename on the roster page.
+`--json` prints the result, or the plan that `--everywhere` would apply, as
+JSON. `--everywhere` never overrides a refusal.
+
+A later ruling in the console supersedes the assignment. A rename stays until
+it is undone. `voxint speakers undo-name <event-id>` undoes it within the undo
+window (`UNDO_CROSS_RECORDING_GRACE_SECONDS`, one hour, when the rename
+reached other recordings; `UNDO_GRACE_SECONDS`, five minutes, otherwise). The
+undo is refused if the speaker was renamed again, merged or archived since, if
+its old name now belongs to another speaker, if its new name has been used
+since (another voice assigned to it, or a speaker merged into it), if the
+speaker has reached a recording since that the rename did not list (a pipeline
+match or auto-enroll link), if the recording's ruling changed, or if the
+recording or its ruling has been deleted. The event keeps the recording's and
+the ruling's ids with no foreign key, so a name event never blocks deleting a
+run. A successful
+undo prints how many summaries and topic lists are up to date again and how
+many were made again under the new name since; those stay out of date. Every rename and undo is recorded in the
+append-only `speaker_name_events` table.
+
+The list of other recordings is a snapshot. The console and the command both
+compare a fingerprint of the plan just before writing and refuse when it
+changed, but other runs are not locked while the rename commits: a recording
+linked to the speaker by a pipeline run finishing in that same moment takes
+the new name without having been listed. The same holds for the undo checks.
 
 ## Deduplicating the speaker roster
 

@@ -118,6 +118,10 @@ class Settings(BaseSettings):
     # Short window in which the media editor offers compensating undo for an
     # enrollment or run-local merge.
     UNDO_GRACE_SECONDS: int = Field(default=300, gt=0)
+    # Longer window for undoing the rename of an auto-saved "Voice N" that also
+    # renamed it in other recordings: a wrong cross-recording name is often
+    # noticed only after moving on. Every other undo uses UNDO_GRACE_SECONDS.
+    UNDO_CROSS_RECORDING_GRACE_SECONDS: int = Field(default=3600, gt=0)
     # Hard bound on the ffprobe gate in the media-serving request path.
     media_probe_timeout_seconds: PositiveSeconds = 30.0
     # Longest attributed audio clip an operator can extract from an annotation

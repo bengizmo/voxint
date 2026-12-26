@@ -66,6 +66,23 @@ from voxint.adjudication.ledger import (
     record_decision,
 )
 from voxint.adjudication.merge import MergeConflictError, MergeError, apply_merge, preview_merge
+from voxint.adjudication.naming import (
+    NameTakenError,
+    NamingConfirmRequired,
+    NamingError,
+    NamingOutcome,
+    NamingPlan,
+    NamingPlanChanged,
+    UndoWindows,
+    asset_report_text,
+    display_qualifiers,
+    name_label,
+    placeholder_label,
+    plan_naming,
+    plan_rename,
+    rename_speaker_recorded,
+    undo_naming,
+)
 from voxint.adjudication.resolver import (
     LabelState,
     label_states,
@@ -384,7 +401,7 @@ def _verify_annotation_claim(session: Session, run_id: uuid.UUID, token: uuid.UU
 
 
 def _label_state_shape(
-    s: LabelState, heard_name: dict[str, Any] | None = None
+    s: LabelState, heard_name: dict[str, Any] | None = None, qualifier: str | None = None
 ) -> dict[str, Any]:
     """One label's island/JSON shape (camelCase, matching the frontend SpeakerRail)."""
     return {
@@ -412,6 +429,7 @@ def _label_state_shape(
         "matchVoteAgreement": s.match_vote_agreement,
         "matchEligibleSeconds": s.match_eligible_seconds,
         "heardName": heard_name,
+        "displayQualifier": qualifier,
     }
 
 
@@ -420,18 +438,23 @@ def _labels_response(
     session: Session,
     run: PipelineRun,
     *,
-    undo: dict[str, str] | None = None,
+    undo: dict[str, Any] | None = None,
     include_speakers: bool = False,
+    undone: dict[str, Any] | None = None,
 ) -> Response:
-    """Return updated label states and segments for the editor island."""
+    """Return updated label states and segments for the editor island.
+    ``undone`` reports what an undo restored (a rename's asset counts)."""
     settings: Settings = request.app.state.settings
     states = label_states(session, run.id, gates=gates_from_settings(settings))
     verified_n, total = verified_progress(session, run.id)
     # One attributed walk feeds both the island's lines and the heard-name chip.
     lines = attributed_transcript(session, run.id, text=TranscriptText.CORRECTED)
     heard = heard_name_payloads(session, run, states, settings, lines)
+    qualifiers = display_qualifiers(session, states)
     payload: dict[str, Any] = {
-        "labels": [_label_state_shape(s, heard.get(s.label)) for s in states],
+        "labels": [
+            _label_state_shape(s, heard.get(s.label), qualifiers.get(s.label)) for s in states
+        ],
         "segments": _run_island_segments(session, run.id, lines),
         "progress": {"verified": verified_n, "total": total},
     }
@@ -439,6 +462,8 @@ def _labels_response(
         payload["undo"] = undo
     if include_speakers:
         payload["speakers"] = speaker_choices(session)
+    if undone is not None:
+        payload["undone"] = undone
     return JSONResponse(payload)
 
 
@@ -1407,6 +1432,286 @@ def enroll(
         }
     return _labels_response(
         request, session, run, undo=undo, include_speakers=True,
+    )
+
+
+_NAMING_CONFLICT_HEADERS = {"X-Voxint-Conflict": "naming-plan"}
+
+
+def _undo_windows(settings: Settings) -> UndoWindows:
+    return UndoWindows(
+        grace_seconds=settings.UNDO_GRACE_SECONDS,
+        cross_recording_seconds=settings.UNDO_CROSS_RECORDING_GRACE_SECONDS,
+    )
+
+
+def _plan_json(plan: NamingPlan, settings: Settings) -> dict[str, Any]:
+    """The plan for the island, with the undo window its confirm step names."""
+    body = plan.to_json()
+    body["undoSeconds"] = (
+        settings.UNDO_CROSS_RECORDING_GRACE_SECONDS
+        if plan.placeholder and plan.others
+        else settings.UNDO_GRACE_SECONDS
+    )
+    return body
+
+
+def _naming_error(exc: NamingError, settings: Settings) -> Response:
+    """A refusal, or a plan the operator must (re)confirm: 409 with the fresh
+    plan, marked so the island never reads it as a claim loss."""
+    if isinstance(exc, NamingConfirmRequired | NamingPlanChanged):
+        return JSONResponse(
+            {"detail": str(exc), "plan": _plan_json(exc.plan, settings)},
+            status_code=409,
+            headers=_NAMING_CONFLICT_HEADERS,
+        )
+    body: dict[str, Any] = {"detail": str(exc)}
+    if isinstance(exc, NameTakenError):
+        body["nameTaken"] = {"speakerId": str(exc.speaker_id), "name": exc.name}
+    return JSONResponse(body, status_code=400)
+
+
+def _name_undo_payload(outcome: NamingOutcome) -> dict[str, Any] | None:
+    if outcome.event_id is None or outcome.undo_expires_at is None or outcome.replay:
+        return None
+    return {
+        "kind": "name",
+        "eventId": str(outcome.event_id),
+        "expiresAt": outcome.undo_expires_at.isoformat(),
+        "speakerName": outcome.speaker_name,
+        "oldName": outcome.plan.old_name,
+        "otherRecordings": len(outcome.plan.others),
+    }
+
+
+@router.get("/review/{run_id}/labels/{label}/name-plan")
+def name_plan(
+    run_id: uuid.UUID,
+    label: str,
+    request: Request,
+    operator: OperatorDep,
+    session: SessionDep,
+    token: Annotated[uuid.UUID, Query()],
+    display_name: Annotated[str, Query()],
+) -> Response:
+    """What naming this voice would do, for the confirm step. Reads only."""
+    try:
+        verify_claim(session, run_id, token)
+    except ClaimMismatchError as exc:
+        raise _claim_conflict(exc) from exc
+    try:
+        # "refuse" for the chip too, by maintainer decision: a heard name an
+        # active person already has shows the quote with no button (#833).
+        plan = plan_naming(session, run_id, label, display_name, existing="refuse")
+    except NamingError as exc:
+        return _naming_error(exc, request.app.state.settings)
+    return JSONResponse(_plan_json(plan, request.app.state.settings))
+
+
+@router.get("/review/{run_id}/speakers/{speaker_id}/rename-plan")
+def rename_plan(
+    run_id: uuid.UUID,
+    speaker_id: uuid.UUID,
+    request: Request,
+    operator: OperatorDep,
+    session: SessionDep,
+    token: Annotated[uuid.UUID, Query()],
+    display_name: Annotated[str, Query()],
+    label: Annotated[str | None, Query()] = None,
+) -> Response:
+    """What renaming this person would do, for the confirm step. Reads only.
+    ``label`` is the voice the popover was opened on."""
+    try:
+        verify_claim(session, run_id, token)
+    except ClaimMismatchError as exc:
+        raise _claim_conflict(exc) from exc
+    try:
+        voice = placeholder_label(session, run_id, speaker_id, preferred=label)
+        plan = (
+            plan_naming(session, run_id, voice, display_name, existing="refuse")
+            if voice is not None
+            else plan_rename(session, speaker_id, display_name, run_id=run_id)
+        )
+    except NamingError as exc:
+        return _naming_error(exc, request.app.state.settings)
+    return JSONResponse(_plan_json(plan, request.app.state.settings))
+
+
+@router.post("/review/{run_id}/labels/{label}/name")
+def name_voice_route(
+    run_id: uuid.UUID,
+    label: str,
+    request: Request,
+    identity: CurrentUserDep,
+    operator: OperatorDep,
+    session: SessionDep,
+    token: Annotated[uuid.UUID, Form()],
+    csrf_token: Annotated[str, Form()],
+    nonce: Annotated[str, Form(min_length=8, max_length=64)],
+    display_name: Annotated[str, Form()],
+    expected: Annotated[str | None, Form()] = None,
+) -> Response:
+    """Name one voice through the shared naming path (card Create, the chip,
+    and Rename on an auto-saved voice). A placeholder rename needs ``expected``,
+    the fingerprint of the plan the operator confirmed."""
+    try:
+        run = verify_claim(session, run_id, token, for_update=True)
+    except ClaimMismatchError as exc:
+        raise _claim_conflict(exc) from exc
+    _require_csrf(request, CSRF_CLAIM, csrf_token)
+    settings: Settings = request.app.state.settings
+    try:
+        outcome = name_label(
+            session,
+            run_id,
+            label,
+            display_name,
+            operator=operator,
+            user_id=identity.user_id,
+            idempotency_key=nonce,
+            # "refuse" for the chip too (maintainer decision, #833): a namesake
+            # is chosen in the picker, never assigned by a typed or heard name.
+            existing="refuse",
+            expected=expected or None,
+            gates=gates_from_settings(settings),
+            windows=_undo_windows(settings),
+            activity_enabled=settings.console_activity_enabled,
+        )
+    except NamingError as exc:
+        session.rollback()
+        return _naming_error(exc, request.app.state.settings)
+    except ConflictingReplayError as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    undo: dict[str, Any] | None = _name_undo_payload(outcome)
+    if undo is None and not outcome.replay and outcome.decision_id is not None:
+        kind = "enroll" if outcome.plan.action == "enroll" else "decide"
+        undo = {
+            "kind": kind,
+            "decisionId": str(outcome.decision_id),
+            "expiresAt": (
+                datetime.now(UTC) + timedelta(seconds=settings.UNDO_GRACE_SECONDS)
+            ).isoformat(),
+            "speakerName": outcome.speaker_name,
+        }
+    session.commit()
+    return _labels_response(request, session, run, undo=undo, include_speakers=True)
+
+
+@router.post("/review/{run_id}/speakers/{speaker_id}/rename")
+def rename_person_route(
+    run_id: uuid.UUID,
+    speaker_id: uuid.UUID,
+    request: Request,
+    identity: CurrentUserDep,
+    operator: OperatorDep,
+    session: SessionDep,
+    token: Annotated[uuid.UUID, Form()],
+    csrf_token: Annotated[str, Form()],
+    nonce: Annotated[str, Form(min_length=8, max_length=64)],
+    display_name: Annotated[str, Form()],
+    expected: Annotated[str | None, Form()] = None,
+    label: Annotated[str | None, Form()] = None,
+) -> Response:
+    """Rename a person from the transcript popover, with history and undo."""
+    try:
+        run = verify_claim(session, run_id, token, for_update=True)
+    except ClaimMismatchError as exc:
+        raise _claim_conflict(exc) from exc
+    _require_csrf(request, CSRF_CLAIM, csrf_token)
+    settings: Settings = request.app.state.settings
+    try:
+        # An unnamed placeholder shown in this recording is named through its
+        # voice, like the card, so the rename also writes the human ASSIGN.
+        voice = placeholder_label(
+            session, run_id, speaker_id, preferred=label, idempotency_key=nonce
+        )
+        if voice is not None:
+            outcome = name_label(
+                session,
+                run_id,
+                voice,
+                display_name,
+                operator=operator,
+                user_id=identity.user_id,
+                idempotency_key=nonce,
+                existing="refuse",
+                expected=expected or None,
+                gates=gates_from_settings(settings),
+                windows=_undo_windows(settings),
+                activity_enabled=settings.console_activity_enabled,
+                speaker_id=speaker_id,
+            )
+        else:
+            outcome = rename_speaker_recorded(
+                session,
+                speaker_id,
+                display_name,
+                run_id=run_id,
+                operator=operator,
+                user_id=identity.user_id,
+                idempotency_key=nonce,
+                expected=expected or None,
+                windows=_undo_windows(settings),
+            )
+    except NamingError as exc:
+        session.rollback()
+        return _naming_error(exc, request.app.state.settings)
+    except ConflictingReplayError as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    session.commit()
+    return _labels_response(
+        request, session, run, undo=_name_undo_payload(outcome), include_speakers=True
+    )
+
+
+@router.post("/review/{run_id}/undo/name")
+def undo_name_route(
+    run_id: uuid.UUID,
+    request: Request,
+    identity: CurrentUserDep,
+    operator: OperatorDep,
+    session: SessionDep,
+    token: Annotated[uuid.UUID, Form()],
+    csrf_token: Annotated[str, Form()],
+    event_id: Annotated[uuid.UUID, Form()],
+    nonce: Annotated[str, Form(min_length=8, max_length=64)],
+) -> Response:
+    """Undo a rename made in this recording. A refusal is a 409 whose detail is
+    the operator-facing reason; the toast shows it as is."""
+    try:
+        run = verify_claim(session, run_id, token, for_update=True)
+    except ClaimMismatchError as exc:
+        raise _claim_conflict(exc) from exc
+    _require_csrf(request, CSRF_CLAIM, csrf_token)
+    try:
+        result = undo_naming(
+            session,
+            event_id,
+            operator=operator,
+            user_id=identity.user_id,
+            idempotency_key=nonce,
+            run_id=run_id,
+            allow_decision=True,
+        )
+    except (UndoDriftError, UndoExpiredError) as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (UndoError, NamingError) as exc:
+        session.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    session.commit()
+    return _labels_response(
+        request,
+        session,
+        run,
+        include_speakers=True,
+        undone={
+            "assetsRestored": result.assets_restored,
+            "assetsRegenerated": result.assets_regenerated,
+            "note": asset_report_text(result),
+        },
     )
 
 
@@ -2891,8 +3196,9 @@ def undo_enroll(
             operator=operator,
             idempotency_key=nonce,
             user_id=identity.user_id,
+            grace_seconds=request.app.state.settings.UNDO_GRACE_SECONDS,
         )
-    except UndoDriftError as exc:
+    except (UndoDriftError, UndoExpiredError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ConflictingReplayError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

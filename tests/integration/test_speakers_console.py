@@ -970,7 +970,13 @@ def test_rename_json_requires_csrf_and_reports_errors(
         url, data={"display_name": " Alicia ", "csrf_token": token}, headers=headers
     )
     assert renamed.status_code == 200
-    assert renamed.json() == {"id": str(speaker_id), "displayName": "Alicia"}
+    body = renamed.json()
+    assert {k: body[k] for k in ("id", "displayName")} == {
+        "id": str(speaker_id),
+        "displayName": "Alicia",
+    }
+    # Every rename is recorded and can be undone until its stamped deadline.
+    assert body["eventId"] and body["undoExpiresAt"]
     refused = client.post(
         url, data={"display_name": "Taken", "csrf_token": token}, headers=headers
     )

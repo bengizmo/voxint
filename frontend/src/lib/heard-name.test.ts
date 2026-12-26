@@ -76,7 +76,18 @@ describe("heardNameViews", () => {
       start: 4,
       segmentIndex: 1,
       blocked: null,
+      placeholder: false,
     });
+  });
+
+  it("offers it on an auto-saved voice the server marked as a placeholder", () => {
+    const placeholder = heard({ placeholder: true });
+    const views = heardNameViews(
+      [state({ resolution: "auto_enroll", heardName: placeholder })],
+      [line()],
+      [],
+    );
+    expect(views.get("SPEAKER_00")?.placeholder).toBe(true);
   });
 
   it("drops the suggestion once the voice is ruled on", () => {
@@ -172,6 +183,7 @@ describe("heardNameBlockedText", () => {
     quote: { before: "", name: "Priya", after: "" },
     start: 0,
     segmentIndex: 0,
+    placeholder: false,
   };
 
   it("says why there is no button, in plain words", () => {

@@ -151,4 +151,6 @@ def test_single_alembic_head() -> None:
     # 0070 = language-model readiness gate, issue #768; 0071 = app_settings
     # filler add/keep lists, issue #753; 0072 = segment_word_marks, issue #757.
     # 0073 = cleanup_jobs + run_cleanups (LLM clean-up variant), issue #758.
-    assert list(heads) == ["0073"]
+    # 0075 = speaker_name_events + speaker_voice_counter (shared naming path;
+    # chained to 0073 until 0074 lands, then re-chained).
+    assert list(heads) == ["0075"]

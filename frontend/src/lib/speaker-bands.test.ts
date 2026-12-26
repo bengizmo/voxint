@@ -207,7 +207,7 @@ describe("headline", () => {
     ).toEqual({
       title: "Saved as Voice 2",
       detail:
-        "Saved automatically so Voxint can recognise this voice later. Name them on the Speakers page.",
+        "Saved automatically so Voxint can recognise this voice later. To name them, choose Change and type their name.",
       linkSpeakerId: "spk-auto",
     });
   });
