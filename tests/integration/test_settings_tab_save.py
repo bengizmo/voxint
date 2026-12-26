@@ -222,7 +222,8 @@ class TestAiTabSave:
         )
         resp = client.post("/settings/ai", data=data, follow_redirects=False)
         assert resp.status_code == 422
-        assert "auto-index" in resp.text.lower() or "semantic search on" in resp.text.lower()
+        text = resp.text.lower()
+        assert "indexing new runs automatically" in text or "search by meaning on" in text
         after = _snapshot(session_factory)
         # LLM edits persisted (valid section).
         assert after["llm_base_url"] == "https://replacement.example.org/v1"
@@ -534,7 +535,7 @@ class TestResetPaths:
         resp = client.post("/settings", data=data, follow_redirects=False)
         assert resp.status_code == 200
         assert "Reset not applied" in resp.text
-        assert "run assets" in resp.text.lower()
+        assert "summaries and topics" in resp.text.lower()
         after = _snapshot(session_factory)
         assert after["enrichment_run_assets_enabled"] is True, "should not have been reset"
         assert (
@@ -561,7 +562,7 @@ class TestResetPaths:
         resp = client.post("/settings/ai", data=data, follow_redirects=False)
         assert resp.status_code == 200
         assert "Reset not applied" in resp.text
-        assert "semantic search" in resp.text.lower()
+        assert "search by meaning" in resp.text.lower()
         row = _row(session_factory)
         assert row is not None
         assert row.semantic_index_enabled is True, "should not have been reset"

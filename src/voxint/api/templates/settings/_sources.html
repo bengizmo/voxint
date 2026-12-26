@@ -1,6 +1,7 @@
-{# Settings → Sources & research (issue #76, restyled #379): switch controls for
-   the web-research toggles + the search-provider endpoint/key + trusted-domains
-   editor. Self-contained: renders from _settings_context. #}
+{# Settings → Sources & research (issue #76, restyled #379): the Web research
+   master switch. The producer switch, search-provider endpoint/key and trusted
+   domains are _sources_advanced.html, in the Media tab's Advanced disclosure
+   (UX audit P10). Self-contained: renders from _settings_context. #}
 {% from "settings/_switch.html" import tri_switch %}
 <section id="sources" aria-labelledby="sources-heading">
 <h2 id="sources-heading">Sources &amp; research</h2>
@@ -11,68 +12,17 @@
   <p class="notice" role="alert">{{ error }}</p>
 {% endfor %}
 {% if not llm_enabled %}
-  <p class="muted">LLM transcript enhancement is currently off, so web-research
-     enrichment stays inactive even when turned on here — enable it in the
-     AI tab to use it.</p>
+  <p class="muted">AI clean-up is off, so research stays inactive even when turned
+     on here. Turn it on in the AI tab to use it.</p>
 {% endif %}
 
   {{ tri_switch(
        name="voxint_web_research",
        label="Web research",
-       help_text="When on, Voxint makes outbound web requests to the search provider you configure below to research speakers. When off, Voxint never reaches the network for research.",
+       help_text="When on, Voxint sends web searches about your speakers to the search provider set under Advanced at the bottom of this page. When off, Voxint never reaches the network for research.",
        state=web_research_master_state,
        effective=web_research_master_env_default if web_research_master_state == "inherit" else (web_research_master_state == "on"),
        env_default=web_research_master_env_default,
   ) }}
 
-  {{ tri_switch(
-       name="enrichment_web_research_enabled",
-       label="Web-research enrichment producer",
-       help_text="Generate researched background for each run. Requires Web research (above) and LLM transcript enhancement.",
-       state=web_research_producer_state,
-       effective=web_research_producer_env_default if web_research_producer_state == "inherit" else (web_research_producer_state == "on"),
-       env_default=web_research_producer_env_default,
-  ) }}
-
-  <div class="field">
-    <label for="web_search_base_url">Search provider endpoint <span class="muted">(blank = use the installation setting)</span></label>
-    <input type="url" id="web_search_base_url" name="web_search_base_url" value="{{ web_search_base_url }}"
-           placeholder="{{ web_search_base_url_default or 'https://searxng.example.org' }}">
-    <p class="muted">The SearXNG instance Voxint queries. Enter the endpoint
-       address — no query, fragment, or embedded credentials.</p>
-  </div>
-
-  {% if web_search_key_present %}
-    {% if web_search_key_source == "stored" %}
-      <p class="muted">A search-provider API key is saved here. ✓ <span class="muted">(stored)</span></p>
-    {% else %}
-      <p class="muted">A <code>WEB_SEARCH_API_KEY</code> is set in the environment. ✓
-         <span class="muted">(environment)</span></p>
-    {% endif %}
-  {% endif %}
-  <div class="field">
-    <label for="web_search_api_key">Search provider API key
-      <span class="muted">(optional; blank = keep {{ "the saved key" if web_search_key_source == "stored" else "current setting" }})</span></label>
-    <input type="password" id="web_search_api_key" name="web_search_api_key" value=""
-           autocomplete="new-password" maxlength="512">
-    <p class="muted">Only needed if your search provider requires one. Stored in
-       Voxint's database; never shown again after saving.</p>
-  </div>
-  {% if web_search_key_source == "stored" %}
-  <div class="field">
-    <label><input type="checkbox" name="remove_web_search_api_key" value="true">
-      Remove saved key (revert to environment)</label>
-  </div>
-  {% endif %}
-
-  <div class="field">
-    <label for="source_authority_domains">Trusted domains <span class="muted">(optional)</span></label>
-    <textarea id="source_authority_domains" name="source_authority_domains" rows="3"
-              placeholder="{{ source_authority_domains_default }}">{{ source_authority_domains }}</textarea>
-    <p class="muted">Drafts citing these domains get more confidence in review; other
-       domains are still used and researched normally — this does not block anything.
-       Enter bare domains separated by commas, spaces, or new lines (a domain also
-       covers its subdomains). For an internationalized domain, enter its punycode
-       (<code>xn--…</code>) form.</p>
-  </div>
 </section>

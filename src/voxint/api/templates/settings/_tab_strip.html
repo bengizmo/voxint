@@ -9,6 +9,25 @@
   <a href="/settings/plugins" role="tab"{% if active == "plugins" %} aria-current="true"{% endif %}>Plugins</a>
   {% if shell.users_enabled %}<a href="/settings/users" role="tab"{% if active == "users" %} aria-current="true"{% endif %}>Users</a>{% endif %}
   <span class="ft-spacer"></span>
-  <span class="oc-muted">Some changes restart parts of Voxint -- it tells you before it does.</span>
+  <span class="oc-muted">Some changes restart parts of Voxint. It tells you before it does.</span>
 </nav>
+{# A link to a section inside a closed Advanced disclosure (for example
+   /settings/ai#llm-endpoint, or a reset's #sw-<flag> redirect) opens it first, so
+   the target is on screen in every browser. #}
+<script>
+(function () {
+  function openTarget() {
+    var id = decodeURIComponent(window.location.hash.slice(1));
+    var el = id && document.getElementById(id);
+    if (!el) { return; }
+    var details = el.closest("details");
+    if (details && !details.open) {
+      details.open = true;
+      el.scrollIntoView();
+    }
+  }
+  document.addEventListener("DOMContentLoaded", openTarget);
+  window.addEventListener("hashchange", openTarget);
+})();
+</script>
 {%- endmacro %}

@@ -41,6 +41,46 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   cleaned one. Each clean-up attempt records its counts in its stage metrics.
 
 ### Changed
+- **Calmer Runs, Settings, Explore, Home and Speakers pages** (UX audit, second
+  batch). With AI clean-up switched off, the Runs page shows one quiet line
+  linking to **Settings > AI** instead of two amber "paused" banners, and it now
+  reads the setting saved in the console, not only the installation default. It
+  warns only when AI clean-up is on but no model is set up, or when its time
+  budget no longer fits the Enhance & match step's time limit (the worker then
+  skips clean-up on every run). Settings links on the Runs page show only to
+  admins; other roles are told to ask an admin. The strip no longer
+  claims **Enhance & match** is paused, since clean-up never holds a run back.
+  The Exact / Meaning tabs left the Runs page: `/search` already led to Explore,
+  and ranked meaning search lives in the header **Search** box. Run rows no
+  longer print the short run id (it stays in the tooltip, a data attribute and
+  the run page). Each Settings tab moves its expert sections (your own AI
+  endpoint, environment keys and service addresses, table sizes, retention keys,
+  the benchmark, web-research setup) into one closed **Advanced** section. The
+  fields still save with their tab's form. Several labels use plain words
+  ("AI clean-up", "Summaries and topics", "Search by meaning");
+  setting keys and form field names are unchanged. Settings copy drops its
+  dashes, and textarea labels sit above their boxes. Explore's **Low confidence
+  only** and **Suspect only** filters explain themselves. The header search
+  keeps its **Search** label on phones. Home's Recent feed folds nearby
+  "Processing finished" rows for one recording into one row with a count, also
+  when each run started after the last one finished (those runs' "Processing
+  started" rows fold in too). The Speakers page hides voices that Voxint saved
+  itself, still on a placeholder name, that no current recording uses, behind
+  **Show unused voices**, without deleting them. Settings fragment links open
+  the Advanced section they point into.
+
+- **Progress while a recording is processed.** A recording's page used to say
+  only "No completed runs yet" while its first run worked, which could last a
+  few silent minutes. It now lists the six stages in plain words (Getting the
+  recording, Preparing audio, Transcribing, Separating voices, Identifying
+  voices, Finishing), marks each one done, working or waiting, and shows how
+  long the current stage and the whole run have taken. It checks again every
+  3 seconds and opens the transcript by itself when the run finishes. A failed
+  or cancelled run says so and links to its run page; a failed run is still
+  checked every 15 seconds, so a retry brings the progress back. A paused run
+  says it will not go on until you resume it. The card also notes that the
+  first run after start-up can take a few minutes while models load, and after
+  5 minutes in the queue it points to the **Status** page.
 - **The guided tour is easier to find and starts in the editor.** Home now shows
   a "New here? Take the 5-minute tour" card while the tutorial sample is set up
   and the tour is neither finished nor closed. **Hide this** closes it for good:

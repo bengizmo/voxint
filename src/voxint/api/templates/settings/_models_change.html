@@ -1,0 +1,19 @@
+{# How to change a pipeline model: the .env keys and the restart. Part of
+   _models.html on the legacy flat page; the Hardware tab renders it in its
+   Advanced disclosure (UX audit P10). #}
+<h3 id="change-model-heading">How to change a model</h3>
+<p class="muted">Models are set in your <code>.env</code> file, then applied by
+   restarting the one service that changed. Only that service restarts, so the rest
+   of Voxint keeps running.</p>
+<ul>
+  <li><strong>Transcription:</strong> <code>WHISPER_MODEL</code>,
+      <code>WHISPER_REVISION</code>, <code>WHISPER_ALLOW_DOWNLOAD</code></li>
+  <li><strong>Separate voices:</strong> <code>DIARIZER_MODEL_NAME</code>,
+      <code>DIARIZER_REVISION</code> (and <code>HF_TOKEN</code> for a gated
+      pipeline)</li>
+</ul>
+<p class="muted">After editing <code>.env</code>, restart just that service, for
+   example <code>docker compose ... up -d whisper</code>, and only its container is
+   recreated. A larger model takes longer to load and to run, and the first start
+   downloads it. For the exact steps, the validated-versus-unvalidated tradeoff, and
+   the timeout note for slower models, see the "Changing pipeline models" guide.</p>

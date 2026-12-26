@@ -66,7 +66,7 @@ def test_llm_disabled_byo_row_keeps_turn_on_action() -> None:
     rows = _build_components([], NoopController("test"))
     byo = _row(rows, "Your own AI endpoint")
     assert byo["dot"] == "off"
-    assert byo["state_text"] == "off -- used for polish & profiles"
+    assert byo["state_text"] == "off (optional AI clean-up and speaker profiles)"
     assert byo["action_url"] == "/settings#llm" and byo["action_label"] == "Turn on"
 
 

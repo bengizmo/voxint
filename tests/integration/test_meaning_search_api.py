@@ -205,23 +205,18 @@ class TestHonestStates:
 
 
 class TestRunsToggle:
-    def test_runs_shows_the_meaning_toggle_carrying_the_query(
-        self, client: TestClient
-    ) -> None:
-        # PR2 only ADDS the Exact/Meaning strip to /runs; the chronological browse
-        # is otherwise untouched. Exact is the current tab; Meaning links to
-        # /search and both carry the operator's query across.
+    def test_runs_has_no_meaning_tab(self, client: TestClient) -> None:
+        # UX audit P8: /runs used to carry an Exact/Meaning tab strip with no
+        # search box beside it. /search now redirects to Explore, and ranked
+        # meaning search lives in the header Search (the palette), so the strip
+        # is gone from /runs; the redirect itself still works.
         resp = client.get("/runs", params={"q": "compressor"})
         assert resp.status_code == 200
-        assert 'aria-label="Search mode"' in resp.text
-        assert 'href="/runs?q=compressor" aria-current="page"' in resp.text
-        assert 'href="/search?q=compressor"' in resp.text
-
-    def test_runs_toggle_omits_query_when_absent(self, client: TestClient) -> None:
-        resp = client.get("/runs")
-        assert resp.status_code == 200
-        # No stray "?q=" when the operator has not searched.
-        assert 'href="/search">Meaning</a>' in resp.text
+        assert 'aria-label="Search mode"' not in resp.text
+        assert ">Meaning</a>" not in resp.text
+        redirect = client.get("/search", params={"q": "compressor"}, follow_redirects=False)
+        assert redirect.status_code == 302
+        assert redirect.headers["location"] == "/explore?q=compressor"
 
 
 class TestCorpusScoping:
