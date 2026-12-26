@@ -583,3 +583,33 @@ it("explains clean-up mode by touch, without keys (#872)", async () => {
   expect(help?.textContent).not.toContain("Keys:");
   vi.unstubAllGlobals();
 });
+
+// #872 review L5: with the real TranscriptPlayer, the line itself takes focus
+// after a verify or a save leaves focus nowhere, not just a mocked call.
+it("moves focus to the next line after a verify from the page body", async () => {
+  const { container } = setup();
+  await screen.findByDisplayValue(segments[0].text);
+  act(() => (document.activeElement as HTMLElement | null)?.blur());
+  expect(document.activeElement).toBe(document.body);
+
+  fireEvent.keyDown(document.body, { key: "v" });
+
+  await waitFor(() => expect(writes().some(([url]) => url.endsWith("/verify"))).toBe(true));
+  await screen.findByDisplayValue(segments[1].text);
+  await waitFor(() =>
+    expect(document.activeElement).toBe(container.querySelector('[data-seg-index="1"]')));
+});
+
+it("puts focus on the edited line after Ctrl+Enter saves it", async () => {
+  const { container } = setup();
+  await screen.findByDisplayValue(segments[0].text);
+  const textarea = screen.getByRole("textbox");
+  act(() => textarea.focus());
+  fireEvent.change(textarea, { target: { value: "Edited words." } });
+
+  fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
+
+  await screen.findByDisplayValue("Edited words.");
+  await waitFor(() =>
+    expect(document.activeElement).toBe(container.querySelector('[data-seg-index="0"]')));
+});

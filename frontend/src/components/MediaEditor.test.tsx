@@ -1743,44 +1743,9 @@ describe("split lines after review (#833)", () => {
 });
 
 describe("focus after a save or verify (#872)", () => {
-  it("puts focus back on the line after Ctrl+Enter saves an edit", async () => {
-    setup();
-    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
-    act(() => editBox().focus());
-    fireEvent.change(editBox(), { target: { value: "Fixed words" } });
-    vi.mocked(apiFetch).mockResolvedValueOnce({
-      json: async () => ({
-        verified: false, corrected: true, text: "Fixed words",
-        progress: { verified: 0, total: 2 },
-      }),
-    } as unknown as Response);
-    player.focusCursorRow.mockClear();
-
-    fireEvent.keyDown(editBox(), { key: "Enter", ctrlKey: true });
-
-    await waitFor(() => expect(editBox().value).toBe("Fixed words"));
-    await waitFor(() => expect(player.focusCursorRow).toHaveBeenCalled());
-    expect(document.activeElement).not.toBe(editBox());
-  });
-
-  it("puts focus back on the line when a verify leaves it on the page body", async () => {
-    setup();
-    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
-    act(() => (document.activeElement as HTMLElement | null)?.blur());
-    expect(document.activeElement).toBe(document.body);
-    vi.mocked(apiFetch).mockResolvedValueOnce({
-      json: async () => ({
-        verified: true, corrected: false, text: "Text 1", progress: { verified: 1, total: 2 },
-      }),
-    } as unknown as Response);
-    player.focusCursorRow.mockClear();
-
-    fireEvent.keyDown(document.body, { key: "v" });
-
-    await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
-    await waitFor(() => expect(player.focusCursorRow).toHaveBeenCalled());
-  });
-
+  // The positive cases (focus lands on the line) run against the real
+  // TranscriptPlayer in MediaEditor.word-marks.test.tsx; this file's player
+  // is a mock, so it only pins that a focus the operator chose is kept.
   it("leaves focus alone when the operator moved it during the verify", async () => {
     setup();
     fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
