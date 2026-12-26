@@ -986,6 +986,12 @@
     ]
   ],
   [
+    "/settings/tutorial/dismiss",
+    [
+      "POST"
+    ]
+  ],
+  [
     "/settings/tutorial/replay",
     [
       "POST"

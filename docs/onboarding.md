@@ -136,35 +136,45 @@ preview use the browser button above):
 docker compose exec api voxint tutorial seed
 ```
 
-A plain **"Finish setup →"** completes onboarding without starting the tutorial;
-you can always start it later from Settings.
+A plain **"Finish setup →"** completes onboarding without starting the tutorial.
+Until you take the tour or close the offer, **Home** shows a **"New here? Take
+the 5-minute tour"** card with a **Start the tour** button. **Hide this** closes
+the card for good (the choice is saved on the server, so it stays closed in every
+browser). You can always start the tour later from Settings, which shows
+**Replay tutorial** once you have finished or closed it.
 
 The tutorial is a set of **server-rendered banners** injected above existing
 console pages via a `?tutorial=<step>` query parameter, not client-side
 coach-marks (which are brittle under htmx fragment swaps). A banner renders only
 when the query step matches the page it is on *and* the run is the configured
 tutorial run, so a stray or typo'd `?tutorial=` value never breaks the underlying
-page. Five numbered steps ("step N of 5") walk the two-step review sequence,
-who is speaking then check the words, end to end:
+page. Five numbered steps ("step N of 5") start in the editor and walk the
+two-step review sequence, who is speaking then check the words, end to end:
 
-1. **Run** (`/runs/{id}?tutorial=run`): the sample, already transcribed and split
-   by voice. Look over the stage ledger and the transcript.
-2. **Review** (`/review?tutorial=review`): claim the run so only you can rule on
-   its voices.
-3. **Adjudicate** (`/review/{id}?tutorial=adjudicate`), Step 1 of the review
-   sequence: attribute the three voices. One has a grounded machine match to
-   accept; one shows a *heard* name that is only a guess (you decide); one has no
-   name at all. Assign, enroll, exclude, or mark unknown, then continue to
-   checking the words.
-4. **Check the words** (`/review/{id}/transcript?tutorial=check_words`), Step 2:
-   read through the transcript and confirm the words, fixing any the transcriber
-   got wrong. This is recommended, not required; your speaker rulings are what
-   settle a run.
-5. **Export** (`/review/{id}/transcript?tutorial=export`): open the transcript
-   and save it in whichever format you need. That is the whole loop: submit →
-   review → attribute → check the words → export.
+1. **Start in the editor** (`/media/{id}/editor?run={run}&tutorial=review`): the
+   sample, already transcribed and split by voice. Claim it so your changes are
+   saved and no one else can change it while you work.
+2. **Attribute the three voices** (`tutorial=adjudicate`), step 1 of the review
+   sequence. One voice has a grounded machine match to accept; one shows a
+   *heard* name that is only a guess (you decide); one has no name at all.
+   Assign, enroll, exclude, or mark unknown, then continue to checking the words.
+3. **Check the words** (`tutorial=check_words`), step 2: read through the
+   transcript and confirm the words, fixing any the transcriber got wrong. This
+   is recommended, not required; your speaker rulings are what settle a run.
+4. **Export the transcript** (`tutorial=export`): save it as a text file, or pick
+   another format from the editor's **Download transcript** menu.
+5. **Where the processing record lives** (`/runs/{run}?tutorial=record`): the
+   recording's run page, which records how Voxint processed it. For an admin,
+   this step hides the page's **Manage** card (restart, archive, delete derived
+   audio files), so the tour never puts those controls in front of a new user,
+   and **Finish tutorial** ends the tour. A reviewer who reached the tour by
+   claiming the sample keeps the Manage card and is told that an admin can
+   finish the tour.
 
-A terminal completion note then appears on the Settings page.
+A completion note then appears on the Settings page. Once the tour is finished
+or its Home card is hidden, no tour banners show (and the Manage card is back)
+until you replay it. An old `/runs/{run}?tutorial=run` link, the tour's first
+step before this layout, now opens the tour's start in the editor.
 
 ## 4. Settings page
 

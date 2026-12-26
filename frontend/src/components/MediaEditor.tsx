@@ -42,8 +42,10 @@ import { SpeakerAssignPopover } from "./SpeakerAssignPopover";
 import { SpeakerCombobox } from "./SpeakerCombobox";
 import { type LabelsResult, SpeakerRail } from "./SpeakerRail";
 import { UndoToast } from "./UndoToast";
+import { withEnrolledName } from "../lib/enroll-undo";
 import { findMergeCandidates, type MergeSuggestion } from "../lib/merge-candidates";
 import { MergeSuggestionToast } from "./MergeSuggestionToast";
+import { ExportTurnsNote } from "./ExportTurnsNote";
 import {
   type Segment,
   type SplitWord,
@@ -1149,7 +1151,7 @@ export function MediaEditor({
         { nonce: makeNonce(), display_name: name },
       );
       if (!result) return false;
-      onLabelsChanged(result);
+      onLabelsChanged(withEnrolledName(result, popoverSegment.label, name));
       return true;
     } finally {
       busyRef.current = false;
@@ -1893,6 +1895,7 @@ export function MediaEditor({
                     ))}
                   </ul>
                 )}
+                <ExportTurnsNote turns={current.exportTurns} />
                 <textarea
                   ref={editRef}
                   value={editText}

@@ -966,6 +966,12 @@
     ]
   ],
   [
+    "/settings/tutorial/dismiss",
+    [
+      "POST"
+    ]
+  ],
+  [
     "/settings/users",
     [
       "GET"

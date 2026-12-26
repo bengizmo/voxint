@@ -6,6 +6,23 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Added
+- **The editor shows where the Markdown export will change speaker inside a
+  line** (#742). The Markdown export and the reading view work out speakers
+  word by word, so they can divide one transcribed line between two people.
+  The editor now says so under that line, in the transcript and in walk mode:
+  each person's name, start time and words, with how to keep the line whole or
+  move the change. Read-only; nothing new is written.
+
+- **Incomplete text clean-up is now visible** (#769). When the language model
+  stops answering partway through a recording, runs out of its time budget or
+  cannot process some parts, the run page and the editor say so: how many
+  transcript segments it processed, why it stopped, and how to try again
+  (Restart from **Enhance + match**, which keeps the transcription and your
+  review work). The run page's stage ledger marks that attempt "LLM clean-up
+  partial". Before, a half-cleaned transcript looked the same as a fully
+  cleaned one. Each clean-up attempt records its counts in its stage metrics.
+
 ### Changed
 - **Progress while a recording is processed.** A recording's page used to say
   only "No completed runs yet" while its first run worked, which could last a
@@ -19,11 +36,125 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   says it will not go on until you resume it. The card also notes that the
   first run after start-up can take a few minutes while models load, and after
   5 minutes in the queue it points to the **Status** page.
+- **The guided tour is easier to find and starts in the editor.** Home now shows
+  a "New here? Take the 5-minute tour" card while the tutorial sample is set up
+  and the tour is neither finished nor closed. **Hide this** closes it for good:
+  it sets the same saved flag as finishing the tour, so Settings now reads
+  "Finished or closed" with the date and still offers Replay. Settings keeps its
+  start link. Every way into the tour (the Home card, Settings, the setup
+  wizard's Finish button, set-up and replay) now opens step 1 in the editor
+  for the sample recording instead of the run page. The run page is the last
+  of the five steps, described in plain words, and carries **Finish
+  tutorial**. While that step shows, the run page hides its Manage card
+  (restart, archive, delete derived audio files); outside the tour it is
+  unchanged. Only admins see the Home card and **Finish tutorial**; a reviewer
+  who reaches the last step keeps the Manage card and reads that an admin can
+  finish the tour. Once the tour is finished or hidden, its banners stop and the
+  Manage card is back. The last step's address is now `?tutorial=record`; an
+  old `/runs/<id>?tutorial=run` link opens the tour's start. A new
+  `POST /settings/tutorial/dismiss` route backs the Home card: a stale page
+  returns to Home with a plain sentence instead of an error. Finish, replay and
+  dismiss now use their own form token, so Home and the tour banner no longer
+  carry the token that unlocks the other Settings forms.
+
+- **LLM clean-up removes more contextual fillers** (#794, prompt version 2).
+  The prompt now names the padding phrases it should remove ("you know",
+  "I mean", "kind of", "sort of", "basically", "literally"), with a meaning
+  test, keep rules and worked examples. Scored with the same local model as
+  version 1 on 180 transcript lines from three podcast recordings the prompt
+  was not written from, it removed 25 of 33 "you know" (was 12) and 12 of 15
+  "I mean" (was 0), and 47 contextual fillers in all (was 15), with no
+  removal judged harmful. It still leaves most "kind of", which often softens
+  a claim rather than padding it. Two things got worse on that sample: it
+  removed 9 plain stutters where version 1 removed 15, and 4 lines were
+  rejected (was 0), which keeps those lines unchanged. There were no
+  malformed replies, and the deletions-only validator and the protected words
+  are unchanged. An operator keep entry is respected: with "you know" kept,
+  none were removed. New generations record
+  `prompt_version: 2`; earlier ones keep version 1.
+
+- **No stray comma when a filler is removed** (#792). When commas set a
+  removed filler off on both sides, both now go: `I will, um, call` becomes
+  `I will call` instead of `I will, call`. The first comma stays after the
+  opening word of a sentence (`So, um, I think` becomes `So, I think`), after
+  short words such as `yeah`, `okay` and `well`, between two numbers and inside
+  a quotation. This applies to filler removal in exports, per-word omits and
+  the LLM clean-up text alike, so exports made with fillers removed can differ
+  from earlier ones by these commas.
+- **Filler words follow the recording's language** (#756). The filler list is
+  now chosen by the language Voxint detected for the recording. English is the
+  only language with a built-in list, and recordings with no detected language
+  keep it, so their exports are unchanged. A recording detected in another
+  language, German for example, no longer has English fillers such as `um`
+  removed, and your English additions do not apply to it. The reading view, the
+  Markdown download and `voxint export --drop-fillers` say why: "No built-in
+  filler list for German (de) yet, so no filler words were removed." Other
+  languages get built-in lists once native speakers have reviewed them.
 
 ### Fixed
+- **Adding media from Home takes one click**. Home's **+ Add media** and
+  **Upload a recording** buttons (and the Runs page's **+ Add media**) open
+  `/media?add=upload`, which renders the upload area already open, with or
+  without JavaScript. `?add=server` and `?add=fetch` open the other two panels.
+- **Uploads show where they went**. When a batch finishes, the library below
+  the upload area refreshes in place, so the new recordings appear without a
+  reload, and each finished file gets an **Open →** link to its editor. If you
+  have rows ticked, a folder expanded, **Move to folder...** open, or focus in
+  the list, the refresh waits for a **Show new recordings** click instead. The
+  summary says when the current sort, search or folder view keeps a new
+  recording out of the list. The
+  JSON answer from `POST /media/submit` now includes `media_id` for that link.
+  The row's "Finalizing…" label now reads **Saving to the library…**, which is
+  what the server is doing at that point (storing and checksumming the file,
+  adding it to the library and queueing its run). When the broker is down the
+  row says the file is saved and that transcription will start on its own
+  later (the recovery sweep re-sends it), instead of claiming it is queued as
+  normal.
+- **No stale "No file chosen" text** next to queued uploads: the native file
+  input is visually hidden behind a real **Choose files** button that opens the
+  same picker, so it is one Tab stop in every browser. Without JavaScript the
+  native control stays.
+
+- **Long vocabularies reach the transcriber** (#743). Voxint capped the
+  vocabulary hint at 2000 characters, but the transcriber only reads the last
+  223 tokens of it. With a long vocabulary (around 30 or more names), the first
+  terms in the list were sent and never used, and the run's **Glossary
+  applied** block listed terms the transcriber never saw. The whisper service
+  now picks the terms itself, measured with the model's own tokenizer: sidecar
+  terms first, then the vocabulary in order, whole terms only, until the hint
+  fits. The first terms now reach the transcriber, and the terms that do not
+  fit are left out at the end of the list. **Glossary applied** shows the hint
+  the transcriber actually received. A vocabulary that already fit produces the
+  same hint, byte for byte, as before. The service accepts the vocabulary as
+  new `prompt_terms` and `reserved_terms` request fields and reports
+  `initial_prompt_used` and `prompt_tokens` in the response; the
+  `initial_prompt` string field works as before. Update the whisper service
+  together with the app: an older service rejects the new fields, so
+  transcription fails until both are upgraded.
+
+- **Review console polish from a first-time-user check.** A finished run's
+  Summary now says when it finished (or, for a failed run, where it stopped)
+  instead of "Current stage: Not started". The media root shows as **Media
+  folder** rather than ".", its **Open** link works, and the Runs list no
+  longer prints it under every run. Totals under an hour count minutes, and
+  under a minute seconds, so Home and Explore no longer say "0 min" or
+  "0 hours". Voice cards say "1 turn". The sidebar fills the window height,
+  and recording and speaker names in the page header use the normal font,
+  where "i" no longer looks like "1". The voice picker reads **Name this
+  voice…**, and naming someone shows "Named Priya." with **Undo**. Verified
+  lines in the editor carry a check mark. Transcript downloads are named after
+  the recording and the copy (`interview - reading.txt`,
+  `interview - timed.txt`, `interview.srt`), so the reading and timed copies
+  no longer save under the same name. File contents are unchanged.
 - **Translation job times** (#791). A finished translation and its job now
   record when the model actually finished. They used the time the job started,
   so a translation that took minutes looked almost instant.
+
+### Security
+- **New API keys are never cached** (#739). The reply to `POST /api/v1/keys`,
+  which shows the new key's plaintext token once, now carries
+  `Cache-Control: no-store`, and so does every `/api/v1` request-validation
+  error (422), which used to miss it.
 
 ## [0.52.0] - 2026-12-17
 

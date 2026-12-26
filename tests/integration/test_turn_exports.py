@@ -1003,7 +1003,7 @@ def test_custom_filler_list_all_surfaces_and_storage(
     )
     assert console.status_code == public.status_code == 200
     assert streamed.out.encode() == path.read_bytes() == console.content == public.content
-    cleaned = "It was, big. um I mean, we left."
+    cleaned = "It was big. um I mean, we left."
     assert cleaned in console.text
     comment = (
         "<!-- Filler words left out: 3. Preset en-1; also removed: you know; kept: um. "
@@ -1085,3 +1085,94 @@ def test_malformed_saved_filler_list_is_refused_on_every_surface(
     code = main(["export", str(run_id), "--format", "md", "--style", "turns", "--drop-fillers"])
     assert code == 2
     assert capsys.readouterr().out.strip() == f"error: {detail}"
+
+
+@pytest.mark.parametrize("detected", ["en", None, "de"])
+def test_fillers_follow_the_detected_language_on_every_surface(
+    session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    detected: str | None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#756: the run's detected language selects the preset. English and
+    undetected runs keep the en-1 bytes; a German run loses no English filler,
+    only its own saved additions, and every surface names the reason."""
+    from tests.integration.test_runs_api import _markdown_paragraphs, _read_paragraphs
+    from voxint.db.models import AppSettings
+
+    monkeypatch.chdir(tmp_path)
+    # Neither English source may reach a German run.
+    monkeypatch.setenv("VOXINT_FILLERS_ADD", "I mean")
+    with session_factory() as session:
+        run_id = seed_words(session)
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        run.detected_language = detected
+        run.sidecar = {"title": "Synthetic language example"}
+        segment = session.scalars(select(TranscriptSegment).where(
+            TranscriptSegment.pipeline_run_id == run_id,
+        )).one()
+        original = "Um, wir gehen, äh, I mean, morgen."
+        segment.raw_text = original
+        segment.words = None
+        session.commit()
+    client = _build_client(session_factory, voxint_api_key="synthetic-api-key")
+    with session_factory() as session:
+        row = session.get(AppSettings, 1)
+        assert row is not None
+        row.fillers_add = {"de": ["äh"]} if detected == "de" else None
+        session.commit()
+    monkeypatch.setattr(
+        "voxint.cli._engine_or_report",
+        lambda: (create_engine(session_factory.kw["bind"].url), 0),
+    )
+    path = tmp_path / "language.md"
+    assert main([
+        "export", str(run_id), "--format", "md", "--style", "turns", "--text", "raw",
+        "--drop-fillers", "--no-timestamps", "-o", str(path),
+    ]) == 0
+    err = capsys.readouterr().err
+    params = {"style": "turns", "text": "raw", "fillers": "drop", "timestamps": "false"}
+    console = client.get(f"/review/{run_id}/export.md", params=params)
+    public = client.get(
+        f"/api/v1/runs/{run_id}/transcript",
+        params={"format": "md", **params},
+        auth=None,
+        headers={"Authorization": "Bearer synthetic-api-key"},
+    )
+    read = client.get(f"/runs/{run_id}/transcript", params={"read": "1", **params})
+    assert console.status_code == public.status_code == read.status_code == 200
+    assert path.read_bytes() == console.content == public.content
+    if detected == "de":
+        note = (
+            "No built-in filler list for German (de) yet; only your own additions"
+            " are removed: äh"
+        )
+        comment = (
+            f"<!-- Filler words left out: 1. {note}. The saved transcript is unchanged. -->\n"
+        )
+        # The operator's word follows the shared punctuation rules (F2, F2c).
+        text = "Um, wir gehen I mean, morgen."
+        assert err == f"Left out 1 filler word. {note}.\n"
+        assert console.text.endswith("\n\n" + comment)
+        assert f"{note}." in read.text
+        body = console.text.removesuffix("\n" + comment)
+    else:
+        comment = (
+            "<!-- Filler words left out: 3. Preset en-1; also removed: I mean."
+            " The saved transcript is unchanged. -->\n"
+        )
+        text = "Wir gehen, äh, morgen."
+        assert err == "Left out 3 filler words (preset en-1, 1 added).\n"
+        assert console.text.endswith("\n\n" + comment)
+        assert "No built-in filler list" not in read.text
+        body = console.text.removesuffix("\n" + comment)
+    assert _read_paragraphs(read.text) == _markdown_paragraphs(body) == [
+        {"speaker": "Alex", "clock": None, "runs": [{"marker": None, "text": text}]},
+    ]
+    with session_factory() as session:
+        stored = session.scalars(select(TranscriptSegment).where(
+            TranscriptSegment.pipeline_run_id == run_id,
+        )).one()
+        assert stored.raw_text == original

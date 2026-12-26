@@ -22,6 +22,7 @@ import {
 import { fetchPeaks, type PeaksPayload, type TimeRange, type Turn } from "../lib/peaks";
 import { type AnnotationLineSpan } from "../lib/annotations";
 import { SpeakerCombobox } from "./SpeakerCombobox";
+import { ExportTurnsNote } from "./ExportTurnsNote";
 import { resolveJumpIndex } from "../lib/jump";
 import { AudioTransport, CapabilityBanner, SpeedControl } from "./PlaybackControls";
 import { WaveformStrip } from "./WaveformStrip";
@@ -100,7 +101,18 @@ export interface Segment {
   // no rule materially fired (keyed off the persisted trace, never a text diff) or
   // on a split child (spans are parent-scoped, never a child slice).
   corrections: SegmentCorrections | null;
+  // Projected speaker turns (issue #742): each speaker's share of this whole
+  // segment when the export's word-level turns split it between speakers;
+  // null or absent otherwise (always on a split child). Read-only.
+  exportTurns?: ExportTurn[] | null;
 }
+
+export interface ExportTurn {
+  speaker: string;
+  text: string;
+  start: number;
+}
+
 
 // Paint a line's text with its annotation highlights (issue #86). A sweep over the
 // spans' boundaries emits a <mark class="hl-N"> for every covered elementary
@@ -433,6 +445,13 @@ const TranscriptRow = memo(function TranscriptRow({
       <span className="opacity-60 tabular-nums mr-2">
         [{formatTime(seg.start, { decimals: 2 })}–{formatTime(seg.end, { decimals: 2 })}]
       </span>
+      {seg.verified && (
+        // A small check, not a chip: verified is the expected end state, so
+        // it stays quieter than the amber "uncertain" flag beside it.
+        <span className="tp-verified-mark" role="img" aria-label="Verified" title="Verified">
+          ✓
+        </span>
+      )}
       {uncertain && (
         <span
           className="tp-uncertain-chip"
@@ -503,6 +522,7 @@ const TranscriptRow = memo(function TranscriptRow({
         {onClearStaleMark && <button type="button" disabled={wordMarksBusy}
           onClick={(event) => { event.stopPropagation(); onClearStaleMark(mark); }}>Clear</button>}
       </span>)}
+      <ExportTurnsNote turns={seg.exportTurns} />
       {translationLine ? (
         // Interleaved translated line (issue #133): same texts the
         // JS-off fallback renders, so hydration changes nothing.

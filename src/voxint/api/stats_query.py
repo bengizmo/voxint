@@ -230,12 +230,13 @@ def speakers_enrolled_since(session: Session, *, since: datetime | None) -> int:
     return session.execute(stmt).scalar_one()
 
 
-def minutes_transcribed_since(session: Session, *, since: datetime | None) -> int:
-    """Total minutes of audio with at least one completed run, windowed.
+def seconds_transcribed_since(session: Session, *, since: datetime | None) -> float:
+    """Total seconds of audio with at least one completed run, windowed.
 
     Sums ``MediaItem.duration_seconds`` for items that have at least one
-    non-archived completed run created at or after ``since``. Returns whole
-    minutes (truncated). Items with no probed duration are excluded (they
+    non-archived completed run created at or after ``since``. Seconds, not
+    whole minutes, so a short first recording does not read as "0 min" (the
+    page picks the unit). Items with no probed duration are excluded (they
     contribute zero, not an unknown).
     """
     completed_media_stmt = (
@@ -258,7 +259,7 @@ def minutes_transcribed_since(session: Session, *, since: datetime | None) -> in
             MediaItem.duration_seconds.isnot(None),
         )
     ).scalar_one()
-    return int(float(raw) // 60)
+    return float(raw)
 
 
 @dataclass(frozen=True)
@@ -274,7 +275,7 @@ class WindowedCounts:
     media_added: int
     runs_started: int
     speakers_enrolled: int
-    minutes_transcribed: int
+    seconds_transcribed: float
 
 
 def windowed_counts(session: Session, *, since: datetime | None) -> WindowedCounts:
@@ -284,7 +285,7 @@ def windowed_counts(session: Session, *, since: datetime | None) -> WindowedCoun
         media_added=media_added_since(session, since=since),
         runs_started=runs_created_since(session, since=since),
         speakers_enrolled=speakers_enrolled_since(session, since=since),
-        minutes_transcribed=minutes_transcribed_since(session, since=since),
+        seconds_transcribed=seconds_transcribed_since(session, since=since),
     )
 
 

@@ -246,3 +246,23 @@ it("consumes word focus once per entry/cursor request even when units remount", 
   view.rerender(<TranscriptPlayer {...props} cleanupIndex={0} />);
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "um: removed by filler clean-up" }));
 });
+
+// UX audit P11: a verified line carries a labelled check; an unverified one
+// carries none.
+it("marks verified lines, and only those, as verified", () => {
+  const lines = [
+    { ...twoLines[0], verified: true },
+    { ...twoLines[1], verified: false },
+  ] satisfies Segment[];
+  const { container } = render(<TranscriptPlayer
+    runId="run" mediaUrl="/audio" segments={lines}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 2 }}
+    lowConfidenceThreshold={0.5}
+  />);
+  const marks = screen.getAllByRole("img", { name: "Verified" });
+  expect(marks).toHaveLength(1);
+  expect(marks[0].getAttribute("title")).toBe("Verified");
+  const rows = container.querySelectorAll("p.tp-line");
+  expect(rows[0].contains(marks[0])).toBe(true);
+  expect(rows[1].querySelector(".tp-verified-mark")).toBeNull();
+});
