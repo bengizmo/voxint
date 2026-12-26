@@ -295,6 +295,20 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   server accepted an enroll undo at any time after the toast closed; it now
   refuses one past `UNDO_GRACE_SECONDS`, as the other undos do.
 
+- **The whisper images pin the libraries that produce their numbers.**
+  `services/whisper/requirements.txt` pinned faster-whisper but not the
+  libraries under it that decode audio, detect speech and decode text: av,
+  onnxruntime (the Silero voice-activity detector), ctranslate2 and tokenizers.
+  Each image build took the newest version in faster-whisper's ranges, so a
+  rebuild with no service code change could still change output. That happened
+  in 0.52.0: its build resolved ctranslate2 4.9.3 where 0.51.0 had 4.8.2, which
+  left transcript text unchanged but moved word confidences by up to 0.053 and
+  one word boundary by 20 ms on the CUDA reference clip. The CUDA
+  and CPU images now pin all four to the versions the 0.53.0 CUDA gate ran or
+  the published 0.52.0 CPU image ships, and the ROCm image pins the three it
+  resolves itself to what 0.52.0-rocm ships. The CUDA image runs Python 3.10
+  and the CPU image Python 3.11, so onnxruntime and av carry one pin per Python
+  version. A contract test keeps the pins exact.
 - **One rule for "needs review" on Home, Media, Runs and Speakers** (UX audit
   B1). The pages used to count differently: Home counted every finished run,
   including the older runs of a recording processed again, while the Media
