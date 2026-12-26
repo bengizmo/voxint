@@ -870,6 +870,14 @@
     true
   ],
   [
+    "/review/{run_id}/undo/split",
+    [
+      "POST"
+    ],
+    "onboarding",
+    true
+  ],
+  [
     "/review/{run_id}/undo/word-mark",
     [
       "POST"

@@ -1478,6 +1478,12 @@ class SegmentSplitBoundary(Base):
     indexed query — mirroring how ``adjudication_decisions`` carries it. The FK to
     the parent is ON DELETE CASCADE so re-transcription (new segment ids) does not
     leak orphan boundaries.
+
+    Joining a line back (issue #833) never deletes its cut: it stamps the
+    write-once tombstone ``joined_at``/``joined_by``/``join_key`` (revision 0074,
+    trigger-enforced; every other column is immutable). Only ACTIVE cuts
+    (``joined_at IS NULL``) derive pieces, so the same word can be split again
+    after a join and gets a new cut row (a new id).
     """
 
     __tablename__ = "segment_split_boundaries"
@@ -1489,13 +1495,26 @@ class SegmentSplitBoundary(Base):
             "word_index >= 1",
             name="segment_split_boundaries_word_index_interior_check",
         ),
-        # A split is STRUCTURALLY idempotent: "before word i" exists at most once,
-        # so a replayed / double-clicked split is a no-op (writer: ON CONFLICT DO
-        # NOTHING) — no client nonce needed, unlike the relabel ledger.
-        UniqueConstraint(
+        # A split is STRUCTURALLY idempotent: an ACTIVE "before word i" exists at
+        # most once, so a replayed / double-clicked split is a no-op (writer: ON
+        # CONFLICT DO NOTHING). Joined cuts stay as history, outside the index.
+        Index(
+            "uq_segment_split_boundaries_active_cut",
             "parent_segment_id",
             "word_index",
-            name="segment_split_boundaries_parent_word_key",
+            unique=True,
+            postgresql_where=text("joined_at IS NULL"),
+        ),
+        UniqueConstraint(
+            "idempotency_key", name="segment_split_boundaries_idempotency_key_key"
+        ),
+        CheckConstraint(
+            "(joined_at IS NULL) = (joined_by IS NULL)",
+            name="segment_split_boundaries_joined_pair_check",
+        ),
+        CheckConstraint(
+            "join_key IS NULL OR joined_at IS NOT NULL",
+            name="segment_split_boundaries_join_key_check",
         ),
         Index("ix_segment_split_boundaries_run", "pipeline_run_id"),
     )
@@ -1510,6 +1529,12 @@ class SegmentSplitBoundary(Base):
     word_index: Mapped[int] = mapped_column(Integer)
     operator: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # The split request's key; NULL on rows from before revision 0074.
+    idempotency_key: Mapped[str | None] = mapped_column(Text)
+    # Join tombstone (issue #833): set once, together, when the line is joined back.
+    joined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    joined_by: Mapped[str | None] = mapped_column(Text)
+    join_key: Mapped[str | None] = mapped_column(Text)
 
 
 class WordMarkAction(enum.StrEnum):

@@ -161,6 +161,8 @@ two-step review sequence, who is speaking then check the words, end to end:
 3. **Check the words** (`tutorial=check_words`), step 2: read through the
    transcript and confirm the words, fixing any the transcriber got wrong. This
    is recommended, not required; your speaker rulings are what settle a run.
+   The step also says that Split and Clean up need word timings from a real
+   transcription. The sample clip has none, so both are for your own recordings.
 4. **Export the transcript** (`tutorial=export`): save it as a text file, or pick
    another format from the editor's **Download transcript** menu.
 5. **Where the processing record lives** (`/runs/{run}?tutorial=record`): the
