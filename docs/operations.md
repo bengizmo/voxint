@@ -1535,16 +1535,38 @@ The same API serves a browser console (HTTP Basic, `VOXINT_USER` /
   The restart still voids those older rows before it deletes the segments,
   so the ledger keeps them as history.
 
-  ENHANCE_MATCH and FINALIZE restarts are safe for all runs, including those
+  ENHANCE_MATCH and FINALIZE restarts are never blocked, including on runs
   with adjudication decisions. This is the common case ("I updated the roster,
   re-match").
+
+  DIARIZE_EMBED and ENHANCE_MATCH restarts delete no review work, but both
+  clear and rewrite the clean-up text of every segment (a Diarize + embed
+  restart reruns Enhance + match after it, #830). A line the operator
+  verified, split, marked or highlighted can end up under different text: its
+  splits stop applying, its clean-up marks and highlights may need redoing,
+  and a verified line may show new clean-up text. So these restarts count the
+  lines that carry any of that work (a verified mark, an active split cut, an
+  effective clean-up mark, or a live highlight covering the line) and, when
+  there are any, require the same editorial acknowledgement as a restart that
+  deletes corrections: the `acknowledge_editorial` form field, the checkbox
+  under the stage selector, or `voxint restart --acknowledge-editorial`.
+  Without it the route returns 409, and `voxint restart --yes` exits 2 without
+  restarting (bulk mode skips the run as editorial-loss), so scripts that
+  restart reviewed runs need the flag. Text corrections do not exempt a line,
+  because splits and the Enhanced view read the pipeline text. A run with no
+  such work restarts with no checkbox. The earlier stages delete the segments,
+  so they report the lost corrections, verifications and marks instead and
+  never show this warning as well.
 
   Only the run-detail page shows a **stage selector dropdown** next
   to the restart button; the editor has a **Run details** link to that page.
   Each option in the dropdown reflects the stage-aware
   impact: blocked stages are disabled with a "(blocked)" suffix, stages with
   label-scope risk show "(label risk)" and require a checkbox acknowledgment,
-  and safe stages (ENHANCE_MATCH, FINALIZE) are always available. The default
+  DIARIZE_EMBED and ENHANCE_MATCH over reviewed lines show "(reviewed lines
+  may change)" (with label risk too: "(label risk, reviewed lines may
+  change)") and require the editorial checkbox, and ENHANCE_MATCH and FINALIZE
+  are always available. The default
   "The beginning (all stages)" option applies the full-restart blocker matrix.
   Selecting a later stage and clicking Restart posts the `from_stage` field to
   the existing endpoint.

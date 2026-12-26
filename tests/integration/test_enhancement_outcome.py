@@ -257,6 +257,25 @@ def test_run_page_says_why_and_how_to_retry(
     assert '<option value="enhance_match" selected' in body
 
 
+def test_notice_does_not_promise_review_work_is_kept(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    # #830: the restart rewrites every line's clean-up text, so reviewed lines
+    # can change; the notice says so and that the restart asks first.
+    run_id = _seed(
+        session_factory,
+        [_attempt(attempt=1, status=StageStatus.COMPLETED, outcome=_outcome(ok=9, failed=1))],
+    )
+    body = _text(client.get(f"/runs/{run_id}").text)
+    assert "your review work" not in body
+    assert (
+        "That keeps the transcription, your text corrections and your speaker decisions,"
+        " and redoes the clean-up and the speaker suggestions. Every line can get new"
+        " clean-up text, so lines you have verified, split, marked or highlighted may"
+        " need another look. If any have, the restart asks you to confirm first."
+    ) in body
+
+
 def test_run_page_is_quiet_after_a_full_pass(
     client: TestClient, session_factory: sessionmaker[Session]
 ) -> None:

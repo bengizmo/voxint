@@ -183,8 +183,10 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
         data-label-count="{{ sp.label_count }}"
         data-corrections="{{ sp.corrections }}"
         data-verifications="{{ sp.verifications }}"
-        data-word-marks="{{ sp.word_marks }}">
-        {{ sp.label }}{% if sp.requires_void %} (void required){% elif sp.label_risk %} (label risk){% elif sp.corrections > 0 or sp.verifications > 0 or sp.word_marks > 0 %} (editorial loss){% endif %}
+        data-word-marks="{{ sp.word_marks }}"
+        data-review-lines="{{ sp.review_lines }}"{% if sp.review_lines > 0 %}
+        data-review-msg="{{ review_lines_text(sp.review_lines) }}"{% endif %}>
+        {{ sp.label }}{% if sp.requires_void %} (void required){% elif sp.label_risk and sp.review_lines > 0 %} (label risk, reviewed lines may change){% elif sp.label_risk %} (label risk){% elif sp.corrections > 0 or sp.verifications > 0 or sp.word_marks > 0 %} (editorial loss){% elif sp.review_lines > 0 %} (reviewed lines may change){% endif %}
       </option>
       {% endfor %}
       {% endif %}
@@ -271,7 +273,8 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
     var corrections = parseInt(opt.dataset.corrections || '0', 10);
     var verifications = parseInt(opt.dataset.verifications || '0', 10);
     var wordMarks = parseInt(opt.dataset.wordMarks || '0', 10);
-    var hasEditorial = corrections > 0 || verifications > 0 || wordMarks > 0;
+    var reviewLines = parseInt(opt.dataset.reviewLines || '0', 10);
+    var hasEditorial = corrections > 0 || verifications > 0 || wordMarks > 0 || reviewLines > 0;
     btn.disabled = false;
     if (requiresVoid) {
       voidDiv.style.display = '';
@@ -296,8 +299,13 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
     if (hasEditorial) {
       editDiv.style.display = '';
       editBox.required = true;
-      editMsg.textContent = corrections + ' text correction(s) and ' + verifications + ' verification(s)' +
-        (wordMarks ? ' and ' + wordMarks + ' clean-up mark(s)' : '') + ' will be permanently lost.';
+      // #830: Diarize + embed and Enhance + match delete nothing but can
+      // change the text under reviewed lines; the server words that warning
+      // (data-review-msg).
+      editMsg.textContent = (corrections > 0 || verifications > 0 || wordMarks > 0)
+        ? corrections + ' text correction(s) and ' + verifications + ' verification(s)' +
+          (wordMarks ? ' and ' + wordMarks + ' clean-up mark(s)' : '') + ' will be permanently lost.'
+        : (opt.dataset.reviewMsg || '');
     } else {
       editDiv.style.display = 'none';
       editBox.required = false;

@@ -191,6 +191,7 @@ from voxint.gpu_phase.visibility import GpuSharingState, GpuSharingView, build_v
 from voxint.gpu_phase.visibility import read_state as read_gpu_sharing_state
 from voxint.ingest import (
     MissingStageError,
+    RestartImpact,
     RestartPrerequisiteError,
     RunArchivedError,
     RunMediaNotDeletableError,
@@ -214,6 +215,8 @@ from voxint.ingest import (
     restart_run,
     restart_stage_profiles,
     resume_run,
+    review_lines_rewritten_text,
+    review_work_line_count,
     unarchive_run,
     unlink_media_paths,
 )
@@ -1223,7 +1226,15 @@ def build_run_detail_context(
         RunStatus.FAILED.value,
         RunStatus.CANCELLED.value,
     )
-    ri = restart_impact(session, run.id) if run_terminal and not run_archived else None
+    ri: RestartImpact | None = None
+    review_lines = 0
+    if run_terminal and not run_archived:
+        # One word-mark load serves the full-restart count and the #830
+        # reviewed-lines count shared by the Diarize + embed and Enhance +
+        # match rows (both clear and rewrite the clean-up text).
+        marks = effective_marks(session, run.id)
+        ri = restart_impact(session, run.id, marks=marks)
+        review_lines = review_work_line_count(session, run.id, marks)
     context: dict[str, Any] = {
         "request": request,
         "run": run,
@@ -1269,7 +1280,10 @@ def build_run_detail_context(
         "run_archived": run_archived,
         "run_terminal": run_terminal,
         "restart_impact": ri,
-        "restart_stages": restart_stage_profiles(ri) if ri else None,
+        "restart_stages": (
+            restart_stage_profiles(ri, review_lines=review_lines) if ri else None
+        ),
+        "review_lines_text": review_lines_rewritten_text,
         "csrf_run_archive": mint_csrf_token(request.app.state.csrf_secret, CSRF_RUN_ARCHIVE),
         "csrf_run_unarchive": mint_csrf_token(request.app.state.csrf_secret, CSRF_RUN_UNARCHIVE),
         "csrf_run_media_delete": mint_csrf_token(

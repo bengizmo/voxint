@@ -43,8 +43,12 @@ forever), and its failure semantics follow from that:
   that ledger row "LLM clean-up partial"; the editor shows one line above the
   transcript with a link to the run page. A running or failed retry hides an
   older attempt's notice. The retry is Restart from **Enhance + match**, which
-  keeps the transcription and the operator's review work and redoes the
-  clean-up and the speaker suggestions.
+  keeps the transcription, text corrections and speaker decisions and redoes
+  the clean-up and the speaker suggestions. Every segment can get new clean-up
+  text, so when lines carry review work (verified, split, marked or
+  highlighted) the restart asks the operator to acknowledge that those lines
+  may change first (#830). A restart from Diarize + embed reruns the clean-up
+  too and asks the same.
 - **Scripts see the same outcome** (#830). The run API reports it as the
   `enhancement` field; see "Checking a run's LLM clean-up over the API" in
   [operations.md](operations.md).

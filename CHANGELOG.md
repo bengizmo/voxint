@@ -20,6 +20,21 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   `docs/operations.md`.
 
 ### Fixed
+- **Restarting from Enhance + match or Diarize + embed now warns when
+  reviewed lines may change** (#830). Both restarts keep the transcript lines
+  but redo the language model's clean-up on every one, so a line you had
+  verified, split, marked or highlighted could get new text. Its splits then
+  stopped applying, its clean-up marks and highlights needed redoing, and a
+  verified line could show text you never saw. The run page called the restart
+  safe and said it kept your review work. Now the restart counts those lines
+  and, when there are any, asks you to tick a box first, like a restart that
+  deletes corrections. The clean-up notice no longer promises that your review
+  work is kept unchanged. A run with no review work restarts as before, in one
+  click.
+  **Scripts:** `voxint restart RUN --from-stage enhance_match --yes` (or
+  `diarize_embed`) used to exit 0. On a run with review work it now exits 2
+  without restarting, and bulk `voxint restart --all` skips such runs as
+  editorial-loss. Add `--acknowledge-editorial` to restart them anyway.
 - **Merging voices into a new name no longer leaves a duplicate "Voice N"
   behind** (#856). When one of the merged voices is a placeholder Voxint saved
   automatically, the merge now renames that placeholder to the new name, with

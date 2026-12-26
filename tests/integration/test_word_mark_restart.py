@@ -1,4 +1,5 @@
-"""Effective marks count as editorial loss only when a restart deletes segments."""
+"""Effective marks count as editorial loss when a restart deletes segments, and
+as reviewed lines whose text may change on a restart from Enhance + match (#830)."""
 
 import uuid
 
@@ -49,10 +50,16 @@ def test_effective_counts_and_stage_profiles(session_factory: sessionmaker[Sessi
             impact = restart_impact(session, run_id, from_stage=stage)
             expected = 2 if stage in (Stage.ACQUIRE, Stage.PREPARE, Stage.TRANSCRIBE) else 0
             assert impact.word_marks == expected
-            assert impact.has_editorial_work is bool(expected)
+            # #830: Enhance + match keeps the marks but can strand them.
+            rewritten = 1 if stage in (Stage.DIARIZE_EMBED, Stage.ENHANCE_MATCH) else 0
+            assert impact.review_lines_rewritten == rewritten
+            assert impact.has_editorial_work is bool(expected or rewritten)
         profiles = restart_stage_profiles(full)
         assert [p["word_marks"] for p in profiles] == [2, 2, 2, 0, 0, 0]
         assert [p["safe"] for p in profiles] == [False, False, False, True, True, True]
+        profiles = restart_stage_profiles(full, review_lines=1)
+        assert [p["review_lines"] for p in profiles] == [0, 0, 0, 1, 1, 0]
+        assert [p["safe"] for p in profiles] == [False, False, False, False, False, True]
 
 
 def test_restart_refusal_attributes_and_acknowledged_cascade(
@@ -128,10 +135,20 @@ def test_cli_restart_warning_and_bulk_consumers(
     assert "1 editorial-loss" in captured.out
 
 
-@pytest.mark.parametrize("stage", [Stage.DIARIZE_EMBED, Stage.ENHANCE_MATCH, Stage.FINALIZE])
+@pytest.mark.parametrize(
+    ("stage", "acknowledge"),
+    [
+        (Stage.DIARIZE_EMBED, True),
+        # #830: both keep the marks but rewrite the clean-up text under them,
+        # so the restart needs the acknowledgement.
+        (Stage.ENHANCE_MATCH, True),
+        (Stage.FINALIZE, False),
+    ],
+)
 def test_segment_preserving_restart_keeps_marks_without_acknowledgement(
     session_factory: sessionmaker[Session],
     stage: Stage,
+    acknowledge: bool,
 ) -> None:
     from voxint.adjudication.word_marks import effective_marks
     from voxint.db.models import StageRun, StageStatus
@@ -146,7 +163,11 @@ def test_segment_preserving_restart_keeps_marks_without_acknowledgement(
             )
         )
         session.commit()
-        restart_run(session, run_id, from_stage=stage)
+        if acknowledge:
+            with pytest.raises(RunRestartEditorialLossError):
+                restart_run(session, run_id, from_stage=stage)
+            session.rollback()
+        restart_run(session, run_id, from_stage=stage, acknowledge_editorial=acknowledge)
         session.commit()
         assert session.get(TranscriptSegment, segment_id) is not None
         assert effective_marks(session, run_id) == before

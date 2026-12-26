@@ -59,6 +59,7 @@ def test_neutral_types_remain_reexported() -> None:
 def test_mark_only_impact_is_editorial_work() -> None:
     assert RestartImpact(0, 0, 0, word_marks=1).has_editorial_work
     assert not RestartImpact(0, 0, 0).has_editorial_work
+    assert RestartImpact(0, 0, 0, review_lines_rewritten=1).has_editorial_work
 
 
 def test_cli_restart_help_mentions_marks(capsys: pytest.CaptureFixture[str]) -> None:
@@ -117,3 +118,52 @@ process.stdout.write(JSON.stringify({checked: box.checked, required: box.require
         [node, "-e", setup + scripts[0] + assertions], check=True, capture_output=True, text=True
     )
     assert json.loads(result.stdout) == {"checked": False, "required": True}
+
+
+def test_restart_script_shows_the_reviewed_lines_warning() -> None:
+    """#830: Enhance + match over reviewed lines needs the same checkbox, with
+    the server's wording rather than the 'permanently lost' sentence."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is required to exercise the template's restart controls")
+    path = Path(__file__).resolve().parents[2] / (
+        "src/voxint/api/templates/legacy_runs/_run_detail_body.html"
+    )
+    scripts = re.findall(r"<script>(.*?)</script>", path.read_text(), flags=re.DOTALL)
+    assert len(scripts) == 1
+    setup = """
+const assert = require('node:assert/strict');
+const controls = {};
+for (const id of ['restart-stage', 'restart-submit', 'restart-void-warn',
+  'restart-void-ack', 'restart-void-msg', 'restart-label-warn', 'restart-ack',
+  'restart-label-msg', 'restart-editorial-warn', 'restart-editorial-ack',
+  'restart-editorial-msg', 'restart-form']) {
+  controls[id] = {style: {}, required: false, checked: false, listeners: {},
+    addEventListener(event, fn) { this.listeners[event] = fn; }};
+}
+const sel = controls['restart-stage'];
+sel.selectedIndex = 0;
+sel.options = [
+  {dataset: {corrections: '0', verifications: '0', wordMarks: '0', reviewLines: '3',
+             reviewMsg: '3 lines with review work may get new clean-up text.'}},
+  {dataset: {corrections: '0', verifications: '0', wordMarks: '0', reviewLines: '0'}}
+];
+global.document = {getElementById(id) { return controls[id]; }};
+"""
+    assertions = """
+const box = controls['restart-editorial-ack'];
+const warning = controls['restart-editorial-warn'];
+assert.equal(box.required, true);
+assert.equal(warning.style.display, '');
+assert.equal(controls['restart-editorial-msg'].textContent,
+  '3 lines with review work may get new clean-up text.');
+sel.selectedIndex = 1;
+sel.listeners.change();
+assert.equal(box.required, false);
+assert.equal(warning.style.display, 'none');
+process.stdout.write('ok');
+"""
+    result = subprocess.run(
+        [node, "-e", setup + scripts[0] + assertions], check=True, capture_output=True, text=True
+    )
+    assert result.stdout == "ok"
