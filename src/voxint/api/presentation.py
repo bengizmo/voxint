@@ -440,6 +440,17 @@ _ERROR_PATTERNS: list[tuple[re.Pattern[str], str, str | None]] = [
         "recording location is not accessible",
         "Ask an administrator to check the media folder configuration.",
     ),
+    # The transcribe stage's check on the whisper service's per-segment word
+    # counts (#832, voxint.clients.base.WORD_COUNT_MISMATCH_MESSAGE).
+    # Retrying sends the same response back, so the advice is about versions.
+    (
+        re.compile(
+            r"word timings that do not line up with its segments", re.IGNORECASE
+        ),
+        "transcription service sent inconsistent word timings",
+        "No transcript was saved from this attempt. Check that the whisper service "
+        "runs the same Voxint release as the rest of the stack, then retry.",
+    ),
     (
         re.compile(r"\binference_failed\b", re.IGNORECASE),
         "model processing failed",
