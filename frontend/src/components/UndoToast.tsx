@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, apiFetch } from "../lib/api-client";
 import type { WriteGuard } from "../lib/editor-mutations";
-import { nameUndoText } from "../lib/naming";
+import { mergeUndoText, nameUndoText } from "../lib/naming";
 import type { WordMarksPayload } from "../lib/word-marks";
 import type { LabelsResult } from "./SpeakerRail";
 
@@ -163,10 +163,15 @@ export function UndoToast({
         setError(`Can't undo: ${err.detail}`);
         setRetryable(true);
         await onConflict?.();
-      } else if (err instanceof ApiError && err.status === 409 && undo.kind === "name") {
+      } else if (
+        err instanceof ApiError &&
+        err.status === 409 &&
+        (undo.kind === "name" || (undo.kind === "merge" && undo.oldName))
+      ) {
         // A rename's undo can be refused (renamed again, the name used since,
         // the window closed): the server's reason says which, and how to
-        // change the name back instead.
+        // change the name back instead. A merge that renamed a voice is
+        // undone with its rename, so it can be refused the same ways.
         setError(err.detail);
         await onConflict?.();
       } else if (err instanceof ApiError && err.status === 409) {
@@ -205,7 +210,9 @@ export function UndoToast({
   const label =
     undo.kind === "name"
       ? nameUndoText(undo)
-      : undo.kind === "enroll" && undo.speakerName
+      : undo.kind === "merge"
+        ? mergeUndoText(undo)
+        : undo.kind === "enroll" && undo.speakerName
         ? `Named ${undo.speakerName}.`
         : UNDO_COPY[undo.kind];
 

@@ -2461,7 +2461,10 @@ its old name now belongs to another speaker, if its new name has been used
 since (another voice assigned to it, or a speaker merged into it), if the
 speaker has reached a recording since that the rename did not list (a pipeline
 match or auto-enroll link), if the recording's ruling changed, or if the
-recording or its ruling has been deleted. The event keeps the recording's and
+recording or its ruling has been deleted. A rename that the console's
+**Same speaker across labels?** merge made (merging voices into a new name
+renames the one automatically saved placeholder among them) is undone with
+that merge: `undo-name` refuses it while the merge's rulings stand. The event keeps the recording's and
 the ruling's ids with no foreign key, so a name event never blocks deleting a
 run. A successful
 undo prints how many summaries and topic lists are up to date again and how

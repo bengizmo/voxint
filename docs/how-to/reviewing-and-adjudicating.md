@@ -407,6 +407,18 @@ example "Priya (Voice 1, 4 turns)":
    many turns and transcript segments move) before anything happens.
 4. Press **Confirm merge**.
 
+When you type a new name and one of the ticked voices is a **Voice N** that
+Voxint saved automatically, the merge renames that voice instead of adding a
+second person with the same voice. The preview says so before anything
+changes. If that voice is also in other recordings, the preview lists them,
+because the new name reaches them too, and the button reads **Rename Voice N
+everywhere and merge**. If two or more of the ticked voices were saved
+automatically, Voxint asks you to name one of them first, then merge.
+
+The toast after a merge offers one **Undo** for all of it, including the
+rename. You have five minutes, or one hour when the rename reached other
+recordings. The undo is refused if the name has been changed or used since.
+
 This is **run-local**: it records one ruling per label within *this* recording.
 It does **not** merge identities across your whole roster; that stays a
 deliberate action on the [Speakers page](managing-speakers-and-exporting.md),

@@ -20,6 +20,23 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   `docs/operations.md`.
 
 ### Fixed
+- **Merging voices into a new name no longer leaves a duplicate "Voice N"
+  behind** (#856). When one of the merged voices is a placeholder Voxint saved
+  automatically, the merge now renames that placeholder to the new name, with
+  the same confirmation as renaming it from its voice card (the preview lists
+  the other recordings the name reaches), and merges the other voices into it.
+  Before, it created a new speaker and kept the placeholder on the roster with
+  its own voiceprint, so later recordings of the same person could stop
+  matching, or match the hidden placeholder. The renamed speaker keeps its
+  voiceprint and also gains the voiceprint of the merged voice with the most
+  turns. One undo reverses the merge, the rename and the added voiceprint,
+  within the rename's window (one hour when it reached other recordings,
+  otherwise five minutes); the rename cannot be undone on its own while the
+  merge stands. Two or more placeholders in one merge are refused: name one
+  first, then merge. The merge preview gains a `naming` plan and the apply
+  takes its fingerprint as `naming_expected`; a stale or missing one is a 409
+  marked `X-Voxint-Conflict: naming-plan` carrying the fresh plan, or a null
+  plan when the merge would rename no voice now.
 - **The Speakers page and the editor now agree on which voices are unnamed.**
   The Speakers page put any voice called "Voice" plus a number under
   **Waiting for a name**, even one a person created or renamed to that name,

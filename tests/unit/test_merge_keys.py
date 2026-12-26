@@ -54,5 +54,6 @@ def test_apply_requires_exactly_one_target() -> None:
                 nonce="nonce123",
                 gates=None,  # type: ignore[arg-type]
                 expected={},  # required now; the XOR guard fires before it is read
+                windows=None,  # type: ignore[arg-type]  # likewise never read
                 **kwargs,
             )

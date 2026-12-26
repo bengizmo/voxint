@@ -65,7 +65,15 @@ from voxint.adjudication.ledger import (
     decision_exists,
     record_decision,
 )
-from voxint.adjudication.merge import MergeConflictError, MergeError, apply_merge, preview_merge
+from voxint.adjudication.merge import (
+    MergeConflictError,
+    MergeError,
+    MergeNamingChanged,
+    apply_merge,
+    plan_merge_naming,
+    preview_merge,
+    undo_inline_merge,
+)
 from voxint.adjudication.naming import (
     NameTakenError,
     NamingConfirmRequired,
@@ -121,7 +129,6 @@ from voxint.adjudication.undo import (
     UndoExpiredError,
     undo_decision,
     undo_enrollment,
-    undo_merge,
     undo_segment_decision,
 )
 from voxint.adjudication.word_marks import effective_marks, record_word_mark, undo_word_mark
@@ -734,6 +741,7 @@ def _undo_expires_at(row: AdjudicationDecision | SegmentWordMark, settings: Sett
 @router.post("/review/{run_id}/merge/preview")
 def merge_preview(
     run_id: uuid.UUID,
+    request: Request,
     operator: OperatorDep,
     session: SessionDep,
     token: Annotated[uuid.UUID, Form()],
@@ -754,6 +762,11 @@ def merge_preview(
     sentinel ``"new"`` (enroll ``new_name``) or an existing speaker's UUID.
     The confirm form it renders echoes the resolved speaker_id XOR
     display_name, so :func:`merge_apply` never has to disambiguate.
+
+    ``naming`` is the shared naming path's plan when the new name renames an
+    auto-saved placeholder among the voices (#856): the placeholder, the other
+    recordings the rename reaches, and the fingerprint the apply echoes as
+    ``naming_expected``. Null otherwise.
     """
     try:
         verify_claim(session, run_id, token)
@@ -774,8 +787,14 @@ def merge_preview(
             raise HTTPException(status_code=400, detail="that speaker no longer exists")
     try:
         preview = preview_merge(session, run_id, labels)
+        naming = (
+            plan_merge_naming(session, run_id, labels, display_name)
+            if display_name is not None
+            else None
+        )
     except MergeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    settings: Settings = request.app.state.settings
     expected = json.dumps(
         {
             impact.label: (
@@ -793,6 +812,7 @@ def merge_preview(
             "speakerName": target_speaker.display_name if target_speaker else display_name,
             "turnsMoved": preview.total_turns,
             "expected": json.loads(expected),
+            "naming": _plan_json(naming, settings) if naming is not None else None,
         }
     )
 
@@ -810,6 +830,7 @@ def merge_apply(
     expected: Annotated[str, Form()],
     speaker_id: Annotated[uuid.UUID | None, Form()] = None,
     display_name: Annotated[str | None, Form()] = None,
+    naming_expected: Annotated[str | None, Form()] = None,
 ) -> Response:
     """Rule that several labels are one speaker in this run — atomically.
 
@@ -819,6 +840,10 @@ def merge_apply(
     appends every ruling in one transaction with deterministic child
     idempotency keys, so a replay returns the original outcome and a partial
     apply is impossible.
+
+    A new name that renames a placeholder (#856) needs ``naming_expected``, the
+    fingerprint of the naming plan the preview showed. A missing or stale one
+    is a 409 carrying the fresh plan, marked as a naming-plan conflict.
     """
     try:
         run = verify_claim(session, run_id, token, for_update=True)
@@ -850,13 +875,33 @@ def merge_apply(
             target_speaker_id=speaker_id,
             target_name=display_name,
             expected=expected_ids,
+            windows=_undo_windows(settings),
+            naming_expected=naming_expected or None,
             user_id=identity.user_id,
         )
+    except (NamingConfirmRequired, NamingPlanChanged) as exc:
+        session.rollback()
+        return _naming_error(exc, settings)
+    except MergeNamingChanged as exc:
+        # The same envelope as a changed naming plan; a null plan means the
+        # merge would rename no voice now (#856).
+        session.rollback()
+        return JSONResponse(
+            {
+                "detail": str(exc),
+                "plan": _plan_json(exc.plan, settings) if exc.plan is not None else None,
+            },
+            status_code=409,
+            headers=_NAMING_CONFLICT_HEADERS,
+        )
     except MergeConflictError as exc:
+        session.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ConflictingReplayError as exc:
+        session.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except MergeError as exc:
+        session.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     # One event per merge (server-side coalescing): a merge is one operator
     # consolidation, keyed on a stable per-merge decision id (issue #162 activity).
@@ -869,14 +914,20 @@ def merge_apply(
             survivor_name=result.survivor_name,
             label_count=len(result.labels),
         )
-    undo = None
+    undo: dict[str, Any] | None = None
     if not result.is_replay:
+        # A merge that renamed a placeholder shares the rename's stamped
+        # window (#856): one hour when it reached other recordings.
+        expires_at = result.undo_expires_at or (
+            datetime.now(UTC) + timedelta(seconds=settings.UNDO_GRACE_SECONDS)
+        )
         undo = {
             "kind": "merge",
             "mergeNonce": nonce,
-            "expiresAt": (
-                datetime.now(UTC) + timedelta(seconds=settings.UNDO_GRACE_SECONDS)
-            ).isoformat(),
+            "expiresAt": expires_at.isoformat(),
+            "speakerName": result.survivor_name,
+            "oldName": result.renamed_from,
+            "otherRecordings": result.other_recordings,
         }
     return _labels_response(
         request, session, run, undo=undo, include_speakers=True,
@@ -3357,7 +3408,9 @@ def undo_merge_action(
     _require_csrf(request, CSRF_CLAIM, csrf_token)
     settings: Settings = request.app.state.settings
     try:
-        undo_merge(
+        # One undo for the whole merge, including a placeholder rename it made
+        # (#856); any refusal rolls all of it back.
+        result = undo_inline_merge(
             session,
             run_id=run_id,
             merge_nonce=merge_nonce,
@@ -3367,13 +3420,28 @@ def undo_merge_action(
             user_id=identity.user_id,
         )
     except (UndoDriftError, UndoExpiredError) as exc:
+        session.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ConflictingReplayError as exc:
+        session.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except UndoError as exc:
+    except (UndoError, NamingError) as exc:
+        session.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     session.commit()
-    return _labels_response(request, session, run, include_speakers=True)
+    if result.name_undo is None:
+        return _labels_response(request, session, run, include_speakers=True)
+    return _labels_response(
+        request,
+        session,
+        run,
+        include_speakers=True,
+        undone={
+            "assetsRestored": result.name_undo.assets_restored,
+            "assetsRegenerated": result.name_undo.assets_regenerated,
+            "note": asset_report_text(result.name_undo),
+        },
+    )
 
 
 @router.post("/review/{run_id}/undo/decide")

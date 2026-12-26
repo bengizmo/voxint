@@ -4,7 +4,13 @@ import { ApiError, apiFetch } from "../lib/api-client";
 import type { WordMarkUndo } from "../lib/word-marks";
 import type { WriteGuard } from "../lib/editor-mutations";
 import { withEnrolledName } from "../lib/enroll-undo";
-import type { NameTaken, NameUndo } from "../lib/naming";
+import {
+  mergeRenameCopy,
+  type MergeUndo,
+  type NameTaken,
+  type NameUndo,
+  type NamingPlan,
+} from "../lib/naming";
 import { useNamingFlow } from "./NamingConfirm";
 import { countNoun, formatTime } from "../lib/format";
 import type { SilentVoice } from "../lib/silent-voices";
@@ -41,7 +47,7 @@ export type UndoPayload =
   // toast can name the person the operator just created.
   | { kind: "enroll"; decisionId: string; expiresAt: string; speakerName?: string }
   | NameUndo
-  | { kind: "merge"; mergeNonce: string; expiresAt: string }
+  | MergeUndo
   | { kind: "decide"; decisionId: string; expiresAt: string }
   | { kind: "relabel"; decisionId: string; expiresAt: string }
   // A fresh split (issue #833): undo joins the line back while its revision
@@ -534,6 +540,10 @@ interface MergePreview {
   speakerName: string;
   turnsMoved: number;
   expected: Record<string, string | null>;
+  // Set when the new name renames an auto-saved voice among these (#856):
+  // the rename, the other recordings it reaches, and the fingerprint the
+  // apply sends back so the server applies exactly what was shown.
+  naming?: NamingPlan | null;
 }
 
 function MergePanel({
@@ -624,6 +634,7 @@ function MergePanel({
       body.append("expected", JSON.stringify(preview.expected));
       if (preview.speakerId) body.append("speaker_id", preview.speakerId);
       else if (newName.trim()) body.append("display_name", newName.trim());
+      if (preview.naming) body.append("naming_expected", preview.naming.fingerprint);
       for (const l of preview.labels) body.append("labels", l);
       const res = await apiFetch(`/review/${runId}/merge`, {
         method: "POST",
@@ -642,6 +653,13 @@ function MergePanel({
     } catch (err) {
       if (err instanceof ApiError && err.conflictKind === "claim") {
         onClaimLost();
+      } else if (err instanceof ApiError && err.conflictKind === "naming-plan") {
+        // The voice it renames changed after the preview (renamed, or now in
+        // other recordings). The fresh plan may be null, meaning no voice is
+        // renamed now; either way the operator previews again to see what it
+        // does.
+        setPreview(null);
+        setError("This voice or name changed since the preview. Preview again before merging.");
       } else if (err instanceof ApiError && err.status === 409) {
         // A ruling changed one of these labels after the preview. The claim is
         // fine; the operator previews again to see the current impact (#728).
@@ -660,6 +678,7 @@ function MergePanel({
   if (labelStates.length < 2) return null;
   const nameOf = (label: string) =>
     labelStates.find((state) => state.label === label)?.displayName ?? humanizeLabel(label);
+  const rename = preview?.naming ? mergeRenameCopy(preview.naming) : null;
 
   return (
     <div className="card my-2">
@@ -741,13 +760,33 @@ function MergePanel({
               {preview.speakerName} (
               {countNoun(preview.turnsMoved, "turn")} moved).
             </p>
+            {rename && (
+              <div className="text-sm my-1">
+                {rename.title && <p>{rename.title}</p>}
+                {rename.recordings.length > 0 && (
+                  <ul>
+                    {rename.recordings.map((r) => (
+                      <li key={r.runId}>
+                        <a href={r.href}>{r.title}</a>
+                      </li>
+                    ))}
+                    {rename.more > 0 && <li>and {rename.more} more</li>}
+                  </ul>
+                )}
+                {rename.lines.map((line) => (
+                  <p key={line} className="muted">
+                    {line}
+                  </p>
+                ))}
+              </div>
+            )}
             <button
               type="button"
               onClick={() => void doMerge()}
               disabled={busy || mergeBusy}
               className="secondary text-sm mr-2"
             >
-              {mergeBusy ? "Merging…" : "Confirm merge"}
+              {mergeBusy ? "Merging…" : (rename?.confirmLabel ?? "Confirm merge")}
             </button>
             <button
               type="button"

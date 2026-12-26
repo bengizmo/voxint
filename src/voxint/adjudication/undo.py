@@ -480,8 +480,14 @@ def undo_merge(
     idempotency_key: str,
     grace_seconds: float,
     user_id: uuid.UUID | None = None,
+    expires_at: datetime | None = None,
 ) -> dict[str, object]:
-    """Undo every child ruling of a run-local merge; caller owns the transaction."""
+    """Undo every child ruling of a run-local merge; caller owns the transaction.
+
+    ``expires_at``, when given, is the deadline stamped when the merge was
+    applied (a merge that renamed a placeholder takes the rename's window,
+    #856); otherwise the window is ``grace_seconds`` from each child ruling.
+    """
     children = list(
         session.execute(
             select(AdjudicationDecision)
@@ -520,12 +526,18 @@ def undo_merge(
                 for child in children
                 if (revoke := existing[child.id]) is not None
             },
+            "child_decision_ids": [child.id for child in children],
             "archived_speaker_ids": replay_archived_ids,
             "is_replay": True,
         }
 
     now = datetime.now(UTC)
-    for child in children:
+    if expires_at is not None:
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+        if expires_at <= now:
+            raise UndoExpiredError("the merge undo grace window has passed")
+    for child in children if expires_at is None else ():
         created_at = child.created_at
         if created_at.tzinfo is None:
             created_at = created_at.replace(tzinfo=UTC)
@@ -576,6 +588,7 @@ def undo_merge(
         "revoke_decision_ids": {
             label: revoke.id for label, revoke in revokes.items()
         },
+        "child_decision_ids": child_ids,
         "archived_speaker_ids": archived_ids,
         "is_replay": False,
     }
