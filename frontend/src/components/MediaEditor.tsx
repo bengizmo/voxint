@@ -2053,7 +2053,7 @@ export function MediaEditor({
                     ))}
                   </ul>
                 )}
-                <ExportTurnsNote turns={current.exportTurns} />
+                <ExportTurnsNote turns={current.exportTurns} advice />
                 <textarea
                   ref={editRef}
                   value={editText}
