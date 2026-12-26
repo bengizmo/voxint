@@ -200,9 +200,10 @@ def test_word_range_beats_whole_segment_scope(
         session.commit()
         whole_id = whole.id
     token = _claim(client, run_id)
-    _split(client, run_id, seg_id, token, at=2)
-    # Whole-segment override first, then a finer word-range override on child [2,4).
+    # Whole-segment override first (before the split: a split line refuses a
+    # whole-line ruling, #833), then a finer word-range override on child [2,4).
     _reassign(client, run_id, seg_id, token, action="assign", speaker_id=whole_id)
+    _split(client, run_id, seg_id, token, at=2)
     _reassign(client, run_id, seg_id, token, action="assign", speaker_id=other, start=2, end=4)
     rows = _export(client, run_id)
     # Child [0,2) follows the whole-segment override; child [2,4) the finer range.
@@ -356,8 +357,9 @@ def test_ranged_inherit_falls_back_to_whole_segment_not_label(
         session.commit()
         whole_id = whole.id
     token = _claim(client, run_id)
+    # Whole-seg first: a split line refuses a whole-line ruling (#833).
+    _reassign(client, run_id, seg_id, token, action="assign", speaker_id=whole_id)
     _split(client, run_id, seg_id, token, at=2)
-    _reassign(client, run_id, seg_id, token, action="assign", speaker_id=whole_id)  # whole-seg
     _reassign(client, run_id, seg_id, token, action="assign", speaker_id=other, start=2, end=4)
     # Inherit the child range: it must fall back to the WHOLE-SEGMENT speaker.
     _reassign(client, run_id, seg_id, token, action="inherit", start=2, end=4)

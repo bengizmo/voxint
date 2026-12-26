@@ -1,0 +1,156 @@
+"""Which runs count toward "needs review": the one rule every page shares.
+
+A recording can be processed more than once. Each re-run adds a new
+``pipeline_runs`` row, and the older rows keep their voices and rulings. If
+every completed run counted, a file processed three times would ask for three
+reviews, and Home, Media, Runs and Speakers would disagree about how much work
+is left (UX audit B1). So:
+
+- The **current run** of a media item is its newest completed, non-archived
+  run, ordered by ``(created_at, id)``. ``id`` breaks a tie between runs with
+  the same timestamp, the same tiebreak the run listing and the speaker
+  aggregates use.
+- A completed, non-archived run that is not the current run is **superseded**
+  (an "Older run" on ``/runs``). A newer run that is still processing or that
+  failed supersedes nothing: until it completes, the previous transcript is
+  still the one to review.
+- A run **counts toward review** when it is the current run of a media item
+  that is in the library: not in the trash, not purged, and not benchmark
+  media (benchmark runs use a reserved ``benchmark/`` source path and are not
+  operator recordings).
+
+The rule exists twice, side by side here, the way the resolver keeps its SQL
+mirror beside the Python state machine: :func:`pick_current_runs` for code that
+already holds the rows (the speaker aggregates) and the correlated SQL
+predicates for the page queries. Integration tests check that the two agree.
+
+The SQL predicates are correlated ``NOT EXISTS`` probes keyed on
+``pipeline_runs.media_item_id`` (indexed), so they cost one index lookup per
+outer run and never a per-row query from Python.
+"""
+
+import uuid
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Final
+
+from sqlalchemy import ColumnElement, and_, select, tuple_
+from sqlalchemy.orm import aliased
+from sqlalchemy.orm.util import AliasedClass
+
+from voxint.db.models import MediaItem, PipelineRun, RunStatus
+
+# Media under this prefix belongs to the benchmark runner, not the operator.
+BENCHMARK_SOURCE_PREFIX: Final[str] = "benchmark/"
+
+RunEntity = type[PipelineRun] | AliasedClass[PipelineRun]
+
+
+@dataclass(frozen=True)
+class RunKey:
+    """The fields the rule reads from one run."""
+
+    run_id: uuid.UUID
+    media_item_id: uuid.UUID
+    status: str
+    archived: bool
+    created_at: datetime
+
+
+def _order_key(run: RunKey) -> tuple[datetime, uuid.UUID]:
+    # Python orders UUIDs by their 128-bit value and Postgres orders them
+    # bytewise; the two agree, so the tiebreak matches ``ORDER BY id``.
+    return (run.created_at, run.run_id)
+
+
+def is_candidate(run: RunKey) -> bool:
+    """A run that could be the current run: completed and not archived."""
+    return run.status == RunStatus.COMPLETED.value and not run.archived
+
+
+def pick_current_runs(runs: Iterable[RunKey]) -> dict[uuid.UUID, uuid.UUID]:
+    """``media_item_id -> run_id`` of each media item's current run.
+
+    Media with no completed, non-archived run has no entry.
+    """
+    best: dict[uuid.UUID, RunKey] = {}
+    for run in runs:
+        if not is_candidate(run):
+            continue
+        held = best.get(run.media_item_id)
+        if held is None or _order_key(run) > _order_key(held):
+            best[run.media_item_id] = run
+    return {media_id: run.run_id for media_id, run in best.items()}
+
+
+def superseded_run_ids(runs: Iterable[RunKey]) -> frozenset[uuid.UUID]:
+    """Completed, non-archived runs that a newer completed run replaced."""
+    materialized = list(runs)
+    current = set(pick_current_runs(materialized).values())
+    return frozenset(
+        run.run_id for run in materialized if is_candidate(run) and run.run_id not in current
+    )
+
+
+def _candidate(run: RunEntity) -> ColumnElement[bool]:
+    return and_(
+        run.status == RunStatus.COMPLETED.value,
+        run.archived_at.is_(None),
+    )
+
+
+def newer_completed_run_exists(run: RunEntity = PipelineRun) -> ColumnElement[bool]:
+    """EXISTS a newer completed, non-archived run of the same media item.
+
+    ``run`` is the outer run entity (``PipelineRun`` or an alias of it); the
+    probe correlates to it.
+    """
+    newer = aliased(PipelineRun)
+    return (
+        select(1)
+        .where(
+            newer.media_item_id == run.media_item_id,
+            _candidate(newer),
+            tuple_(newer.created_at, newer.id) > tuple_(run.created_at, run.id),
+        )
+        .correlate(run)
+        .exists()
+    )
+
+
+def is_superseded(run: RunEntity = PipelineRun) -> ColumnElement[bool]:
+    """A completed, non-archived run that a newer completed run replaced."""
+    return and_(_candidate(run), newer_completed_run_exists(run))
+
+
+def is_current_run(run: RunEntity = PipelineRun) -> ColumnElement[bool]:
+    """The newest completed, non-archived run of its media item."""
+    return and_(_candidate(run), ~newer_completed_run_exists(run))
+
+
+def media_in_library(media: type[MediaItem] | AliasedClass[MediaItem] = MediaItem) -> (
+    ColumnElement[bool]
+):
+    """Media an operator reviews: not trashed, not purged, not benchmark."""
+    return and_(
+        media.trashed_at.is_(None),
+        media.purged_at.is_(None),
+        ~media.source_path.startswith(BENCHMARK_SOURCE_PREFIX),
+    )
+
+
+def counts_toward_review(run: RunEntity = PipelineRun) -> ColumnElement[bool]:
+    """The run is its media item's current run and the media is in the library.
+
+    Correlates to ``run`` and reaches the media item through its own probe, so
+    callers need not join ``media_items``.
+    """
+    media = aliased(MediaItem)
+    in_library = (
+        select(1)
+        .where(media.id == run.media_item_id, media_in_library(media))
+        .correlate(run)
+        .exists()
+    )
+    return and_(is_current_run(run), in_library)

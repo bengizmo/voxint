@@ -418,7 +418,7 @@ def _library_context(
         folder_groups = []
         ungrouped_items = rows
     else:
-        folder_groups, ungrouped_items = group_by_folder(rows)
+        folder_groups, ungrouped_items = group_by_folder(rows, archived=archived)
     summary = media_summary(folder_groups, ungrouped_items)
     secret = request.app.state.csrf_secret
     # The archive-view toggle target: the same sort/layout in the opposite view.

@@ -18,7 +18,7 @@ import {
   isHumanRuling,
   partition,
   summary,
-  whyText,
+  whyExplanation,
   type LabelStateShape,
 } from "../lib/speaker-bands";
 import type { Segment } from "./TranscriptPlayer";
@@ -38,7 +38,10 @@ export type UndoPayload =
   | { kind: "enroll"; decisionId: string; expiresAt: string; speakerName?: string }
   | { kind: "merge"; mergeNonce: string; expiresAt: string }
   | { kind: "decide"; decisionId: string; expiresAt: string }
-  | { kind: "relabel"; decisionId: string; expiresAt: string };
+  | { kind: "relabel"; decisionId: string; expiresAt: string }
+  // A fresh split (issue #833): undo joins the line back while its revision
+  // still matches.
+  | { kind: "split"; segmentId: string; revision: string; expiresAt: string };
 
 interface SpeakerRailProps {
   runId: string;
@@ -306,7 +309,7 @@ function SpeakerCard({
   onDismissHeard?: (heard: HeardNameView) => void;
 }) {
   const copy = headline(state);
-  const explanation = whyText(state);
+  const explanation = whyExplanation(state);
 
   return (
     <div
@@ -382,7 +385,17 @@ function SpeakerCard({
                 ? "Why this match?"
                 : "Why no match?"}
           </summary>
-          <p className="muted text-sm">{explanation}</p>
+          <p className="muted text-sm">{explanation.summary}</p>
+          {explanation.details.length > 0 && (
+            <details className="match-why-details">
+              <summary className="text-sm">Details</summary>
+              <ul className="muted text-sm">
+                {explanation.details.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </details>
+          )}
         </details>
       )}
       {writable && reviewToken && (

@@ -25,7 +25,7 @@ from voxint.adjudication.ledger import (
     record_decision,
 )
 from voxint.adjudication.resolver import effective_decisions, newest_in_scope
-from voxint.adjudication.splits import child_ranges
+from voxint.adjudication.splits import active_cut_indices, child_ranges
 from voxint.db.models import (
     AdjudicationDecision,
     Decision,
@@ -434,6 +434,13 @@ def undo_segment_decision(
         not in child_ranges(session, segment)
     ):
         raise UndoDriftError("this part of the segment was split again after this ruling")
+    if original.start_word_index is None and active_cut_indices(session, segment.id):
+        # A whole-line ruling is refused on a split line (issue #833); its undo
+        # would write one, so refuse that too.
+        raise UndoDriftError(
+            "This line was split after this change. Join it back into one line,"
+            " then change its speaker."
+        )
 
     compensating = record_decision(
         session,

@@ -99,6 +99,7 @@ def record_decision(
     voids_decision_id: uuid.UUID | None = None,
     user_id: uuid.UUID | None = None,
     is_undo: bool = False,
+    retires_existing_range: bool = False,
 ) -> AdjudicationDecision:
     """Append a ruling; replaying an identical request returns the existing row.
 
@@ -122,7 +123,15 @@ def record_decision(
 
     Keys starting with ``UNDO_KEY_PREFIX`` are reserved for undo writes, which
     pass ``is_undo=True``; any other write under one is a conflict (#726).
+
+    ``retires_existing_range`` (issue #833) is for the split join's resets: an
+    ``inherit`` that only retires a word range the ledger already holds. It skips
+    the word-count bound, because a line whose text was re-enhanced since its
+    split has no derivable words, yet its old piece rulings must still be retired.
+    It requires an ``inherit`` and an existing ruling in that exact scope.
     """
+    if retires_existing_range and decision is not Decision.INHERIT:
+        raise WordRangeError("only an inherit can retire an existing word range")
     if idempotency_key.startswith(UNDO_KEY_PREFIX) and not is_undo:
         raise ConflictingReplayError(idempotency_key)
     _validate_word_range(
@@ -131,6 +140,7 @@ def record_decision(
         transcript_segment_id,
         start_word_index,
         end_word_index,
+        existing_only=retires_existing_range,
     )
 
     def _lookup() -> AdjudicationDecision | None:
@@ -187,6 +197,8 @@ def _validate_word_range(
     transcript_segment_id: uuid.UUID | None,
     start_word_index: int | None,
     end_word_index: int | None,
+    *,
+    existing_only: bool = False,
 ) -> None:
     """Guard the word-range scope before it reaches the ledger (issue #59 slice 3).
 
@@ -222,6 +234,22 @@ def _validate_word_range(
         raise WordRangeError(
             f"segment {transcript_segment_id} does not belong to run {pipeline_run_id}"
         )
+    if existing_only:
+        # Retiring a scope the ledger already holds needs no word count; the
+        # earlier ruling in that exact range was validated when it was written.
+        held = session.execute(
+            select(AdjudicationDecision.id)
+            .where(
+                AdjudicationDecision.pipeline_run_id == pipeline_run_id,
+                AdjudicationDecision.transcript_segment_id == transcript_segment_id,
+                AdjudicationDecision.start_word_index == start_word_index,
+                AdjudicationDecision.end_word_index == end_word_index,
+            )
+            .limit(1)
+        ).first()
+        if held is None:
+            raise WordRangeError("no earlier ruling holds that word range to retire")
+        return
     count = word_count(parent)
     if count is None:
         raise WordRangeError(

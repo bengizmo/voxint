@@ -1484,7 +1484,8 @@ The same API serves a browser console (HTTP Basic, `VOXINT_USER` /
   or word range whose newest ruling is an `assign`. A line whose speaker
   change was undone, or that was reset to follow its label, blocks nothing.
   A word-range ruling still counts after a later split stops matching it,
-  because it applies again if that boundary comes back.
+  because it applies again if that boundary comes back. Joining a line back
+  appends an `inherit` in each such range, so after a join they block nothing.
   The restart still voids those older rows before it deletes the segments,
   so the ledger keeps them as history.
 
@@ -1618,10 +1619,62 @@ materially enhanced; otherwise split mode reports plainly that the segment canno
 be split rather than guessing at boundaries. Splitting and inline editing are
 **mutually exclusive**: a segment that has been split cannot then be edited (and a
 segment with an operator correction cannot be split): the box is disabled with a
-short note, because a split's text is word-derived and a free-form edit would have
-nowhere faithful to live. A segment can be cut once (into two children); splitting
-an already-split segment into more parts is refused in this release, and there is
-no un-split control. A mis-split is cleared by re-transcribing the run. Like
+note to join the line back, edit it, then split it again, because a split's text
+is word-derived and a free-form edit would have nowhere faithful to live. A
+segment can have one active cut (two children); a second, different cut is
+refused until the line is joined back.
+
+Review state around a split (issue #833): a new cut clears the parent's verified
+mark. Verification stays parent-scoped: the walk stops on every piece of an
+unverified line, the earlier pieces offer **Next piece** (no write), and the last
+piece offers **Verify this line (all pieces)**, which posts the parent's
+`/verify`. The `N of M` counter counts parent segments, so a split line counts
+once. The split request carries an optional `nonce` (stored as the cut's
+`idempotency_key`). A known nonce adopts the split it made before any other
+check, so a retry never cuts again or fails, even after a join, a text
+correction, or a different re-split. A new nonce for a word that another request already cut is a 409
+("already split at that word"), so a success is never returned without its key
+stored. A whole-line speaker ruling (`/relabel` without a word range) on a split
+line is a 409 too, matching the console, which offers only the per-piece
+pickers there. A retry of a whole-line ruling that succeeded before the split
+(same nonce) adopts it. Undoing such a ruling once the line is split is refused,
+since the undo would write a whole-line ruling. A whole-line ruling made before
+the split still applies to the pieces and to the joined line.
+
+**Join a split back** with `POST /review/{run}/undo/split` (claim token, claim
+CSRF token, `segment_id`, `revision`, `nonce`). It is both the split's undo toast
+and the line's **Join back into one line** control, and it has no grace window.
+
+| Field | Meaning |
+|---|---|
+| `revision` | The piece's `splitRevision`: a digest of the line's active cut ids and its segment-scope rulings. Any newer cut or speaker ruling on the line makes the join a 409, and nothing is written. |
+| `nonce` | The join's idempotency key. The console sends `join:<revision>` from both controls, so a retry adopts the first join; the same key on another line is a 409. |
+
+The response is the label-states shape every undo returns, plus `joined`: true
+when the line has no active cut afterwards. A replayed join after the line was
+split again returns 200 with the current, split state and `joined: false`; the
+console only announces a join when `joined` is true. The revision does not cover
+label-scope rulings: relabelling the whole voice changes what the pieces follow
+but not the pieces' own rulings, which are all a join resets.
+
+A split line whose text is later re-enhanced (its words no longer derive pieces)
+renders whole but keeps its active cut and its `splitRevision`. The console
+treats it as split (no text edit, no whole-line speaker), says why, and offers
+the join; the join's resets retire the held word ranges without needing a word
+count.
+
+A join never deletes the cut. It stamps the write-once tombstone `joined_at`,
+`joined_by`, `join_key` (revision 0074, trigger-enforced; every other column is
+immutable), and only active cuts derive children, so the same word can be cut
+again later as a new row. In the same transaction it appends an `inherit` in
+every word range of the segment whose newest ruling is an `assign`, so no later
+split, at the same word or a different one, revives a piece's old speaker; a
+ruling made after the join is newer and wins. The parent's verified mark survives
+the join only when no reset was needed. Downgrading past revision 0074 refuses
+while any joined cut exists, since 0073 cannot represent one; delete those rows
+by hand first only if losing that history is acceptable. Clean-up marks and highlights are stored
+on the parent's word coordinates, so a split and a join neither move nor
+duplicate them. A mis-split can also still be cleared by re-transcribing the run. Like
 inline editing, splitting needs the browser island: with JavaScript off the
 transcript still lists any already-derived child lines, but no new split can be
 made.
@@ -1629,10 +1682,11 @@ made.
 **Reassign a split child to the right speaker.** A split's two halves start out
 sharing the parent segment's single resolved speaker, which is rarely what you
 want. The point of splitting a mis-merged segment is to give each half its own
-speaker. After a split, each derived child line shows a small **speaker:**
-dropdown listing your active roster; pick a speaker to reassign just that child,
-or pick **↺ inherit (follow the segment)** to clear that child's own speaker so
-it follows the segment again (a whole-segment reassignment if one exists,
+speaker. After a split, each derived child line shows a small picker that reads
+"Same as the line: <name>" (the island's `lineSpeaker`) until the child has a
+speaker of its own; pick a speaker to reassign just that child, or pick
+**Follow the line's speaker** (an `inherit` ruling) to clear that child's own
+speaker so it follows the segment again (a whole-segment reassignment if one exists,
 otherwise the diarization label). The choice is scoped to that child's exact
 word-range and stored as an append-only ruling on the immutable parent. It
 survives a later whole-label decision and, because it is append-only, an
@@ -1640,12 +1694,11 @@ survives a later whole-label decision and, because it is append-only, an
 word-range reassignment takes precedence over a whole-segment reassignment,
 which takes precedence over the label. Only active roster identities are offered (a merged or archived
 speaker cannot attract a new ruling); a run with no roster yet shows only the
-inherit option. Like the rest of the review loop, the picker needs the browser
+**Follow the line's speaker** option. Like the rest of the review loop, the picker needs the browser
 island and a held claim: with JavaScript off the child lines still render with
 their resolved speakers, but there is no per-child picker. (Correcting a split
-child's *text* per-range, and un-splitting an already-reassigned segment, are not
-yet available; clear a mistaken reassignment with **↺ inherit**, or re-transcribe
-to clear the split entirely.)
+child's *text* per-range is not available; join the line back, edit it, and split
+it again. Clear a mistaken reassignment with **Follow the line's speaker**.)
 
 **Waveform strip (who spoke when).** The transcript pages (read-only and
 review) draw a compact waveform under the audio player, tinted per speaker with
@@ -2257,8 +2310,9 @@ agreement) are skipped and left for manual review.
 
 Auto-enrollment is on by default (`AUTO_ENROLL=true` in `.env`). Set
 `AUTO_ENROLL=false` to disable it and leave all labels for human adjudication.
-Auto-enrolled speakers appear in the roster's "Unnamed voices" section with
-sequential display names. They carry full embeddings and participate in
+Auto-enrolled speakers appear in the roster's "Waiting for a name" section with
+sequential display names (named but unverified speakers sit under "Named, not
+yet confirmed"). They carry full embeddings and participate in
 cross-run matching the same way manually enrolled speakers do.
 
 Adjudication decisions from auto-enrollment use `Decision.AUTO_ENROLL` and
@@ -2409,7 +2463,20 @@ finished, so the review flow below becomes reachable only after onboarding compl
 
 1. **Queue**: the Media library (`/media`) lists recordings; its **Needs review**
    filter (`/media?status=needs_review`, where the old `/review` queue URL now
-   redirects) shows the ones awaiting a human ruling.
+   redirects) shows the ones awaiting a human ruling. Home, Media, Runs and
+   Speakers share one rule for what counts
+   (`voxint.adjudication.review_scope`): a run counts only when it is its media
+   item's current run (newest completed, non-archived run by
+   `(created_at, id)`) and the media is not trashed, purged or under
+   `benchmark/`. A newer run still processing or failed supersedes nothing.
+   Superseded runs show as **Older run** on `/runs` and are left out of the
+   Needs attention tab, the `?review=needed` filter and every count; one with
+   open labels is in neither `needed` nor `resolved` (it is not review work).
+   The editor's default run uses the same rule. Speakers' review figures (the
+   TO DO strip, and the unused-voice filter for the waiting sections) use it
+   too. Verification, lifetime statistics and insights pick the current run
+   the same way but keep trashed and benchmark media; only purged media drops
+   out.
 2. **Claim**: claiming a run gives you an exclusive slot for
    `REVIEW_CLAIM_TTL_SECONDS` (default 30 min); a closed tab self-releases
    when the TTL lapses, so the queue never dams. With several operators,

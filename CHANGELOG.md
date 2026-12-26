@@ -7,6 +7,15 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 ## [Unreleased]
 
 ### Added
+- **A split line can be joined back** (#833). Right after a split, a note offers
+  **Undo**, and either piece has **Join back into one line** under the edit box.
+  Joining restores the original line's text and speaker, and resets any speaker
+  given to a piece so a later split (at the same word or another) starts fresh.
+  A join refuses with a reason when the line changed in another tab since you
+  opened it. Database revision 0074 keeps the split table append-only: a join
+  stamps the cut instead of deleting it, and a trigger keeps the cut's own
+  columns unchangeable.
+
 - **Two named plain-text layouts, `reading` and `clock`** (#833). `--style
   reading` (`?style=reading`) puts the recording's name, as the reading view
   shows it, on the first line, then the untimed speaker turns with a blank
@@ -77,6 +86,29 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   cleaned one. Each clean-up attempt records its counts in its stage metrics.
 
 ### Changed
+- **"Why no match?" in plain words** (UX audit P10). The editor's explanation
+  is now a sentence built from the same evidence, about the time the
+  recording was processed, for example "When this recording was processed,
+  Voxint knew only one person, Ada, and this voice didn't sound like them." It
+  covers no known people yet, too little speech, a voice below the match
+  threshold, a close second candidate and low agreement across the voice's
+  speech. The raw scores sit under a **Details** disclosure. Matching numbers
+  and thresholds are unchanged.
+
+- **Reviewing a split line** (#833). A new split clears the line's verified
+  mark, since its speakers changed. The review loop now stops on each piece; an
+  earlier piece offers **Next piece**, and the last piece offers **Verify this
+  line (all pieces)**. The counter still counts the line once. A piece's
+  speaker picker reads "Same as the line: <name>" with a **Follow the line's
+  speaker** choice, in place of "speaker: inherit". A piece's text stays
+  read-only, and the editor now says how to change it: join the line back,
+  edit it, then split it again. A whole-line speaker change on a split line is
+  now refused by the server too (the editor already offered only the per-piece
+  pickers there).
+- **The guided tutorial says Split and Clean up need word timings** (#833). Its
+  sample clip has none, so the Check the words step says to try them on your
+  own recordings.
+
 - **The Speakers page no longer shows "N name suggestions to review".** It
   linked to the retired review workbench, which now opens the editor, where
   those stored suggestions (from `voxint enrich names`) were not shown, so the
@@ -251,6 +283,42 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   file before the console is swapped in, so a failed copy leaves the previous
   console working. A development checkout whose console code differs is still
   built with Node 22, and `doctor` says which case applies.
+
+- **One rule for "needs review" on Home, Media, Runs and Speakers** (UX audit
+  B1). The pages used to count differently: Home counted every finished run,
+  including the older runs of a recording processed again, while the Media
+  folder badge counted only runs paused for a ruling and so read "all reviewed"
+  over a folder of unreviewed files. Now every page counts one run per
+  recording, the newest one that finished and is not archived, and leaves out
+  recordings in the trash and benchmark media. A newer run still processing or
+  one that failed replaces nothing. On **Runs**, a run that a newer run
+  replaced shows a muted **Older run** in place of "N voices need review", has
+  no **Review** link, and is left out of the **Needs attention** tab (runs of
+  trashed, removed or benchmark recordings say so too). Home's card now reads
+  **recordings to review**. When a re-run failed, Media shows **Latest run
+  failed** beside the earlier run's count, the folder badge counts the file
+  once, and opening the recording shows that earlier run: the editor now opens
+  the run the counts use, never a newer archived one. The rule lives in one
+  module (`voxint.adjudication.review_scope`). Speakers uses it two ways: the
+  review work (the TO DO strip and the voices waiting for a name) leaves out
+  trashed and benchmark recordings as Home does, so a placeholder voice heard
+  only on a trashed recording is hidden with the unused voices. Confirmation,
+  **Known speakers**, lifetime numbers and insights still count every
+  recording that has not been removed, so trashing the recording a person was
+  confirmed on does not unconfirm them. A recording permanently removed from
+  the trash no longer counts: its audio is gone, so a confirmation made only
+  on it no longer makes that person confirmed.
+- **Speakers sections match the TO DO strip** (UX audit B1). "Unnamed voices"
+  held named speakers such as the tutorial's "Jordan Rivera (Tutorial)" and
+  counted differently from "N voices waiting for a name". The page now has
+  **Waiting for a name** (voices still called "Voice N") and **Named, not yet
+  confirmed**, each heading counting its own cards. The TO DO strip keeps its
+  short nudge (5 minutes or more of speech, or saved automatically, up to
+  five) and now names those voices as "N voices to check first".
+- **Home no longer says "Speaker verified" for new speaker rows** (UX audit
+  B1). The feed listed every new speaker row that way, including the voices
+  Voxint saves by itself, so it contradicted Speakers' "0 verified by you". It
+  now reads **Voice saved automatically** or **Speaker added**.
 
 - **Long vocabularies no longer fail long recordings on small GPUs** (#838).
   On the CUDA images, when a batched transcription runs out of GPU memory

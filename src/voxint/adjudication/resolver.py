@@ -13,8 +13,9 @@ is where they meet, at read time:
 A label is **unresolved** when it has neither an effective human decision nor
 a grounded cosine proposal. A label **needs ruling** (issue #472) when it is
 unresolved OR is a confirmable auto-enrolled label whose live evidence yields
-a candidate the operator can one-click confirm. A COMPLETED run with at least
-one needs-ruling label is in the adjudication queue.
+a candidate the operator can one-click confirm. A run that counts toward review
+(its media item's current run, see :mod:`voxint.adjudication.review_scope`)
+with at least one needs-ruling label is in the adjudication queue.
 """
 
 import enum
@@ -38,6 +39,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session, aliased, joinedload
 
+from voxint.adjudication.review_scope import counts_toward_review
 from voxint.api.presentation import title_from_snapshot
 from voxint.db.models import (
     AdjudicationDecision,
@@ -48,7 +50,6 @@ from voxint.db.models import (
     MediaItem,
     MediaSourceMetadata,
     PipelineRun,
-    RunStatus,
     SegmentReviewState,
     Speaker,
     SpeakerAssignment,
@@ -873,7 +874,11 @@ QUEUE_SORTS = ("oldest", "unresolved")
 def adjudication_queue(
     session: Session, *, gates: MatchingGates, sort: str = "oldest"
 ) -> list[QueueEntry]:
-    """COMPLETED runs with at least one label that needs a ruling.
+    """Runs that count toward review with at least one label that needs a ruling.
+
+    "Counts toward review" is :func:`voxint.adjudication.review_scope.counts_toward_review`:
+    the media item's current (newest completed, non-archived) run, for media
+    in the library.
 
     A label needs a ruling when it is truly unresolved (no decision, no
     grounded cosine) OR is a confirmable auto-enrolled label whose live
@@ -891,16 +896,11 @@ def adjudication_queue(
         .options(
             joinedload(PipelineRun.media_item).joinedload(MediaItem.source_metadata)
         )
-        .where(
-            PipelineRun.status == RunStatus.COMPLETED.value,
-            # Soft-archived runs (issue #5) are hidden from the review queue.
-            PipelineRun.archived_at.is_(None),
-            # Benchmark runs use a reserved source_path prefix and are not
-            # operator media -- exclude them from the review queue.
-            ~PipelineRun.media_item.has(
-                MediaItem.source_path.startswith("benchmark/")
-            ),
-        )
+        # The shared review rule (UX audit B1): only each media item's current
+        # run (newest completed, non-archived) counts, and only for media in
+        # the library (not trashed, purged or benchmark). A superseded re-run
+        # is not review work; Media, Runs and Speakers apply the same rule.
+        .where(counts_toward_review(PipelineRun))
         # ``id`` is a deterministic secondary key: Postgres makes no ordering
         # promise among rows sharing a ``created_at`` (reachable when several
         # runs are inserted in one transaction under the DB-side ``now()``
@@ -947,8 +947,8 @@ def review_backlog_count(session: Session, *, gates: MatchingGates) -> int:
     The dashboard's "Continue review (N)" affordance and the review queue it
     links to must never disagree (issue #117). Deriving the count from
     :func:`adjudication_queue` rather than a parallel status tally makes that
-    drift impossible: both share the one predicate (``COMPLETED``, not archived,
-    at least one label that :func:`needs_ruling`). At single-operator scale
+    drift impossible: both share the one predicate (the run counts toward review
+    and has at least one label that :func:`needs_ruling`). At single-operator scale
     the handful of ``QueueEntry`` objects this materializes costs nothing;
     correctness of the invariant beats a separate ``COUNT(*)`` that could rot
     away from the queue predicate again.

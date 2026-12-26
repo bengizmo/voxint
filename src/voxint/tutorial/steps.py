@@ -155,7 +155,10 @@ STEP_COPY: dict[TutorialStep, StepCopy] = {
             "Now read through the transcript and confirm the words are right. Verify "
             "each line, and fix any the transcriber got wrong. Your speaker "
             "attributions are already saved, so this step is recommended, not "
-            "required. When you have been through the lines, continue to export."
+            "required. Split and Clean up need word timings from a real "
+            "transcription, which this sample does not have, so try them on your "
+            "own recordings. When you have been through the lines, continue to "
+            "export."
         ),
     ),
     TutorialStep.EXPORT: StepCopy(

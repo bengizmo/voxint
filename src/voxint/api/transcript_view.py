@@ -29,7 +29,8 @@ from voxint.adjudication.corrections_view import (
 )
 from voxint.adjudication.naming import placeholder_speaker_ids
 from voxint.adjudication.review_state import verified_progress
-from voxint.adjudication.splits import child_ranges
+from voxint.adjudication.split_join import split_revisions
+from voxint.adjudication.splits import ACTIVE_CUT, child_ranges
 from voxint.adjudication.transcript import TranscriptLine, TranscriptText, attributed_transcript
 from voxint.adjudication.turns import SegmentTurnSlice, attributed_turns, segment_turn_slices
 from voxint.api.missed_speech import island_windows, run_missed_speech
@@ -175,9 +176,9 @@ def _transcript_island_props(
         # and merges keep the marks honest. Empty when nothing was flagged or
         # the check did not run.
         "missedSpeechWindows": island_windows(run_missed_speech(session, run_id)),
-        "segments": [
-            _island_segment(ln, palette, rule_index, export_turns) for ln in lines
-        ],
+        "segments": _island_segments(
+            session, run_id, lines, palette, rule_index, export_turns
+        ),
         # Navigable outline (issue #87): grounded entity-mention jump targets plus
         # inert summary/topics context. Read-only navigation, so it rides in the
         # SHARED props both surfaces build; only the review-stepper renders the
@@ -211,6 +212,8 @@ def _island_segment(
     palette: dict[str, int],
     rule_index: DeclaredRuleIndex | None = None,
     export_turns: ExportTurns | None = None,
+    *,
+    split_revision: str | None = None,
 ) -> dict[str, Any]:
     """One transcript line as the island's per-segment shape — the ONE builder the
     hydrated props and the split-route response share, so a page reload and a live
@@ -233,6 +236,13 @@ def _island_segment(
     ``exportTurns`` (#742) lists each speaker's share of a whole segment that
     the export's speaker turns split, or is None. A split child is already one
     speaker's line, so it never carries one.
+
+    On a split piece (issue #833), ``lineSpeaker`` is the speaker the piece
+    follows when it has no speaker of its own (what the picker names in plain
+    words), and ``splitRevision`` is the line's revision a join sends back.
+    ``splitRevision`` is also set on a whole line that still has an active cut
+    (re-enhanced since the split, so it renders whole); both are None on a line
+    that was never split or has been joined.
     """
     is_split_child = ln.word_start is not None
     slices = (
@@ -290,6 +300,8 @@ def _island_segment(
         "wordRangeSpeakerId": (
             str(ln.word_range_speaker_id) if ln.word_range_speaker_id is not None else None
         ),
+        "lineSpeaker": ln.line_speaker if is_split_child else None,
+        "splitRevision": split_revision,
         # Deterministic domain-pack correction provenance (#83): which pack/rule
         # produced each edit, or an honest unavailable state; None when no rule
         # materially fired (or on a split child). Never a text diff — driven by the
@@ -318,7 +330,34 @@ def _run_island_segments(
         lines = attributed_transcript(session, run_id, text=TranscriptText.CORRECTED)
     rule_index = _load_run_rule_index(session, run_id)
     export_turns = export_turn_slices(session, run_id)
-    return [_island_segment(ln, palette, rule_index, export_turns) for ln in lines]
+    return _island_segments(session, run_id, lines, palette, rule_index, export_turns)
+
+
+def _island_segments(
+    session: Session,
+    run_id: uuid.UUID,
+    lines: Sequence[TranscriptLine],
+    palette: dict[str, int],
+    rule_index: DeclaredRuleIndex | None,
+    export_turns: ExportTurns | None,
+) -> list[dict[str, Any]]:
+    """Every line's island shape, with the run's split revisions batch-loaded
+    (issue #833) so a join can be refused when the line changed since. A line
+    with an active cut carries its revision even when it renders whole (its
+    text was re-enhanced since the split), so it can still be joined."""
+    revisions = split_revisions(session, run_id)
+    return [
+        _island_segment(
+            ln,
+            palette,
+            rule_index,
+            export_turns,
+            split_revision=(
+                revisions.get(ln.source_segment_id) if ln.source_segment_id is not None else None
+            ),
+        )
+        for ln in lines
+    ]
 
 
 def _run_reconcile_response(
@@ -345,7 +384,7 @@ def _segment_is_split(session: Session, segment_id: uuid.UUID) -> bool:
     return (
         session.execute(
             select(SegmentSplitBoundary.id)
-            .where(SegmentSplitBoundary.parent_segment_id == segment_id)
+            .where(SegmentSplitBoundary.parent_segment_id == segment_id, ACTIVE_CUT)
             .limit(1)
         ).first()
         is not None
