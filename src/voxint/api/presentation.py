@@ -24,8 +24,12 @@ Two rules the callers rely on:
 
 import math
 import re
+import uuid
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from typing import Protocol
 from urllib.parse import unquote
 
 # Collapses any run of whitespace or non-printing character a display string can
@@ -127,6 +131,43 @@ def friendly_media_label(title: str | None, source_path: str) -> str:
         if cleaned:
             return cleaned
     return _clean_basename(source_path)
+
+
+class _LabelledMedia(Protocol):
+    @property
+    def id(self) -> uuid.UUID: ...
+    @property
+    def source_title(self) -> str | None: ...
+    @property
+    def source_path(self) -> str: ...
+    @property
+    def added_at(self) -> datetime: ...
+
+
+def disambiguated_media_labels(rows: Iterable[_LabelledMedia]) -> dict[uuid.UUID, str]:
+    """Each row's :func:`friendly_media_label`, told apart when two share one (#872).
+
+    Two uploads of the same file name otherwise read identically in the library.
+    A shared name gains the time it was added, ``"talk.wav (added 26 Dec 2026,
+    14:05 UTC)"``; when that still collides (a batch added in the same minute)
+    the seconds are shown too. A unique name is returned unchanged.
+    """
+    items = list(rows)
+    labels = {row.id: friendly_media_label(row.source_title, row.source_path) for row in items}
+    counts = Counter(labels.values())
+    shared = [row for row in items if counts[labels[row.id]] > 1]
+
+    def added(row: _LabelledMedia, clock: str) -> str:
+        at = row.added_at if row.added_at.tzinfo else row.added_at.replace(tzinfo=UTC)
+        at = at.astimezone(UTC)
+        return f"{labels[row.id]} (added {at.day} {at:%b %Y}, {at.strftime(clock)} UTC)"
+
+    minute = {row.id: added(row, "%H:%M") for row in shared}
+    minute_counts = Counter(minute.values())
+    for row in shared:
+        label = minute[row.id]
+        labels[row.id] = added(row, "%H:%M:%S") if minute_counts[label] > 1 else label
+    return labels
 
 
 def format_duration(seconds: float | None) -> str:

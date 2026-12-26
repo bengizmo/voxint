@@ -719,3 +719,45 @@ def test_media_root_folder_reads_as_media_folder_and_opens(
     opened = client.get(f"/media?view=cards&open={root_id}")
     assert opened.status_code == 200
     assert ">.<" not in opened.text
+
+
+# ---- same-name recordings and the upload panel copy (#872) -------------------
+
+
+@pytest.mark.parametrize("view", ["table", "cards"])
+def test_two_recordings_with_one_name_show_when_each_was_added(
+    client: TestClient, session_factory: sessionmaker[Session], view: str
+) -> None:
+    first = datetime(2026, 12, 26, 14, 5, tzinfo=UTC)
+    with session_factory() as session:
+        a = _add_media(session, source_path="incoming/aaa/smoke.wav", created_at=first)
+        b = _add_media(
+            session,
+            source_path="incoming/bbb/smoke.wav",
+            created_at=first + timedelta(minutes=9),
+        )
+        _add_media(session, source_path="incoming/ccc/only.wav", created_at=first)
+        for media in (a, b):
+            _add_run(session, media, status=RunStatus.COMPLETED)
+        session.commit()
+
+    page = client.get(f"/media?view={view}")
+
+    assert page.status_code == 200
+    assert "smoke.wav (added 26 Dec 2026, 14:05 UTC)" in page.text
+    assert "smoke.wav (added 26 Dec 2026, 14:14 UTC)" in page.text
+    assert "only.wav (added" not in page.text
+
+
+def test_upload_panel_copy_is_plain(client: TestClient) -> None:
+    page = client.get("/media?add=upload")
+
+    assert page.status_code == 200
+    assert "Use a folder's settings (optional)" in page.text
+    assert "No folder: use your main settings" in page.text
+    assert "Settings folder (optional)" not in page.text
+    assert "global settings" not in page.text
+    # The upload row reports what it did, not a run state that goes stale
+    # while the library row moves on to Running.
+    assert "'Sent for transcription'" in page.text
+    assert "Queued for transcription" not in page.text

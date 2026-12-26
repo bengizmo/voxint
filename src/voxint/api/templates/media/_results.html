@@ -55,14 +55,14 @@
 {% macro media_card(row) %}
   <li>
     <input type="checkbox" name="media_id" value="{{ row.id }}" class="media-card-check"
-           aria-label="Select {{ friendly_media_label(row.source_title, row.source_path) }}"
+           aria-label="Select {{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}"
            {% if (row.id|string) in selected_ids %}checked{% endif %}>
     <input type="hidden" name="run_baseline" value="{{ row.id }}:{{ row.latest_run_id or 'none' }}">
     <span class="media-card-duration">{{ format_duration(row.duration_seconds) }}</span>
     {% if row.latest_run_id %}
-    <a class="media-card-title" href="/media/{{ row.id }}/editor">{{ friendly_media_label(row.source_title, row.source_path) }}</a>
+    <a class="media-card-title" href="/media/{{ row.id }}/editor">{{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}</a>
     {% else %}
-    <span class="media-card-title">{{ friendly_media_label(row.source_title, row.source_path) }}</span>
+    <span class="media-card-title">{{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}</span>
     {% endif %}
     <div class="media-card-chips">
       {{ media_status(row) }}
@@ -125,12 +125,12 @@
       <span>
         <input type="checkbox" name="media_id" value="{{ row.id }}"
                data-child-of="{{ group.folder_id }}"
-               aria-label="Select {{ friendly_media_label(row.source_title, row.source_path) }}"
+               aria-label="Select {{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}"
                {% if (row.id|string) in selected_ids %}checked{% endif %}>
         <input type="hidden" name="run_baseline" value="{{ row.id }}:{{ row.latest_run_id or 'none' }}">
       </span>
       <span class="gt-child-indent">
-        {{ friendly_media_label(row.source_title, row.source_path) }}
+        {{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}
         {{ file_missing_notice(row) }}
       </span>
       <span class="num">—</span>
@@ -151,12 +151,12 @@
   <div class="gt-row">
     <span>
       <input type="checkbox" name="media_id" value="{{ row.id }}"
-             aria-label="Select {{ friendly_media_label(row.source_title, row.source_path) }}"
+             aria-label="Select {{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}"
              {% if (row.id|string) in selected_ids %}checked{% endif %}>
       <input type="hidden" name="run_baseline" value="{{ row.id }}:{{ row.latest_run_id or 'none' }}">
     </span>
     <span>
-      {{ friendly_media_label(row.source_title, row.source_path) }}
+      {{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}
       {% if paginated and row.folder_path %}
       <span class="chip chip-neutral" style="margin-left:var(--space-1)">{{ folder_display_name(row.folder_path) }}</span>
       {% endif %}
@@ -181,12 +181,12 @@
       <span>
         <input type="checkbox" name="media_id" value="{{ row.id }}"
                data-child-of="{{ active_folder.folder_id }}"
-               aria-label="Select {{ friendly_media_label(row.source_title, row.source_path) }}"
+               aria-label="Select {{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}"
                {% if (row.id|string) in selected_ids %}checked{% endif %}>
         <input type="hidden" name="run_baseline" value="{{ row.id }}:{{ row.latest_run_id or 'none' }}">
       </span>
       <span>
-        {{ friendly_media_label(row.source_title, row.source_path) }}
+        {{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}
         {{ file_missing_notice(row) }}
       </span>
       <span class="num">{{ format_duration(row.duration_seconds) }}</span>

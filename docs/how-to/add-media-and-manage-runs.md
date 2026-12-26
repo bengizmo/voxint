@@ -48,12 +48,19 @@ You can upload one file or a whole batch at once.
    also drag files from your file manager and drop them on the upload area.
 3. A list shows each file with its size. You can remove any file before
    starting, or add more.
-4. Click **Upload N files** (or **Upload 1 file** for a single recording).
+4. Optional: if you set up folders with their own vocabulary or corrections
+   (see [Settings and troubleshooting](settings-and-troubleshooting.md)), pick
+   one under **Use a folder's settings** to transcribe these files with that
+   folder's settings. The files are not moved. Leave it at **No folder: use
+   your main settings** otherwise.
+5. Click **Upload N files** (or **Upload 1 file** for a single recording).
 
 Each file uploads one at a time with a progress bar. Once every byte has
 arrived, the row says **Saving to the library…** while Voxint stores the file
-and adds it to your library. Then it says **Queued for transcription** and
-Voxint starts processing it right away. If Voxint cannot reach its job queue
+and adds it to your library. Then it says **Sent for transcription** and
+Voxint starts processing it right away. The upload row does not change after
+that: the recording's row in the library below shows how transcription is
+going (**Queued**, then **Running**, and so on). If Voxint cannot reach its job queue
 at that moment, the row says **Saved. Voxint could not reach its job queue, so
 transcription will start on its own later** instead. The file is safe, and
 Voxint retries the run by itself once the queue is back, which can take up to
@@ -62,7 +69,7 @@ others keep going. Failed files show the reason and offer a **Retry** button.
 
 Each finished file gets an **Open →** link to its page, where you can follow
 the run and review the result. When the batch is done, you see a summary
-("5 of 5 queued for transcription."), and the library below the upload area
+("5 of 5 sent for transcription."), and the library below the upload area
 updates to list the new recordings. Two cases work differently:
 
 - If you were working in the library while the files uploaded (rows ticked, a
@@ -70,6 +77,10 @@ updates to list the new recordings. Two cases work differently:
   you don't lose your place. Click **Show new recordings** when you are ready.
 - If the current sort, search or folder view keeps a new recording out of the
   list below, the summary says so. Use the file's **Open →** link to reach it.
+
+If two recordings in the list have the same name (say you uploaded the same
+file twice), each name also shows when it was added, such as **talk.wav (added
+26 Dec 2026, 14:05 UTC)**, so you can tell them apart.
 
 On the **Media** page, use the search box to find a recording by name or folder.
 The status filter offers **Needs review**, **Failed**, **Reviewed**, and **All**.

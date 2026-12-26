@@ -56,7 +56,7 @@ from voxint.api.media_query import (
     sort_is_known,
     status_is_known,
 )
-from voxint.api.presentation import friendly_media_label
+from voxint.api.presentation import disambiguated_media_labels, friendly_media_label
 from voxint.api.routers import deps
 from voxint.api.routers.deps import (
     OperatorDep,
@@ -497,6 +497,8 @@ def _library_context(
         "selected_ids": selected_ids,
         "attempted_folder_id": attempted_folder_id,
         "missing_file_ids": missing_file_ids,
+        # Display names, with the time added when two rows share one (#872).
+        "media_labels": disambiguated_media_labels(rows),
         "search": clean_search,
         "status": selected_status,
         "statuses": STATUS_LABELS,

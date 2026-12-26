@@ -1,5 +1,7 @@
 """Pure display helpers for the operator console (issue #56) — no DB."""
 
+import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -7,6 +9,7 @@ import pytest
 from voxint.api.home_query import ActivityItem
 from voxint.api.presentation import (
     confidence_band,
+    disambiguated_media_labels,
     folder_display_name,
     folder_label,
     format_age,
@@ -680,3 +683,46 @@ def test_format_total_duration_joins_value_and_unit() -> None:
     assert format_total_duration(11) == "11 s"
     assert format_total_duration(8 * 60) == "8 min"
     assert format_total_duration(2.5 * 3600) == "2.5 hours"
+
+
+# ---- disambiguated_media_labels (#872) ---------------------------------------
+
+
+@dataclass(frozen=True)
+class _Row:
+    id: uuid.UUID
+    source_title: str | None
+    source_path: str
+    added_at: datetime
+
+
+def _row(path: str, at: datetime, title: str | None = None) -> _Row:
+    return _Row(uuid.uuid4(), title, path, at)
+
+
+def test_unique_names_are_unchanged() -> None:
+    at = datetime(2026, 12, 26, 14, 5, tzinfo=UTC)
+    a, b = _row("x/one.wav", at), _row("y/two.wav", at)
+    assert disambiguated_media_labels([a, b]) == {a.id: "one.wav", b.id: "two.wav"}
+
+
+def test_shared_names_gain_the_time_added() -> None:
+    at = datetime(2026, 12, 26, 14, 5, 30, tzinfo=UTC)
+    a = _row("x/smoke.wav", at)
+    b = _row("y/smoke.wav", at + timedelta(hours=1))
+    # A fetched title can collide with a file name too; this one was added in
+    # the same minute as a, so both show seconds while b keeps minutes.
+    c = _row("z/other.wav", at + timedelta(seconds=15), title="smoke.wav")
+    labels = disambiguated_media_labels([a, b, c])
+    assert labels[a.id] == "smoke.wav (added 26 Dec 2026, 14:05:30 UTC)"
+    assert labels[c.id] == "smoke.wav (added 26 Dec 2026, 14:05:45 UTC)"
+    assert labels[b.id] == "smoke.wav (added 26 Dec 2026, 15:05 UTC)"
+
+
+def test_same_minute_shows_seconds() -> None:
+    at = datetime(2026, 12, 6, 9, 0, 1, tzinfo=UTC)
+    a = _row("x/smoke.wav", at)
+    b = _row("y/smoke.wav", at + timedelta(seconds=20))
+    labels = disambiguated_media_labels([a, b])
+    assert labels[a.id] == "smoke.wav (added 6 Dec 2026, 09:00:01 UTC)"
+    assert labels[b.id] == "smoke.wav (added 6 Dec 2026, 09:00:21 UTC)"

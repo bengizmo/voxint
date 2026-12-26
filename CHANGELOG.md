@@ -123,6 +123,17 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   password in `.env`. The reply keeps its 401 status and `WWW-Authenticate`
   header, so a reload prompts again. Scripts and other clients that do not
   ask for HTML still get `{"detail": "invalid credentials"}`.
+- **The upload panel speaks plainly and tells same-name recordings apart**
+  (#872). "Settings folder (optional)" is now **Use a folder's settings
+  (optional)**, and "No folder — use global settings" is **No folder: use
+  your main settings**; the hint says the recording is transcribed with that
+  folder's vocabulary and corrections and the file stays where it is. A
+  finished upload row said "Queued for transcription" and never changed, so it
+  disagreed with the library once the run started; it now says **Sent for
+  transcription** and leaves the run's progress to the library row (the batch
+  summary reads "5 of 5 sent for transcription."). When two recordings in the
+  library have the same name, each also shows when it was added, such as
+  "talk.wav (added 26 Dec 2026, 14:05 UTC)".
 
 ## [0.53.0] - 2026-12-26
 

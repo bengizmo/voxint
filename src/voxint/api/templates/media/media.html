@@ -91,14 +91,14 @@
 {% macro media_card(row) %}
   <li>
     <input type="checkbox" name="media_id" value="{{ row.id }}" class="media-card-check"
-           aria-label="Select {{ friendly_media_label(row.source_title, row.source_path) }}"
+           aria-label="Select {{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}"
            {% if (row.id|string) in selected_ids %}checked{% endif %}>
     <input type="hidden" name="run_baseline" value="{{ row.id }}:{{ row.latest_run_id or 'none' }}">
     <span class="media-card-duration">{{ format_duration(row.duration_seconds) }}</span>
     {% if row.latest_run_id %}
-    <a class="media-card-title" href="/media/{{ row.id }}/editor">{{ friendly_media_label(row.source_title, row.source_path) }}</a>
+    <a class="media-card-title" href="/media/{{ row.id }}/editor">{{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}</a>
     {% else %}
-    <span class="media-card-title">{{ friendly_media_label(row.source_title, row.source_path) }}</span>
+    <span class="media-card-title">{{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}</span>
     {% endif %}
     <div class="media-card-chips">
       {{ media_status(row) }}
@@ -113,14 +113,14 @@
 
 {# The settings-folder picker is shared by the upload and URL forms. #}
 {% macro folder_picker(select_id) %}
-<label for="{{ select_id }}">Settings folder (optional)
+<label for="{{ select_id }}">Use a folder's settings (optional)
   <select id="{{ select_id }}" name="media_folder_id">
-    <option value="">No folder — use global settings</option>
+    <option value="">No folder: use your main settings</option>
     {% for opt in folder_options %}
     <option value="{{ opt.id }}">{{ folder_display_name(opt.path) }}{% if shell.projects_enabled and opt.project_name %} — {{ opt.project_name }}{% if opt.project_archived %} (archived){% endif %}{% endif %}</option>
     {% endfor %}
   </select>
-  <small class="oc-muted">Applies this folder's vocabulary and corrections. The file is not moved.</small>
+  <small class="oc-muted">Transcribes this recording with that folder's vocabulary and corrections. The file stays where it is.</small>
 </label>
 {% endmacro %}
 
@@ -143,8 +143,8 @@
 {% if not archived and not trashed and shell.can_write %}
 {% if submitted %}
 <p class="notice" role="status">
-  {% if submitted == "deferred" %}Queued for transcription. It will start when the worker is available.
-  {% else %}Queued for transcription.{% endif %}
+  {% if submitted == "deferred" %}Added to the library. Transcription will start when the worker is available.
+  {% else %}Added to the library and sent for transcription. The library below shows how it is going.{% endif %}
 </p>
 {% endif %}
 
@@ -279,9 +279,9 @@
 
   {% if not archived and not trashed and shell.can_write %}
   <div id="assign-panel-inline" class="add-media-panel" hidden style="margin-bottom:var(--space-3)">
-    <label for="assign-folder">Assign settings folder
+    <label for="assign-folder">Use a folder's settings
       <select id="assign-folder" name="media_folder_id">
-        <option value=""{% if not attempted_folder_id %} selected{% endif %}>No folder — use global settings</option>
+        <option value=""{% if not attempted_folder_id %} selected{% endif %}>No folder: use your main settings</option>
         {% for opt in folder_options %}
         <option value="{{ opt.id }}"{% if (opt.id|string) == attempted_folder_id %} selected{% endif %}>{{ folder_display_name(opt.path) }}{% if shell.projects_enabled and opt.project_name %} — {{ opt.project_name }}{% if opt.project_archived %} (archived){% endif %}{% endif %}</option>
         {% endfor %}
@@ -669,7 +669,7 @@
           entry.status === 'finalizing' ? 'Saving to the library…' :
           entry.status === 'queued' ? (entry.deferred ?
             'Saved. Voxint could not reach its job queue, so transcription will start on its own later' :
-            'Queued for transcription') :
+            'Sent for transcription') :
           entry.status === 'failed' ? entry.error : 'Pending';
         entry.link.hidden = !(entry.status === 'queued' && entry.mediaId);
         if (entry.mediaId) entry.link.href = '/media/' + encodeURIComponent(entry.mediaId) + '/editor';
@@ -731,7 +731,7 @@
         stopButton.hidden = true;
         var hasPending = queue.some(function (e) { return e.status === 'pending' || e.status === 'failed'; });
         if (!hasPending) window.removeEventListener('beforeunload', beforeUnload);
-        summaryBase = queued + ' of ' + batch.length + ' queued for transcription' +
+        summaryBase = queued + ' of ' + batch.length + ' sent for transcription' +
           (failed ? ' (' + failed + ' failed)' : '') +
           (forbidden ? '. Uploads stopped: authorization failed. Reload before retrying.' :
             stopping ? '. Stopped; remaining files are pending.' : '.');
