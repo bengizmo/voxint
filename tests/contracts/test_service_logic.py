@@ -573,7 +573,7 @@ class TestWhisperFlavorPinParity:
         assert "torch" not in rocm, "the rocm image is torch-free by design"
 
     def test_metal_requirements_mirror_shared_pins(self) -> None:
-        # The metal venv is py3.11 like the CUDA/CPU images, so unlike rocm
+        # The metal venv is py3.11 like the CPU image (CUDA is py3.10), so unlike rocm
         # it gets NO numpy exemption — the whole preprocessing substrate must
         # match. Torch-free like rocm; ctranslate2 must be exact-pinned (the
         # macOS arm64 wheel comes from PyPI and would otherwise float inside
@@ -605,6 +605,73 @@ class TestWhisperFlavorPinParity:
             "requirements.metal.txt lost its exact ctranslate2 pin — the macOS "
             "wheel would float inside faster-whisper's range"
         )
+
+    def test_cuda_cpu_requirements_pin_the_numerics_libraries(self) -> None:
+        # faster-whisper 1.2.1 accepts ctranslate2>=4.0,<5, onnxruntime>=1.14,<2,
+        # av>=11 and tokenizers<1. Unpinned, every image build takes the newest
+        # release in range, so a rebuild with no services/ diff can still move
+        # output (0.52.0 did: ctranslate2 4.8 -> 4.9 shifted word confidences).
+        # The CUDA (py3.10) and CPU (py3.11) images both install this file; the
+        # versions are what the CUDA gate measured or 0.52.0-cpu shipped.
+        # Changing one is a numerics change: re-run the CUDA gate
+        # (docs/gpu-contracts.md), then update this table.
+        import re
+
+        from tests.contracts.conftest import REPO_ROOT
+
+        text = (REPO_ROOT / "services" / "whisper" / "requirements.txt").read_text()
+
+        def norm(name: str) -> str:
+            return re.sub(r"[-_.]+", "-", name).lower()
+
+        lines = [
+            line.split("#", 1)[0].strip()
+            for line in text.splitlines()
+            if line.split("#", 1)[0].strip()
+        ]
+        names = [norm(re.split(r"[\s;\[<>=!~]", line, maxsplit=1)[0]) for line in lines]
+        expected = {
+            "ctranslate2": ["ctranslate2==4.9.3"],
+            "onnxruntime": [
+                'onnxruntime==1.23.2; python_version < "3.11"',
+                'onnxruntime==1.32.0; python_version >= "3.11"',
+            ],
+            "av": [
+                'av==17.1.0; python_version < "3.11"',
+                'av==18.1.1; python_version >= "3.11"',
+            ],
+            "tokenizers": ["tokenizers==0.23.3"],
+        }
+        for pkg, pins in expected.items():
+            found = [line for line, name in zip(lines, names, strict=True) if name == pkg]
+            assert found == pins, (
+                f"services/whisper/requirements.txt must pin {pkg} as {pins}, found "
+                f"{found}; a move needs the CUDA gate first"
+            )
+        # onnxruntime-gpu installs the same import package and would fight the pin.
+        assert "onnxruntime-gpu" not in names, "the whisper image uses CPU onnxruntime only"
+
+        # The rocm image (py3.12) resolves its own file; ctranslate2 comes from
+        # the sha-pinned wheel in Dockerfile.rocm. Frozen to 0.52.0-rocm's set.
+        rocm_text = (REPO_ROOT / "services" / "whisper" / "requirements.rocm.txt").read_text()
+        rocm_lines = [
+            line.split("#", 1)[0].strip()
+            for line in rocm_text.splitlines()
+            if line.split("#", 1)[0].strip()
+        ]
+        rocm_names = [norm(re.split(r"[\s;\[<>=!~]", line, maxsplit=1)[0]) for line in rocm_lines]
+        for pkg, pin in {
+            "onnxruntime": "onnxruntime==1.32.0",
+            "av": "av==19.1.0",
+            "tokenizers": "tokenizers==0.23.3",
+        }.items():
+            found = [line for line, name in zip(rocm_lines, rocm_names, strict=True) if name == pkg]
+            assert found == [pin], (
+                f"services/whisper/requirements.rocm.txt must pin {pin}, found {found}; "
+                "a move needs Gate R first"
+            )
+        assert "onnxruntime-gpu" not in rocm_names
+        assert "ctranslate2" not in rocm_names, "rocm installs ctranslate2 from its pinned wheel"
 
     def test_every_flavor_is_torch_free(self) -> None:
         # #701: no whisper flavor installs torch. faster-whisper 1.2.x runs its

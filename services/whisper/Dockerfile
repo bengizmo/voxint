@@ -1,11 +1,11 @@
 # Voxint whisper service — faster-whisper large-v2 int8, model baked at build.
 # Contract: docs/gpu-contracts.md (POST /v1/transcribe, GET /healthz).
 #
-# CUDA 12.8.1 base + CTranslate2 4.8.2, torch-free (#701): one image serves
+# CUDA 12.8.1 base + CTranslate2 4.9.3 (pinned in requirements.txt), torch-free (#701): one image serves
 # sm_86 (RTX 3060/3090) through sm_120 (RTX 5090). The CT2 wheel dlopens
 # libcublas.so.12 (provided by the 12.8.1 runtime image) and carries sm_86
 # PTX only, which the driver JIT-compiles for sm_120 — CUDA_CACHE_PATH keeps
-# that JIT result across restarts. CT2 4.8.x links no cuDNN.
+# that JIT result across restarts. CT2 4.9.x links no cuDNN (ldd on 4.9.5).
 
 FROM nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04 AS builder
 
