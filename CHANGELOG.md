@@ -8,6 +8,34 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Fixed
 
+- **A line you edited now says how to split it** (#872). Split mode used to
+  answer "this segment has an operator correction; clear it to split", with no
+  way to clear it short of emptying the box and saving. It now says that Split
+  works from the words as first heard, and offers **Undo my edit so I can
+  split**, which puts those words back. Your changes to the line are lost, and
+  a checked line loses its check mark, since the words you checked are gone.
+  A voice card whose line you edited says so and offers **Go to that line**
+  instead of **Split that line**. `GET /review/{run}/segments/{seg}/words`
+  gains a `blockedBy` field (`"edited"` or null). A line with no usable word
+  timings now gives that reason even when you also edited it.
+- **A split piece can go to a voice with no name yet** (#872). After you split
+  a line for an unnamed voice, the piece's speaker menu listed only named
+  people, so you had to leave the line and name the voice first. The menu now
+  lists this recording's unnamed voices under "In this recording", for example
+  "Voice 2 (no name yet)". Choosing one asks for its name in place, names the
+  voice the same way its card does, then gives it the piece. The Undo note
+  that stays up puts back the piece's earlier speaker; the voice keeps its
+  name. A voice with too little speech to save as a person is not listed, and
+  naming one, here or on its card, now says "This voice has too little clear
+  speech to save as a new person. Choose someone already named instead."
+  instead of "label 'SPEAKER_01' has no speaker audio to create an identity
+  from".
+- **"Split that line" outlines the right word** (#872). It picked the gap
+  between words nearest the voice's start, so two words that touch could win
+  over the pause right before the voice, and the cut landed one word late. It
+  now prefers the pause the voice starts or stops in, and the nearest pause
+  over a wider one further on, so a short first word such as "Yeah" stays
+  with the voice that says it.
 - **The editor's downloads now leave out the words you marked** (#872). A
   word you set to Omit in Clean up mode was still in every file from the
   editor's Download transcript menu; the marks only applied from the reading

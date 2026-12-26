@@ -269,7 +269,7 @@ describe("a voice with no line of its own (audit B3)", () => {
   const silent: SilentVoice = {
     label: "SPEAKER_01", start: 0, end: 3.2, turnCount: 1, turnNumber: 1, hostIndex: 0,
     hostSpeaker: "Voice 1", status: "splittable", hostSplittable: true, assignedTo: null,
-    midLine: false, boundary: 3.2,
+    midLine: false, boundary: 3.2, hostEdited: false,
   };
   function renderSilent(over: Partial<SilentVoice> = {}) {
     const onHearVoice = vi.fn();
@@ -293,6 +293,16 @@ describe("a voice with no line of its own (audit B3)", () => {
       "This voice talks from 0:00 to 0:03, inside Voice 1's line. Split the line to give it its own text.",
     )).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Split that line" }));
+    expect(onSplitVoiceLine).toHaveBeenCalledWith("SPEAKER_01");
+  });
+
+  it("explains that an edited line must be undone first, and goes to it (#872)", () => {
+    const { onSplitVoiceLine } = renderSilent({ hostEdited: true });
+    expect(screen.getByText(
+      "This voice talks from 0:00 to 0:03, inside Voice 1's line. You changed the words in that line, so it can't be split until you undo your edit.",
+    )).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Split that line" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Go to that line" }));
     expect(onSplitVoiceLine).toHaveBeenCalledWith("SPEAKER_01");
   });
 

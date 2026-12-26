@@ -48,7 +48,11 @@ from sqlalchemy import and_, or_, select, true
 from sqlalchemy.orm import Session, aliased
 
 from voxint.activity import record_speaker_identified, resolve_run_completed_snapshot
-from voxint.adjudication.enrollment import EnrollmentError, enroll_new_speaker
+from voxint.adjudication.enrollment import (
+    EnrollmentError,
+    NoSpeakerAudioError,
+    enroll_new_speaker,
+)
 from voxint.adjudication.ledger import (
     ConflictingReplayError,
     record_decision,
@@ -545,6 +549,11 @@ class NamingPlan:
             "assetRecordings": self.asset_runs,
             "fingerprint": self.fingerprint,
         }
+
+
+class TooLittleSpeechError(NamingError):
+    """A new person can't be made from this voice: it has no usable speech.
+    The message keeps the technical cause; the console says it plainly."""
 
 
 class NameTakenError(NamingError):
@@ -1107,6 +1116,8 @@ def name_label(
             undo_expires_at=event.undo_expires_at if event else None,
             effects=tuple(effects),
         )
+    except NoSpeakerAudioError as exc:
+        raise TooLittleSpeechError(str(exc)) from exc
     except (ClaimUnavailableError, EnrollmentError, RosterError) as exc:
         raise NamingError(str(exc).replace("\u2014", ";")) from exc
 

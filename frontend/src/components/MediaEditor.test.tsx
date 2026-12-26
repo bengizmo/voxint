@@ -63,6 +63,7 @@ const player = vi.hoisted(() => ({
   splitFocus: null as TranscriptPlayerProps["splitFocus"],
   onSplitAt: undefined as TranscriptPlayerProps["onSplitAt"],
   reassignGroups: undefined as TranscriptPlayerProps["reassignGroups"],
+  onNameVoiceForPiece: undefined as TranscriptPlayerProps["onNameVoiceForPiece"],
 }));
 vi.mock("./TranscriptPlayer", async () => {
   const { useImperativeHandle } = await import("react");
@@ -77,6 +78,7 @@ vi.mock("./TranscriptPlayer", async () => {
       player.splitFocus = props.splitFocus ?? null;
       player.onSplitAt = props.onSplitAt;
       player.reassignGroups = props.reassignGroups;
+      player.onNameVoiceForPiece = props.onNameVoiceForPiece;
       useImperativeHandle(props.ref, () => ({
         pausePlayback: player.pausePlayback,
         playRange: player.playRange,
@@ -1440,6 +1442,22 @@ it("keeps the picker groups' identity across a verify, so rows do not all re-ren
   expect(player.reassignGroups).toBe(before);
 });
 
+it("keeps the piece-naming handler's identity across renders (review L5)", async () => {
+  setup();
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+  const before = player.onNameVoiceForPiece;
+  expect(before).toBeTypeOf("function");
+  vi.mocked(apiFetch).mockResolvedValueOnce({
+    json: async () => ({
+      verified: true, corrected: false, text: "Text 1", progress: { verified: 1, total: 2 },
+    }),
+  } as unknown as Response);
+  fireEvent.keyDown(document.body, { key: "v" });
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
+  await act(async () => {});
+  expect(player.onNameVoiceForPiece).toBe(before);
+});
+
 it("asks before renaming a saved voice, then sends the confirmed plan", async () => {
   const plan = {
     runId: "run", label: null, name: "Dana", action: "rename", speakerId: "alice",
@@ -1509,6 +1527,89 @@ describe("a voice with no line of its own (audit B3)", () => {
   });
 });
 
+describe("a line whose words were edited (#872)", () => {
+  const turns = [
+    { start: 0, end: 0.6, label: "VOICE/B", paletteIndex: 1, overlap: false },
+    { start: 0, end: 2, label: "VOICE/A", paletteIndex: 0, overlap: false },
+  ];
+  const edited = [{ ...segments[0], text: "Text zero", corrected: true, verified: true }, segments[1]];
+  const blocked = {
+    splittable: false, blockedBy: "edited", words: [],
+    reason: "You changed the words in this line. Split cuts the line at the words as they were first heard, so undo your edit before you split it.",
+  };
+
+  it("offers to undo the edit, then opens the words to split", async () => {
+    setup({ turns, segments: edited });
+    apiFetch
+      .mockResolvedValueOnce({ json: async () => blocked } as unknown as Response)
+      .mockResolvedValueOnce({
+        json: async () => ({
+          segmentId: "seg-0", verified: false, corrected: false, text: "Text 0",
+          progress: { verified: 0, total: 2 },
+        }),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        json: async () => ({
+          splittable: true, reason: null, blockedBy: null,
+          words: [{ start: 0, end: 0.3, word: "Text" }, { start: 0.7, end: 1, word: " 0" }],
+        }),
+      } as unknown as Response);
+    act(() => rail.props?.onSplitVoiceLine?.("VOICE/B"));
+    expect(await screen.findByText(blocked.reason)).toBeTruthy();
+    expect(screen.getByText(
+      "Undoing it puts back the words as first heard. Your changes to this line are lost, and its check mark goes, so check it again after you split.",
+    )).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo my edit so I can split" }));
+    await waitFor(() => expect(player.splitFocus).toMatchObject({
+      segmentIndex: 0, sourceSegmentId: "seg-0", suggestedIndex: 1,
+    }));
+    // The button is gone; focus lands on the split status, not the page (review M3).
+    expect(document.activeElement?.textContent).toBe("Split mode on — click a word to cut the segment before it.");
+    const calls = vi.mocked(apiFetch).mock.calls;
+    const write = calls.findIndex(([url]) => url === "/review/run/segments/seg-0/text");
+    expect(write).toBeGreaterThanOrEqual(0);
+    expect(body(write).get("text")).toBe("");
+    expect((screen.getByLabelText("Corrected transcript text for this segment") as HTMLTextAreaElement).value).toBe("Text 0");
+  });
+
+  it("says a clean-up mark can go when the edited line has one (review L3)", async () => {
+    wordMarks.mockResolvedValue({ json: async () => ({
+      runId: "run", version: "1.m", stale: [], fillerListDefault: true, detectionError: null,
+      emissions: [{
+        segmentId: "seg-0", wordStart: null, wordEnd: null, markable: true, reason: null,
+        units: [{ start: 0, end: 4, from: 0, to: 4, removed: "omit", protected: false, mark: "omit" }],
+      }],
+    }) });
+    setup({ turns, segments: edited });
+    apiFetch.mockResolvedValueOnce({ json: async () => blocked } as unknown as Response);
+    act(() => rail.props?.onSplitVoiceLine?.("VOICE/B"));
+    expect(await screen.findByText(/A clean-up mark on a word that changes back is cleared too\./)).toBeTruthy();
+  });
+
+  it("leaves focus on the button when the undo wrote nothing (delta L2)", async () => {
+    setup({ turns, segments: edited });
+    apiFetch
+      .mockResolvedValueOnce({ json: async () => blocked } as unknown as Response)
+      .mockRejectedValueOnce(new ApiError(500, "the server could not save"));
+    act(() => rail.props?.onSplitVoiceLine?.("VOICE/B"));
+    const undo = await screen.findByRole("button", { name: "Undo my edit so I can split" });
+    undo.focus();
+    fireEvent.click(undo);
+    expect(await screen.findByText(/could not save/)).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Undo my edit so I can split" }));
+  });
+
+  it("does not offer the undo when something else blocks the split", async () => {
+    setup({ turns, segments: edited });
+    apiFetch.mockResolvedValueOnce({
+      json: async () => ({ splittable: false, blockedBy: null, words: [], reason: "no aligned word timings" }),
+    } as unknown as Response);
+    act(() => rail.props?.onSplitVoiceLine?.("VOICE/B"));
+    expect(await screen.findByText("no aligned word timings")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Undo my edit so I can split" })).toBeNull();
+  });
+});
+
 describe("split lines (#833)", () => {
   const pieces = [
     {
@@ -1540,6 +1641,147 @@ describe("split lines (#833)", () => {
   function respond(json: unknown) {
     vi.mocked(apiFetch).mockResolvedValueOnce({ json: async () => json } as unknown as Response);
   }
+
+  describe("giving a piece to an unnamed voice (#872)", () => {
+    // The server's refusal for a voice with no usable speech (review M2).
+    const TOO_LITTLE =
+      "This voice has too little clear speech to save as a new person. Choose someone already named instead.";
+    const voiceB = {
+      ...defaultLabelStates[0], label: "VOICE/B", displayName: "Voice 2",
+      resolution: "unresolved", speakerId: null, speakerName: null,
+    };
+    function renderWithVoice() {
+      render(<MediaEditor
+        mediaId="media" runId="run" mediaUrl="/audio" segments={pieces}
+        capability={{ seekEnabled: true, reasons: [], mediaDuration: 2 }}
+        lowConfidenceThreshold={0.5} reviewToken="claim" claimCsrf="claim-csrf"
+        initialProgress={{ verified: 0, total: 2 }}
+        speakers={[{ id: "alice", displayName: "Alice" }]}
+        labelStates={[...defaultLabelStates, voiceB]}
+      />);
+    }
+
+    it("lists the unnamed voice under In this recording in the piece's menu", () => {
+      renderWithVoice();
+      expect(player.reassignGroups?.[0]).toEqual({ heading: "In this recording", speakers: [
+        { id: "alice", displayName: "Alice" },
+        { id: "voice:VOICE/B", displayName: "Voice 2 (no name yet)" },
+      ] });
+    });
+
+    it("names the voice through the shared path, then gives it the piece", async () => {
+      renderWithVoice();
+      const named = { ...voiceB, displayName: "Bob", resolution: "human_assign", speakerId: "bob", speakerName: "Bob" };
+      vi.mocked(apiFetch)
+        .mockResolvedValueOnce(planResponse({ label: "VOICE/B", name: "Bob" }))
+        .mockResolvedValueOnce({
+          json: async () => ({
+            labels: [defaultLabelStates[0], named], segments: pieces,
+            progress: { verified: 0, total: 2 },
+            speakers: [{ id: "alice", displayName: "Alice" }, { id: "bob", displayName: "Bob" }],
+            undo: { kind: "enroll", decisionId: "d-1", expiresAt: new Date(Date.now() + 60_000).toISOString(), speakerName: "Bob" },
+          }),
+        } as unknown as Response);
+      respond({
+        segments: [pieces[0], { ...pieces[1], speaker: "Bob", wordRangeSpeakerId: "bob" }, pieces[2]],
+        progress: { verified: 0, total: 2 },
+        undo: { kind: "relabel", decisionId: "d-2", expiresAt: new Date(Date.now() + 60_000).toISOString() },
+      });
+      let ok: boolean | undefined;
+      await act(async () => {
+        ok = await player.onNameVoiceForPiece?.(pieces[1], "VOICE/B", "Bob");
+      });
+      expect(ok).toBe(true);
+      const urls = vi.mocked(apiFetch).mock.calls.map(([url]) => String(url));
+      expect(urls).toEqual([
+        "/review/run/labels/VOICE%2FB/name-plan?token=claim&display_name=Bob",
+        "/review/run/labels/VOICE%2FB/name",
+        "/review/run/segments/seg-0/relabel",
+      ]);
+      const relabel = body(2);
+      expect(relabel.get("action")).toBe("assign");
+      expect(relabel.get("speaker_id")).toBe("bob");
+      expect([relabel.get("start_word_index"), relabel.get("end_word_index")]).toEqual(["2", "4"]);
+      expect(await screen.findByText(
+        "Bob now has this piece. Undo puts back the piece's earlier speaker; Voice 2 keeps the name Bob.",
+      )).toBeTruthy();
+      // The undo left showing is the piece's, not the naming's (review L4).
+      expect(screen.getByText("Segment speaker changed.")).toBeTruthy();
+      expect(screen.queryByText("Named this voice.")).toBeNull();
+    });
+
+    function namedResult(speakerId: string | null) {
+      return {
+        json: async () => ({
+          labels: [defaultLabelStates[0], {
+            ...voiceB, displayName: "Bob", resolution: "human_assign", speakerId, speakerName: "Bob",
+          }],
+          segments: pieces, progress: { verified: 0, total: 2 },
+          speakers: [{ id: "alice", displayName: "Alice" }, { id: "bob", displayName: "Bob" }],
+        }),
+      } as unknown as Response;
+    }
+
+    it("closes the name box once named, even when the piece write then fails (review L4)", async () => {
+      renderWithVoice();
+      vi.mocked(apiFetch)
+        .mockResolvedValueOnce(planResponse({ label: "VOICE/B", name: "Bob" }))
+        .mockResolvedValueOnce(namedResult("bob"))
+        .mockRejectedValueOnce(new ApiError(409, "that word range does not match a current split"));
+      let ok: boolean | undefined;
+      await act(async () => {
+        ok = await player.onNameVoiceForPiece?.(pieces[1], "VOICE/B", "Bob");
+      });
+      expect(ok).toBe(true);
+      expect(await screen.findByText(/that word range does not match/)).toBeTruthy();
+      expect(screen.queryByText(/now has this piece/)).toBeNull();
+    });
+
+    it("says how to finish when the named voice has no speaker id (review L4)", async () => {
+      renderWithVoice();
+      vi.mocked(apiFetch)
+        .mockResolvedValueOnce(planResponse({ label: "VOICE/B", name: "Bob" }))
+        .mockResolvedValueOnce(namedResult(null));
+      let ok: boolean | undefined;
+      await act(async () => {
+        ok = await player.onNameVoiceForPiece?.(pieces[1], "VOICE/B", "Bob");
+      });
+      expect(ok).toBe(true);
+      expect(await screen.findByText(
+        "Voice 2 was named, but this piece could not be given to it. Choose Bob in the piece's menu.",
+      )).toBeTruthy();
+      expect(vi.mocked(apiFetch).mock.calls.some(([url]) => String(url).endsWith("/relabel"))).toBe(false);
+    });
+
+    it("closes the name box when the name is taken, so the list can offer that person (review L2)", async () => {
+      renderWithVoice();
+      vi.mocked(apiFetch)
+        .mockResolvedValueOnce(planResponse({ label: "VOICE/B", name: "Alice" }))
+        .mockRejectedValueOnce(new ApiError(400, "Alice is already in your roster; choose Alice in the list instead.", null, {
+          nameTaken: { speakerId: "alice", name: "Alice" },
+        }));
+      let ok: boolean | undefined;
+      await act(async () => {
+        ok = await player.onNameVoiceForPiece?.(pieces[1], "VOICE/B", "Alice");
+      });
+      expect(ok).toBe(true);
+      expect(await screen.findByText(/choose Alice in the list instead/)).toBeTruthy();
+    });
+
+    it("gives no piece when naming fails, and says why", async () => {
+      renderWithVoice();
+      vi.mocked(apiFetch)
+        .mockResolvedValueOnce(planResponse({ label: "VOICE/B", name: "Bob" }))
+        .mockRejectedValueOnce(new ApiError(400, TOO_LITTLE));
+      let ok: boolean | undefined;
+      await act(async () => {
+        ok = await player.onNameVoiceForPiece?.(pieces[1], "VOICE/B", "Bob");
+      });
+      expect(ok).toBe(false);
+      expect(vi.mocked(apiFetch).mock.calls.some(([url]) => String(url).endsWith("/relabel"))).toBe(false);
+      expect(await screen.findByText(TOO_LITTLE)).toBeTruthy();
+    });
+  });
 
   it("keeps a piece's words read-only and says how to change them", () => {
     renderSplit();

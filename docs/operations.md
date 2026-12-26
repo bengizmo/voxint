@@ -1741,7 +1741,14 @@ be split rather than guessing at boundaries. Splitting and inline editing are
 **mutually exclusive**: a segment that has been split cannot then be edited (and a
 segment with an operator correction cannot be split): the box is disabled with a
 note to join the line back, edit it, then split it again, because a split's text
-is word-derived and a free-form edit would have nowhere faithful to live. A
+is word-derived and a free-form edit would have nowhere faithful to live. On an
+edited line, `GET /review/{run}/segments/{seg}/words` answers `splittable: false`
+with `blockedBy: "edited"` (null otherwise) and a plain reason, and the console
+offers **Undo my edit so I can split**, which posts an empty text to
+`/segments/{seg}/text`: the same revert as saving an empty box. It clears the
+verified mark, because the restored words are not the ones the operator checked
+(and a new cut clears the mark anyway). `blockedBy` is only set when the edit is
+the sole obstacle, so a line with no usable word timings never offers the undo. A
 segment can have one active cut (two children); a second, different cut is
 refused until the line is joined back.
 
@@ -1813,7 +1820,21 @@ word-range and stored as an append-only ruling on the immutable parent. It
 survives a later whole-label decision and, because it is append-only, an
 `inherit` reset tracks later rulings live rather than freezing a copy. A
 word-range reassignment takes precedence over a whole-segment reassignment,
-which takes precedence over the label. Only active roster identities are offered (a merged or archived
+which takes precedence over the label. A piece's speaker is always a roster
+identity, so the console also lists this recording's unresolved voices in the
+piece's picker ("Voice 2 (no name yet)"), except a voice whose `matchReason` is
+`no_eligible_turns` or `degenerate_centroid`: it has no voice sample to save, so
+naming would be refused. The matcher's other ineligible reasons (`no_roster`,
+`too_few_turns`, `too_little_speech`) are its own gates and do not block naming,
+so those voices are listed, including every voice on a fresh install. Choosing one names the voice through
+the shared naming path (`GET .../labels/{label}/name-plan`, then
+`POST .../labels/{label}/name`) and then posts the piece's `/relabel` with the
+new speaker id. These are two ledger writes with separate undos; the console's
+toast ends on the piece's relabel undo, which restores the piece's earlier
+ruling and leaves the name in place. When the voice has no eligible speech,
+`POST .../labels/{label}/name` answers 400 with the plain detail "This voice
+has too little clear speech to save as a new person. Choose someone already
+named instead." (the CLI keeps the technical cause). Only active roster identities are offered (a merged or archived
 speaker cannot attract a new ruling); a run with no roster yet shows only the
 **Follow the line's speaker** option. Like the rest of the review loop, the picker needs the browser
 island and a held claim: with JavaScript off the child lines still render with
