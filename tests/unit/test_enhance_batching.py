@@ -247,6 +247,40 @@ def test_malformed_records_read_as_no_record(data: object) -> None:
     assert EnhancementOutcome.from_metrics(data) is None
 
 
+def _with_ranges(unprocessed: list[list[int]], total: int = 10) -> dict[str, object]:
+    return {
+        "version": 1, "batches": {"total": 2, "succeeded": 1, "failed": 1},
+        "segments": {"total": total, "succeeded": 5, "failed": 5},
+        "stopped": None, "unprocessed": unprocessed,
+    }
+
+
+@pytest.mark.parametrize(
+    "unprocessed, total",
+    [
+        ([[7, 3]], 10),  # inverted
+        ([[-1, 4]], 10),  # negative
+        ([[5, 10]], 10),  # past the last segment (indexes run 0..total-1)
+        ([[10, 10]], 10),
+        ([[0, 4], [9, 2]], 10),  # one bad range rejects the whole record
+        ([[0, 10**30]], 10**30 + 1),  # beyond any INTEGER segment_index
+        ([[0, 2**31 - 1]], 2**31),
+        ([[0, 1.5]], 10),  # non-integer endpoint
+    ],
+)
+def test_out_of_bounds_ranges_reject_the_record(
+    unprocessed: list[list[int]], total: int
+) -> None:
+    # #830: the public API binds these endpoints in a query and reports their
+    # size, so a range that cannot describe this pass reads as no record.
+    assert EnhancementOutcome.from_metrics(_with_ranges(unprocessed, total)) is None
+
+
+def test_in_bounds_ranges_parse() -> None:
+    outcome = EnhancementOutcome.from_metrics(_with_ranges([[0, 0], [5, 9]]))
+    assert outcome is not None and outcome.unprocessed == ((0, 0), (5, 9))
+
+
 def test_index_ranges_collapse_runs() -> None:
     assert index_ranges([5, 1, 2, 3, 9, 2]) == ((1, 3), (5, 5), (9, 9))
     assert index_ranges([]) == ()
