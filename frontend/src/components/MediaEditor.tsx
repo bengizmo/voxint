@@ -33,7 +33,7 @@ import { partition, type LabelStateShape } from "../lib/speaker-bands";
 import { usePointerCoarse } from "../lib/pointer";
 import { findSilentVoices, suggestedCutIndex } from "../lib/silent-voices";
 import { heardNameViews } from "../lib/heard-name";
-import { groupSpeakers, NAMED_RESOLUTIONS, speakerGroupsKey } from "../lib/speaker-groups";
+import { groupSpeakers, speakerGroupsKey } from "../lib/speaker-groups";
 import { useAnnotations } from "./AnnotationLayer";
 import { KeymapHelp } from "./KeymapHelp";
 import { OutlinePanel } from "./OutlinePanel";
@@ -50,7 +50,7 @@ import { SpeakerAssignPopover } from "./SpeakerAssignPopover";
 import { SpeakerCombobox } from "./SpeakerCombobox";
 import { type LabelsResult, SpeakerRail } from "./SpeakerRail";
 import { UndoToast, joinNonce } from "./UndoToast";
-import { withEnrolledName } from "../lib/enroll-undo";
+import { useNamingFlow } from "./NamingConfirm";
 import { findMergeCandidates, type MergeSuggestion } from "../lib/merge-candidates";
 import { MergeSuggestionToast } from "./MergeSuggestionToast";
 import { ExportTurnsNote } from "./ExportTurnsNote";
@@ -90,7 +90,6 @@ export interface MediaEditorProps {
   tagCsrf?: string | null;
   clipCsrf?: string | null;
   claimCsrf?: string | null;
-  renameCsrf?: string | null;
   multiUser?: boolean;
   labelStates?: LabelStateShape[];
   translate?: {
@@ -129,7 +128,6 @@ export function MediaEditor({
   tagCsrf: initialTagCsrf = null,
   clipCsrf: initialClipCsrf = null,
   claimCsrf = null,
-  renameCsrf = null,
   multiUser = false,
   labelStates: initialLabelStates = [],
   translate = null,
@@ -1276,71 +1274,62 @@ export function MediaEditor({
     }
   }, [popoverTarget, popoverSegment, writable, busyRef, closePopover, hasUnsavedEdit, setCursor, reassignSegment, reassignChild]);
 
+  // The shared naming path (card, chip, popover): a "Voice N" rename shows a
+  // confirm that names the other recordings first.
+  const naming = useNamingFlow(runId, writable ? reviewToken : null);
+
+  const runNaming = useCallback(
+    async (planPath: string, path: string, fields: Record<string, string>): Promise<boolean> => {
+      if (!claimCsrf) {
+        setError("Could not name this voice: reload the editor to refresh the security token.");
+        return false;
+      }
+      busyRef.current = true;
+      setBusy(true);
+      setError(null);
+      try {
+        const outcome = await naming.submit(planPath, path, { ...fields, csrf_token: claimCsrf });
+        if (outcome.kind === "done") {
+          onLabelsChanged(outcome.data);
+          return true;
+        }
+        if (outcome.kind === "claim-lost") setClaimLost(true);
+        if (outcome.kind === "taken" || outcome.kind === "error") setError(outcome.message);
+        return false;
+      } finally {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    },
+    [claimCsrf, busyRef, setBusy, naming, onLabelsChanged],
+  );
+
   const handlePopoverCreate = useCallback(async (name: string): Promise<boolean> => {
     if (!popoverSegment?.label || !writable || busyRef.current) return false;
-    busyRef.current = true;
-    setBusy(true);
-    setError(null);
-    try {
-      // V1 enrollment always assigns the entire label, regardless of selected scope.
-      const result = await postForm<LabelsResult>(
-        `/review/${runId}/labels/${encodeURIComponent(popoverSegment.label)}/enroll`,
-        { nonce: makeNonce(), display_name: name },
-      );
-      if (!result) return false;
-      onLabelsChanged(withEnrolledName(result, popoverSegment.label, name));
-      return true;
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
-    }
-  }, [popoverSegment, writable, busyRef, setBusy, postForm, runId, onLabelsChanged]);
+    // V1 naming always covers the entire label, regardless of selected scope.
+    return runNaming(
+      `/labels/${encodeURIComponent(popoverSegment.label)}/name-plan`,
+      `/labels/${encodeURIComponent(popoverSegment.label)}/name`,
+      { display_name: name },
+    );
+  }, [popoverSegment, writable, busyRef, runNaming]);
 
   const handlePopoverRename = useCallback(async (newName: string) => {
     if (!popoverSpeakerId || !popoverSegment || !writable || busyRef.current) return;
     closePopover();
-    if (!renameCsrf) {
-      setError("Could not rename speaker: reload the editor to refresh the security token.");
-      return;
-    }
-    busyRef.current = true;
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await apiFetch(`/speakers/${popoverSpeakerId}/rename`, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
-        body: new URLSearchParams({ display_name: newName, csrf_token: renameCsrf }).toString(),
-      });
-      const data = await res.json() as { id: string; displayName: string };
-      // A chosen name is no longer an unnamed placeholder (the server's rule
-      // checks the "Voice N" shape), and every voice resolved to this speaker
-      // now shows it, in the merge tool and toast as everywhere else.
-      setSpeakers((prev) => prev.map((speaker) =>
-        speaker.id === data.id
-          ? { ...speaker, displayName: data.displayName, placeholder: false }
-          : speaker));
-      setSegments((prev) => prev.map((seg) =>
-        seg.speaker === popoverSegment.speaker
-          ? { ...seg, speaker: data.displayName } : seg));
-      setLabelStates((prev) => prev.map((ls) => ({
-        ...ls,
-        displayName:
-          ls.speakerId === data.id && NAMED_RESOLUTIONS.has(ls.resolution)
-            ? data.displayName
-            : ls.displayName,
-        speakerName: ls.speakerId === data.id ? data.displayName : ls.speakerName,
-        cosineSpeakerName: ls.cosineSpeakerId === data.id ? data.displayName : ls.cosineSpeakerName,
-        candidateSpeakerName: ls.candidateSpeakerId === data.id ? data.displayName : ls.candidateSpeakerName,
-      })));
-      setAssignStatus(`Renamed speaker to ${data.displayName}.`);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.detail : "Could not rename speaker.");
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
-    }
-  }, [popoverSpeakerId, popoverSegment, writable, busyRef, closePopover, renameCsrf, setBusy]);
+    // Renames the person everywhere, with history and an undo. An auto-saved
+    // "Voice N" gets the confirm step first.
+    // The label says which voice the popover was opened on: renaming a saved
+    // "Voice N" from here names that voice, even when two voices share it.
+    const fields: Record<string, string> = { display_name: newName };
+    if (popoverSegment.label) fields.label = popoverSegment.label;
+    const renamed = await runNaming(
+      `/speakers/${encodeURIComponent(popoverSpeakerId)}/rename-plan`,
+      `/speakers/${encodeURIComponent(popoverSpeakerId)}/rename`,
+      fields,
+    );
+    if (renamed) setAssignStatus(`Renamed speaker to ${newName.trim()}.`);
+  }, [popoverSpeakerId, popoverSegment, writable, busyRef, closePopover, runNaming]);
 
   // Lazily fetch split words when split mode is engaged.
   useEffect(() => {
@@ -2289,6 +2278,7 @@ export function MediaEditor({
             heardNames={heardNames}
             onPlayLine={capability.seekEnabled ? jumpTo : undefined}
             writeGuard={writeGuard}
+            claimCsrf={claimCsrf}
           />
         </div>
 
@@ -2325,9 +2315,10 @@ export function MediaEditor({
           ]}
         />
       </div>
+      {naming.dialog}
       {undoInfo && writable && reviewToken && (
         <UndoToast
-          key={undoInfo.kind === "merge" ? undoInfo.mergeNonce : undoInfo.kind === "word-mark" ? undoInfo.markId : undoInfo.kind === "split" ? undoInfo.revision : undoInfo.decisionId}
+          key={undoInfo.kind === "merge" ? undoInfo.mergeNonce : undoInfo.kind === "word-mark" ? undoInfo.markId : undoInfo.kind === "name" ? undoInfo.eventId : undoInfo.kind === "split" ? undoInfo.revision : undoInfo.decisionId}
           undo={undoInfo}
           runId={runId}
           reviewToken={reviewToken}
@@ -2335,8 +2326,9 @@ export function MediaEditor({
           onClaimLost={onAnnotationClaimLost}
           onUndone={(data) => {
             setUndoInfo(null);
-            setAssignStatus(null);
             if (undoInfo.kind !== "split") {
+              // A rename's undo says what it did to summaries and topic lists.
+              setAssignStatus(data.undone?.note ?? null);
               onLabelsChanged(data);
               return;
             }
@@ -2348,6 +2340,7 @@ export function MediaEditor({
             const status = joined === false
               ? "This line was split again since, so it was not joined."
               : null;
+            setAssignStatus(null);
             const after = index >= 0 ? data.segments[index] : undefined;
             const lineChanges = after !== undefined && after.text !== current?.text;
             // Same hand-over as joinLine: the line-change reset consumes it.

@@ -16,6 +16,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
+from voxint.adjudication.naming import display_qualifiers
 from voxint.adjudication.resolver import label_states
 from voxint.adjudication.review_state import verified_progress
 from voxint.adjudication.slots import (
@@ -40,7 +41,6 @@ from voxint.api.csrf import (
     CSRF_CLAIM,
     CSRF_CLIP_EXTRACT,
     CSRF_NOTES,
-    CSRF_ROSTER_RENAME,
     CSRF_TRANSLATION_CANCEL,
     CSRF_TRANSLATION_GENERATE,
     mint_csrf_token,
@@ -225,6 +225,7 @@ def media_detail_page(
             island_props["annotationLimits"] = annotation_limits()
             states = label_states(session, run_id, gates=gates_from_settings(settings))
             heard = heard_name_payloads(session, selected_run_obj, states, settings, lines)
+            qualifiers = display_qualifiers(session, states)
             island_props["labelStates"] = [
                 {
                     "label": s.label,
@@ -254,6 +255,7 @@ def media_detail_page(
                     "matchVoteAgreement": s.match_vote_agreement,
                     "matchEligibleSeconds": s.match_eligible_seconds,
                     "heardName": heard.get(s.label),
+                    "displayQualifier": qualifiers.get(s.label),
                 }
                 for s in states
             ]
@@ -311,9 +313,6 @@ def media_detail_page(
 
     if island_props is not None:
         island_props["claimCsrf"] = mint_csrf_token(request.app.state.csrf_secret, CSRF_CLAIM)
-        island_props["renameCsrf"] = mint_csrf_token(
-            request.app.state.csrf_secret, CSRF_ROSTER_RENAME
-        )
         island_props["multiUser"] = settings.voxint_multi_user
         if assets is not None:
             island_props["assetControls"] = {

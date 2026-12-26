@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -30,6 +30,7 @@ from voxint.db.models import (
     PipelineRun,
     Speaker,
     SpeakerEmbedding,
+    SpeakerVoiceCounter,
 )
 from voxint.speakers.matching import (
     MatchingGates,
@@ -88,16 +89,36 @@ class AutoEnrollMatchResult:
 
 
 def _next_voice_number(session: Session) -> int:
-    """The next available "Voice N" number across all speakers."""
-    result: int = session.execute(
+    """Hand out the next "Voice N" number; numbers are never reused.
+
+    The persisted counter (``speaker_voice_counter``) remembers the highest
+    number ever handed out, so renaming the top placeholder does not let the
+    next run mint its old name again. The floor is the highest current
+    ``Voice N`` name, so a hand-made "Voice 40" or a counter row lost to a
+    restore can never cause a collision. The upsert's row lock serializes
+    concurrent allocations until commit. Numbers retired before migration 0075
+    are unknowable and may be handed out once.
+    """
+    floor: int = session.execute(
         text(
             "SELECT COALESCE(MAX("
             "  CAST((regexp_match(display_name, '^Voice (\\d{1,9})$'))[1] AS int)"
-            "), 0) + 1"
+            "), 0)"
             " FROM speakers"
         )
     ).scalar_one()
-    return int(result)
+    stmt = (
+        pg_insert(SpeakerVoiceCounter)
+        .values(id=1, last_number=int(floor) + 1)
+        .on_conflict_do_update(
+            index_elements=[SpeakerVoiceCounter.id],
+            set_={
+                "last_number": func.greatest(SpeakerVoiceCounter.last_number, int(floor)) + 1
+            },
+        )
+        .returning(SpeakerVoiceCounter.last_number)
+    )
+    return int(session.execute(stmt).scalar_one())
 
 
 def _cosine_match(
@@ -447,10 +468,9 @@ def auto_enroll_run(
                         match_speaker_id,
                     )
                 else:
-                    voice_number = _next_voice_number(session)
                     speaker: Speaker | None = None
-                    for attempt in range(MAX_NAME_RETRIES):
-                        name = f"{NAME_PREFIX}{voice_number + attempt}"
+                    for _attempt in range(MAX_NAME_RETRIES):
+                        name = f"{NAME_PREFIX}{_next_voice_number(session)}"
                         try:
                             with session.begin_nested():
                                 speaker = Speaker(display_name=name)
@@ -459,7 +479,6 @@ def auto_enroll_run(
                             break
                         except IntegrityError:
                             speaker = None
-                            voice_number = _next_voice_number(session)
                     if speaker is None:
                         logger.warning(
                             "auto-enroll run %s label %s: naming collision after %d retries",

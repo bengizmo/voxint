@@ -4,6 +4,8 @@ import { ApiError, apiFetch } from "../lib/api-client";
 import type { WordMarkUndo } from "../lib/word-marks";
 import type { WriteGuard } from "../lib/editor-mutations";
 import { withEnrolledName } from "../lib/enroll-undo";
+import type { NameTaken, NameUndo } from "../lib/naming";
+import { useNamingFlow } from "./NamingConfirm";
 import { countNoun, formatTime } from "../lib/format";
 import type { SilentVoice } from "../lib/silent-voices";
 import { heardNameBlockedText, heardNameKey, type HeardNameView } from "../lib/heard-name";
@@ -29,6 +31,8 @@ export interface LabelsResult {
   progress: { verified: number; total: number };
   undo?: UndoPayload;
   speakers?: { id: string; displayName: string; placeholder?: boolean }[];
+  // After a rename's undo: what happened to summaries and topic lists.
+  undone?: { assetsRestored: number; assetsRegenerated: number; note: string | null };
 }
 
 export type UndoPayload =
@@ -36,6 +40,7 @@ export type UndoPayload =
   // speakerName is filled in client-side from the enroll response, so the
   // toast can name the person the operator just created.
   | { kind: "enroll"; decisionId: string; expiresAt: string; speakerName?: string }
+  | NameUndo
   | { kind: "merge"; mergeNonce: string; expiresAt: string }
   | { kind: "decide"; decisionId: string; expiresAt: string }
   | { kind: "relabel"; decisionId: string; expiresAt: string }
@@ -65,6 +70,8 @@ interface SpeakerRailProps {
   // Play the transcript line at this index.
   onPlayLine?: (index: number) => void;
   writeGuard?: WriteGuard;
+  // The claim's CSRF token: naming a voice can rename a saved one everywhere.
+  claimCsrf?: string | null;
 }
 
 type Speaker = { id: string; displayName: string; placeholder?: boolean };
@@ -247,7 +254,11 @@ function HeardNameNote({
           <button
             type="button"
             disabled={busy}
-            title={`Names this voice ${heard.name}, the same as typing the name and choosing Create. You can undo it.`}
+            title={
+              heard.placeholder
+                ? `Renames ${state.speakerName ?? voice} to ${heard.name} in every recording it is saved in, after you confirm. You can undo it.`
+                : `Names this voice ${heard.name}, the same as typing the name and choosing Create. You can undo it.`
+            }
             onClick={() => void onEnroll(state.label, heard.name)}
           >
             It&rsquo;s {heard.name}
@@ -331,6 +342,7 @@ function SpeakerCard({
         ) : (
           copy.title
         )}
+        <Qualifier state={state} />
       </p>
       <p className="muted text-sm">{copy.detail}</p>
       <div className="flex items-center">
@@ -413,6 +425,13 @@ function SpeakerCard({
   );
 }
 
+/** "(saved voice)" when another voice in this recording reads the same (#846). */
+function Qualifier({ state }: { state: LabelStateShape }) {
+  return state.displayQualifier ? (
+    <span className="muted"> ({state.displayQualifier})</span>
+  ) : null;
+}
+
 function ResolvedRow({
   state,
   reviewToken,
@@ -422,6 +441,9 @@ function ResolvedRow({
   busy,
   onDecide,
   onEnroll,
+  heard,
+  onPlayLine,
+  onDismissHeard,
 }: {
   state: LabelStateShape;
   reviewToken: string | null;
@@ -431,6 +453,9 @@ function ResolvedRow({
   busy: boolean;
   onDecide: Decide;
   onEnroll: Enroll;
+  heard?: HeardNameView;
+  onPlayLine?: (index: number) => void;
+  onDismissHeard?: (heard: HeardNameView) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const copy = headline(state);
@@ -456,6 +481,7 @@ function ResolvedRow({
         ) : (
           copy.title
         )}
+        <Qualifier state={state} />
       </span>
       <span className="muted text-sm">
         {copy.detail}{" "}
@@ -475,6 +501,17 @@ function ResolvedRow({
         >
           {expanded ? "Hide" : "Change"}
         </button>
+      )}
+      {heard && onDismissHeard && (
+        <HeardNameNote
+          heard={heard}
+          state={state}
+          canName={writable && reviewToken != null}
+          busy={busy}
+          onEnroll={onEnroll}
+          onPlayLine={onPlayLine}
+          onDismiss={onDismissHeard}
+        />
       )}
       {expanded && writable && reviewToken && (
         <RulingRow
@@ -749,6 +786,7 @@ export function SpeakerRail({
   heardNames,
   onPlayLine,
   writeGuard,
+  claimCsrf = null,
 }: SpeakerRailProps) {
   const [labelStates, setLabelStates] =
     useState<LabelStateShape[]>(initialStates);
@@ -842,47 +880,54 @@ export function SpeakerRail({
     [reviewToken, runId, onClaimLost, adoptResult, onAssignment, busyRef, writeGuard],
   );
 
+  // Naming goes through the shared path: an auto-saved "Voice N" is renamed
+  // in place after a confirm that names the other recordings it is in.
+  const naming = useNamingFlow(runId, reviewToken);
+  // A typed name that belongs to someone already: offer them instead.
+  const [taken, setTaken] = useState<(NameTaken & { label: string }) | null>(null);
+
   const enroll = useCallback(
     async (label: string, displayName: string): Promise<boolean> => {
       if (!reviewToken || busyRef.current) return false;
+      if (!claimCsrf) {
+        setError("Could not name this voice: reload the page to refresh the security token.");
+        return false;
+      }
       busyRef.current = true;
       setBusy(true);
       writeGuard?.setBusy(true);
       setError(null);
+      setTaken(null);
       try {
-        const body: Record<string, string> = {
-          token: reviewToken,
-          nonce: makeNonce(),
-          display_name: displayName,
-        };
-        const res = await apiFetch(
-          `/review/${runId}/labels/${encodeURIComponent(label)}/enroll`,
-          {
-            method: "POST",
-            headers: {
-              "content-type": "application/x-www-form-urlencoded",
-              accept: "application/json",
-            },
-            body: new URLSearchParams(body).toString(),
-          },
+        const outcome = await naming.submit(
+          `/labels/${encodeURIComponent(label)}/name-plan`,
+          `/labels/${encodeURIComponent(label)}/name`,
+          { display_name: displayName, csrf_token: claimCsrf },
         );
-        const data = (await res.json()) as LabelsResult;
-        adoptResult(withEnrolledName(data, label, displayName));
-        return true;
-      } catch (err) {
-        if (err instanceof ApiError && err.conflictKind === "claim") {
-          onClaimLost();
-        } else {
-          setError(enrollErrorText(err, displayName));
+        switch (outcome.kind) {
+          case "done":
+            adoptResult(withEnrolledName(outcome.data, label, displayName));
+            return true;
+          case "claim-lost":
+            onClaimLost();
+            return false;
+          case "taken":
+            setError(outcome.message);
+            setTaken({ ...outcome.taken, label });
+            return false;
+          case "error":
+            setError(enrollErrorText(new ApiError(400, outcome.message), displayName));
+            return false;
+          default:
+            return false;
         }
-        return false;
       } finally {
         busyRef.current = false;
         setBusy(false);
         writeGuard?.setBusy(false);
       }
     },
-    [reviewToken, runId, onClaimLost, adoptResult, busyRef, writeGuard],
+    [reviewToken, claimCsrf, naming, onClaimLost, adoptResult, busyRef, writeGuard],
   );
 
   const groups = partition(labelStates);
@@ -1064,6 +1109,9 @@ export function SpeakerRail({
               busy={busy}
               onDecide={decideFromRow}
               onEnroll={enrollFromRow}
+              heard={heardFor(state.label)}
+              onPlayLine={onPlayLine}
+              onDismissHeard={hideHeard}
             />
           ))}
         </details>
@@ -1107,6 +1155,22 @@ export function SpeakerRail({
           {error}
         </p>
       )}
+      {taken && writable && reviewToken && (
+        <button
+          type="button"
+          className="text-sm secondary"
+          disabled={busy}
+          onClick={() => {
+            const offer = taken;
+            setTaken(null);
+            setError(null);
+            void decide(offer.label, "assign", offer.speakerId);
+          }}
+        >
+          Choose {taken.name}
+        </button>
+      )}
+      {naming.dialog}
     </div>
   );
 }

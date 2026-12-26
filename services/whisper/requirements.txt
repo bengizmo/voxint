@@ -9,6 +9,26 @@ pydantic==2.5.0
 
 # faster-whisper 1.2.x: BatchedInferencePipeline + built-in Silero VAD
 faster-whisper==1.2.1
+# The libraries under faster-whisper that produce the numbers, exact-pinned so
+# an image build cannot pick up a newer release inside faster-whisper's ranges:
+# ctranslate2 (the decoder), onnxruntime (the Silero VAD that cuts the speech
+# windows), av (decodes and resamples the audio) and tokenizers (prompt token
+# counts). Unpinned, 0.52.0 resolved ctranslate2 4.9.3 where 0.51.0 had 4.8.2,
+# which moved word confidences with no service code change.
+#
+# The CUDA image is Python 3.10 and the CPU image Python 3.11, and onnxruntime
+# (1.24+) and av (18+) no longer ship 3.10 wheels, so those two pin per Python
+# version. Each pin is what the 0.53.0 CUDA gate measured (3.10) or what the
+# published 0.52.0-cpu image ships (3.11). ctranslate2 4.9.3 is what 0.52.0
+# shipped in both images; the CUDA gate measured it byte-identical to 4.9.5.
+# Moving any of these is a numerics change: re-run the CUDA gate first, and
+# update tests/contracts/test_service_logic.py.
+ctranslate2==4.9.3
+onnxruntime==1.23.2; python_version < "3.11"
+onnxruntime==1.32.0; python_version >= "3.11"
+av==17.1.0; python_version < "3.11"
+av==18.1.1; python_version >= "3.11"
+tokenizers==0.23.3
 numpy==1.24.3
 soundfile==0.12.1
 

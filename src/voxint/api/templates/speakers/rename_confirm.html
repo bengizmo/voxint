@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Rename {{ speaker.display_name }} - Voxint{% endblock %}
+{% block body %}
+{% if error %}
+<h1>Rename {{ speaker.display_name }}</h1>
+<p class="notice error" role="alert">{{ error }}</p>
+<p><a href="{{ back_href }}">Back</a></p>
+{% elif plan.action == "noop" %}
+<h1>Rename {{ speaker.display_name }}</h1>
+<p>This speaker is already called {{ plan.name }}. Nothing to change.</p>
+<p><a href="{{ back_href }}">Back</a></p>
+{% else %}
+<h1>Rename {{ plan.old_name }} to {{ plan.name }}?</h1>
+{% if changed %}
+<p class="notice" role="status">Something changed while you were deciding. Check the list again.</p>
+{% endif %}
+<div data-rename-confirm>
+{% if plan.others %}
+<p><strong>{{ plan.old_name }} is in {{ plan.others|length }} recording{{ "s" if plan.others|length != 1 }}:</strong></p>
+<ul>
+  {% for other in plan.others[:5] %}
+  <li><a href="{{ other.href }}">{{ other.title }}</a></li>
+  {% endfor %}
+  {% if plan.others|length > 5 %}<li>and {{ plan.others|length - 5 }} more</li>{% endif %}
+</ul>
+<p>Renaming it changes the name in their transcripts and future exports too.</p>
+{% else %}
+<p>{% if plan.placeholder %}{{ plan.old_name }} is a voice Voxint saved automatically. {% endif %}Voxint
+finds no recording that uses it now. Recordings that match this voice later will
+use the new name.</p>
+{% endif %}
+{% if plan.asset_runs %}
+<p>Summaries and topic lists already made for {{ plan.asset_runs }} of these
+recordings will be marked out of date.</p>
+{% endif %}
+<p class="oc-muted text-sm">Activity notes and saved quotes keep the old name: they
+record what was shown at the time.</p>
+<form method="post" action="/speakers/{{ speaker.id }}/rename{% if return_profile %}?return=profile{% endif %}" class="card-actions">
+  <input type="hidden" name="nonce" value="{{ nonce }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_rename }}">
+  <input type="hidden" name="display_name" value="{{ plan.name }}">
+  <input type="hidden" name="expected" value="{{ plan.fingerprint }}">
+  <button type="submit">Rename it to {{ plan.name }} everywhere</button>
+  <a href="{{ back_href }}">Cancel</a>
+</form>
+</div>
+{% endif %}
+{% endblock %}

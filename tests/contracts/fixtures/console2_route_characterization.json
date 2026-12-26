@@ -750,6 +750,22 @@
     true
   ],
   [
+    "/review/{run_id}/labels/{label}/name",
+    [
+      "POST"
+    ],
+    "onboarding",
+    true
+  ],
+  [
+    "/review/{run_id}/labels/{label}/name-plan",
+    [
+      "GET"
+    ],
+    "onboarding",
+    true
+  ],
+  [
     "/review/{run_id}/merge",
     [
       "POST"
@@ -830,6 +846,22 @@
     true
   ],
   [
+    "/review/{run_id}/speakers/{speaker_id}/rename",
+    [
+      "POST"
+    ],
+    "onboarding",
+    true
+  ],
+  [
+    "/review/{run_id}/speakers/{speaker_id}/rename-plan",
+    [
+      "GET"
+    ],
+    "onboarding",
+    true
+  ],
+  [
     "/review/{run_id}/transcript",
     [
       "GET"
@@ -855,6 +887,14 @@
   ],
   [
     "/review/{run_id}/undo/merge",
+    [
+      "POST"
+    ],
+    "onboarding",
+    true
+  ],
+  [
+    "/review/{run_id}/undo/name",
     [
       "POST"
     ],
@@ -1492,6 +1532,14 @@
     true
   ],
   [
+    "/speakers/name-events/{event_id}/undo",
+    [
+      "POST"
+    ],
+    "onboarding",
+    true
+  ],
+  [
     "/speakers/{speaker_id}",
     [
       "GET"
@@ -1535,6 +1583,14 @@
     "/speakers/{speaker_id}/profile",
     [
       "POST"
+    ],
+    "onboarding",
+    true
+  ],
+  [
+    "/speakers/{speaker_id}/rename",
+    [
+      "GET"
     ],
     "onboarding",
     true
