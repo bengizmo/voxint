@@ -293,6 +293,17 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   languages get built-in lists once native speakers have reviewed them.
 
 ### Fixed
+- **The Speakers page and the editor now agree on which voices are unnamed.**
+  The Speakers page put any voice called "Voice" plus a number under
+  **Waiting for a name**, even one a person created or renamed to that name,
+  while the editor treated it as named. Both now count a voice as unnamed only
+  when Voxint saved it automatically and no person has renamed it (undoing a
+  rename makes it unnamed again). A voice a person named "Voice 40" also no
+  longer hides as an unused voice just because no recording uses it yet.
+  Voices saved automatically by Voxint 0.33 or earlier have no record of being
+  saved that way, so they now list under **Named, not yet confirmed**, which
+  is how the editor already treated them (#861).
+
 - **The macOS native preview now comes back after a restart** (#68). Its
   `launchd` files lived in `~/.voxint-native/run/` and `~/.voxint-metal/run/`,
   which macOS does not load at login, so after a restart or log-out nothing
