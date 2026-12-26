@@ -20,6 +20,13 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   `docs/operations.md`.
 
 ### Fixed
+- **The Mac (metal tier) whisper install pins its speech-detection, decode
+  and tokenizer libraries** (#860). Its environment now pins onnxruntime
+  1.32.0, av 18.1.1 and tokenizers 0.23.3 beside ctranslate2, the versions the
+  macOS test lane measured. They used to resolve on your Mac at install time, so
+  two installs a week apart could get different builds. The metal tier now
+  says up front that it needs macOS 14 or later: on macOS 13, setup used to stop
+  partway through, trying to build av from source.
 - **`voxint speakers name` refuses a name that would mean two voices** (#846).
   An unnamed voice shows a `Voice N` name from its label number, and Voxint
   also numbers the voices it saves, so one recording can show `Voice 2` twice.
@@ -33,7 +40,6 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   nothing written, and the message says what to type instead. Naming a voice
   after a person another voice already shows still assigns it to that person,
   and naming a voice with the name it already shows still changes nothing.
-
 - **The Speakers page and the editor now agree on which voices are unnamed.**
   The Speakers page put any voice called "Voice" plus a number under
   **Waiting for a name**, even one a person created or renamed to that name,

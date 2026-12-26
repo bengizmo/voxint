@@ -674,9 +674,40 @@ PYEOF
 # ---------------------------------------------------------------------------
 # Setup
 # ---------------------------------------------------------------------------
+# The whisper venv's pinned onnxruntime and av ship arm64 wheels for macOS 14
+# and later only (#860); on an older macOS, setup would stop partway through
+# trying to build them from source.
+METAL_MIN_MACOS=14
+
+# Prints why this Mac's macOS is too old or unreadable for the metal tier, and
+# nothing when it is supported. Shared by require_macos, doctor and the native
+# launcher. SYSTEM_VERSION_COMPAT=0: set to 1, sw_vers reports 10.16 on any
+# Big Sur or later Mac.
+macos_version_problem() {
+  local ver major
+  ver=$(SYSTEM_VERSION_COMPAT=0 sw_vers -productVersion 2>/dev/null) || {
+    printf 'could not read the macOS version (sw_vers failed)'
+    return 0
+  }
+  major=${ver%%.*}
+  case $major in
+    '' | *[!0-9]*)
+      printf "could not read the macOS version (sw_vers said '%s')" "$ver"
+      return 0
+      ;;
+  esac
+  [ "$major" -ge "$METAL_MIN_MACOS" ] \
+    || printf 'the metal tier needs macOS %s or later (this Mac runs macOS %s)' \
+      "$METAL_MIN_MACOS" "$ver"
+  return 0
+}
+
 require_macos() {
+  local problem
   [ "$(uname -s)" = "Darwin" ] || fail "the metal tier is macOS-only (this is $(uname -s))"
   [ "$(uname -m)" = "arm64" ] || fail "the metal tier needs Apple Silicon (this is $(uname -m))"
+  problem=$(macos_version_problem)
+  [ -z "$problem" ] || fail "$problem"
 }
 
 require_tools() {
@@ -923,11 +954,17 @@ sys.exit(0 if health.get("device") == "cpu" and health.get("model") in
 
 cmd_doctor() {
   DOCTOR_RC=0
-  local mh=$VOXINT_METAL_HOME svc venv port
+  local mh=$VOXINT_METAL_HOME svc venv port problem
 
   step "Tooling"
   if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
     doctor_report PASS "macOS on Apple Silicon"
+    problem=$(macos_version_problem)
+    if [ -z "$problem" ]; then
+      doctor_report PASS "macOS $METAL_MIN_MACOS or later"
+    else
+      doctor_report FAIL "$problem"
+    fi
   else
     doctor_report FAIL "not macOS/arm64 ($(uname -s)/$(uname -m)) -- the metal tier cannot run here"
   fi
