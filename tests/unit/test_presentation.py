@@ -405,6 +405,25 @@ def test_humanize_error_pattern_precedence_and_boundaries(error: str, expected: 
         ("paused before commit", "paused", None),
         ("CUDA out of memory", "GPU ran out of memory",
          "Try a shorter recording or restart the model service."),
+        # The whisper service's own text after its smaller-batch retry also
+        # ran out of memory (#838), as the run records it.
+        ("inference_failed: The GPU ran out of memory. A long vocabulary can increase "
+         "memory use; a shorter one may help. Other programs using the same GPU can "
+         "also cause this. (tried batch sizes 16 and 8: CUDA failed with error out of "
+         "memory)",
+         "GPU ran out of memory",
+         "A long vocabulary can increase memory use; a shorter one may help. "
+         "Other programs using the same GPU can also cause this."),
+        ("inference_failed: The GPU ran out of memory. Other programs using the same "
+         "GPU can cause this, and a smaller BATCH_SIZE may help. (tried batch sizes 16 "
+         "and 8: CUDA failed with error out of memory)",
+         "GPU ran out of memory",
+         "Other programs using the same GPU can cause this, and a smaller "
+         "BATCH_SIZE may help."),
+        # An older whisper service's bare CTranslate2 text.
+        ("inference_failed: Transcription failed: CUDA failed with error out of memory",
+         "GPU ran out of memory",
+         "Try a shorter recording or restart the model service."),
         ("torch.cuda.CudaError: device-side assert", "GPU error",
          "Restart the model service and retry."),
         ("StageDeferError: active operation in progress", "waiting on another operation",
