@@ -1565,8 +1565,10 @@ def test_read_cleanup_exact_links(
     versions = re.search(r'aria-label="Transcript version">(.*?)</nav>', body, re.S)
     options = re.search(r'aria-label="Reading view options">(.*?)</nav>', body, re.S)
     assert versions is not None and options is not None
+    # The run has no enhanced text, so its enhanced tab is hidden (#833).
     assert re.findall(r'href="([^"]+)"', versions[1]) == [
-        url(v.value, timestamps, fillers, repeats) for v in TranscriptText
+        url(v.value, timestamps, fillers, repeats)
+        for v in TranscriptText if v is not TranscriptText.ENHANCED
     ]
     assert re.findall(r'href="([^"]+)"', options[1]) == [
         f"{base}?text=raw", url("raw", not timestamps, fillers, repeats),
@@ -1836,7 +1838,7 @@ def test_export_menu_unfiltered_unchanged(
     )
     assert response.status_code == 200
     menu = _export_menu_html(response.text).replace(str(run_id), "RUN_ID")
-    menu = menu.replace(run_id.hex[:8], "RUN_STEM")
+    menu = menu.replace(run_id.hex[:8], "RUN_STEM").replace(str(media_id), "MEDIA_ID")
     fixture = "export_menu_editor.html" if editor else "export_menu_read.html"
     expected = (Path(__file__).parent / "fixtures" / fixture).read_text()
     assert menu == expected
@@ -1864,6 +1866,11 @@ def test_export_menu_filtered_links_and_downloads(
     menu = _export_menu_html(response.text)
     base = f"/review/{run_id}/export"
     links = re.findall(r'href="([^"]+)"', menu)
+    # The seed's voices are unnamed, so the note links to the editor (#833);
+    # the download links follow it.
+    assert links[0].startswith("/media/") and links[0].endswith(f"/editor?run={run_id}")
+    links = links[1:]
+    # The fixture run has no enhanced text, so the enhanced links are hidden (#833).
     assert links == [
         f"/runs/{run_id}/transcript?read=1&amp;timestamps=false&amp;text=corrected{suffix}",
         f"{base}.txt?text=corrected&amp;timestamps=false&amp;style=turns{suffix}",
@@ -1874,24 +1881,17 @@ def test_export_menu_filtered_links_and_downloads(
         f"{base}.vtt?text=corrected",
         f"{base}.json?text=corrected",
         f"{base}.rttm",
-        f"{base}.txt?lang=es&amp;timestamps=false",
+        f"{base}.txt?lang=es&amp;timestamps=false&amp;style=turns",
         f"{base}.md?lang=es&amp;timestamps=false",
         f"{base}.srt?lang=es",
         f"{base}.vtt?lang=es",
         f"{base}.json?lang=es",
-        f"{base}.txt?text=enhanced&amp;timestamps=false&amp;style=turns{suffix}",
         f"{base}.txt?text=raw&amp;timestamps=false&amp;style=turns{suffix}",
-        f"{base}.txt?text=enhanced",
         f"{base}.txt?text=raw",
-        f"{base}.md?text=enhanced&amp;timestamps=false{suffix}",
         f"{base}.md?text=raw&amp;timestamps=false{suffix}",
-        f"{base}.md?text=enhanced{suffix}",
         f"{base}.md?text=raw{suffix}",
-        f"{base}.srt?text=enhanced",
         f"{base}.srt?text=raw",
-        f"{base}.vtt?text=enhanced",
         f"{base}.vtt?text=raw",
-        f"{base}.json?text=enhanced",
         f"{base}.json?text=raw",
     ]
     assert menu.count(
