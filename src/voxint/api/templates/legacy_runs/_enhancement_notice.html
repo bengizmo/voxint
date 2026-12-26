@@ -1,0 +1,37 @@
+{# #769: the newest LLM clean-up pass skipped or failed some segments.
+   `enhancement` is an EnhancementOutcome that is not complete. `compact`
+   (the editor) gives one line linking to the run page, `run_id`; otherwise
+   the full notice points at the Restart control under Manage, which exists
+   only when `restartable` (finished, not archived, operator can write). #}
+{% set left = enhancement.segments_unprocessed %}
+{% set total = enhancement.segments_total %}
+{% if compact %}
+<p class="notice" role="status" id="enhancement-partial"><strong>Text clean-up is
+incomplete:</strong> {{ left }} of {{ total }} transcript
+segment{{ "" if total == 1 else "s" }} show{{ "s" if left == 1 else "" }} the
+transcription without the language model's clean-up.
+<a href="/runs/{{ run_id }}#restart-form">See why and how to try again</a>.</p>
+{% else %}
+<div class="notice" role="status" id="enhancement-partial">
+<p><strong>Text clean-up is incomplete.</strong>
+{% if enhancement.stopped == "circuit" %}
+The language model stopped answering partway through. It processed
+{{ enhancement.segments_succeeded }} of {{ total }} transcript segments.
+{% elif enhancement.stopped == "budget" %}
+Clean-up ran out of time (the <code>LLM_RUN_BUDGET_SECONDS</code> limit). It
+processed {{ enhancement.segments_succeeded }} of {{ total }} transcript segments.
+{% else %}
+The language model could not process {{ left }} of {{ total }} transcript
+segment{{ "" if total == 1 else "s" }}.
+{% endif %}
+{% if enhancement.stopped %}{% if left == 1 %}The other segment shows{% else %}The other {{ left }} segments show{% endif %}{% else %}{% if left == 1 %}That segment shows{% else %}Those segments show{% endif %}{% endif %}
+the transcription without the model's clean-up.</p>
+<p>{% if enhancement.stopped == "circuit" %}Check that the language model is running
+(<a href="/settings/status">system status</a>), then restart{% else %}To try again, restart{% endif %}
+from <strong>Enhance + match</strong>{% if restartable %} under <a href="#restart-form">Manage</a>{% elif not run_terminal %}
+once this run has finished{% elif run_archived %} once this run is un-archived{% else %}
+(this needs an account that can make changes){% endif %}.
+That keeps the transcription and your review work, and redoes the clean-up
+and the speaker suggestions.</p>
+</div>
+{% endif %}

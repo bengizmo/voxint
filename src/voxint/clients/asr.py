@@ -44,7 +44,11 @@ def _parse_confidence(raw: Any) -> float | None:
 
 class HttpASRClient(ServiceHttpClient):
     def transcribe(
-        self, audio_path: Path, initial_prompt: str | None = None
+        self,
+        audio_path: Path,
+        *,
+        prompt_terms: tuple[str, ...] = (),
+        reserved_terms: tuple[str, ...] = (),
     ) -> TranscriptionResult:
         # language: null opts into the contract's documented auto-detect path
         # (#124). Sent explicitly because the v1 OMITTED-field default is "en" —
@@ -53,10 +57,14 @@ class HttpASRClient(ServiceHttpClient):
             "path": self.relative_path(audio_path),
             "language": None,
         }
-        # Only send initial_prompt when non-empty: the whisper contract treats a
-        # missing key as "no bias", and an empty string would be a wasted field.
-        if initial_prompt:
-            payload["initial_prompt"] = initial_prompt
+        # The vocabulary goes as terms (#743): the service renders the prompt and
+        # bounds it by its engine's prompt token window, which only the service
+        # knows. With no terms at all the keys are omitted (the contract treats
+        # absence as "no bias"), so a vocabulary-free request is unchanged.
+        sent_terms = bool(prompt_terms or reserved_terms)
+        if sent_terms:
+            payload["prompt_terms"] = list(prompt_terms)
+            payload["reserved_terms"] = list(reserved_terms)
         body = self.post_json("/v1/transcribe", payload)
         try:
             segments = []
@@ -96,6 +104,9 @@ class HttpASRClient(ServiceHttpClient):
             # treat that as "no word data". A present-but-null value is not
             # back-compat — it's a malformed current response, so it must be loud.
             words = _parse_words(body["words"]) if "words" in body else ()
+            initial_prompt_used, prompt_tokens = _parse_prompt_provenance(
+                body, required=sent_terms
+            )
             # Absent or null = an older service, or the non-batched decode
             # (#838). Provenance only: a malformed or newer-shaped object is
             # logged and dropped, never allowed to fail a finished decode.
@@ -135,6 +146,8 @@ class HttpASRClient(ServiceHttpClient):
             language=language,
             language_probability=language_probability,
             words=words,
+            initial_prompt_used=initial_prompt_used,
+            prompt_tokens=prompt_tokens,
             batching=batching,
             missed_speech=missed_speech,
             missed_speech_error=missed_speech_error,
@@ -156,6 +169,28 @@ def _parse_word_count(raw: Any) -> int | None:
             " non-negative integer or null. Nothing from this attempt was stored."
         )
     return raw
+
+
+def _parse_prompt_provenance(
+    body: dict[str, Any], *, required: bool
+) -> tuple[str | None, int | None]:
+    """The prompt the service actually decoded with, and its token count (#743).
+
+    When terms were sent, ``initial_prompt_used`` must be present: a service
+    that accepts terms always reports what it kept, and run provenance is
+    stamped from it, so a missing key is a loud ProtocolError. Without terms an
+    absent key is an older service and means no prompt."""
+    if required and "initial_prompt_used" not in body:
+        raise ProtocolError("initial_prompt_used missing from a terms request")
+    used = body.get("initial_prompt_used")
+    if used is not None and not isinstance(used, str):
+        raise ProtocolError("initial_prompt_used must be a string or null")
+    tokens = body.get("prompt_tokens")
+    if tokens is not None and (
+        isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 0
+    ):
+        raise ProtocolError("prompt_tokens must be a non-negative integer or null")
+    return used, tokens
 
 
 def _positive_int(raw: Any, field: str) -> int:

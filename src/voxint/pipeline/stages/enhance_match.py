@@ -45,6 +45,14 @@ from voxint.domain_packs.corrector import (
     CorrectionResult,
     apply_corrections,
 )
+from voxint.pipeline.enhancement_outcome import (
+    METRICS_KEY as ENHANCEMENT_METRICS_KEY,
+)
+from voxint.pipeline.enhancement_outcome import (
+    EnhancementOutcome,
+    EnhancementStop,
+    index_ranges,
+)
 from voxint.pipeline.stages.context import LLMPolicy, StageContext
 from voxint.speakers.matching import (
     MAX_PROPOSED_NAME_LENGTH,
@@ -114,7 +122,9 @@ def _compose_correction(
     )
 
 
-def run(ctx: StageContext, session: Session, run_id: uuid.UUID) -> None:
+def run(ctx: StageContext, session: Session, run_id: uuid.UUID) -> dict[str, Any] | None:
+    """Enhance and match; return the attempt's stage metrics (the #769
+    enhancement outcome) when the language model ran, else None."""
     segments = (
         session.execute(
             select(TranscriptSegment)
@@ -145,6 +155,7 @@ def run(ctx: StageContext, session: Session, run_id: uuid.UUID) -> None:
     }
 
     hints: list[SpeakerNameHint] = []
+    outcome: EnhancementOutcome | None = None
     if ctx.llm is not None and segments:
         # The scoped bundled local model (#67) powers enhancement text only, never
         # speaker attribution — so its reply is NOT parsed for name_hints (#85). The
@@ -158,7 +169,7 @@ def run(ctx: StageContext, session: Session, run_id: uuid.UUID) -> None:
         name_attribution_context = ctx.domain_pack.prompt_fragments.get(
             "name_attribution_context", ""
         )
-        hints = _enhance(
+        hints, outcome = _enhance(
             ctx.llm,
             ctx.llm_policy,
             ctx.enhancement_context,
@@ -211,6 +222,7 @@ def run(ctx: StageContext, session: Session, run_id: uuid.UUID) -> None:
     proposals = tuple(d.proposal for d in decisions if d.proposal is not None)
     replace_run_proposals(session, run_id, proposals, _select_hints(hints))
     replace_run_match_candidates(session, run_id, decisions)
+    return None if outcome is None else {ENHANCEMENT_METRICS_KEY: outcome.as_metrics()}
 
 
 def _enhance(
@@ -222,19 +234,24 @@ def _enhance(
     *,
     name_attribution_context: str = "",
     want_name_hints: bool = True,
-) -> list[SpeakerNameHint]:
+) -> tuple[list[SpeakerNameHint], EnhancementOutcome]:
     """Write enhanced_text onto ``segments`` batch by batch; return the name
-    hints heard along the way (in encounter order). ``name_attribution_context``
-    is the run's #11 pack fragment guiding the name_hints pass ("" when the pack
-    declares none). ``want_name_hints=False`` (the scoped bundled path, #85)
-    suppresses the hints channel for every batch, so the returned list is empty."""
+    hints heard along the way (in encounter order) and what the pass covered
+    (#769). ``name_attribution_context`` is the run's #11 pack fragment guiding
+    the name_hints pass ("" when the pack declares none).
+    ``want_name_hints=False`` (the scoped bundled path, #85) suppresses the
+    hints channel for every batch, so the returned list is empty."""
     batches = _build_batches(segments, policy)
     deadline = time.monotonic() + policy.run_budget_seconds
     consecutive_failures = 0
     succeeded = failed = 0
+    segments_ok = segments_failed = 0
+    stopped: EnhancementStop | None = None
+    processed: set[int] = set()
     hints: list[SpeakerNameHint] = []
     for batch_index, batch in enumerate(batches):
         if consecutive_failures >= policy.consecutive_failure_limit:
+            stopped = "circuit"
             logger.warning(
                 "run %s: LLM circuit open after %d consecutive failures;"
                 " skipping %d remaining batches",
@@ -244,6 +261,7 @@ def _enhance(
             )
             break
         if time.monotonic() >= deadline:
+            stopped = "budget"
             logger.warning(
                 "run %s: LLM budget (%.0fs) exhausted; skipping %d remaining batches",
                 run_id,
@@ -285,9 +303,12 @@ def _enhance(
                 )
         if result is None:
             failed += 1
+            segments_failed += len(batch)
             consecutive_failures += 1
             continue
         succeeded += 1
+        segments_ok += len(batch)
+        processed.update(s.segment_index for s in batch)
         consecutive_failures = 0
         for s in batch:
             s.enhanced_text = result.enhanced[s.segment_index]
@@ -299,7 +320,19 @@ def _enhance(
         len(batches),
         failed,
     )
-    return hints
+    outcome = EnhancementOutcome(
+        batches_total=len(batches),
+        batches_succeeded=succeeded,
+        batches_failed=failed,
+        segments_total=sum(len(batch) for batch in batches),
+        segments_succeeded=segments_ok,
+        segments_failed=segments_failed,
+        stopped=stopped,
+        unprocessed=index_ranges(
+            s.segment_index for s in segments if s.segment_index not in processed
+        ),
+    )
+    return hints, outcome
 
 
 def _build_batches(

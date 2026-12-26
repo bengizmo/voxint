@@ -40,6 +40,7 @@ from typing import Any, Literal
 
 from app.backends import TranscribeOptions
 from app.oom import DecodeBatching, decode_with_oom_retry, drain_pending_cuda_error
+from app.prompt import PromptBudget, budget_from_model
 from app.transcription import resolve_device_name
 
 logger = logging.getLogger(__name__)
@@ -101,6 +102,9 @@ class RawResult:
     # How the batched decode ran (#838): set by ``decode_windows`` only; the
     # non-VAD sequential path does not batch and leaves it None.
     batching: DecodeBatching | None = None
+    # The exact prompt string handed to faster-whisper (#743); None when the
+    # decode ran without one.
+    initial_prompt_used: str | None = None
 
 
 class Ct2Backend:
@@ -134,6 +138,8 @@ class Ct2Backend:
         self.engine_version: str | None = None
         self.runtime: str | None = "ctranslate2"
         self.runtime_version: str | None = None
+        # Prompt token counter + window from the loaded model (#743).
+        self.prompt_budget: PromptBudget | None = None
 
     def verify_device(self) -> None:
         """Fail closed when the requested device has no CT2 backend.
@@ -183,6 +189,7 @@ class Ct2Backend:
                 revision=revision,
             )
             self.pipeline = BatchedInferencePipeline(model=self.model)
+            self.prompt_budget = budget_from_model(self.model)
             self.device = resolve_device_name(self.device)
             self.verify_device()
             self.is_initialized = True
@@ -362,6 +369,7 @@ class Ct2Backend:
                     language=language,
                     language_probability=language_probability,
                     batching=batching,
+                    initial_prompt_used=fw_options.initial_prompt,
                 )
             finally:
                 self.pipeline.last_speech_timestamp = 0.0
@@ -416,6 +424,7 @@ class Ct2Backend:
             language=info.language,
             language_probability=language_probability,
             duration=info.duration,
+            initial_prompt_used=transcribe_kwargs.get("initial_prompt"),
         )
 
     def cleanup_memory(self) -> None:

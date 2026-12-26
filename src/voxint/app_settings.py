@@ -12,16 +12,19 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from voxint.config import Settings, llm_endpoint_explicitly_set
 from voxint.db.models import AppSettings, PipelineRun
 from voxint.export.filler_lists import (
+    ENGLISH,
     FillerList,
     FillerListError,
     Source,
     effective_filler_list,
+    filler_language,
     normalize_entries,
 )
 
@@ -32,26 +35,39 @@ SINGLETON_ID = 1
 _SAVED_FILLERS_INVALID = "The saved filler word list is not valid. Save it again in settings."
 
 
-def resolve_effective_filler_list(row: AppSettings | None, settings: Settings) -> FillerList:
-    """Effective English fillers: each saved list wins independently over env.
+def resolve_effective_filler_list(
+    row: AppSettings | None, settings: Settings, *, language: str
+) -> FillerList:
+    """Effective fillers for one registry language (#756): each saved list wins
+    independently over env.
 
-    SQL NULL or a missing ``en`` key inherits the environment. An explicit
+    ``language`` is a registry key; callers holding a run pass
+    :func:`~voxint.export.filler_lists.filler_language` of its detected language,
+    so no surface can silently fall back to English. The saved lists are keyed by
+    language code (``{"en": [...], "de": [...]}``, the shape since #753). SQL NULL
+    or a missing key inherits the environment, which holds English entries only;
+    any other language without a saved key has no additions. An explicit
     ``{"en": []}`` wins as an empty list. This is the single resolver for CLI,
-    downloads and read mode; entries retain their first spelling for matching.
-    A saved value of the wrong shape or with an invalid entry raises
-    :class:`FillerListError` (value-free), never a silent reinterpretation: a
-    bare string would otherwise iterate as single letters.
+    downloads, read mode and the clean-up snapshot; entries retain their first
+    spelling for matching. A saved value of the wrong shape or with an invalid
+    entry for the requested language raises :class:`FillerListError`
+    (value-free), never a silent reinterpretation: a bare string would otherwise
+    iterate as single letters.
     """
     entries: dict[str, list[str] | tuple[str, ...]] = {}
     sources: dict[str, Source] = {}
     overridden: list[str] = []
     for name in ("add", "keep"):
         stored = getattr(row, f"fillers_{name}") if row is not None else None
-        env = normalize_entries(getattr(settings, f"voxint_fillers_{name}").split(","))
+        env = (
+            normalize_entries(getattr(settings, f"voxint_fillers_{name}").split(","))
+            if language == ENGLISH
+            else ()
+        )
         if stored is not None and not isinstance(stored, dict):
             raise FillerListError(_SAVED_FILLERS_INVALID)
-        if stored is not None and "en" in stored:
-            saved = stored["en"]
+        if stored is not None and language in stored:
+            saved = stored[language]
             if not isinstance(saved, list) or not all(isinstance(e, str) for e in saved):
                 raise FillerListError(_SAVED_FILLERS_INVALID)
             try:
@@ -70,9 +86,22 @@ def resolve_effective_filler_list(row: AppSettings | None, settings: Settings) -
     return effective_filler_list(
         entries["add"],
         entries["keep"],
+        language=language,
         add_source=sources["add"],
         keep_source=sources["keep"],
         env_overridden=tuple(overridden),
+    )
+
+
+def resolve_run_filler_list(
+    session: Session, run_id: uuid.UUID, settings: Settings
+) -> FillerList:
+    """The effective list for one run, selected by its stored detected language."""
+    detected = session.scalar(
+        select(PipelineRun.detected_language).where(PipelineRun.id == run_id)
+    )
+    return resolve_effective_filler_list(
+        get_app_settings(session), settings, language=filler_language(detected)
     )
 
 

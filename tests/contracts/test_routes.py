@@ -55,6 +55,8 @@ class TestWhisperRoutes:
             ],
             words=[],
             suspect_segment_count=0,
+            initial_prompt_used="Foo, Bar",
+            prompt_tokens=4,
             batching=None,
             # An unprompted decode: the #837 check did not run.
             missed_speech=None,
@@ -101,9 +103,9 @@ class TestWhisperRoutes:
         seen: list[Any] = []
         original = mod.transcriber.transcribe
 
-        def capture(path: str, language: Any, *rest: Any) -> Any:
+        def capture(path: str, language: Any, *rest: Any, **kwargs: Any) -> Any:
             seen.append(language)
-            return original(path, language, *rest)
+            return original(path, language, *rest, **kwargs)
 
         monkeypatch.setattr(mod.transcriber, "transcribe", capture)
         assert (
@@ -117,6 +119,39 @@ class TestWhisperRoutes:
             == 200
         )
         assert seen == ["en", None]
+
+    def test_response_carries_prompt_provenance(self, mod: ModuleType) -> None:
+        # #743: the prompt the engine got and its token count, always emitted.
+        body = _client(mod).post("/v1/transcribe", json={"path": "audio.wav"}).json()
+        assert body["initial_prompt_used"] == "Foo, Bar"
+        assert body["prompt_tokens"] == 4
+
+    def test_prompt_terms_reach_transcriber(
+        self, mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+        original = mod.transcriber.transcribe
+
+        def capture(*args: Any, **kwargs: Any) -> Any:
+            seen.append((args, kwargs))
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(mod.transcriber, "transcribe", capture)
+        payload = {"path": "audio.wav", "prompt_terms": ["a", "b"], "reserved_terms": ["c"]}
+        assert _client(mod).post("/v1/transcribe", json=payload).status_code == 200
+        assert _client(mod).post(
+            "/v1/transcribe", json={"path": "audio.wav", "initial_prompt": "Foo"}
+        ).status_code == 200
+        (terms_args, terms_kwargs), (legacy_args, legacy_kwargs) = seen
+        assert terms_args[2] is None
+        assert terms_kwargs == {"prompt_terms": ["a", "b"], "reserved_terms": ["c"]}
+        # The legacy string request is passed through as before.
+        assert legacy_args[2] == "Foo"
+        assert legacy_kwargs == {"prompt_terms": None, "reserved_terms": None}
+
+    def test_terms_with_initial_prompt_is_422(self, mod: ModuleType) -> None:
+        payload = {"path": "audio.wav", "initial_prompt": "Foo", "prompt_terms": ["a"]}
+        assert _client(mod).post("/v1/transcribe", json=payload).status_code == 422
 
     def test_healthz_ok(self, mod: ModuleType) -> None:
         response = _client(mod).get("/healthz")

@@ -37,54 +37,6 @@ WordPartitionMethod = Literal["service", "time_overlap"]
 ASR_MISSED_SPEECH_METRICS_KEY = "asr_missed_speech"
 
 
-# Whisper biases toward — and can hallucinate from — an over-long initial_prompt,
-# so bound it. Terms are dropped whole (never mid-word).
-INITIAL_PROMPT_MAX_CHARS = 2000
-
-
-def _initial_prompt(
-    vocabulary: tuple[str, ...], reserved: tuple[str, ...] = ()
-) -> str | None:
-    """Render the run's vocabulary as a bounded whisper ``initial_prompt``.
-
-    ``vocabulary`` is already deduped/ordered upstream; this joins terms with
-    ", " up to the char cap (whole terms only) and returns None when empty. A
-    single over-cap term is skipped rather than aborting the rest, so one
-    pathological entry can't starve every later term.
-
-    Reserve sidecar budget first, but render those terms last: the app cap
-    keeps the head while faster-whisper keeps the last 223 prompt tokens.
-    The general character cap versus engine window mismatch remains in #743.
-    """
-    if reserved:
-        selected_reserved: list[str] = []
-        selected_other: list[str] = []
-        length = 0
-        reserved_set = set(reserved)
-        for terms, selected in (
-            (reserved, selected_reserved),
-            (tuple(t for t in vocabulary if t not in reserved_set), selected_other),
-        ):
-            for term in terms:
-                addition = len(term) + (2 if selected_reserved or selected_other else 0)
-                if length + addition > INITIAL_PROMPT_MAX_CHARS:
-                    continue
-                selected.append(term)
-                length += addition
-        combined = selected_other + selected_reserved
-        return ", ".join(combined) if combined else None
-
-    parts: list[str] = []
-    length = 0
-    for term in vocabulary:
-        addition = len(term) + (2 if parts else 0)  # ", " separator between terms
-        if length + addition > INITIAL_PROMPT_MAX_CHARS:
-            continue  # this term doesn't fit; a shorter later term still might
-        parts.append(term)
-        length += addition
-    return ", ".join(parts) if parts else None
-
-
 def _overlap(a_start: float, a_end: float, b_start: float, b_end: float) -> float:
     """Length of the temporal intersection of two intervals (0 if disjoint)."""
     return max(0.0, min(a_end, b_end) - max(a_start, b_start))
@@ -192,17 +144,23 @@ def _word_payload(words: list[TranscriptionWord]) -> list[dict[str, Any]]:
 
 def run(ctx: StageContext, session: Session, run_id: uuid.UUID) -> None:
     audio = normalized_audio_path(session, run_id, ctx.media_root)
-    # Render the prompt once, decode, then stamp what whisper actually saw: the
-    # operator's live-unioned glossary is captured nowhere else (issue #123).
-    # Stamping AFTER the decode keeps provenance structurally honest — a run that
-    # never transcribed records no prompt, independent of the engine's rollback.
-    # Idempotent under at-least-once stage re-runs: the same effective vocabulary
-    # renders the same prompt, and a re-run reflects the final decode.
-    prompt = _initial_prompt(ctx.vocabulary, ctx.sidecar_vocabulary)
-    result = ctx.asr.transcribe(audio, initial_prompt=prompt)
+    # Send the vocabulary as terms, decode, then stamp the prompt the service
+    # reports it submitted to the engine: the operator's live-unioned glossary is
+    # captured nowhere else (issue #123). The service selects whole terms that fit
+    # both the char cap and its engine's prompt token window (#743), with the
+    # sidecar terms reserved first, so the stamp can hold fewer terms than were
+    # sent. Stamping AFTER the decode keeps provenance structurally honest: a run
+    # that never transcribed records no prompt, independent of the engine's
+    # rollback. Idempotent under at-least-once stage re-runs: the same effective
+    # vocabulary renders the same prompt, and a re-run reflects the final decode.
+    result = ctx.asr.transcribe(
+        audio,
+        prompt_terms=ctx.vocabulary,
+        reserved_terms=ctx.sidecar_vocabulary,
+    )
     pipeline_run = session.get(PipelineRun, run_id)
     if pipeline_run is not None:
-        pipeline_run.initial_prompt = prompt
+        pipeline_run.initial_prompt = result.initial_prompt_used
         # Detected-language provenance (issue #124): stamp what whisper actually
         # reported, after a successful decode, in the transcript's transaction —
         # same honesty rule as initial_prompt above. A re-run reflects its own

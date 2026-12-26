@@ -135,14 +135,25 @@ file{{ "" if media_delete_result.files == 1 else "s" }}{% if media_delete_result
 The original source recording was kept.</p>
 {% endif %}
 
+{% if enhancement %}
+{% set compact = false %}
+{% set restartable = run_terminal and not run_archived and shell.can_write %}
+{% include "legacy_runs/_enhancement_notice.html" %}
+{% endif %}
+
 {% if run_archived %}
 <p class="notice">This run is <strong>archived</strong>, hidden from the runs
 list and the review queue. All its data is intact; un-archive to restore it.</p>
 {% endif %}
 
-{% if run_terminal and shell.can_write %}
+{% if run_terminal and shell.can_write and not (tutorial and tutorial.admin) %}
 {# Archive / un-archive + derived-media deletion (issue #5). Only terminal runs
-   (completed / failed / cancelled); a live run must be cancelled first. #}
+   (completed / failed / cancelled); a live run must be cancelled first. Hidden
+   while the guided tour's banner is showing on this page for an admin
+   (`tutorial` is set only for the real tutorial run on its tour step, and only
+   while the tour is unfinished), so a first-time operator is not shown restart
+   and delete controls mid-tour; the banner says so. A non-admin's banner makes
+   no such claim, and their Manage card stays. #}
 <section class="card">
 <h2>Manage</h2>
 {% if not run_archived %}
@@ -166,7 +177,7 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
         >The beginning (all stages){% if full_requires_void %} (void required){% elif full_label_risk %} (label risk){% elif full_editorial %} (editorial loss){% endif %}</option>
       {% if restart_stages %}
       {% for sp in restart_stages %}
-      <option value="{{ sp.stage }}"
+      <option value="{{ sp.stage }}"{% if enhancement and sp.stage == "enhance_match" %} selected{% endif %}
         data-requires-void="{{ sp.requires_void|tojson }}"
         data-label-risk="{{ sp.label_risk|tojson }}"
         data-label-count="{{ sp.label_count }}"
@@ -294,6 +305,8 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
     }
   }
   sel.addEventListener('change', update);
+  // The initial option may not be the first (#769 pre-selects Enhance + match).
+  update();
   form.addEventListener('submit', function(e) {
     var opt = sel.options[sel.selectedIndex];
     var label = opt.value ? opt.textContent.trim().split(' (')[0] : 'the beginning';
@@ -495,7 +508,7 @@ finished before Voxint began recording the detected language.</p>
   <div class="gt-row">
     <span>{{ s.stage }}</span>
     <span>{{ s.attempt }}</span>
-    <span>{{ chip(s.status) }}</span>
+    <span>{{ chip(s.status) }}{% if s.id in partial_enhance_attempts %} <span class="oc-muted">LLM clean-up partial</span>{% endif %}</span>
     <span>{{ s.worker_id or "-" }}</span>
     <span>{{ s.started_at.strftime("%Y-%m-%d %H:%M:%S") if s.started_at else "-" }}</span>
     <span>{{ s.finished_at.strftime("%Y-%m-%d %H:%M:%S") if s.finished_at else "-" }}</span>

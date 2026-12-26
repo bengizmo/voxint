@@ -99,10 +99,11 @@ def test_add_media_pointers_lead_to_the_library(
 ) -> None:
     client = _client(session_factory, tmp_path)
     home = client.get("/").text
-    assert '<a class="cb-btn cb-btn-primary" href="/media">+ Add media</a>' in home
-    assert '<a class="start-btn" href="/media">Upload a recording</a>' in home
+    # "+ Add media" opens the library with the upload picker already open.
+    assert '<a class="cb-btn cb-btn-primary" href="/media?add=upload">+ Add media</a>' in home
+    assert '<a class="start-btn" href="/media?add=upload">Upload a recording</a>' in home
     runs = client.get("/runs").text
-    assert '<a class="cb-btn cb-btn-primary" href="/media">+ Add media</a>' in runs
+    assert '<a class="cb-btn cb-btn-primary" href="/media?add=upload">+ Add media</a>' in runs
     for body in (home, runs):
         assert "#add-media" not in body
         assert 'action="/submit"' not in body

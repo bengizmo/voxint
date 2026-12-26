@@ -751,8 +751,10 @@ class PipelineRun(Base):
     diarization_max_speakers: Mapped[int | None] = mapped_column(Integer)
     diarization_num_speakers: Mapped[int | None] = mapped_column(Integer)
     # The bounded whisper ``initial_prompt`` this run actually decoded with (issue
-    # #123): the rendered join of the effective vocabulary (pack + operator glossary,
-    # deduped/capped), stamped by the transcribe stage. The frozen domain_pack
+    # #123): the join of the effective vocabulary (pack + operator glossary,
+    # deduped) that the whisper service submitted to its engine after bounding it
+    # by the char cap and the engine's prompt token window (#743), as the service
+    # reported it, stamped by the transcribe stage. The frozen domain_pack
     # snapshot above records only the PACK's words; the operator's glossary is
     # unioned LIVE at run start (app_settings.vocabulary), so without this column the
     # names this run was actually told about are unrecoverable. NULL = a run not yet

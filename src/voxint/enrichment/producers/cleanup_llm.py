@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 PRODUCER_NAME = "cleanup.llm"
 PRODUCER_VERSION = "1"
-CLEANUP_PROMPT_VERSION = 1
+CLEANUP_PROMPT_VERSION = 2
 
 
 class CleanupProducerError(Exception):
@@ -64,14 +64,47 @@ class ChatJsonLLM(Protocol):
     def chat_json(self, messages: list[ChatMessage]) -> dict[str, object]: ...
 
 
+# Prompt version 2 (#794): v1 named the categories only, and a measurement on
+# real speech showed the model left most contextual fillers ("you know", "I
+# mean", "kind of"). v2 adds a meaning test, keep rules and worked examples.
+# The worked examples are invented and domain-neutral on purpose (the "I'm
+# hoping that" keep rule came from the first sample); version 2 was scored on
+# held-out recordings it was not written from.
+# Any wording change bumps CLEANUP_PROMPT_VERSION so stored suggestions keep
+# their provenance.
 _SYSTEM = (
     "You are a careful transcript copy editor. Reply with a single JSON object"
     " and nothing else: no prose, no markdown fences. You may only DELETE words."
-    " Remove filler words, verbal hedges, stutters, repeated words and false"
-    " starts that add nothing to the meaning. Never add, change, respell,"
-    " reorder or merge words. Never delete numbers, negations or names. Keep"
-    " every other word exactly as written. If a line needs no change, return it"
-    " unchanged. Never merge, drop or reorder lines."
+    " Never add, change, respell, reorder or merge words. Never delete numbers,"
+    " negations or names. Keep every other word exactly as written. If a line"
+    " needs no change, return it unchanged. Never merge, drop or reorder lines."
+    "\n\nDelete words that add nothing to the meaning:"
+    "\n- Hesitation sounds: um, uh, erm, hmm."
+    "\n- Stutters and repeats: \"the, the garden\" becomes \"the garden\"."
+    "\n- False starts the speaker abandons: delete the abandoned words and keep"
+    " the restart, which is usually the longer, complete version: \"Did, did you\""
+    " becomes \"did you\"; \"where we, where the river bends\" becomes"
+    " \"where the river bends\". If you cannot tell which words were abandoned,"
+    " leave those words as they are."
+    "\n- Verbal fillers used as padding, wherever they occur in a line: \"you know\","
+    " \"I mean\", \"kind of\", \"sort of\", \"basically\", \"literally\"."
+    " Delete one only when the sentence means the same without it."
+    "\n\nKeep them when they carry meaning:"
+    "\n- \"Do you know the answer?\", \"you know what I mean?\" asked as a real"
+    " question, \"you know what?\" as an exclamation, \"I mean it\","
+    " \"what I mean is\"."
+    "\n- \"kind of\" or \"sort of\" naming a type: \"what kind of tree\","
+    " \"a sort of soup\"."
+    "\n- Words that start a sentence the speaker finishes, such as \"I'm\" in"
+    " \"I'm hoping that\"."
+    "\n- Leave \"like\", \"so\", \"well\" and \"right\" alone."
+    "\n- Any word the operator asked to keep, even if it is listed above."
+    "\n\nExamples:"
+    "\n\"the museum is, you know, closed on Mondays\" becomes"
+    " \"the museum is closed on Mondays\"."
+    "\n\"I mean, nobody saw it coming\" becomes \"nobody saw it coming\"."
+    "\n\"she was kind of, um, just starting out\" becomes"
+    " \"she was just starting out\"."
 )
 
 

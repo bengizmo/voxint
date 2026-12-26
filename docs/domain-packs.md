@@ -378,13 +378,16 @@ adds terms after that effective vocabulary is resolved. A term already present
 moves to the end. The frozen snapshot records these terms in
 `sidecar_vocabulary`; the enhancement prompt renders the full effective list.
 
-Sidecar terms get the transcription hint's 2000-character budget first, with
-other terms filling the remaining space. They are placed last in the hint
-because the transcriber keeps the end of the hint (the last 223 tokens in the
-pinned faster-whisper version). Whole terms that do not fit are skipped. The
-character cap can still exceed that token window; the general mismatch is
-tracked in #743. An absent or empty sidecar vocabulary leaves the frozen
-configuration and transcription request unchanged.
+The whisper service builds the transcription hint from these terms. The hint
+has two limits: 2000 characters, and the transcriber's prompt window (the last
+223 tokens in the pinned faster-whisper version, counted with the model's own
+tokenizer). Sidecar terms get that budget first. The rest of the effective
+vocabulary fills what remains, in its resolved order, so with a long vocabulary
+the terms at the end of the list are the ones left out. Whole terms that do not
+fit are skipped. Sidecar terms are placed last in the hint. The run's
+**Glossary applied** block shows the hint as the service submitted it to the
+transcriber, which can hold fewer terms than the vocabulary. An absent or empty
+sidecar vocabulary leaves the frozen configuration unchanged.
 
 ## See also
 
