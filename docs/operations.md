@@ -2381,7 +2381,8 @@ name, how that name was decided (`human_assign`, `auto_enroll`,
 
 The voice is a diarization label or the voice's current name. A current name
 that matches more than one voice in the run, in any letter case, is refused as
-ambiguous: name one by its label instead.
+ambiguous: name one by its label instead. A label is refused the same way when
+another voice is shown under that label as its name; rename that voice first.
 
 With a voice and a name it runs one transaction and reports each effect:
 
@@ -2401,7 +2402,26 @@ With a voice and a name it runs one transaction and reports each effect:
 Refusals, with nothing written: the run is not completed; anyone holds a live
 review claim on the run, you included (a command-line claim would log the
 console tab out of its review); the voice is unknown or ambiguous; the name
-belongs to a merged or archived speaker. The command never claims the run.
+belongs to a merged or archived speaker; the name would read the same as a
+different voice (#846). That last one covers these cases:
+
+- The name is another voice's label, such as `SPEAKER_01`.
+- Another voice in the run already shows the name without being that speaker,
+  such as an unnamed voice showing `Voice 2` from its label number.
+- The name matches what another voice shows only in letter case. To name the
+  voice the same person, type the name exactly as shown.
+- The voice you are naming shows the name only from its label number, such as
+  `Voice 1`. That is not a name yet, and saving it would make it clash with
+  other recordings' unnamed voices, or join an unrelated saved voice already
+  called that.
+- The voice already shows the name in a different letter case. Type it exactly
+  as shown to keep it.
+- A placeholder rename would make two voices read the same in another
+  recording it reaches.
+
+Naming a voice after a person another voice in the run already shows still
+assigns it to that person, and naming a voice with the name it already shows
+still changes nothing. The command never claims the run.
 
 `--json` prints the result, or the plan that `--everywhere` would apply, as
 JSON. `--everywhere` never overrides a refusal.
