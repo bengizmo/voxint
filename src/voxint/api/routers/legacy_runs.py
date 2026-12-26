@@ -35,7 +35,7 @@ from voxint.adjudication.transcript import (
     attributed_transcript,
     parse_transcript_text,
 )
-from voxint.adjudication.turns import load_turn_inputs, project_turns
+from voxint.adjudication.turns import export_lines, load_turn_inputs, project_turns
 from voxint.adjudication.word_marks import effective_marks
 from voxint.api.clip_service import ClipServiceError, resolve_servable_clip
 from voxint.api.csrf import (
@@ -2149,7 +2149,7 @@ def export_run_json(
             "operator_notes": run.operator_notes,
         },
         "source_metadata": source_metadata,
-        "segments": transcript_payload(attributed_transcript(session, run_id, text=variant)),
+        "segments": transcript_payload(export_lines(session, run_id, text=variant)),
         "enrichment_assets": enrichment_assets,
     }
     return Response(

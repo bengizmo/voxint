@@ -1,0 +1,194 @@
+"""Subtitle captions cut to readable size (#872): pure, no DB."""
+
+import itertools
+
+import pytest
+
+from voxint.adjudication.transcript import TimedWord, TranscriptLine, VoicePart
+from voxint.export import to_srt, to_vtt
+from voxint.export.captions import (
+    MAX_CAPTION_LINES,
+    MAX_CAPTION_SECONDS,
+    MAX_LINE_CHARS,
+    MIN_CAPTION_SECONDS,
+    Caption,
+    break_lines,
+    captions,
+    clean_caption_text,
+)
+
+
+def timed(text: str, start: float, step: float) -> tuple[TimedWord, ...]:
+    """Whisper-style words (each with its leading space), ``step`` seconds apart."""
+    return tuple(
+        TimedWord(f" {word}", round(start + i * step, 3), round(start + (i + 1) * step - 0.05, 3))
+        for i, word in enumerate(text.split())
+    )
+
+
+def line(text: str, start: float, end: float, *, words: tuple[TimedWord, ...] = (),
+         speaker: str = "Alex") -> TranscriptLine:
+    return TranscriptLine(start_seconds=start, end_seconds=end, speaker=speaker, text=text,
+                          words=words)
+
+
+LONG = (
+    "So the first thing we did when we got to the site was walk the whole perimeter. "
+    "Nobody had told us the fence was down on the north side, so we lost an hour there, "
+    "and by the time the crew arrived it was already raining hard."
+)
+
+
+def assert_within_limits(cues: list[Caption]) -> None:
+    for cue in cues:
+        assert len(cue.lines) <= MAX_CAPTION_LINES
+        assert all(len(row) <= MAX_LINE_CHARS for row in cue.lines)
+        assert cue.end_seconds - cue.start_seconds <= MAX_CAPTION_SECONDS + 1e-9
+    for before, after in itertools.pairwise(cues):
+        assert before.end_seconds <= after.start_seconds  # never overlap
+
+
+def test_the_limits_live_in_one_place() -> None:
+    assert (MAX_LINE_CHARS, MAX_CAPTION_LINES, MAX_CAPTION_SECONDS, MIN_CAPTION_SECONDS) == (
+        42, 2, 7.0, 1.0,
+    )
+
+
+def test_a_short_line_keeps_its_bytes() -> None:
+    lines = [line("Hello there.", 0.0, 2.5, words=timed("Hello there.", 0.0, 1.0))]
+    assert to_srt(lines) == "1\n00:00:00,000 --> 00:00:02,500\nAlex:\nHello there.\n"
+    assert to_vtt(lines) == "WEBVTT\n\n00:00:00.000 --> 00:00:02.500\nAlex:\nHello there.\n"
+
+
+def test_a_stray_outer_space_is_dropped() -> None:
+    assert to_srt([line(" Hello there. ", 0.0, 1.0)]).endswith("Alex:\nHello there.\n")
+
+
+def test_a_two_row_line_breaks_near_the_middle() -> None:
+    text = "We walked the perimeter before the crew arrived on site."
+    cues = captions([line(text, 0.0, 4.0, words=timed(text, 0.0, 0.4))])
+    assert cues == [Caption(0.0, 4.0, "Alex", (
+        "We walked the perimeter before", "the crew arrived on site.",
+    ))]
+
+
+@pytest.mark.parametrize(("text", "rows"), [
+    ("", ("",)),
+    ("a" * 42, ("a" * 42,)),
+    # Equal halves either way: the shorter first row wins the tie.
+    ("aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii",
+     ("aaaa bbbb cccc dddd", "eeee ffff gggg hhhh iiii")),
+    # One word longer than a row stands alone and is never split.
+    ("x" * 50 + " end", ("x" * 50, "end")),
+])
+def test_break_lines(text: str, rows: tuple[str, ...]) -> None:
+    assert break_lines(text) == rows
+
+
+def test_clean_caption_text_folds_every_break() -> None:
+    assert clean_caption_text("  one\r\ntwo\u2028three\tfour  ") == "one two three four"
+
+
+def test_a_long_line_is_cut_at_word_timings() -> None:
+    words = timed(LONG, 3.0, 0.4)  # 46 words, about 18 s
+    cues = captions([line(LONG, 3.0, 21.5, words=words)])
+    assert_within_limits(cues)
+    assert len(cues) > 2
+    # No word is lost, duplicated or split across captions.
+    assert " ".join(" ".join(cue.lines) for cue in cues) == LONG
+    # The first caption starts with the line, the last ends with it, and every
+    # caption in between starts on one of its words' recorded start times.
+    assert cues[0].start_seconds == 3.0 and cues[-1].end_seconds == 21.5
+    starts = {word.start_seconds for word in words}
+    assert all(cue.start_seconds in starts for cue in cues[1:])
+    # Captions follow on from each other: no flicker between them.
+    assert all(a.end_seconds == b.start_seconds for a, b in itertools.pairwise(cues))
+    # A caption ends at a sentence or clause end when one keeps half its text.
+    assert cues[0].lines[-1].endswith("perimeter.") or cues[0].lines[-1].endswith(",")
+
+
+def test_the_long_line_golden() -> None:
+    # 46 words, one every 0.4 s. The first caption ends at the sentence; the
+    # second reaches 7 s at "there," and steps back to the comma after "side".
+    assert to_srt([line(LONG, 3.0, 21.5, words=timed(LONG, 3.0, 0.4))]) == (
+        "1\n00:00:03,000 --> 00:00:09,800\nAlex:\n"
+        "So the first thing we did when we got to\nthe site was walk the whole perimeter.\n"
+        "\n"
+        "2\n00:00:09,800 --> 00:00:14,600\nAlex:\n"
+        "Nobody had told us the fence\nwas down on the north side,\n"
+        "\n"
+        "3\n00:00:14,600 --> 00:00:20,200\nAlex:\n"
+        "so we lost an hour there, and\nby the time the crew arrived it\n"
+        "\n"
+        "4\n00:00:20,200 --> 00:00:21,500\nAlex:\n"
+        "was already raining hard.\n"
+    )
+
+
+def test_a_short_line_with_a_long_span_is_cut_by_time() -> None:
+    # One word every 1.5 s: a fifth word would end past 7 s.
+    text = "one two three four five six seven eight nine ten"
+    cues = captions([line(text, 0.0, 15.0, words=timed(text, 0.0, 1.5))])
+    assert_within_limits(cues)
+    assert cues == [
+        Caption(0.0, 6.0, "Alex", ("one two three four",)),
+        Caption(6.0, 12.0, "Alex", ("five six seven eight",)),
+        Caption(12.0, 15.0, "Alex", ("nine ten",)),
+    ]
+
+
+def test_a_long_pause_ends_the_caption_at_its_words() -> None:
+    words = (*timed("Right, so.", 0.0, 0.5), *timed("Where were we?", 12.0, 0.5))
+    cues = captions([line("Right, so. Where were we?", 0.0, 13.5, words=words)])
+    # The first caption is shown for its words (held for the minimum), not
+    # through the 11 s of silence that follows.
+    assert cues == [
+        Caption(0.0, 1.0, "Alex", ("Right, so.",)),
+        Caption(12.0, 13.5, "Alex", ("Where were we?",)),
+    ]
+
+
+def test_a_short_last_caption_takes_words_from_the_one_before() -> None:
+    # Fast speech: the text limit ends the first caption after "mike", which
+    # would leave "november oscar papa" on screen for 0.6 s. Words move back
+    # into the last caption until it lasts at least a second.
+    text = (
+        "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike"
+        " november oscar papa"
+    )
+    words = timed(text, 0.0, 0.2)
+    cues = captions([line(text, 0.0, words[-1].end_seconds, words=words)])
+    assert_within_limits(cues)
+    assert cues == [
+        Caption(0.0, 2.0, "Alex", (
+            "alpha bravo charlie delta echo", "foxtrot golf hotel india juliet",
+        )),
+        Caption(2.0, 3.15, "Alex", ("kilo lima mike november oscar papa",)),
+    ]
+
+
+def test_without_word_timings_the_line_stays_whole() -> None:
+    cues = captions([line(LONG, 3.0, 21.5)])
+    assert len(cues) == 1
+    cue = cues[0]
+    assert (cue.start_seconds, cue.end_seconds) == (3.0, 21.5)
+    # Wrapped at word boundaries into as many rows as it needs.
+    assert len(cue.lines) > MAX_CAPTION_LINES
+    assert all(len(row) <= MAX_LINE_CHARS for row in cue.lines)
+    assert " ".join(cue.lines) == LONG
+
+
+def test_a_speaker_change_always_starts_a_caption() -> None:
+    first, second = "Good morning,", "thanks for joining."
+    divided = TranscriptLine(
+        start_seconds=0.0, end_seconds=3.0, speaker="Alex", text=f"{first} {second}",
+        voice_parts=(
+            VoicePart(0.0, 0.9, "Alex", first, timed(first, 0.0, 0.45)),
+            VoicePart(1.2, 3.0, "Sam", second, timed(second, 1.2, 0.5)),
+        ),
+    )
+    assert to_srt([divided]) == (
+        "1\n00:00:00,000 --> 00:00:00,900\nAlex:\nGood morning,\n"
+        "\n"
+        "2\n00:00:01,200 --> 00:00:03,000\nSam:\nthanks for joining.\n"
+    )

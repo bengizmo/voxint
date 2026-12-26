@@ -83,10 +83,12 @@ def test_txt_timestamps_default_is_unchanged() -> None:
 
 
 def test_srt_cue_numbering_and_comma_timestamps() -> None:
+    # A line break inside a line's text folds to a space: caption rows are the
+    # caption wrapper's to choose (#872), and "multi line" fits on one row.
     assert to_srt(LINES) == (
         "1\n00:00:00,000 --> 00:00:02,500\nAlice:\nHello there.\n"
         "\n"
-        "2\n00:00:02,500 --> 00:00:05,000\n(no speaker):\nmulti\nline\n"
+        "2\n00:00:02,500 --> 00:00:05,000\n(no speaker):\nmulti line\n"
     )
 
 

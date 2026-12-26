@@ -10,7 +10,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.transcript import TranscriptText, attributed_transcript
-from voxint.adjudication.turns import WordMarkKey, attributed_turns, translated_turns
+from voxint.adjudication.turns import (
+    WordMarkKey,
+    attributed_turns,
+    export_lines,
+    translated_turns,
+)
 from voxint.adjudication.word_marks import effective_marks
 from voxint.api.presentation import (
     format_recorded_date,
@@ -355,9 +360,16 @@ def render_run_transcript_report(
             content, filtered.fillers_removed, filtered.repeats_removed,
             filtered.omitted, filtered.kept,
         )
-    lines = attributed_transcript(session, run_id, text=text)
     if cleaned is not None:
         translated_texts = cleaned.texts
+    # A translation or the LLM clean-up replaces each line's text, so its words
+    # no longer line up with the recorded timings: those lines stay whole, under
+    # the line's speaker, as the reading layouts keep a translation (#872).
+    lines = (
+        export_lines(session, run_id, text=text)
+        if translated_texts is None
+        else attributed_transcript(session, run_id, text=text)
+    )
     if translated_texts is not None:
         if len(lines) != len(translated_texts):
             raise TranslationMismatchError

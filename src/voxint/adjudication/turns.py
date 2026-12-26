@@ -51,7 +51,7 @@ import unicodedata
 import uuid
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol
 
 from sqlalchemy import select
@@ -65,7 +65,14 @@ from voxint.adjudication.attribution import (
 )
 from voxint.adjudication.resolver import LabelState, Resolution, label_states
 from voxint.adjudication.splits import WordToken, reconcatenates, validated_words
-from voxint.adjudication.transcript import TranscriptText, resolve_body
+from voxint.adjudication.transcript import (
+    TimedWord,
+    TranscriptLine,
+    TranscriptText,
+    VoicePart,
+    resolve_body,
+    transcript_lines,
+)
 from voxint.adjudication.voice_names import VoiceNames
 from voxint.db.models import DiarizationTurn
 
@@ -573,18 +580,16 @@ class SegmentTurnSlice:
     start_seconds: float
 
 
-def segment_turn_slices(
+def _segment_runs(
     turns: Iterable[SpeakerTurn],
-) -> dict[uuid.UUID, tuple[SegmentTurnSlice, ...]]:
-    """The segments the turn projection splits between speakers, in order.
+) -> dict[uuid.UUID, list[tuple[IdentityKey, str, list[TurnPiece]]]]:
+    """Each divided segment's word-level pieces, grouped by identity in order.
 
     Only word-level pieces (E5) divide a whole segment: a split child (E1) is
     already its own editor line and every other rule keeps one identity per
-    emission. A segment appears only when its slices carry two or more
-    identities. Text is the pieces' own, joined and trimmed, so it matches
-    what an export prints before its filters run.
+    emission. A segment appears only when its runs carry two or more identities.
     """
-    runs: dict[uuid.UUID, list[tuple[IdentityKey, str, list[str], float]]] = {}
+    runs: dict[uuid.UUID, list[tuple[IdentityKey, str, list[TurnPiece]]]] = {}
     for turn in turns:
         for piece in turn.pieces:
             segment_id = piece.segment_id
@@ -592,17 +597,120 @@ def segment_turn_slices(
                 continue
             slices = runs.setdefault(segment_id, [])
             if slices and slices[-1][0] == turn.identity_key:
-                slices[-1][2].append(piece.text)
+                slices[-1][2].append(piece)
             else:
-                slices.append((turn.identity_key, turn.speaker, [piece.text], piece.start_seconds))
+                slices.append((turn.identity_key, turn.speaker, [piece]))
     return {
-        segment_id: tuple(
-            SegmentTurnSlice(speaker, "".join(texts).strip(), start)
-            for _, speaker, texts, start in slices
-        )
+        segment_id: slices
         for segment_id, slices in runs.items()
         if len({key for key, *_ in slices}) > 1
     }
+
+
+def segment_turn_slices(
+    turns: Iterable[SpeakerTurn],
+) -> dict[uuid.UUID, tuple[SegmentTurnSlice, ...]]:
+    """The segments the turn projection splits between speakers, in order.
+
+    See :func:`_segment_runs` for which segments appear. Text is the pieces'
+    own, joined and trimmed, so it matches what an export prints before its
+    filters run.
+    """
+    return {
+        segment_id: tuple(
+            SegmentTurnSlice(
+                speaker, "".join(p.text for p in pieces).strip(), pieces[0].start_seconds,
+            )
+            for _, speaker, pieces in slices
+        )
+        for segment_id, slices in _segment_runs(turns).items()
+    }
+
+
+def emission_words(emission: Emission, *, text: TranscriptText) -> tuple[TimedWord, ...]:
+    """The words an emission shows, each with its recorded timing (#872).
+
+    Present only when the shown text lines up with the recorded words by the
+    same T1/T2 rule the turn projection uses: a split child's words are its own
+    range of the parent's, and any other emission needs usable words and a
+    mapped text. Otherwise empty, so nothing downstream guesses a timing.
+    """
+    words = validated_words(emission.seg, min_words=1)
+    if words is None:
+        return ()
+    selected = selected_text(emission, text)
+    child = emission.child
+    if child is not None:
+        if not 0 <= child.word_start < child.word_end <= len(words):
+            return ()
+        units = _word_units(words[child.word_start:child.word_end], token_start=child.word_start)
+    else:
+        if not _usable_words(words, emission.seg.raw_text):
+            return ()
+        units = _word_units(words)
+    mapping, texts = _map_text(selected, units)
+    if mapping is TextMapping.COARSE:
+        return ()
+    return tuple(
+        TimedWord(body, unit.start, unit.end)
+        for unit, body in zip(units, texts, strict=True)
+        if body.strip()
+    )
+
+
+def _voice_parts(
+    line: TranscriptLine, runs: Sequence[tuple[IdentityKey, str, list[TurnPiece]]],
+) -> tuple[VoicePart, ...]:
+    """Time each speaker's share of one divided line.
+
+    The first share starts at the line's start and the last ends at its end.
+    Between shares, a share starts at its first word and ends at its last
+    word's end, never after the next share starts. Times are clamped into the
+    line so a stray word timing cannot run a share outside it.
+    """
+    starts: list[float] = []
+    for index, (_, _, pieces) in enumerate(runs):
+        if index == 0:
+            starts.append(line.start_seconds)
+        else:
+            first = min(max(pieces[0].start_seconds, starts[-1]), line.end_seconds)
+            starts.append(first)
+    parts: list[VoicePart] = []
+    for index, (_, speaker, pieces) in enumerate(runs):
+        start = starts[index]
+        if index == len(runs) - 1:
+            end = line.end_seconds
+        else:
+            end = min(max(max(p.end_seconds for p in pieces), start), starts[index + 1])
+        parts.append(VoicePart(
+            start, end, speaker, "".join(p.text for p in pieces).strip(),
+            tuple(TimedWord(p.text, p.start_seconds, p.end_seconds) for p in pieces),
+        ))
+    return tuple(parts)
+
+
+def export_lines(
+    session: Session, run_id: uuid.UUID, *, text: TranscriptText,
+) -> list[TranscriptLine]:
+    """The segment-level export lines with their word evidence (#872).
+
+    The same lines as :func:`attributed_transcript`, from one walk, each
+    carrying its timed words and, when the word-level speaker turns divide a
+    whole segment, each speaker's share. The reading layouts and these lines
+    therefore agree on who said which words.
+    """
+    states, spans, emissions = load_turn_inputs(session, run_id)
+    lines = transcript_lines(emissions, text=text)
+    runs = _segment_runs(project_turns(emissions, spans, states, text=text))
+    out: list[TranscriptLine] = []
+    for emission, line in zip(emissions, lines, strict=True):
+        segment_runs = runs.get(emission.seg.id) if emission.child is None else None
+        out.append(replace(
+            line,
+            words=emission_words(emission, text=text),
+            voice_parts=_voice_parts(line, segment_runs) if segment_runs else (),
+        ))
+    return out
 
 
 def coarse_turns(emissions: Iterable[Emission], texts: Sequence[str]) -> list[SpeakerTurn]:

@@ -1,0 +1,262 @@
+"""Every export gives each word range to its own voice, on every surface (#872).
+
+Alex speaks 0-1 s and Sam 1-3 s. Segment 0 (0-2 s, " Good morning, thanks")
+crosses the change; segment 1 (" for joining.") is Sam's alone. With a
+whole-segment ruling on segment 0 nothing is divided, and every export keeps
+the bytes it had before #872 (the subtitle files aside, which now drop the
+stray leading space and wrap long captions).
+"""
+
+import json
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from tests.integration.test_editor_export_turns import _seed
+from tests.integration.test_translation_view_export import _build_client
+from voxint.adjudication.ledger import record_decision
+from voxint.adjudication.splits import record_split
+from voxint.adjudication.transcript import TranscriptText
+from voxint.adjudication.turns import export_lines
+from voxint.cli import main
+from voxint.db.models import (
+    Decision,
+    DiarizationTurn,
+    MediaItem,
+    PipelineRun,
+    RunStatus,
+    SegmentReviewState,
+    Speaker,
+    TranscriptSegment,
+)
+
+API_KEY = "synthetic-api-key"
+
+# (format, style) -> body when segment 0 is divided between Alex and Sam.
+DIVIDED: dict[tuple[str, str | None], str] = {
+    ("txt", None): (
+        "[     0.00      0.90] Alex: Good morning,\n"
+        "[     1.20      2.00] Sam: thanks\n"
+        "[     2.00      3.00] Sam:  for joining.\n"
+    ),
+    ("txt", "clock"): (
+        "[0:00] Alex: Good morning,\n[0:01] Sam: thanks\n[0:02] Sam: for joining.\n"
+    ),
+    ("txt", "turns"): "[00:00:00] Alex: Good morning,\n\n[00:00:01] Sam: thanks for joining.\n",
+    ("md", "blocks"): (
+        "## Alex\n\n> [00:00:00.000\u201300:00:00.900] Good morning,\n"
+        "\n"
+        "## Sam\n\n> [00:00:01.200\u201300:00:03.000] thanks for joining.\n"
+    ),
+    ("srt", None): (
+        "1\n00:00:00,000 --> 00:00:00,900\nAlex:\nGood morning,\n"
+        "\n"
+        "2\n00:00:01,200 --> 00:00:02,000\nSam:\nthanks\n"
+        "\n"
+        "3\n00:00:02,000 --> 00:00:03,000\nSam:\nfor joining.\n"
+    ),
+    ("vtt", None): (
+        "WEBVTT\n\n"
+        "00:00:00.000 --> 00:00:00.900\nAlex:\nGood morning,\n"
+        "\n"
+        "00:00:01.200 --> 00:00:02.000\nSam:\nthanks\n"
+        "\n"
+        "00:00:02.000 --> 00:00:03.000\nSam:\nfor joining.\n"
+    ),
+    ("json", None): json.dumps([
+        {"start_seconds": 0.0, "end_seconds": 2.0, "speaker": "Alex",
+         "text": " Good morning, thanks",
+         "voices": [
+             {"start_seconds": 0.0, "end_seconds": 0.9, "speaker": "Alex",
+              "text": "Good morning,"},
+             {"start_seconds": 1.2, "end_seconds": 2.0, "speaker": "Sam", "text": "thanks"},
+         ]},
+        {"start_seconds": 2.0, "end_seconds": 3.0, "speaker": "Sam", "text": " for joining."},
+    ], indent=2) + "\n",
+}
+
+# The same exports with segment 0 ruled to Alex as a whole: the bytes every
+# format printed before #872, apart from the subtitle files' leading space.
+WHOLE: dict[tuple[str, str | None], str] = {
+    ("txt", None): (
+        "[     0.00      2.00] Alex:  Good morning, thanks\n"
+        "[     2.00      3.00] Sam:  for joining.\n"
+    ),
+    ("txt", "clock"): "[0:00] Alex: Good morning, thanks\n[0:02] Sam: for joining.\n",
+    ("txt", "turns"): "[00:00:00] Alex: Good morning, thanks\n\n[00:00:02] Sam: for joining.\n",
+    ("md", "blocks"): (
+        "## Alex\n\n> [00:00:00.000\u201300:00:02.000] Good morning, thanks\n"
+        "\n"
+        "## Sam\n\n> [00:00:02.000\u201300:00:03.000] for joining.\n"
+    ),
+    ("srt", None): (
+        "1\n00:00:00,000 --> 00:00:02,000\nAlex:\nGood morning, thanks\n"
+        "\n"
+        "2\n00:00:02,000 --> 00:00:03,000\nSam:\nfor joining.\n"
+    ),
+    ("vtt", None): (
+        "WEBVTT\n\n"
+        "00:00:00.000 --> 00:00:02.000\nAlex:\nGood morning, thanks\n"
+        "\n"
+        "00:00:02.000 --> 00:00:03.000\nSam:\nfor joining.\n"
+    ),
+    ("json", None): json.dumps([
+        {"start_seconds": 0.0, "end_seconds": 2.0, "speaker": "Alex",
+         "text": " Good morning, thanks"},
+        {"start_seconds": 2.0, "end_seconds": 3.0, "speaker": "Sam", "text": " for joining."},
+    ], indent=2) + "\n",
+}
+
+
+def _bodies(
+    session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    run_id: uuid.UUID, fmt: str, style: str | None,
+) -> list[bytes]:
+    """The same export from the console, the public API and the CLI."""
+    client = _build_client(session_factory, voxint_api_key=API_KEY)
+    monkeypatch.setattr("voxint.cli._engine_or_report", lambda: (
+        create_engine(session_factory.kw["bind"].url), 0,
+    ))
+    params = {"style": style} if style else {}
+    console = client.get(f"/review/{run_id}/export.{fmt}", params=params)
+    public = client.get(
+        f"/api/v1/runs/{run_id}/transcript", params={"format": fmt, **params},
+        auth=None, headers={"Authorization": f"Bearer {API_KEY}"},
+    )
+    assert console.status_code == public.status_code == 200
+    path = tmp_path / f"out.{fmt}"
+    args = ["export", str(run_id), "--format", fmt, "-o", str(path)]
+    if style:
+        args += ["--style", style]
+    assert main(args) == 0
+    return [console.content, public.content, path.read_bytes()]
+
+
+@pytest.mark.parametrize(("fmt", "style"), list(DIVIDED))
+def test_every_format_gives_each_word_range_its_voice(
+    session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    fmt: str, style: str | None,
+) -> None:
+    _, run_id = _seed(session_factory, rule_first=False)
+    expected = DIVIDED[fmt, style].encode()
+    assert _bodies(session_factory, monkeypatch, tmp_path, run_id, fmt, style) == [expected] * 3
+
+
+@pytest.mark.parametrize(("fmt", "style"), list(WHOLE))
+def test_an_undivided_line_keeps_its_bytes(
+    session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    fmt: str, style: str | None,
+) -> None:
+    _, run_id = _seed(session_factory, rule_first=True)
+    expected = WHOLE[fmt, style].encode()
+    assert _bodies(session_factory, monkeypatch, tmp_path, run_id, fmt, style) == [expected] * 3
+
+
+@pytest.mark.parametrize("rule_first", [False, True])
+def test_the_run_envelope_carries_the_same_segments(
+    session_factory: sessionmaker[Session], rule_first: bool,
+) -> None:
+    _, run_id = _seed(session_factory, rule_first=rule_first)
+    client = _build_client(session_factory)
+    resp = client.get(f"/runs/{run_id}/export.json")
+    assert resp.status_code == 200
+    segments = (DIVIDED if not rule_first else WHOLE)["json", None]
+    assert resp.json()["segments"] == json.loads(segments)
+    assert resp.json()["schema_version"] == 2
+
+
+LONG_TEXT = (
+    "So the first thing we did when we got to the site was walk the whole perimeter."
+    " Nobody had told us the fence was down on the north side."
+)
+LONG_WORDS = LONG_TEXT.split(" ")
+
+
+def _seed_long(session_factory: sessionmaker[Session]) -> tuple[uuid.UUID, uuid.UUID]:
+    """One 11.6 s segment, one word every 0.4 s, Alex's turn throughout,
+    ruled to Alex as a whole segment."""
+    with session_factory() as session:
+        media = MediaItem(source_path=f"incoming/{uuid.uuid4()}.wav")
+        session.add(media)
+        session.flush()
+        run = PipelineRun(media_item_id=media.id, status=RunStatus.COMPLETED.value)
+        session.add(run)
+        session.flush()
+        alex = Speaker(display_name="Alex")
+        session.add(alex)
+        session.flush()
+        session.add(DiarizationTurn(pipeline_run_id=run.id, turn_index=0, start_seconds=0.0,
+                                    end_seconds=13.0, label="SPEAKER_00",
+                                    skip_reason="too_short"))
+        words = [{"word": f" {w}", "start": round(1 + 0.4 * i, 2),
+                  "end": round(1.35 + 0.4 * i, 2)} for i, w in enumerate(LONG_WORDS)]
+        segment = TranscriptSegment(
+            pipeline_run_id=run.id, segment_index=0, start_seconds=1.0, end_seconds=12.6,
+            diarization_label="SPEAKER_00", raw_text="".join(w["word"] for w in words),
+            words=words,
+        )
+        session.add(segment)
+        session.flush()
+        record_decision(session, pipeline_run_id=run.id, diarization_label="SPEAKER_00",
+                        transcript_segment_id=segment.id, decision=Decision.ASSIGN,
+                        speaker_id=alex.id, operator="test", idempotency_key=str(uuid.uuid4()))
+        session.commit()
+        return run.id, segment.id
+
+
+LONG_SRT = (
+    "1\n00:00:01,000 --> 00:00:07,800\nAlex:\n"
+    "So the first thing we did when we got to\nthe site was walk the whole perimeter.\n"
+    "\n"
+    "2\n00:00:07,800 --> 00:00:12,600\nAlex:\n"
+    "Nobody had told us the fence\nwas down on the north side.\n"
+)
+
+
+def test_a_long_ruled_line_is_cut_into_captions(session_factory: sessionmaker[Session]) -> None:
+    # A whole-segment ruling keeps the line under one speaker, and its words
+    # still carry their timings, so the captions are cut at them.
+    run_id, _ = _seed_long(session_factory)
+    client = _build_client(session_factory)
+    assert client.get(f"/review/{run_id}/export.srt").text == LONG_SRT
+    # Everything else keeps the line whole.
+    assert client.get(f"/review/{run_id}/export.txt").text.count("\n") == 1
+
+
+def test_reworded_text_keeps_the_caption_whole(session_factory: sessionmaker[Session]) -> None:
+    run_id, segment_id = _seed_long(session_factory)
+    reworded = "We walked the whole perimeter first, and nobody had warned us that the" \
+        " north fence was down."
+    with session_factory() as session:
+        session.add(SegmentReviewState(transcript_segment_id=segment_id, pipeline_run_id=run_id,
+                                       corrected_text=reworded, corrected_at=datetime.now(UTC)))
+        session.commit()
+    client = _build_client(session_factory)
+    # No word lines up with the timings, so nothing is cut: one caption with
+    # the line's own times, wrapped into as many rows as the text needs.
+    assert client.get(f"/review/{run_id}/export.srt").text == (
+        "1\n00:00:01,000 --> 00:00:12,600\nAlex:\n"
+        "We walked the whole perimeter first, and\n"
+        "nobody had warned us that the north fence\n"
+        "was down.\n"
+    )
+    # The original (raw) text still lines up and is cut as before.
+    assert client.get(f"/review/{run_id}/export.srt", params={"text": "raw"}).text == LONG_SRT
+
+
+def test_export_lines_carry_word_evidence(session_factory: sessionmaker[Session]) -> None:
+    run_id, segment_id = _seed_long(session_factory)
+    with session_factory() as session:
+        segment = session.get(TranscriptSegment, segment_id)
+        assert segment is not None
+        record_split(session, parent=segment, word_index=17, operator="test")
+        session.commit()
+        lines = export_lines(session, run_id, text=TranscriptText.CORRECTED)
+    # Each split child carries exactly its own range of the parent's words.
+    assert [len(line.words) for line in lines] == [17, len(LONG_WORDS) - 17]
+    assert lines[1].words[0].text == " Nobody" and lines[1].words[0].start_seconds == 7.8
+    assert all(not line.voice_parts for line in lines)
