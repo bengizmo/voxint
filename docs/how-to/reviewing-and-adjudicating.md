@@ -317,6 +317,33 @@ a listen and you don't have to re-read everything. Uncertain lines are often
 correct: the chip is a nudge to check, and Voxint never puts a percentage on it.
 (Older runs made before this feature simply won't show the chip.)
 
+### Parts where speech may be missing
+
+When a recording is transcribed with a vocabulary (your glossary or a domain
+pack's words), the transcription model sometimes skips speech: it can return
+only the end of a sentence, or almost nothing, for a stretch of the recording.
+Voxint checks each part of the recording it transcribed and compares how much
+text came back with how much speech it detected there.
+
+A line that overlaps a part with too little text shows a note under it:
+**"Possible missed speech. An automatic check found less transcript than the
+detected speech in this part of the recording. Listen to check; this may be a
+false alarm."** Press **Listen from** in the note to play that part from its
+start. The part often starts before the line does, because the skipped speech
+is usually what comes just before it. A part can cover several lines: the first
+one carries the full note, and the others show just **Possible missed speech**
+and the same button. If the check flagged a part that no line covers (the model
+returned nothing there), the note appears on its own above the transcript. If
+you hear words that are missing, type them into the line (see [Fix a line's
+words](#fix-a-lines-words) below).
+
+The run's page shows how many parts were flagged in its **Summary**, and lists
+their times under **Technical details**.
+
+> **Good to know:** the check never changes the transcript or your exports. It
+> runs only on recordings transcribed with a vocabulary, and it can miss some
+> skipped speech, so no note does not guarantee that nothing is missing.
+
 ### Fix a line's words
 
 Click any line in the transcript to make it the current line. Its words appear

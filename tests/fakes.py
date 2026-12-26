@@ -10,6 +10,7 @@ from voxint.clients.base import (
     EmbeddingResult,
     EnhancementBatchResult,
     EnhancementRequestSegment,
+    MissedSpeechCheck,
     SpeakerNameHint,
     TranscriptionBatching,
     TranscriptionResult,
@@ -47,6 +48,8 @@ class FakeASR:
         language_probability: float | None = None,
         batching: TranscriptionBatching | None = None,
         word_counts: bool = True,
+        missed_speech: MissedSpeechCheck | None = None,
+        missed_speech_error: str | None = None,
     ) -> None:
         # Records the initial_prompt of the most recent transcribe call so tests
         # can assert which vocabulary actually reached ASR.
@@ -61,6 +64,11 @@ class FakeASR:
         # Whether segments carry their word_count (#832), as a current service
         # does; False mirrors a service older than #832.
         self.word_counts = word_counts
+        # What the fake reports for the missed-speech check (#837): a parsed
+        # check, or the client's error for a malformed one; both None mirrors
+        # an unprompted decode or a service older than #837.
+        self.missed_speech = missed_speech
+        self.missed_speech_error = missed_speech_error
 
     def transcribe(
         self, audio_path: Path, initial_prompt: str | None = None
@@ -86,6 +94,8 @@ class FakeASR:
             language_probability=self.language_probability,
             words=words,
             batching=self.batching,
+            missed_speech=self.missed_speech,
+            missed_speech_error=self.missed_speech_error,
         )
 
 

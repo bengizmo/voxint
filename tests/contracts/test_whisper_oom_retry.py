@@ -859,6 +859,11 @@ def _legacy_backend(pipeline: FakeLegacyPipeline, batch_size: int) -> Any:
         model=SimpleNamespace(is_multilingual=True, n_mels=80), encode=pipeline.cuda.encode
     )
     backend.is_initialized = True
+    # The prompted missed-speech check (#837) rebuilds the VAD plan from the
+    # audio after the decode; these tests are about the decode itself. The
+    # check and its interplay with this retry are covered in
+    # test_whisper_missed_speech.py.
+    backend._missed_speech = lambda audio_path, segments: None
     return backend
 
 

@@ -9,8 +9,9 @@ proves the anchor is stable.
 
 The only additions over the pre-seam code are the ``kind`` descriptor, the
 fail-closed ``verify_device`` hook — both no-ops for the shipped cpu/cuda/rocm
-paths — and the CUDA out-of-memory retry around the batched decode (#838),
-which a decode that succeeds first time never enters.
+paths — the CUDA out-of-memory retry around the batched decode (#838),
+which a decode that succeeds first time never enters, and the prompted-only
+"possible missed speech" check (#837), which reads the decode afterwards.
 """
 
 import logging
@@ -20,6 +21,7 @@ import time
 from typing import Any, Literal
 
 from app.backends import TranscribeOptions
+from app.missed_speech import guarded_missed_speech
 from app.oom import DecodeBatching, decode_with_oom_retry, drain_pending_cuda_error
 from app.transcription import (
     DecodeError,
@@ -217,6 +219,15 @@ class Ct2LegacyBackend:
                 else None
             )
 
+        # The "possible missed speech" check (#837): only for a prompted batched
+        # decode, from the segments the final attempt produced. Outside the
+        # model lock; it never touches the model or the segments' text.
+        missed_speech = None
+        if vad_filter and initial_prompt:
+            missed_speech = guarded_missed_speech(
+                lambda: self._missed_speech(audio_path, segments)
+            )
+
         # Shared assembly (dedup'd into the front layer; byte-identity with the
         # frozen oracle is guarded by test_whisper_ct2_legacy_replay.py).
         return assemble_transcription_output(
@@ -225,7 +236,28 @@ class Ct2LegacyBackend:
             language_probability=language_probability,
             duration_seconds=info.duration,
             batching=batching,
+            missed_speech=missed_speech,
         )
+
+    def _missed_speech(self, audio_path: str, segments: list[Any]) -> dict[str, Any]:
+        """Rebuild the VAD plan and run the #837 check over the decode.
+
+        ``BatchedInferencePipeline.transcribe`` keeps its VAD plan to itself, so
+        this engine decodes the audio and runs the same VAD again
+        (``build_vad_plan``, byte-identical to the pipeline's own by the VADPlan
+        gate). That costs one extra audio decode and Silero pass, on prompted
+        requests only. Only the windows' metadata is kept, not their audio.
+        """
+        from faster_whisper.audio import decode_audio
+
+        from app.backends.vad_plan import SAMPLING_RATE, build_vad_plan
+        from app.missed_speech import detect_missed_speech
+
+        plan = build_vad_plan(decode_audio(audio_path, sampling_rate=SAMPLING_RATE))
+        windows_metadata = [window.metadata for window in plan.windows]
+        speech_chunks = plan.speech_chunks
+        del plan
+        return detect_missed_speech(windows_metadata, speech_chunks, segments)
 
     def _recover_after_oom(self) -> None:
         """Undo what an out-of-memory decode left behind (#838).

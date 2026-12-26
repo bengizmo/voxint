@@ -833,6 +833,17 @@
     .tp-translation { display: block; margin: .1rem 0 0 2rem; color: var(--ink-2);
                  font-style: italic; }
     .tp-uncertain { border-bottom: 1px dashed var(--uncertain); }
+    /* Possible missed speech (issue #837): a quiet note beneath a line that
+       overlaps a part the service flagged on a vocabulary run. Info-blue rule,
+       not the amber "uncertain" cue: it is about speech that may be MISSING,
+       not about words that are there. Tokens only; both themes come free. */
+    .tp-missed-speech { display: block; margin: .15rem 0 0 2rem; padding-left: .5rem;
+                 border-left: 2px solid var(--info); color: var(--ink-2); font-size: var(--t-sm); }
+    .tp-missed-speech-chip { color: var(--ink); font-weight: 600; }
+    .tp-missed-speech-jump { margin-left: .35rem; color: var(--accent-ink); text-decoration: underline;
+                 background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+    .tp-missed-speech-unmatched { margin: 0 0 .75rem; }
+    .tp-missed-speech-jump:disabled { color: var(--ink-3); text-decoration: none; cursor: default; }
     /* LLM clean-up diff (issue #758): a removed word stays readable, struck
        through on a soft danger wash so it reads as removed in both themes. */
     .cleanup-removed { text-decoration: line-through; color: var(--ink-3);

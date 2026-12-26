@@ -56,6 +56,8 @@ class TestWhisperRoutes:
             words=[],
             suspect_segment_count=0,
             batching=None,
+            # An unprompted decode: the #837 check did not run.
+            missed_speech=None,
         )
         monkeypatch.setattr(
             mod,

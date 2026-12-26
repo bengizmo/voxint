@@ -7,6 +7,7 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -23,6 +24,11 @@ import { fetchPeaks, type PeaksPayload, type TimeRange, type Turn } from "../lib
 import { type AnnotationLineSpan } from "../lib/annotations";
 import { SpeakerCombobox } from "./SpeakerCombobox";
 import { resolveJumpIndex } from "../lib/jump";
+import {
+  missedSpeechMarks,
+  type MissedSpeechMark,
+  type MissedSpeechWindow,
+} from "../lib/missed-speech";
 import { AudioTransport, CapabilityBanner, SpeedControl } from "./PlaybackControls";
 import { WaveformStrip } from "./WaveformStrip";
 import { useProgressiveRender } from "../lib/progressive-render";
@@ -292,6 +298,13 @@ export interface TranscriptPlayerProps {
   // island entry resolves it from location.search; the resolution + parse are
   // pure (lib/jump.ts) and unit-tested there.
   jumpToSeconds?: number | null;
+  // "Possible missed speech" (issue #837): the parts of the recording the
+  // whisper service flagged on a vocabulary run (original timeline). A line
+  // that overlaps one gets a note with a "Listen from" button that plays the
+  // flagged part from ITS start, which can be well before the line's own start
+  // (the skipped speech is usually what precedes it). Absent or empty: nothing
+  // is marked, so runs without the check render unchanged.
+  missedSpeechWindows?: MissedSpeechWindow[];
 }
 
 // Imperative handle (issue #53): the ONLY navigation affordance the pure player
@@ -310,6 +323,40 @@ export interface TranscriptPlayerHandle {
   focusCursorRow: () => HTMLElement | null;
 }
 
+// #837 note copy (maintainer-approved wording).
+const MISSED_SPEECH_SENTENCE =
+  "An automatic check found less transcript than the detected speech in this " +
+  "part of the recording. Listen to check; this may be a false alarm.";
+
+function MissedSpeechJump({
+  window: w,
+  seek,
+  seekDisabledReason,
+  onPlayRange,
+}: {
+  window: MissedSpeechWindow;
+  seek: boolean;
+  seekDisabledReason: string | undefined;
+  onPlayRange: (start: number, end: number) => void;
+}) {
+  // stopPropagation keeps the click off the line's play-this-line handler.
+  return (
+    <button
+      type="button"
+      className="tp-missed-speech-jump"
+      disabled={!seek}
+      title={seek ? undefined : seekDisabledReason}
+      aria-label={`Listen to the flagged part from ${formatTime(w.start)} to ${formatTime(w.end)}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        onPlayRange(w.start, w.end);
+      }}
+    >
+      Listen from {formatTime(w.start)}
+    </button>
+  );
+}
+
 interface TranscriptRowProps {
   highlightLabels?: ReadonlySet<string>;
   onSpeakerClick?: TranscriptPlayerProps["onSpeakerClick"];
@@ -323,6 +370,8 @@ interface TranscriptRowProps {
   seek: boolean;
   seekDisabledReason: string | undefined;
   lowConfidenceThreshold: number;
+  missedSpeech: readonly MissedSpeechMark[];
+  onPlayRange: (start: number, end: number) => void;
   splitting: SplitFocus | null;
   marks?: WordMarkEmission;
   cleaning: boolean;
@@ -356,6 +405,8 @@ const TranscriptRow = memo(function TranscriptRow({
   seek,
   seekDisabledReason,
   lowConfidenceThreshold,
+  missedSpeech,
+  onPlayRange,
   splitting,
   marks,
   cleaning,
@@ -505,6 +556,25 @@ const TranscriptRow = memo(function TranscriptRow({
             : renderAnnotatedText(seg.text, lineSpans ?? [], marks?.units.filter((unit) => wordMarkStyle(unit) !== null))}
         </span>
       )}
+      {missedSpeech.length > 0 && (
+        // Possible missed speech (issue #837): plain copy, no alarm styling. The
+        // full sentence shows on a window's first line only; later lines in the
+        // same window get the short marker. Each button plays its flagged part
+        // from the part's own start.
+        <span className="tp-missed-speech" role="note">
+          <span className="tp-missed-speech-chip">Possible missed speech.</span>
+          {missedSpeech.some((mark) => mark.first) && <> {MISSED_SPEECH_SENTENCE}</>}
+          {missedSpeech.map(({ window: w }) => (
+            <MissedSpeechJump
+              key={`${w.start}-${w.end}`}
+              window={w}
+              seek={seek}
+              seekDisabledReason={seekDisabledReason}
+              onPlayRange={onPlayRange}
+            />
+          ))}
+        </span>
+      )}
       {staleMarks?.map((mark) => <span key={`${mark.start}:${mark.end}`} className="wm-stale text-xs" role="note">
         {" A clean-up mark no longer matches this text. "}
         {onClearStaleMark && <button type="button" disabled={wordMarksBusy}
@@ -617,6 +687,7 @@ export const TranscriptPlayer = forwardRef<
     translation,
     jumpToSeconds,
     onMainPlay,
+    missedSpeechWindows,
   },
   ref,
 ) {
@@ -882,6 +953,13 @@ export const TranscriptPlayer = forwardRef<
     },
     [seek],
   );
+  // Time-overlap projection of the flagged windows onto the current lines
+  // (issue #837), recomputed only when either changes (a split/merge
+  // reconcile hands a new segments array).
+  const missedSpeech = useMemo(
+    () => missedSpeechMarks(segments, missedSpeechWindows),
+    [segments, missedSpeechWindows],
+  );
   const onRegionActivate = (index: number) => {
     const seg = segments[index];
     if (!seg) return;
@@ -980,6 +1058,26 @@ export const TranscriptPlayer = forwardRef<
         )}
         <CapabilityBanner capability={capability} />
       </div>
+      {missedSpeech.unmatched.length > 0 && (
+        // #837: a flagged part that no transcript line overlaps (an empty
+        // decode, or a line deleted or merged away) still gets its note, so the
+        // worst misses are never silently unmarked.
+        <p className="tp-missed-speech tp-missed-speech-unmatched" role="note">
+          <span className="tp-missed-speech-chip">Possible missed speech.</span>{" "}
+          An automatic check found less transcript than the detected speech in{" "}
+          {missedSpeech.unmatched.length === 1 ? "a part" : "parts"} of the recording
+          that no transcript line covers. Listen to check; this may be a false alarm.
+          {missedSpeech.unmatched.map((w) => (
+            <MissedSpeechJump
+              key={`${w.start}-${w.end}`}
+              window={w}
+              seek={seek}
+              seekDisabledReason={capability.reasons[0]?.message}
+              onPlayRange={handlePlaySelection}
+            />
+          ))}
+        </p>
+      )}
       <div ref={listRef}>
         {segments.slice(0, renderedEnd).map((seg, i) => {
           // Split mode (issue #59): this focused, unsplit, splittable line shows
@@ -1013,6 +1111,8 @@ export const TranscriptPlayer = forwardRef<
               seek={seek}
               seekDisabledReason={capability.reasons[0]?.message}
               lowConfidenceThreshold={lowConfidenceThreshold}
+              missedSpeech={missedSpeech.byLine[i]}
+              onPlayRange={handlePlaySelection}
               splitting={splitting}
               marks={wordMarks?.get(i)}
               cleaning={cleanupIndex === i}

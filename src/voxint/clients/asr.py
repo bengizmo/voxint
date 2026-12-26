@@ -7,7 +7,11 @@ from typing import Any
 
 from voxint.clients._http import ServiceHttpClient, finite_interval
 from voxint.clients.base import (
+    MISSED_SPEECH_GAP_EDGES,
+    MISSED_SPEECH_REASONS,
     WORD_COUNT_MISMATCH_MESSAGE,
+    MissedSpeechCheck,
+    MissedSpeechWindow,
     TranscriptionBatching,
     TranscriptionResult,
     TranscriptionSegment,
@@ -104,6 +108,26 @@ class HttpASRClient(ServiceHttpClient):
                     body.get("batching"),
                 )
                 batching = None
+            # Present only for a prompted batched decode (#837). Advisory: a
+            # malformed field is logged and reported as such, never allowed to
+            # fail a finished decode.
+            missed_speech: MissedSpeechCheck | None = None
+            missed_speech_error: str | None = None
+            if "missed_speech" in body:
+                try:
+                    missed_speech = _parse_missed_speech(body["missed_speech"])
+                except Exception as exc:  # advisory: recorded as malformed, not masked
+                    # Any parser failure (ProtocolError, or a TypeError,
+                    # ValueError or OverflowError from a damaged value) is
+                    # stored as "malformed" with its text, so nothing is hidden
+                    # and the transcription still lands.
+                    missed_speech_error = (
+                        exc.message if isinstance(exc, ProtocolError) else repr(exc)
+                    )
+                    logger.warning(
+                        "ignoring a malformed whisper missed_speech result (%s)",
+                        missed_speech_error,
+                    )
         except (KeyError, TypeError, ValueError) as exc:
             raise ProtocolError(f"malformed transcribe response: {exc!r}") from exc
         return TranscriptionResult(
@@ -112,6 +136,8 @@ class HttpASRClient(ServiceHttpClient):
             language_probability=language_probability,
             words=words,
             batching=batching,
+            missed_speech=missed_speech,
+            missed_speech_error=missed_speech_error,
         )
 
 
@@ -177,6 +203,116 @@ def _parse_batching(raw: Any) -> TranscriptionBatching | None:
         attempts=attempts,
         first_attempt_error=error,
         first_attempt_wall_seconds=wall_f,
+    )
+
+
+def _finite(raw: Any, field: str, *, minimum: float | None = None) -> float:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise ProtocolError(f"{field} must be a number")
+    try:
+        value = float(raw)
+    except OverflowError:  # a JSON integer too large for a float, e.g. 10**400
+        raise ProtocolError(f"{field} must be finite") from None
+    if not math.isfinite(value):
+        raise ProtocolError(f"{field} must be finite")
+    if minimum is not None and value < minimum:
+        raise ProtocolError(f"{field} must be >= {minimum}")
+    return value
+
+
+def _non_negative_int(raw: Any, field: str) -> int:
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        raise ProtocolError(f"{field} must be a non-negative integer")
+    return raw
+
+
+def _labels(raw: Any, field: str, allowed: frozenset[str]) -> tuple[tuple[str, ...], bool]:
+    """The known labels, in order and once each, and whether any were dropped.
+
+    Unknown values are ignored rather than rejected, so an older app keeps the
+    flags it understands when a newer service adds a reason. Only structural
+    damage (not a list, or a non-string entry) raises.
+    """
+    if not isinstance(raw, list) or any(not isinstance(item, str) for item in raw):
+        raise ProtocolError(f"{field} must be a list of strings")
+    known = tuple(dict.fromkeys(item for item in raw if item in allowed))
+    return known, any(item not in allowed for item in raw)
+
+
+def _parse_missed_speech(raw: Any) -> MissedSpeechCheck:
+    """Parse the additive ``missed_speech`` object (#837), strictly.
+
+    Every window must be well formed and listed in order (``window_index``
+    0, 1, 2, ...), and ``long_edge_gap`` must come with the edge(s) it names.
+    Reason and edge values this app does not know are dropped, keeping the
+    known ones. Anything structurally wrong raises ProtocolError, which the
+    caller turns into "nothing recorded, malformed".
+    """
+    if not isinstance(raw, dict):
+        raise ProtocolError("missed_speech must be an object")
+    version = raw.get("detector_version")
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        raise ProtocolError("missed_speech.detector_version must be a positive integer")
+    plan_version = raw.get("vad_plan_version")
+    if not isinstance(plan_version, str) or not plan_version:
+        raise ProtocolError("missed_speech.vad_plan_version must be a non-empty string")
+    thresholds = raw.get("thresholds")
+    if not isinstance(thresholds, dict) or not thresholds:
+        raise ProtocolError("missed_speech.thresholds must be a non-empty object")
+    threshold_items = tuple(
+        (str(name), _finite(value, f"missed_speech.thresholds.{name}"))
+        for name, value in sorted(thresholds.items())
+    )
+    entries = raw.get("windows")
+    if not isinstance(entries, list):
+        raise ProtocolError("missed_speech.windows must be a list")
+    windows: list[MissedSpeechWindow] = []
+    for position, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            raise ProtocolError("each missed_speech window must be an object")
+        index = _non_negative_int(entry.get("window_index"), "window_index")
+        if index != position:
+            raise ProtocolError("missed_speech windows must be listed in order")
+        start = _finite(entry.get("start_seconds"), "start_seconds", minimum=0.0)
+        end = _finite(entry.get("end_seconds"), "end_seconds", minimum=start)
+        speech = _finite(entry.get("speech_seconds"), "speech_seconds", minimum=0.0)
+        if speech <= 0.0:
+            raise ProtocolError("speech_seconds must be positive")
+        reasons, unknown_reason = _labels(
+            entry.get("reasons"), "reasons", MISSED_SPEECH_REASONS
+        )
+        edges, _ = _labels(entry.get("gap_edges"), "gap_edges", MISSED_SPEECH_GAP_EDGES)
+        if "long_edge_gap" in reasons and not edges:
+            raise ProtocolError("long_edge_gap must name its gap_edges")
+        if edges and "long_edge_gap" not in reasons and not unknown_reason:
+            # Edges with no reason that uses them; a reason this app does not
+            # know may use them, so only a fully known list can be inconsistent.
+            raise ProtocolError("gap_edges given without long_edge_gap")
+        if "long_edge_gap" not in reasons:
+            edges = ()
+        windows.append(
+            MissedSpeechWindow(
+                window_index=index,
+                start_seconds=start,
+                end_seconds=end,
+                speech_seconds=speech,
+                word_count=_non_negative_int(entry.get("word_count"), "word_count"),
+                words_per_speech_second=_finite(
+                    entry.get("words_per_speech_second"),
+                    "words_per_speech_second",
+                    minimum=0.0,
+                ),
+                lead_gap_seconds=_finite(entry.get("lead_gap_seconds"), "lead_gap_seconds"),
+                tail_gap_seconds=_finite(entry.get("tail_gap_seconds"), "tail_gap_seconds"),
+                reasons=reasons,
+                gap_edges=edges,
+            )
+        )
+    return MissedSpeechCheck(
+        detector_version=version,
+        vad_plan_version=plan_version,
+        thresholds=threshold_items,
+        windows=tuple(windows),
     )
 
 
