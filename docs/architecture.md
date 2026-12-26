@@ -786,7 +786,21 @@ flow that genuinely blocks downstream processing; nothing enters it today.)
   settings. The flag is inert for SRT/VTT (cue timing is structural) and JSON
   (keys are a frozen contract). The picker offers a **Read on screen** link above
   the format list. RTTM carries raw diarization labels only, so it takes no
-  variant.
+  variant. The plain-text reading-copy links ask for `style=turns`, so the
+  console's reading `.txt` is the turns layout while a `txt` export without a
+  style keeps its golden-pinned bytes on every transport. Two run facts shape
+  the menu (#833, `src/voxint/api/export_menu.py`): the enhanced links (and the
+  read view's enhanced tab) show only when a segment's `enhanced_text` is
+  distinct from its `raw_text` (`enhance_match` writes it from the LLM or the
+  corrections list, today only when it differs; pre-#82 runs may hold a copy
+  equal to raw, which the comparison hides), so a hidden variant is one that
+  would equal raw. The "none yet" wording applies only while the current
+  cycle's `enhance_match` has not completed on a run still in progress. A note
+  counts the voices a corrected download would still print without a name,
+  decided per attribution identity (a diarization label with no speaker, or a
+  speaker in `placeholder_speaker_ids`; unlabelled segments are not voices)
+  over both the emissions' segment-level attribution and the word-level turns,
+  reusing the page's own walk.
 - **Read mode + Markdown** (issues #65, #741): a server-rendered on-screen
   reading view (`GET /runs/{id}/transcript?read=1`, no island) and the `.md`
   export both render the same speaker turns. `attributed_turns`

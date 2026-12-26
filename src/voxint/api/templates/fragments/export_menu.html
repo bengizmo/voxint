@@ -9,25 +9,53 @@
    `download` marks each link as a download; the export route's
    Content-Disposition names the file after the recording and the copy it is
    ("interview - reading.txt", "interview - timed.txt"). Two copies that differ only in a speaker
-   or filler filter share a name; the browser numbers the second. #}
-{% macro export_menu(run, text_variant=none, translations=none, filters=none, cleanup=false) %}
+   or filler filter share a name; the browser numbers the second.
+
+   Every reading-copy .txt link asks for `style=turns`, the same speaker turns
+   as the Markdown reading copy with a blank line between paragraphs (#833).
+
+   `facts` (voxint.api.export_menu.ExportMenuFacts, #833) hides the enhanced
+   downloads when the run has no enhanced text, and lists the voices a download
+   would still print without a name. `naming_href` points at where to name them;
+   callers pass none to someone who cannot (a read-only viewer). Without
+   `facts` the menu shows every variant and no note. RTTM prints raw labels,
+   so the note speaks of the transcript and subtitle files. #}
+{% macro export_menu(run, text_variant=none, translations=none, filters=none, cleanup=false, facts=none, naming_href=none) %}
 {%- set filter_suffix %}{% if filters and filters.fillers %}&amp;fillers=drop{% endif %}{% if filters and filters.repeats %}&amp;repeats=drop{% endif %}{% endset %}
 {% set read_variant = "&text=" ~ text_variant.value if text_variant else "" %}
+{% set has_enhanced = facts is none or facts.has_enhanced %}
+{% set unnamed = facts.unnamed_voices if facts is not none else [] %}
+{% set unnamed_count = facts.unnamed_count if facts is not none else 0 %}
 <div class="export-menu" id="export-menu" tabindex="-1">
   <details aria-label="Download transcript">
     <summary class="btn-download">Download transcript <kbd>d</kbd></summary>
     <div class="export-dropdown">
       <p class="muted text-sm">
+        {% if has_enhanced -%}
         Downloads the reviewed text. For enhanced or raw variants, expand
         "Other text variants" below.
+        {%- else -%}
+        Downloads the reviewed text. For the transcriber's exact words, expand
+        "Other text variants" below.
+        {%- endif %}
       </p>
-      {% if filter_suffix %}<p class="muted text-sm">Reading copies leave out the same words as this page.</p>
+      {% if unnamed %}<p class="text-sm export-unnamed" role="note">
+        {% if unnamed_count == 1 -%}
+        One voice has no name yet, so the transcript and subtitle files call it {{ unnamed[0] }}.
+        {%- else -%}
+        {{ unnamed_count }} voices have no name yet, so the transcript and subtitle files call them {% if unnamed|length == 1 %}{{ unnamed[0] }}{% else %}{{ unnamed[:-1]|join(", ") }} and {{ unnamed[-1] }}{% endif %}.
+        {%- endif %}
+        {%- if naming_href %}
+        <a href="{{ naming_href }}">{{ "Name it" if unnamed_count == 1 else "Name them" }} in the editor</a> to put real names in the download.
+        {%- endif %}
+      </p>
+      {% endif %}{% if filter_suffix %}<p class="muted text-sm">Reading copies leave out the same words as this page.</p>
       {% endif %}<p class="my-1">
         <a href="/runs/{{ run.id }}/transcript?read=1&amp;timestamps=false{{ read_variant }}{{ filter_suffix }}">Read on screen</a>
       </p>
       <ul class="export-format-list" aria-label="Export formats">
         <li>
-          <a href="/review/{{ run.id }}/export.txt?text=corrected&amp;timestamps=false{% if filter_suffix %}&amp;style=turns{{ filter_suffix }}{% endif %}" download>
+          <a href="/review/{{ run.id }}/export.txt?text=corrected&amp;timestamps=false&amp;style=turns{{ filter_suffix }}" download>
             Reading copy <code>.txt</code>
           </a>
           <span class="muted text-sm">Clean prose, no timestamps</span>
@@ -80,7 +108,7 @@
         <summary class="text-sm">Translated: {{ tr.label }}</summary>
         <ul class="export-format-list">
           <li>
-            <a href="/review/{{ run.id }}/export.txt?lang={{ tr.code }}&amp;timestamps=false" download>
+            <a href="/review/{{ run.id }}/export.txt?lang={{ tr.code }}&amp;timestamps=false&amp;style=turns" download>
               Reading copy <code>.txt</code>
             </a>
           </li>
@@ -111,51 +139,58 @@
         <summary class="text-sm">Other text variants</summary>
         <p class="muted text-sm">
           <strong>Reviewed</strong> is the text as you approved it.
-          <strong>Enhanced</strong> is the cleaned-up version before review.
-          <strong>Raw</strong> is the exact words the transcriber produced.
+          {% if has_enhanced %}<strong>Enhanced</strong> is the cleaned-up version before review.
+          {% endif %}<strong>Raw</strong> is the exact words the transcriber produced.
+          {%- if not has_enhanced %}
+          {% if facts.finished -%}
+          There is no enhanced version: neither the language model nor your corrections list changed this run's words.
+          {%- else -%}
+          There is no enhanced version yet: the run has not finished.
+          {%- endif %}
+          {%- endif %}
         </p>
         <ul class="export-format-list text-sm">
           <li>
             Reading copy <code>.txt</code>:
-            <a href="/review/{{ run.id }}/export.txt?text=enhanced&amp;timestamps=false{% if filter_suffix %}&amp;style=turns{{ filter_suffix }}{% endif %}" download>enhanced</a>
+            {% if has_enhanced %}<a href="/review/{{ run.id }}/export.txt?text=enhanced&amp;timestamps=false&amp;style=turns{{ filter_suffix }}" download>enhanced</a>
             /
-            <a href="/review/{{ run.id }}/export.txt?text=raw&amp;timestamps=false{% if filter_suffix %}&amp;style=turns{{ filter_suffix }}{% endif %}" download>raw</a>
+            {% endif %}<a href="/review/{{ run.id }}/export.txt?text=raw&amp;timestamps=false&amp;style=turns{{ filter_suffix }}" download>raw</a>
           </li>
           <li>
             Timed <code>.txt</code>:
-            <a href="/review/{{ run.id }}/export.txt?text=enhanced" download>enhanced</a>
+            {% if has_enhanced %}<a href="/review/{{ run.id }}/export.txt?text=enhanced" download>enhanced</a>
             /
-            <a href="/review/{{ run.id }}/export.txt?text=raw" download>raw</a>
+            {% endif %}<a href="/review/{{ run.id }}/export.txt?text=raw" download>raw</a>
           </li>
           <li>
             Markdown <code>.md</code> (reading copy):
-            <a href="/review/{{ run.id }}/export.md?text=enhanced&amp;timestamps=false{{ filter_suffix }}" download>enhanced</a>
+            {% if has_enhanced %}<a href="/review/{{ run.id }}/export.md?text=enhanced&amp;timestamps=false{{ filter_suffix }}" download>enhanced</a>
             /
-            <a href="/review/{{ run.id }}/export.md?text=raw&amp;timestamps=false{{ filter_suffix }}" download>raw</a>
+            {% endif %}<a href="/review/{{ run.id }}/export.md?text=raw&amp;timestamps=false{{ filter_suffix }}" download>raw</a>
           </li>
           <li>
             Markdown <code>.md</code> (with times):
-            <a href="/review/{{ run.id }}/export.md?text=enhanced{{ filter_suffix }}" download>enhanced</a>
+            {% if has_enhanced %}<a href="/review/{{ run.id }}/export.md?text=enhanced{{ filter_suffix }}" download>enhanced</a>
             /
-            <a href="/review/{{ run.id }}/export.md?text=raw{{ filter_suffix }}" download>raw</a>
+            {% endif %}<a href="/review/{{ run.id }}/export.md?text=raw{{ filter_suffix }}" download>raw</a>
           </li>
           <li>
             Subtitles <code>.srt</code>:
-            <a href="/review/{{ run.id }}/export.srt?text=enhanced" download>enhanced</a>
+            {% if has_enhanced %}<a href="/review/{{ run.id }}/export.srt?text=enhanced" download>enhanced</a>
             /
-            <a href="/review/{{ run.id }}/export.srt?text=raw" download>raw</a>
+            {% endif %}<a href="/review/{{ run.id }}/export.srt?text=raw" download>raw</a>
           </li>
           <li>
             Subtitles <code>.vtt</code>:
-            <a href="/review/{{ run.id }}/export.vtt?text=enhanced" download>enhanced</a>
+            {% if has_enhanced %}<a href="/review/{{ run.id }}/export.vtt?text=enhanced" download>enhanced</a>
             /
-            <a href="/review/{{ run.id }}/export.vtt?text=raw" download>raw</a>
+            {% endif %}<a href="/review/{{ run.id }}/export.vtt?text=raw" download>raw</a>
           </li>
           <li>
             Data <code>.json</code>:
-            <a href="/review/{{ run.id }}/export.json?text=enhanced" download>enhanced</a>
+            {% if has_enhanced %}<a href="/review/{{ run.id }}/export.json?text=enhanced" download>enhanced</a>
             /
-            <a href="/review/{{ run.id }}/export.json?text=raw" download>raw</a>
+            {% endif %}<a href="/review/{{ run.id }}/export.json?text=raw" download>raw</a>
           </li>
         </ul>
         {%- if cleanup %}

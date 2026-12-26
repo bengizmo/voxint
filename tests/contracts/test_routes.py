@@ -58,6 +58,8 @@ class TestWhisperRoutes:
             initial_prompt_used="Foo, Bar",
             prompt_tokens=4,
             batching=None,
+            # An unprompted decode: the #837 check did not run.
+            missed_speech=None,
         )
         monkeypatch.setattr(
             mod,

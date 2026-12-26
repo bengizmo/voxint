@@ -25,6 +25,7 @@ import { makeNonce } from "../lib/nonce";
 import type { PlaybackCapability } from "../lib/playback";
 import type { Turn } from "../lib/peaks";
 import type { OutlineProps } from "../lib/outline";
+import type { MissedSpeechWindow } from "../lib/missed-speech";
 import { partition, type LabelStateShape } from "../lib/speaker-bands";
 import { usePointerCoarse } from "../lib/pointer";
 import { findSilentVoices, suggestedCutIndex } from "../lib/silent-voices";
@@ -71,6 +72,8 @@ export interface MediaEditorProps {
   segments: Segment[];
   capability: PlaybackCapability;
   lowConfidenceThreshold: number;
+  // "Possible missed speech" windows (issue #837), passed to the player.
+  missedSpeechWindows?: MissedSpeechWindow[];
   reviewToken: string | null;
   initialProgress: { verified: number; total: number };
   peaksUrl?: string | null;
@@ -110,6 +113,7 @@ export function MediaEditor({
   segments: initialSegments,
   capability,
   lowConfidenceThreshold,
+  missedSpeechWindows,
   reviewToken: initialReviewToken,
   initialProgress,
   peaksUrl,
@@ -2110,6 +2114,7 @@ export function MediaEditor({
               segments={segments}
               capability={capability}
               lowConfidenceThreshold={lowConfidenceThreshold}
+              missedSpeechWindows={missedSpeechWindows}
               onSegmentSelect={writable ? select : undefined}
               onSpeakerClick={writable ? handleSpeakerClick : undefined}
               popoverSegmentIndex={popoverTarget?.segmentIndex ?? null}

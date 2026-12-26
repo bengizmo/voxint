@@ -138,7 +138,7 @@
   {% set compact = true %}{% set run_id = selected_run.id %}
   {% include "legacy_runs/_enhancement_notice.html" %}
   {% endif %}
-  <div data-island="media-editor" data-props='{{ island_props|tojson }}' role="region" aria-label="Transcript editor">
+  <div id="transcript-editor" data-island="media-editor" data-props='{{ island_props|tojson }}' role="region" aria-label="Transcript editor">
     <div class="card" id="transcript-document">
       {% if not token %}
       <p class="notice" role="status">Read-only view. Claim this run to edit.</p>
@@ -173,7 +173,7 @@
     </div>
   </div>
 
-  {{ export_menu(selected_run, cleanup=cleanup_offered) }}
+  {{ export_menu(selected_run, cleanup=cleanup_offered, facts=menu_facts, naming_href="#transcript-editor" if shell.can_write else none) }}
 
   {% if speaker_timeline is not none %}
   <section class="card">

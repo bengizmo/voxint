@@ -239,6 +239,10 @@ class TranscriptionOutput:
     # out-of-memory retry, if any. None on the non-VAD sequential path, which
     # does not batch.
     batching: DecodeBatching | None = None
+    # The "possible missed speech" check (#837, app.missed_speech): set only
+    # for a prompted decode on the batched VAD path, None everywhere else so
+    # the response leaves the field out.
+    missed_speech: dict[str, Any] | None = None
 
 
 def assemble_transcription_output(
@@ -249,6 +253,7 @@ def assemble_transcription_output(
     language_probability: float | None = None,
     initial_prompt_used: str | None = None,
     batching: DecodeBatching | None = None,
+    missed_speech: dict[str, Any] | None = None,
 ) -> TranscriptionOutput:
     """Assemble a ``TranscriptionOutput`` from faster-whisper ``Segment``s.
 
@@ -332,6 +337,7 @@ def assemble_transcription_output(
         language_probability=language_probability,
         initial_prompt_used=initial_prompt_used,
         batching=batching,
+        missed_speech=missed_speech,
     )
 
 
@@ -426,7 +432,12 @@ class WhisperTranscriber:
             import json
             import os
 
-            from app.backends.vad_plan import VAD_PARAMS, VAD_PLAN_VERSION
+            from app.backends.vad_plan import (
+                MISSED_SPEECH_DETECTOR_VERSION,
+                MISSED_SPEECH_PARAMS,
+                VAD_PARAMS,
+                VAD_PLAN_VERSION,
+            )
 
             config: dict[str, Any] = {
                 "engine_kind": self._backend.kind,
@@ -449,6 +460,12 @@ class WhisperTranscriber:
                 "vad_params": dict(VAD_PARAMS),
                 "decode_config_hash": digest,
                 "model_revision": os.getenv("WHISPER_REVISION") or None,
+                # Outside the digest on purpose (#837): the check reads the
+                # decode and never changes it.
+                "missed_speech_detector": {
+                    "detector_version": MISSED_SPEECH_DETECTOR_VERSION,
+                    **MISSED_SPEECH_PARAMS,
+                },
             }
         return self._decode_identity
 
@@ -552,6 +569,18 @@ class WhisperTranscriber:
         restored = list(
             restore_speech_timestamps(raw.segments, plan.speech_chunks, SAMPLING_RATE)
         )
+        # #837: only with a vocabulary prompt, from the segments of the attempt
+        # that produced this transcript (an out-of-memory retry's first attempt
+        # never reaches here). Unprompted responses carry no field at all.
+        missed_speech = None
+        if options.initial_prompt:
+            from app.missed_speech import detect_missed_speech, guarded_missed_speech
+
+            missed_speech = guarded_missed_speech(
+                lambda: detect_missed_speech(
+                    [window.metadata for window in plan.windows], plan.speech_chunks, restored
+                )
+            )
         return assemble_transcription_output(
             restored,
             language=raw.language or "en",
@@ -563,4 +592,5 @@ class WhisperTranscriber:
             ),
             initial_prompt_used=raw.initial_prompt_used,
             batching=raw.batching,
+            missed_speech=missed_speech,
         )
