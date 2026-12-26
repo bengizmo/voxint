@@ -11,8 +11,16 @@
    ("interview - reading.txt", "interview - timed.txt"). Two copies that differ only in a speaker
    or filler filter share a name; the browser numbers the second.
 
-   Every reading-copy .txt link asks for `style=turns`, the same speaker turns
-   as the Markdown reading copy with a blank line between paragraphs (#833).
+   Every reading-copy .txt link asks for `style=reading`: the recording's name,
+   then the same speaker turns as the Markdown reading copy with a blank line
+   between paragraphs. Every timed .txt link asks for `style=clock`: one line
+   per segment with its m:ss start, as the console shows times (#833). Both
+   profiles fix their own timing, so the links pass no `timestamps`. The
+   bracketed-seconds default txt stays reachable from the CLI and /api/v1.
+   A profile shares its file name with the older layout of the same kind
+   (`style=clock` and the default txt both save as "- timed.txt";
+   `style=reading` and untimed `style=turns` as "- reading.txt"). The menu
+   never offers both, so two of its downloads never collide.
 
    `facts` (voxint.api.export_menu.ExportMenuFacts, #833) hides the enhanced
    downloads when the run has no enhanced text, and lists the voices a download
@@ -55,16 +63,16 @@
       </p>
       <ul class="export-format-list" aria-label="Export formats">
         <li>
-          <a href="/review/{{ run.id }}/export.txt?text=corrected&amp;timestamps=false&amp;style=turns{{ filter_suffix }}" download>
+          <a href="/review/{{ run.id }}/export.txt?text=corrected&amp;style=reading{{ filter_suffix }}" download>
             Reading copy <code>.txt</code>
           </a>
-          <span class="muted text-sm">Clean prose, no timestamps</span>
+          <span class="muted text-sm">The recording's name, then clean prose with no times</span>
         </li>
         <li>
-          <a href="/review/{{ run.id }}/export.txt?text=corrected" download>
+          <a href="/review/{{ run.id }}/export.txt?text=corrected&amp;style=clock" download>
             Timed transcript <code>.txt</code>
           </a>
-          <span class="muted text-sm">Every line stamped with start and end time</span>
+          <span class="muted text-sm">Each line starts with its time, such as 1:05</span>
         </li>
         <li>
           <a href="/review/{{ run.id }}/export.md?text=corrected&amp;timestamps=false{{ filter_suffix }}" download>
@@ -108,7 +116,7 @@
         <summary class="text-sm">Translated: {{ tr.label }}</summary>
         <ul class="export-format-list">
           <li>
-            <a href="/review/{{ run.id }}/export.txt?lang={{ tr.code }}&amp;timestamps=false&amp;style=turns" download>
+            <a href="/review/{{ run.id }}/export.txt?lang={{ tr.code }}&amp;style=reading" download>
               Reading copy <code>.txt</code>
             </a>
           </li>
@@ -152,15 +160,15 @@
         <ul class="export-format-list text-sm">
           <li>
             Reading copy <code>.txt</code>:
-            {% if has_enhanced %}<a href="/review/{{ run.id }}/export.txt?text=enhanced&amp;timestamps=false&amp;style=turns{{ filter_suffix }}" download>enhanced</a>
+            {% if has_enhanced %}<a href="/review/{{ run.id }}/export.txt?text=enhanced&amp;style=reading{{ filter_suffix }}" download>enhanced</a>
             /
-            {% endif %}<a href="/review/{{ run.id }}/export.txt?text=raw&amp;timestamps=false&amp;style=turns{{ filter_suffix }}" download>raw</a>
+            {% endif %}<a href="/review/{{ run.id }}/export.txt?text=raw&amp;style=reading{{ filter_suffix }}" download>raw</a>
           </li>
           <li>
             Timed <code>.txt</code>:
-            {% if has_enhanced %}<a href="/review/{{ run.id }}/export.txt?text=enhanced" download>enhanced</a>
+            {% if has_enhanced %}<a href="/review/{{ run.id }}/export.txt?text=enhanced&amp;style=clock" download>enhanced</a>
             /
-            {% endif %}<a href="/review/{{ run.id }}/export.txt?text=raw" download>raw</a>
+            {% endif %}<a href="/review/{{ run.id }}/export.txt?text=raw&amp;style=clock" download>raw</a>
           </li>
           <li>
             Markdown <code>.md</code> (reading copy):

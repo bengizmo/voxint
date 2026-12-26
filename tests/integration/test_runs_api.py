@@ -1873,21 +1873,21 @@ def test_export_menu_filtered_links_and_downloads(
     # The fixture run has no enhanced text, so the enhanced links are hidden (#833).
     assert links == [
         f"/runs/{run_id}/transcript?read=1&amp;timestamps=false&amp;text=corrected{suffix}",
-        f"{base}.txt?text=corrected&amp;timestamps=false&amp;style=turns{suffix}",
-        f"{base}.txt?text=corrected",
+        f"{base}.txt?text=corrected&amp;style=reading{suffix}",
+        f"{base}.txt?text=corrected&amp;style=clock",
         f"{base}.md?text=corrected&amp;timestamps=false{suffix}",
         f"{base}.md?text=corrected{suffix}",
         f"{base}.srt?text=corrected",
         f"{base}.vtt?text=corrected",
         f"{base}.json?text=corrected",
         f"{base}.rttm",
-        f"{base}.txt?lang=es&amp;timestamps=false&amp;style=turns",
+        f"{base}.txt?lang=es&amp;style=reading",
         f"{base}.md?lang=es&amp;timestamps=false",
         f"{base}.srt?lang=es",
         f"{base}.vtt?lang=es",
         f"{base}.json?lang=es",
-        f"{base}.txt?text=raw&amp;timestamps=false&amp;style=turns{suffix}",
-        f"{base}.txt?text=raw",
+        f"{base}.txt?text=raw&amp;style=reading{suffix}",
+        f"{base}.txt?text=raw&amp;style=clock",
         f"{base}.md?text=raw&amp;timestamps=false{suffix}",
         f"{base}.md?text=raw{suffix}",
         f"{base}.srt?text=raw",
@@ -1907,7 +1907,15 @@ def test_export_menu_filtered_links_and_downloads(
         + " ".join(run["text"] for run in row["runs"])
         for row in rows
     ]
-    assert plain.text == "\n\n".join(expected_lines) + "\n"
+    # The reading profile (#833) titles the copy with the reading view's name.
+    from voxint.export.service import recording_name
+
+    with session_factory() as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        title = recording_name(run)
+    assert f"<h1>{title}</h1>" in response.text
+    assert plain.text == f"{title}\n\n" + "\n\n".join(expected_lines) + "\n"
 
 
 @pytest.mark.parametrize("fillers,repeats", [(False, False), (True, False),

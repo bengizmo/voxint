@@ -20,6 +20,7 @@ from voxint.export import (
     TranscriptFormat,
     annotation_pull_quote,
     format_clock,
+    format_short_clock,
     render_transcript,
     to_json,
     to_markdown_blocks,
@@ -27,6 +28,8 @@ from voxint.export import (
     to_rttm,
     to_srt,
     to_txt,
+    to_txt_clock,
+    to_txt_reading,
     to_txt_turns,
     to_vtt,
 )
@@ -636,3 +639,79 @@ def test_txt_turns_normalizes_lines_without_escaping(separator: str) -> None:
         "[00:00:00] Alex*_ # name: *_[]|<>& # text final\n\n"
         "[00:00:01] # literal\n\n[00:00:02] 1. literal\n"
     )
+
+
+# ---- Named txt profiles (#833): reading and clock ---------------------------
+
+
+@pytest.mark.parametrize("seconds, expected", [
+    (0, "0:00"), (5, "0:05"), (5.9, "0:05"), (45, "0:45"), (59.999, "0:59"),
+    (60, "1:00"), (65, "1:05"), (754, "12:34"), (3599.999, "59:59"),
+    (3600, "1:00:00"), (3661, "1:01:01"), (3665.7, "1:01:05"), (36000, "10:00:00"),
+    (-1, "0:00"), (-0.5, "0:00"),
+])
+def test_short_clock_matches_console_format_time(seconds: float, expected: str) -> None:
+    # The non-negative cases are frontend/src/lib/format.test.ts's formatTime
+    # goldens (plus the hour rollover); negatives clamp where the console dashes.
+    assert format_short_clock(seconds) == expected
+
+
+_CLOCK_LINES = [
+    TranscriptLine(start_seconds=7.9, end_seconds=9.0, speaker="Alex", text="Hello there."),
+    TranscriptLine(start_seconds=65.2, end_seconds=70.0, speaker="Sam", text="Hi."),
+    TranscriptLine(start_seconds=3725.0, end_seconds=3726.0, speaker="Alex", text="Later."),
+]
+
+
+def test_txt_clock_golden() -> None:
+    assert to_txt_clock(_CLOCK_LINES) == (
+        "[0:07] Alex: Hello there.\n[1:05] Sam: Hi.\n[1:02:05] Alex: Later.\n"
+    )
+    assert to_txt_clock([]) == ""
+
+
+def test_txt_clock_keeps_default_txt_untouched() -> None:
+    # The profile is additive: the default txt bytes for the same lines.
+    assert to_txt(_CLOCK_LINES) == (
+        "[     7.90      9.00] Alex: Hello there.\n"
+        "[    65.20     70.00] Sam: Hi.\n"
+        "[  3725.00   3726.00] Alex: Later.\n"
+    )
+
+
+@pytest.mark.parametrize("separator", ["\n", "\r\n", "\r", "\u2028", "\u2029", "\x85"])
+def test_txt_clock_keeps_one_line_per_segment(separator: str) -> None:
+    lines = [TranscriptLine(
+        start_seconds=1, end_seconds=2, speaker=f"Al{separator}ex",
+        text=f" one{separator}\t two{separator}{separator} *_[]<>& ",
+    )]
+    assert to_txt_clock(lines) == "[0:01] Al ex: one two *_[]<>&\n"
+
+
+_READING_PARAGRAPHS = [
+    ReadingParagraph("Alex", False, 12, (ReadingRun(None, "Hello."),)),
+    ReadingParagraph("Sam", False, 15, (
+        ReadingRun(None, "Hi."), ReadingRun(60, "Still here."),
+    )),
+    ReadingParagraph("Sam", True, 100, (ReadingRun(None, "Continuing."),)),
+]
+
+
+def test_txt_reading_golden() -> None:
+    assert to_txt_reading("Interview.wav", _READING_PARAGRAPHS) == (
+        "Interview.wav\n\nAlex: Hello.\n\nSam: Hi. Still here.\n\nContinuing.\n"
+    )
+    # The body is exactly the untimed turns body, below the title line.
+    title, body = to_txt_reading("Interview.wav", _READING_PARAGRAPHS).split("\n\n", 1)
+    assert title == "Interview.wav"
+    assert body == to_txt_turns(_READING_PARAGRAPHS, timestamps=False)
+
+
+def test_txt_reading_with_nothing_left_is_the_title_line() -> None:
+    assert to_txt_reading("Interview.wav", []) == "Interview.wav\n"
+
+
+@pytest.mark.parametrize("separator", ["\n", "\r\n", "\r", "\u2028", "\u2029", "\x85"])
+def test_txt_reading_title_is_one_line(separator: str) -> None:
+    title = f"  Board{separator}meeting *_# "
+    assert to_txt_reading(title, []) == "Board meeting *_#\n"

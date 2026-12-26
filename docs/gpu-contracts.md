@@ -504,10 +504,12 @@ Response:
   | Set | Clips | Windows | Bad | `low_word_rate` caught | False flags |
   |---|---|---|---|---|---|
   | Calibration | 9 | 189 | 14 | 10 | 0 of 175 |
-  | Held out | 11 | 170 | 9 | 8 | 0 of 161 |
+  | Held out | 8 | 108 | 6 | 6 | 0 of 102 |
 
   `long_edge_gap` caught 10 of 14 with 2 false flags on the calibration set and
-  9 of 9 with 3 false flags on the held-out set. Unprompted responses carried no
+  6 of 6 with 1 false flag on the held-out set. An earlier version of this table
+  reported 11 held-out clips. Three of them were byte copies of other clips,
+  one of them a calibration clip, so the counts above leave them out. Unprompted responses carried no
   `missed_speech` key on every clip. The fixture
   `tests/contracts/fixtures/whisper_missed_speech_windows.json` holds the
   calibration set's per-window numbers from an earlier offline analysis that

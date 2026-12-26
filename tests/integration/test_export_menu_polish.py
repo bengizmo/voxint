@@ -3,8 +3,9 @@
 The menu offers the enhanced variant only when the run has enhanced text,
 says which voices a download would still call "Voice N", and links the
 reading-copy .txt to the speaker-turns layout. The reading view is titled with
-the recording's name. No export bytes change: the reading .txt link asks for
-the existing ``style=turns`` layout.
+the recording's name. The reading .txt link asks for the named ``style=reading``
+profile and the timed .txt link for ``style=clock``; the default txt bytes do
+not change.
 """
 
 import re
@@ -231,8 +232,8 @@ def test_menu_offers_enhanced_downloads_with_enhanced_text(
     enhanced = [link for link in _menu_links(html) if "text=enhanced" in link]
     base = f"/review/{run_id}/export"
     assert enhanced == [
-        f"{base}.txt?text=enhanced&amp;timestamps=false&amp;style=turns",
-        f"{base}.txt?text=enhanced",
+        f"{base}.txt?text=enhanced&amp;style=reading",
+        f"{base}.txt?text=enhanced&amp;style=clock",
         f"{base}.md?text=enhanced&amp;timestamps=false",
         f"{base}.md?text=enhanced",
         f"{base}.srt?text=enhanced",
@@ -414,24 +415,51 @@ def test_menu_says_nothing_when_every_voice_is_named(
 # ------------------------------------------------------------------ reading copy and title
 
 
-def test_reading_copy_link_downloads_speaker_turns(
+def test_reading_copy_link_downloads_the_reading_profile(
     session_factory: sessionmaker[Session],
 ) -> None:
-    """The menu's reading .txt is the existing turns layout: one paragraph per
-    turn with a blank line between, byte-identical to the public API's."""
+    """The menu's reading .txt is the named reading profile: the recording's
+    name, then one paragraph per turn with a blank line between."""
+    with session_factory() as session:
+        _media, run_id = _seed(
+            session, labels=("SPEAKER_00", "SPEAKER_01"), source="shows/Morning show.wav",
+        )
+    client = _client(session_factory)
+    links = _menu_links(_read(client, run_id))
+    reading = f"/review/{run_id}/export.txt?text=corrected&amp;style=reading"
+    assert reading in links
+    response = client.get(reading.replace("&amp;", "&"))
+    assert response.status_code == 200
+    assert response.text == "Morning show.wav\n\nVoice 1: line 0 um\n\nVoice 2: line 1 um\n"
+    assert "reading.txt" in response.headers["content-disposition"]
+    # The turns style the link used before is unchanged.
+    turns = client.get(f"/review/{run_id}/export.txt?text=corrected&timestamps=false&style=turns")
+    assert turns.text == "Voice 1: line 0 um\n\nVoice 2: line 1 um\n"
+    # The un-styled reading copy, still served to anyone who asks for it, is unchanged.
+    plain = client.get(f"/review/{run_id}/export.txt?text=corrected&timestamps=false")
+    assert plain.text == "Voice 1: line 0 um\nVoice 2: line 1 um\n"
+
+
+def test_timed_link_downloads_the_clock_profile(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """The menu's timed .txt stamps each line with its m:ss start; the
+    bracketed-seconds default it linked before is still served unchanged."""
     with session_factory() as session:
         _media, run_id = _seed(session, labels=("SPEAKER_00", "SPEAKER_01"))
     client = _client(session_factory)
     links = _menu_links(_read(client, run_id))
-    reading = f"/review/{run_id}/export.txt?text=corrected&amp;timestamps=false&amp;style=turns"
-    assert reading in links
-    response = client.get(reading.replace("&amp;", "&"))
+    timed = f"/review/{run_id}/export.txt?text=corrected&amp;style=clock"
+    assert timed in links
+    assert f"/review/{run_id}/export.txt?text=corrected" not in links
+    response = client.get(timed.replace("&amp;", "&"))
     assert response.status_code == 200
-    assert response.text == "Voice 1: line 0 um\n\nVoice 2: line 1 um\n"
-    assert "reading.txt" in response.headers["content-disposition"]
-    # The un-styled reading copy, still served to anyone who asks for it, is unchanged.
-    plain = client.get(f"/review/{run_id}/export.txt?text=corrected&timestamps=false")
-    assert plain.text == "Voice 1: line 0 um\nVoice 2: line 1 um\n"
+    assert response.text == "[0:00] Voice 1: line 0 um\n[0:04] Voice 2: line 1 um\n"
+    assert "timed.txt" in response.headers["content-disposition"]
+    default = client.get(f"/review/{run_id}/export.txt?text=corrected")
+    assert default.text == (
+        "[     0.00      3.00] Voice 1: line 0 um\n[     4.00      7.00] Voice 2: line 1 um\n"
+    )
 
 
 def test_reading_view_is_titled_with_the_recording_name(
@@ -564,11 +592,11 @@ def test_translated_reading_copy_downloads_speaker_turns(
         record_spanish(session, run_id)
         session.commit()
     client = _client(session_factory)
-    link = f"/review/{run_id}/export.txt?lang=es&amp;timestamps=false&amp;style=turns"
+    link = f"/review/{run_id}/export.txt?lang=es&amp;style=reading"
     assert link in _menu_links(_read(client, run_id))
     response = client.get(link.replace("&amp;", "&"))
     assert response.status_code == 200
-    assert response.text == "Voice 1: ES:line 0 um\n\nVoice 2: ES:line 1 um\n"
+    assert response.text == "morning-show.wav\n\nVoice 1: ES:line 0 um\n\nVoice 2: ES:line 1 um\n"
     assert "reading (es).txt" in response.headers["content-disposition"]
 
 

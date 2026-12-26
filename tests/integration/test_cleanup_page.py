@@ -265,6 +265,12 @@ def test_current_generation_renders_diff_counts_and_downloads(
     assert "Out of date" not in page
     for fmt in DOWNLOAD_FORMATS:
         assert f"/review/{run_id}/export.{fmt}?text=cleaned" in page
+    # The plain-text copies use the named profiles, like the download menu (#833).
+    txt_links = re.findall(rf'href="(/review/{run_id}/export\.txt[^"]*)"', page)
+    assert txt_links == [
+        f"/review/{run_id}/export.txt?text=cleaned&amp;style=reading",
+        f"/review/{run_id}/export.txt?text=cleaned&amp;style=clock",
+    ]
     assert "Generate again" in page
     assert f"prompt version {CLEANUP_PROMPT_VERSION}" in page and "generation 1" in page
 

@@ -947,6 +947,8 @@ docker compose exec -T api voxint export <run-id> --format vtt   > out.vtt
 docker compose exec -T api voxint export <run-id> --format json  > out.json
 docker compose exec -T api voxint export <run-id> --format rttm  > out.rttm
 docker compose exec -T api voxint export <run-id> --format txt   > out.txt
+docker compose exec -T api voxint export <run-id> --format txt --style reading > reading.txt
+docker compose exec -T api voxint export <run-id> --format txt --style clock   > timed.txt
 docker compose exec -T api voxint export <run-id> --format md    > out.md
 docker compose exec -T api voxint export <run-id> --format md --no-timestamps > reading.md
 docker compose exec -T api voxint export <run-id> --format md --style blocks > blocks.md
@@ -965,21 +967,28 @@ docker compose exec -T api voxint export <run-id> --format md --style blocks > b
 - `--no-timestamps`: drop the per-line time column (default `txt`), or the
   paragraph timestamps and minute markers (`md`, and `txt` with `--style turns`),
   for a clean reading copy. Ignored for the other formats, whose timing is
-  structural.
-- `--style turns|blocks`: the layout, for `md` and `txt`. On `md`, `turns` is
-  the default and is described below. `blocks` is the layout from before 0.51: a
-  `##` speaker heading per contiguous same-speaker run over a `>` blockquote
-  paragraph, with a per-paragraph `[start-end]` time range gated by the
-  timestamps flag. On `txt`, the only style is `turns`, and it is never the
-  default: without `--style`, `txt` keeps its one line per segment. See "Plain
-  text in the `turns` layout" below. Passing `--style` with any other format is
-  an error (`style applies to the md and txt formats only`), and so is
-  `--style blocks` with `txt` (`unknown style 'blocks' for txt; valid: turns`).
-- `--drop-fillers`: remove standalone English fillers from a `turns` export
-  (`--format md`, or `--format txt --style turns`). See "Fillers" below.
+  structural, and for `txt --style reading` and `txt --style clock`, which fix
+  their own timing.
+- `--style turns|blocks|reading|clock`: the layout, for `md` and `txt`. On
+  `md`, `turns` is the default and is described below. `blocks` is the layout
+  from before 0.51: a `##` speaker heading per contiguous same-speaker run over
+  a `>` blockquote paragraph, with a per-paragraph `[start-end]` time range
+  gated by the timestamps flag. On `txt`, the styles are `turns` and the two
+  named profiles `reading` and `clock`, and none of them is the default: without
+  `--style`, `txt` keeps its one line per segment with bracketed seconds. See
+  "Plain text in the `turns` layout" and "Named plain-text profiles" below.
+  Passing `--style` with any other format is an error (`style applies to the md
+  and txt formats only`), and so is a style the format does not take, such as
+  `--style blocks` with `txt` (`unknown style 'blocks' for txt; valid: turns,
+  reading, clock`) or `--style reading` with `md` (`unknown style 'reading';
+  valid: turns, blocks`).
+- `--drop-fillers`: remove standalone English fillers from a turns export
+  (`--format md`, or `--format txt` with `--style turns` or `--style reading`).
+  See "Fillers" below.
 - `--drop-repeats`: remove an immediately repeated English function word or word
-  pair, such as `the the`, from a `turns` export (`--format md`, or
-  `--format txt --style turns`). See "Repeats" below.
+  pair, such as `the the`, from a turns export (`--format md`, or
+  `--format txt` with `--style turns` or `--style reading`). See "Repeats"
+  below.
 - `-o PATH`: write to a file instead of stdout (refuses to overwrite an
   existing file unless `--force`).
 
@@ -987,8 +996,9 @@ The same exports are available over HTTP at
 `GET /review/{run_id}/export.{txt,md,srt,vtt,json,rttm}` (add `?text=raw` for the
 raw variant, `?timestamps=false` on `txt`/`md` for the reading copy, or
 `?style=blocks` on `md` for the older layout, `?style=turns` on `txt` for
-plain-text paragraphs, or `?fillers=drop` and `?repeats=drop` to remove fillers
-and repeated words from a `turns` export). The
+plain-text paragraphs, `?style=reading` or `?style=clock` on `txt` for the
+named profiles, or `?fillers=drop` and `?repeats=drop` to remove fillers
+and repeated words from a turns export). The
 `/api/v1/runs/{run_id}/transcript` route takes the same `style`, `fillers` and
 `repeats` parameters with `format=md` or `format=txt`. `keep` is the default
 for both filters. For an existing run, on either route, these return 422:
@@ -996,14 +1006,17 @@ for both filters. For an existing run, on either route, these return 422:
 | Request | Message |
 |---|---|
 | `style` with `srt`, `vtt`, `json` or `rttm` | `style applies to the md and txt formats only` |
-| a `txt` style other than `turns` | `unknown style 'blocks' for txt; valid: turns` |
-| a non-empty `fillers` or `repeats` outside a `turns` layout (including `txt` without `style=turns`) | `fillers applies to md turns and txt turns only` (or `repeats ...`) |
+| a `txt` style other than `turns`, `reading` or `clock`, including two joined (`reading,clock`) | `unknown style 'blocks' for txt; valid: turns, reading, clock` |
+| an `md` style other than `turns` or `blocks` | `unknown style 'reading'; valid: turns, blocks` |
+| a non-empty `fillers` or `repeats` outside a turns layout (including `txt` without a style and `txt` with `style=clock`) | `fillers applies to md turns, txt turns and txt reading only` (or `repeats ...`) |
 | `fillers=drop` or `repeats=drop` with `lang` | `fillers cannot be combined with a translation` (or `repeats ...`) |
 | `text=cleaned` with `lang` (console routes only) | `a translation cannot be combined with the cleaned variant` |
 | `text=cleaned` with `fillers=drop` or `repeats=drop` (console routes only) | `fillers cannot be combined with the cleaned variant` (or `repeats ...`) |
 
 Releases up to 0.51 worded the first and third messages as `style applies to
-the md format only` and `fillers applies to the md turns style only`.
+the md format only` and `fillers applies to the md turns style only`. Before
+the named profiles, the second read `valid: turns` and the filter message
+`fillers applies to md turns and txt turns only`.
 RTTM uses the run's UUID as the file id and the raw diarization labels
 (`SPEAKER_00` …), so it round-trips against diarization scoring tools, and it
 deliberately does **not** substitute adjudicated speaker names.
@@ -1019,9 +1032,10 @@ The `/api/v1` transcript route and `voxint export --text` refuse it, and it is
 never a default or a fallback, so every other export is byte-identical whether
 or not a clean-up exists.
 
-- Segment formats (`txt` without a style, `md --style blocks`, `srt`, `vtt`,
-  `json`) substitute each line's stored cleaned text. Cue timing is unchanged.
-- `turns` layouts (`md`, `txt` with `style=turns`) apply the stored deletions
+- Segment formats (`txt` without a style or with `style=clock`,
+  `md --style blocks`, `srt`, `vtt`, `json`) substitute each line's stored
+  cleaned text. Cue timing is unchanged.
+- Turns layouts (`md`, `txt` with `style=turns` or `style=reading`) apply the stored deletions
   as word-level omits through the same projection as the reviewed turns
   export, so speaker attribution matches it exactly. The #757 word marks and
   the filler list are not applied.
@@ -1163,11 +1177,11 @@ How it is built:
   saved lists from the database and exits 2 if the database is unreachable or
   the saved list is not valid.
   Nothing stored changes. Filler removal is not available with a translation
-  or the `blocks` style. It works on `md` turns, `txt` with `style=turns`, and
-  read mode.
+  or the `blocks` style. It works on `md` turns, `txt` with `style=turns` or
+  `style=reading`, and read mode.
 - **Word marks.** The review console's clean-up mode (#757) records two
   per-word rulings that apply only where fillers are dropped (`md` turns, `txt`
-  with `style=turns`, read mode, each with `fillers=drop`). **keep** protects a
+  with `style=turns` or `style=reading`, read mode, each with `fillers=drop`). **keep** protects a
   word the filler list would remove; **omit** leaves out any word. Every other
   format and every export without `fillers=drop` is unchanged, and the stored
   text never changes. Marks live in the append-only `segment_word_marks` table
@@ -1188,8 +1202,9 @@ How it is built:
     requested text variant is refused: HTTP 409 on the console and `/api/v1`
     routes, a non-zero exit with no file written from `voxint export`. The
     message names the segments by clock time: "The requested text cannot place
-    the clean-up marks on segments at 01:05. Clear the marks in the review
-    console, or export with fillers kept." The console lists such a stale mark
+    the clean-up marks on segments at 1:05. Clear the marks in the review
+    console, or export with fillers kept." The times read like the console's
+    (`m:ss`, or `h:mm:ss` from an hour). The console lists such a stale mark
     on its line with **Clear**.
   - Effective marks count as editorial work in every restart warning.
 
@@ -1231,7 +1246,7 @@ How it is built:
   spelled like one on the list (French `on on`) can be shortened too.
   Nothing stored changes. Repeat removal is
   not available with a translation or the `blocks` style. It works on `md`
-  turns, `txt` with `style=turns`, and read mode.
+  turns, `txt` with `style=turns` or `style=reading`, and read mode.
 - **Translations.** With `?lang=`, each translated line stays whole under its
   line's speaker. Translated text has no word timings.
 
@@ -1276,8 +1291,9 @@ a download with the same options hold the same words. With a filter on:
   "The filters left out every word, using your filler list." and links the same
   way.
 - The Download transcript menu's Markdown links and reading-copy `txt` links
-  carry the active filters, and those `txt` links add `style=turns`. "Read on
-  screen" keeps the filters too. The timed `txt`, subtitle, `json`, `rttm` and
+  carry the active filters, and those `txt` links ask for `style=reading`.
+  "Read on screen" keeps the filters too. The timed `txt` (`style=clock`),
+  subtitle, `json`, `rttm` and
   translated links are unchanged. The menu's main links always download the
   reviewed (`corrected`) text, whichever tab the page shows. To download the
   `enhanced` or `raw` text the page shows, use "Other text variants", whose
@@ -1297,8 +1313,72 @@ gives each transcript segment to one speaker and prints its start and end time.
 The `turns` layout assigns speakers word by word and prints each paragraph's
 start clock. A diff between the two shows layout and attribution changes on top
 of any words a filter removed. That is why a filter on `txt` needs an explicit
-`style=turns`: a filter never changes the layout on its own. If every word is
+`style=turns` (or `style=reading`): a filter never changes the layout on its own. If every word is
 filtered out, the file is empty.
+
+#### Named plain-text profiles
+
+Two named `txt` profiles (#833) give a person reading the file a friendlier
+layout. They are opt-in: `txt` without a style keeps its bracketed-seconds
+bytes on every surface, and `style=turns` is unchanged. The console's Download
+transcript menu picks them: its reading-copy `.txt` links ask for `reading` and
+its timed `.txt` links for `clock`. The CLI (`--style reading`,
+`--style clock`) and `/api/v1/runs/{run_id}/transcript?format=txt&style=...`
+take them too.
+
+`--style reading` (`?style=reading`) writes the recording's name on the first
+line, a blank line, then the speaker turns exactly as `--style turns
+--no-timestamps` writes them:
+
+```text
+Board meeting notes
+
+Alex: Hello there.
+
+Sam: Hi.
+
+Alex: Later on.
+```
+
+The name is the one the read-mode page shows as its heading: the frozen
+sidecar title, else the source file name (percent-decoded). Runs of whitespace,
+line breaks included, become one space, so the title is always one line, and
+the same run always gets the same title. Unlike the Markdown title, it carries
+no recording date. If filters leave no words, the file is the title line alone.
+
+`--style clock` (`?style=clock`) writes one line per transcript segment, the
+same lines as the default `txt`, with the start time in the form the console
+shows it:
+
+```text
+[0:07] Alex: Hello there.
+[1:05] Sam: Hi.
+[1:02:05] Alex: Later on.
+```
+
+Times are `m:ss` below an hour and `h:mm:ss` from an hour, rounded down to the
+whole second, as the console's player rounds them. A line break inside a
+segment's text becomes a space, so each segment stays on one line. There is no
+title, and a run with no segments gives an empty file. The clock is for reading
+along. For timing work, use the default `txt` (start and end seconds to two
+decimals), `srt`, `vtt` or `json`.
+
+The rules both profiles share:
+
+- **One style per request.** A profile is complete and does not combine with
+  `turns`, with the other profile, or with `--no-timestamps`/`timestamps=`,
+  which both ignore. `style=reading,clock` and similar values return the
+  unknown-style 422. md takes neither profile.
+- **Text variants.** `text=corrected|enhanced|raw` works as for every format.
+  On the console, a translation (`lang=`) and the LLM clean-up
+  (`text=cleaned`) work too: `reading` follows the turns path and `clock` the
+  segment path.
+- **Filters.** `reading` takes `fillers=` and `repeats=` like `turns`. `clock`
+  is a segment layout, so it refuses them with the same 422 as the default
+  `txt`.
+- **File names.** A console download of `reading` is named
+  `<recording> - reading.txt` and one of `clock` `<recording> - timed.txt`,
+  whatever `timestamps` says.
 
 ### The browser console
 
@@ -2531,7 +2611,7 @@ by their per-run claim token.
 | `GET /review/{run_id}` | 302 redirect into the run's media editor (`/media/{media_id}/editor?run=…`) |
 | `POST /review/{run_id}/labels/{label}/decision` | Record a human ruling for a label |
 | `POST /review/{run_id}/labels/{label}/enroll` | Enroll a label's audio as a roster speaker |
-| `GET /review/{run_id}/export.{txt,md,srt,vtt,json}?text=corrected\|raw\|enhanced` | Speaker-attributed transcript export (plain text, Markdown, SubRip, WebVTT, JSON); `txt`/`md` accept `&timestamps=false` for the reading copy; `md` accepts `&style=turns\|blocks` |
+| `GET /review/{run_id}/export.{txt,md,srt,vtt,json}?text=corrected\|raw\|enhanced` | Speaker-attributed transcript export (plain text, Markdown, SubRip, WebVTT, JSON); `txt`/`md` accept `&timestamps=false` for the reading copy; `md` accepts `&style=turns\|blocks`; `txt` accepts `&style=turns\|reading\|clock` |
 | `GET /review/{run_id}/export.rttm` | Diarization RTTM (raw labels, run-UUID file id) |
 | `GET /review/{run_id}/annotations/evidence-pack` | Printable evidence pack for the run's highlights and provenance; repeated `tag=` parameters filter it |
 | `GET /review/{run_id}/annotations/{annotation_id}/export.zip` | One highlight's Markdown quote, JSON provenance manifest, and extracted clip in a ZIP |
