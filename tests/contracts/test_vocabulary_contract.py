@@ -30,6 +30,9 @@ _ALLOWLISTED_DIRS = {
 
 _ALLOWLISTED_FILES = {
     "settings/_models.html",
+    # Split out of _models.html (UX audit P10): the .env keys for changing a
+    # model, rendered inside the Hardware tab's Advanced <details>.
+    "settings/_models_change.html",
     "settings/setup.html",
     "settings/database.html",
     "fragments/export_menu.html",

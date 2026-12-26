@@ -245,6 +245,68 @@ is restarted. Shrinking that first allocation is the fix.
 > whisper`) to clear the context, then apply the settings below so it does not
 > recur.
 
+#### Whisper's out-of-memory retry (issue #838)
+
+The whisper service decodes `BATCH_SIZE` speech windows at once (16 by
+default), and each window carries the whole vocabulary prompt. A long
+recording with a long vocabulary is the usual way to run a 12 GB card out of
+memory: on maintainer hardware (a 12 GB card shared with pyannote and titanet)
+a full-window vocabulary on 10-minute clips peaked at about 11.8 GB and failed
+at batch 16 and 12, and completed at batch 8 (8.3 to 9.4 GB).
+
+On the CUDA images, when a batched decode raises CTranslate2's `CUDA failed
+with error out of memory`, the service:
+
+1. discards everything the failed attempt produced;
+2. clears the CUDA error the out-of-memory leaves pending on CTranslate2's
+   worker thread (this is the `invalid device ordinal` that used to fail the
+   next request; the service logs `Cleared a pending CUDA error after
+   out-of-memory`);
+3. transcribes the whole recording again, once, at half the batch size
+   (16 becomes 8), while still holding the model.
+
+The retried transcript is identical to one made directly with
+`BATCH_SIZE=8`. Recordings that succeed at the first attempt are untouched.
+Other errors are never retried, and `BATCH_SIZE=1` has nothing to halve. The
+retry costs the failed attempt's time (about 5 to 8 seconds on the clips
+above) on top of a batch-8 decode.
+
+If the retry also runs out of memory, the run fails with `inference_failed`
+and the console shows **GPU ran out of memory**. When a vocabulary was used it
+adds that a long vocabulary can increase memory use and that a shorter one may
+help, and that other programs using the same GPU can also cause this. Neither
+is stated as the cause, because sampled peaks cannot tell them apart. Shorten the vocabulary, free the card, or set
+a smaller `BATCH_SIZE` on the whisper service. A smaller `BATCH_SIZE` changes
+every transcript slightly (batch size alone moves a word or two on some
+recordings), so prefer it only when retries are common.
+
+**Reading it.** Every successful transcribe attempt records how its decode
+ran in that attempt's stage metrics, under `asr_batching`:
+
+```json
+{"v": 1, "batch_size_requested": 16, "batch_size_used": 8, "attempts": 2,
+ "first_attempt_error": "CUDA failed with error out of memory",
+ "first_attempt_wall_seconds": 6.5}
+```
+
+A first-attempt decode records `attempts: 1` with both batch sizes equal and
+no `first_attempt_*` keys. A decode with VAD off, or from an older whisper
+service, records nothing. To list retried runs:
+
+```bash
+docker compose exec postgres psql -U voxint -d voxint -c \
+  "SELECT pipeline_run_id, finished_at, metrics->'asr_batching' FROM stage_runs
+   WHERE stage = 'transcribe' AND (metrics->'asr_batching'->>'attempts')::int = 2
+   ORDER BY finished_at DESC"
+```
+
+The whisper log also carries a warning line per retry (`after a GPU
+out-of-memory retry: batch 16 -> 8`). The `decode config` hash on the run
+detail page does not change on a retry: it identifies the deployment and its
+configured `BATCH_SIZE`, while `asr_batching` says which batch produced this
+transcript. The response field is documented in
+[gpu-contracts.md](gpu-contracts.md#whisper-post-v1transcribe-port-8022).
+
 #### What the installer applies automatically
 
 On the GPU or ROCm tier, `scripts/install.sh` inventories every GPU on the host,
@@ -1219,8 +1281,9 @@ The same API serves a browser console (HTTP Basic, `VOXINT_USER` /
   succeeds; #123); a run not yet transcribed, one with no vocabulary, or one that
   predates the column shows an honest empty state. See
   [Changing pipeline models](how-to/changing-pipeline-models.md).
-- **`GET /search`**: the transcript **meaning-search** page (#121), reached from
-  the **Meaning** tab beside the `/runs` search box. It ranks passages from across
+- **`GET /search`**: now a redirect to `/explore` (#331). Ranked
+  **meaning search** (#121) is served to the header Search palette by
+  `GET /palette/passages` through the same query. It ranks passages from across
   the whole corpus by a reciprocal-rank fusion of pgvector cosine similarity, a
   `simple` full-text arm, and an exact-quote arm (a `"quoted phrase"` is matched
   verbatim and floated to the top), reading `segment_embeddings` directly in one
@@ -1797,7 +1860,7 @@ your compute tier:
 docker compose -f compose.yaml -f compose.cpu.yaml -f compose.llm.yaml up -d
 ```
 
-Then enable it in **Settings → Features → "Use the bundled local model"** (or
+Then enable it in **Settings → General → Advanced → "Use the bundled local model"** (or
 `LLM_BUNDLED_ENABLED=true`); `LLM_ENABLED` must also be on (it is the master
 enhancement gate). The bundle is **scoped**: it powers **only transcript
 enhancement and run-asset summaries + entity mentions**. Web research, LLM

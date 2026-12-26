@@ -17,7 +17,7 @@
   <fieldset class="field feature-flag">
     <legend>Synthetic speech detection</legend>
     <p class="muted">Score speaker turns for synthetic speech risk. Requires the
-       synthdetect model service to be running.</p>
+       synthetic speech detection service (synthdetect) to be running.</p>
     <label><input type="radio" name="synthdetect_enabled" value="on"{% if synthdetect_enabled_state == "on" %} checked{% endif %}>
       On</label>
     <label><input type="radio" name="synthdetect_enabled" value="off"{% if synthdetect_enabled_state == "off" %} checked{% endif %}>
@@ -37,6 +37,6 @@
     <label><input type="radio" name="synthdetect_autogenerate" value="inherit"{% if synthdetect_autogenerate_state == "inherit" %} checked{% endif %}>
       Use installation setting <span class="muted">(currently {{ "On" if synthdetect_autogenerate_env_default else "Off" }})</span></label>
   </fieldset>
-  <button type="submit">Save synthdetect settings</button>
+  <button type="submit">Save synthetic speech settings</button>
 </form>
 </section>

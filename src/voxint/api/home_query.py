@@ -61,7 +61,8 @@ class ActivityItem:
 
 @dataclass(frozen=True)
 class GroupedActivityItem:
-    """A run-failed row representing multiple consecutive identical failures.
+    """One row standing for several nearby rows that report the same thing:
+    identical failures, or repeat completions of one recording.
 
     ``count`` is always >1 (single failures pass through as plain
     ``ActivityItem``). ``item`` is the newest row (display data); ``run_ids``
@@ -228,44 +229,78 @@ def recent_activity(
     return merged[:limit]
 
 
-def group_activity(
-    items: list[ActivityItem],
-) -> list[ActivityItem | GroupedActivityItem]:
-    """Collapse consecutive ``run_failed`` rows with identical humanized errors.
+def _group_key(item: ActivityItem) -> tuple[str, str] | None:
+    """What makes nearby rows "the same event", or None when they never group.
 
-    Non-failure rows and failures with distinct errors pass through unchanged.
-    A group of N consecutive identical failures becomes one
-    :class:`GroupedActivityItem` carrying the count and all run IDs so the
-    template can link each.
+    Failures group on their humanized error. Completions group on the recording
+    (its media item, else its source path). The underlying runs and their events
+    are untouched; only the feed's display collapses.
     """
     from voxint.api.presentation import humanize_error
 
+    if item.kind == "run_failed":
+        return ("run_failed", str(humanize_error(item.error)))
+    if item.kind == "run_completed":
+        return ("run_completed", str(item.media_item_id or item.source_path))
+    return None
+
+
+def group_activity(
+    items: list[ActivityItem],
+) -> list[ActivityItem | GroupedActivityItem]:
+    """Collapse nearby rows that report the same thing.
+
+    Two cases group: ``run_failed`` rows with identical humanized errors, and
+    ``run_completed`` rows for the same recording. A stretch of N such rows
+    becomes one :class:`GroupedActivityItem` carrying the newest row, the count
+    and all run IDs so the template can link each.
+
+    Completions group across the ``run_started`` rows of the runs already in the
+    group. Re-running a file after the last run finished puts each run's start
+    between two finishes (newest first: finished 2, started 2, finished 1), and
+    the operator still reads that as one file processed several times. Those
+    start rows fold into the group (it stands for the runs' whole story). A start
+    for any other run, or any other row, ends the stretch, so a run still in
+    progress is never hidden. A single completion passes through with its start
+    row unchanged.
+    """
     result: list[ActivityItem | GroupedActivityItem] = []
     i = 0
     while i < len(items):
         item = items[i]
-        if item.kind != "run_failed":
+        key = _group_key(item)
+        if key is None:
             result.append(item)
             i += 1
             continue
-        label = humanize_error(item.error)
         run_ids = [item.run_id]
+        grouped_runs = {item.run_id}
         j = i + 1
-        while j < len(items) and items[j].kind == "run_failed":
-            if humanize_error(items[j].error) != label:
+        end = j  # one past the last row the group covers
+        while j < len(items):
+            nxt = items[j]
+            if _group_key(nxt) == key:
+                run_ids.append(nxt.run_id)
+                grouped_runs.add(nxt.run_id)
+            elif not (
+                key[0] == "run_completed"
+                and nxt.kind == "run_started"
+                and nxt.run_id is not None
+                and nxt.run_id in grouped_runs
+            ):
                 break
-            run_ids.append(items[j].run_id)
             j += 1
-        count = j - i
-        if count == 1:
+            end = j
+        if len(run_ids) == 1:
             result.append(item)
-        else:
-            result.append(
-                GroupedActivityItem(
-                    item=item,
-                    count=count,
-                    run_ids=tuple(rid for rid in run_ids if rid is not None),
-                )
+            i += 1
+            continue
+        result.append(
+            GroupedActivityItem(
+                item=item,
+                count=len(run_ids),
+                run_ids=tuple(rid for rid in run_ids if rid is not None),
             )
-        i = j
+        )
+        i = end
     return result

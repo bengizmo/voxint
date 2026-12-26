@@ -343,7 +343,13 @@ Response:
   ],
   "suspect_segment_count": 0,
   "initial_prompt_used": null,
-  "prompt_tokens": null
+  "prompt_tokens": null,
+  "batching": {
+    "batch_size_requested": 16,
+    "batch_size_used": 16,
+    "attempts": 1,
+    "oom_retry": null
+  }
 }
 ```
 
@@ -361,6 +367,71 @@ Response:
   described the language it replaced), or from an older service that predates
   the field. It is the model's own score for its language guess, not a
   calibrated confidence and not a code-switch signal.
+- `batching` (additive v1 field, #838): how the batched decode ran. Provenance
+  only; it is not an input to anything. `batch_size_requested` is the service's
+  configured `BATCH_SIZE` and `batch_size_used` is the batch of the attempt that
+  produced this transcript. `attempts` is `1` or `2`, and `oom_retry` is `null`
+  unless `attempts` is `2`, when it carries `first_attempt_error` (the
+  CTranslate2 exception text) and `first_attempt_wall_seconds` (time spent in
+  the discarded attempt). `batching` is `null` when `vad_filter` is `false`
+  (that decode does not batch) and absent on older services.
+
+  **Out-of-memory retry (CUDA build).** Both batched engines (`ct2-legacy` and
+  `ct2`) run the decode once at `BATCH_SIZE`, unchanged. Only when that attempt raises a
+  `RuntimeError` whose text contains CTranslate2's
+  `CUDA failed with error out of memory` (case-insensitive) does the service
+  discard every segment of the attempt and decode the whole request again at
+  `max(1, BATCH_SIZE // 2)`, holding the model lock across both attempts. No
+  other error is retried, there is no second retry, and `BATCH_SIZE=1` is never
+  retried. Batch size alone changes output (measured on #838: one clip gave
+  1894 words at batch 16 and 1895 at batch 12), so the contract is:
+  - a decode that succeeds on its first attempt is handled exactly as before
+    (same batch, same forward slices, same options; pinned by
+    `tests/contracts/test_whisper_oom_retry.py`), so its output is
+    byte-identical to a service without the retry;
+  - a retried transcript equals a fresh decode at `batch_size_used` with the
+    same request, never a mix of two batch sizes (pinned by the same file).
+
+  Measured on maintainer hardware (release image 0.51.0, large-v2 int8, a
+  12 GB card shared with pyannote and titanet, three 10-minute clips, a
+  223-token vocabulary): every batch-16 decode ran out of memory after 4.5 to
+  7.7 s and its retry at 8 completed, with segments and words byte-identical
+  to a fresh `BATCH_SIZE=8` decode, on both engines. Five back-to-back retried
+  requests kept the same peak (11.8 GB) and returned to the same idle
+  footprint, and later no-prompt decodes stayed byte-identical to the code
+  before this change. Without clearing the pending CUDA error (see
+  [operations.md](operations.md#whispers-out-of-memory-retry-issue-838)) every
+  retry failed with `parallel_for failed: cudaErrorInvalidDevice: invalid
+  device ordinal`.
+
+  If the retry also runs out of memory, the response is the usual
+  `500 inference_failed` (not retryable) with a plain message:
+  `The GPU ran out of memory. A long vocabulary can increase memory use; a
+  shorter one may help. Other programs using the same GPU can also cause
+  this.` when the request carried an `initial_prompt`, or `The GPU ran out of
+  memory. Other programs using the same GPU can cause this, and a smaller
+  BATCH_SIZE may help.` without one, followed by the batch sizes tried and the
+  CTranslate2 text in parentheses. The console shows the same advice on the
+  run. The same message is returned when the pending-error drain itself runs
+  out of memory before the retry (the retry is then skipped).
+
+  The drain swallows only the measured signature (`parallel_for failed` with
+  `cudaErrorInvalidDevice` or `invalid device ordinal`). Any other error from
+  the drain, or any non-out-of-memory error from the retry, propagates as an
+  ordinary `inference_failed`.
+
+  **CUDA build only.** The retry and drain run only when the backend's device
+  is `cuda`. On the `-rocm` image (`device: rocm` on `/healthz`) and on CPU, an
+  out-of-memory propagates exactly as before, as
+  `Transcription failed: <CTranslate2 text>`. The HIP build's out-of-memory
+  text and pending-error behaviour have not been measured; enabling it there
+  needs the maintainer ROCm gate on a forced out-of-memory first.
+
+  `decode_config_hash` on `/healthz` is unchanged by a retry. It digests the
+  deployment's configured decode identity (including `BATCH_SIZE`), is computed
+  once at load, and is observed before the attempt, so it stays a stable
+  "which deployment answered" key. The per-request `batching` object is what
+  records that a given transcript came from the smaller batch.
 - Word timestamps are always requested from the model; `words` may still be
   empty when the model yields none (e.g. pure silence). Since #59 the pipeline
   consumes this flat list (it was previously dropped at the ASR client),
