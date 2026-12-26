@@ -31,6 +31,7 @@ oom = load_service_module("whisper", "oom")
 whisper_ct2 = load_service_module("whisper", "backends.ct2")
 whisper_ct2_legacy = load_service_module("whisper", "backends.ct2_legacy")
 whisper_backends = load_service_module("whisper", "backends")
+whisper_transcription = load_service_module("whisper", "transcription")
 
 CT2_OOM = "CUDA failed with error out of memory"
 
@@ -698,6 +699,24 @@ class TestCt2Engine:
         assert retried.batching.first_attempt_wall_seconds is not None
         assert _fields(fresh.batching) == _fields(oom.DecodeBatching(8, 8))
 
+    def test_retried_decode_word_counts_come_from_the_retry_alone(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # #832: the failed attempt produced 32 segments of words before it
+        # raised. Assembly runs once, on the retry's segments, so none of
+        # those words or counts can leak into the response.
+        failing = FakeBatchedPipeline(oom_above=8, oom_after=2)
+        retried = _decode(monkeypatch, failing, 16, windows=56)
+        fresh = _decode(monkeypatch, FakeBatchedPipeline(), 8, windows=56)
+        assemble = whisper_transcription.assemble_transcription_output
+        out = assemble(retried.segments, language="en", duration_seconds=56.0)
+        fresh_out = assemble(fresh.segments, language="en", duration_seconds=56.0)
+        counts = [s["word_count"] for s in out.segments]
+        assert counts == [1] * 56
+        assert sum(counts) == len(out.words)
+        assert out.segments == fresh_out.segments
+        assert out.words == fresh_out.words
+
     def test_pending_cuda_error_is_drained_before_the_retry(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -938,6 +957,16 @@ class TestCt2LegacyEngine:
         assert retried.batching.attempts == 2
         assert retried.batching.batch_size_used == 8
         assert retried.batching.first_attempt_error == CT2_OOM
+
+    def test_retried_decode_word_counts_come_from_the_retry_alone(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # #832: the first attempt yielded a batch of 16 segments with words
+        # before it raised; the response counts only the retry's.
+        retried = _legacy_decode(monkeypatch, FakeLegacyPipeline(oom_above=8), 16)
+        counts = [s["word_count"] for s in retried.segments]
+        assert counts == [1] * 40
+        assert sum(counts) == len(retried.words) == 40
 
     def test_pending_cuda_error_is_drained_before_the_retry(
         self, monkeypatch: pytest.MonkeyPatch
