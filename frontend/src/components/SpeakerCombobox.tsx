@@ -9,15 +9,20 @@ import {
 } from "react";
 
 import { moveActive, rankItems } from "../lib/combobox";
+import type { SpeakerGroup } from "../lib/speaker-groups";
 
-export type Speaker = { id: string; displayName: string };
+export type Speaker = { id: string; displayName: string; placeholder?: boolean };
 
 type CreateAction = "create";
 type InheritAction = "inherit";
 type SpecialRow = CreateAction | InheritAction;
 
 interface SpeakerComboboxProps {
+  // The whole roster: an exact-name match and the controlled value's label
+  // are looked up here, so a speaker the groups leave out still names itself.
   speakers: readonly Speaker[];
+  // The choices to list, under headings (audit P3). Absent: list `speakers`.
+  groups?: readonly SpeakerGroup<Speaker>[];
   mode: "command" | "controlled";
   value?: string;
   onSelect: (speakerId: string) => void;
@@ -41,6 +46,7 @@ interface SpeakerComboboxProps {
 
 export function SpeakerCombobox({
   speakers,
+  groups,
   mode,
   value,
   onSelect,
@@ -74,9 +80,28 @@ export function SpeakerCombobox({
     if (autoFocus) inputRef.current?.focus();
   }, [autoFocus]);
 
-  const filtered = rankItems(speakers, query, (s) => s.displayName);
-
   const trimmed = query.trim();
+  // Grouped pickers leave out other recordings' placeholder voices. Typing one's
+  // exact name still finds it (it exists, so the picker offers no Create row).
+  const listedIds = groups
+    ? new Set(groups.flatMap((group) => group.speakers.map((s) => s.id)))
+    : null;
+  const hiddenExact = listedIds && trimmed
+    ? speakers.filter(
+        (s) => !listedIds.has(s.id) && s.displayName.toLowerCase() === trimmed.toLowerCase(),
+      )
+    : [];
+  const sections = [
+    ...(groups ?? [{ heading: "", speakers: [...speakers] }]),
+    ...(hiddenExact.length > 0 ? [{ heading: "Other recordings", speakers: hiddenExact }] : []),
+  ]
+    .map((group) => ({
+      heading: group.heading,
+      speakers: rankItems(group.speakers, query, (s) => s.displayName),
+    }))
+    .filter((group) => group.speakers.length > 0);
+  const filtered = sections.flatMap((group) => group.speakers);
+
   const exactMatch = trimmed
     ? speakers.some(
         (s) => s.displayName.toLowerCase() === trimmed.toLowerCase(),
@@ -301,30 +326,60 @@ export function SpeakerCombobox({
             aria-label={label}
             className="speaker-combobox-list"
           >
-            {rows.map((row, i) => {
-              const isSpeaker = typeof row === "object";
-              const isActive = i === activeIndex;
-              const isSelected =
-                isSpeaker && mode === "controlled" && row.id === value;
+            {(() => {
+              const option = (row: Speaker | SpecialRow, i: number) => {
+                const isSpeaker = typeof row === "object";
+                const isActive = i === activeIndex;
+                const isSelected =
+                  isSpeaker && mode === "controlled" && row.id === value;
+                return (
+                  <div
+                    key={isSpeaker ? row.id : row}
+                    id={optionId(i)}
+                    role="option"
+                    aria-selected={isActive}
+                    className={`speaker-combobox-option${isSelected ? " selected" : ""}${row === "create" ? " create-option" : ""}`}
+                    tabIndex={-1}
+                    onMouseEnter={() => setActiveIndex(i)}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => void commitRow(row)}
+                  >
+                    {rowLabel(row)}
+                  </div>
+                );
+              };
+              let offset = 0;
+              const listed = sections.map((group, g) => {
+                const first = offset;
+                offset += group.speakers.length;
+                const options = group.speakers.map((row, k) => option(row, first + k));
+                if (!groups) return options;
+                const headingId = `${uid}-group-${g}`;
+                return (
+                  <div key={headingId} role="group" aria-labelledby={headingId}>
+                    <div
+                      id={headingId}
+                      role="presentation"
+                      className="speaker-combobox-group muted text-xs"
+                    >
+                      {group.heading}
+                    </div>
+                    {options}
+                  </div>
+                );
+              });
               return (
-                <div
-                  key={isSpeaker ? row.id : row}
-                  id={optionId(i)}
-                  role="option"
-                  aria-selected={isActive}
-                  className={`speaker-combobox-option${isSelected ? " selected" : ""}${row === "create" ? " create-option" : ""}`}
-                  tabIndex={-1}
-                  onMouseEnter={() => setActiveIndex(i)}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => void commitRow(row)}
-                >
-                  {rowLabel(row)}
-                </div>
+                <>
+                  {listed}
+                  {rows.slice(offset).map((row, k) => option(row, offset + k))}
+                </>
               );
-            })}
+            })()}
             {count === 0 && (
               <div className="speaker-combobox-empty" role="status">
-                No matches
+                {trimmed || onCreate == null || disabled || creating
+                  ? "No matches"
+                  : "Type a name to add someone"}
               </div>
             )}
           </div>

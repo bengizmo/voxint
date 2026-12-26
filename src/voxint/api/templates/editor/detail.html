@@ -23,122 +23,106 @@
    the rail to collapse at desktop widths, see #370). #}
 
 <div class="editor-meta" aria-label="Media metadata">
-  <div class="card">
-    <h2>Media</h2>
-    <dl class="oc-meta-list" aria-label="File details">
-      <dt>File</dt>
-      <dd title="{{ detail.media.source_path }}">{{ media_label }}</dd>
-      {% if detail.media.duration_seconds is not none %}
-      <dt>Duration</dt>
-      <dd>{{ format_duration(detail.media.duration_seconds) }}</dd>
-      {% endif %}
-      {% if detail.media.size_bytes is not none %}
-      <dt>Size</dt>
-      <dd>{{ format_size(detail.media.size_bytes) }}</dd>
-      {% endif %}
-    </dl>
-  </div>
-
-  {% if detail.chooser %}
-  <div class="card">
-    <h2>{% if selected_run %}Run{% else %}Runs{% endif %}</h2>
+  {# One line of metadata so the review controls lead the page (audit P5).
+     Notes, other runs and the source open in place; the run page keeps the
+     restart, archive and technical details. #}
+  <div class="editor-headline">
+    <strong class="editor-headline-file" title="{{ detail.media.source_path }}">{{ media_label }}</strong>
+    {% if detail.media.duration_seconds is not none %}
+    <span><span class="visually-hidden">Duration </span>{{ format_duration(detail.media.duration_seconds) }}</span>
+    {% endif %}
+    {% if detail.media.size_bytes is not none %}
+    <span class="muted"><span class="visually-hidden">Size </span>{{ format_size(detail.media.size_bytes) }}</span>
+    {% endif %}
     {% if selected_run %}
-    <dl class="oc-meta-list" aria-label="Run details">
-      <dt>Status</dt>
-      <dd>
+    <span>
         <span class="chip {{ selected_run.status }}" role="status">{{ selected_run.status }}</span>
         {% if selected_run.current_stage %}
           <span class="muted text-sm">{{ selected_run.current_stage }}</span>
         {% endif %}
-      </dd>
-      {% if selected_run.error %}
-      {% set nerr = normalize_error(selected_run.error) %}
-      <dt>Error</dt>
-      <dd class="text-sm">
-        {{ nerr.label if nerr else selected_run.error|truncate(120) }}
-        {% if nerr and nerr.hint %}<br><span class="oc-muted">{{ nerr.hint }}</span>{% endif %}
-        {% if nerr and nerr.raw != nerr.label %}
-        <details><summary>Details</summary><pre class="error-raw">{{ nerr.raw }}</pre></details>
+    </span>
+    {# A read-only viewer gets the disclosure only when there is a note to read. #}
+    {% if shell.can_write or operator_notes %}
+    <details class="editor-pop" name="editor-pop">
+      <summary>Notes{% if operator_notes %} (added){% endif %}</summary>
+      <div class="editor-pop-panel card">
+        <h2 class="text-sm">Notes for this run</h2>
+        {% if shell.can_write %}
+        <form method="post" action="/runs/{{ selected_run.id }}/notes" class="notes">
+          <input type="hidden" name="csrf_token" value="{{ csrf_notes }}">
+          <textarea name="notes" rows="3" maxlength="10000" aria-label="Notes for this run"
+                    placeholder="Who is speaking, context, follow-ups...">{{ operator_notes or "" }}</textarea>
+          <button type="submit" class="text-sm">Save notes</button>
+        </form>
+        {% else %}
+        <p>{{ operator_notes }}</p>
         {% endif %}
-      </dd>
-      {% endif %}
-    </dl>
-    <p class="mt-1"><a href="/runs/{{ selected_run.id }}" class="text-sm">Run details</a>
-      <span class="oc-muted text-sm">(restart, archive, technical info)</span></p>
-    {% endif %}
-    {% set other_runs = detail.chooser|length - (1 if selected_run else 0) %}
-    {% if other_runs > 0 %}
-    {% if selected_run %}
-    <details class="mt-2">
-      <summary class="text-sm muted">Other runs ({{ other_runs }})</summary>
-    {% endif %}
-      <ul class="run-chooser" aria-label="Available runs">
-        {% for entry in detail.chooser %}
-        {% if not selected_run or entry.id != selected_run.id %}
-        <li>
-          <a href="/media/{{ detail.media.id }}/editor?run={{ entry.id }}{% if token %}&amp;token={{ token }}{% endif %}">
-            {{ entry.created_at.strftime("%Y-%m-%d %H:%M") }}
-            <span class="chip {{ entry.status }}">{{ entry.status }}</span>
-            {% if entry.archived %}<span class="chip">archived</span>{% endif %}
-          </a>
-        </li>
-        {% endif %}
-        {% endfor %}
-      </ul>
-    {% if selected_run %}
+      </div>
     </details>
     {% endif %}
+    {% endif %}
+    {% set other_runs = detail.chooser|length - (1 if selected_run else 0) %}
+    {% if selected_run and other_runs > 0 %}
+    <details class="editor-pop" name="editor-pop">
+      <summary>Other runs ({{ other_runs }})</summary>
+      <div class="editor-pop-panel card">
+        {% include "editor/_run_chooser.html" %}
+      </div>
+    </details>
+    {% endif %}
+    {% if source_metadata %}
+    <details class="editor-pop" name="editor-pop">
+      <summary>Source</summary>
+      <div class="editor-pop-panel card">
+        {% if source_metadata.title %}<p><strong>{{ source_metadata.title }}</strong></p>{% endif %}
+        <dl class="oc-meta-list">
+          {% if source_metadata.uploader or source_metadata.channel %}
+          <dt>Uploader</dt>
+          <dd>
+            {{ source_metadata.uploader or source_metadata.channel }}
+            {% if source_metadata.channel and source_metadata.uploader and source_metadata.channel != source_metadata.uploader %}
+              · {{ source_metadata.channel }}
+            {% endif %}
+            {% if source_metadata.channel_url %}
+              · <a href="{{ source_metadata.channel_url }}" rel="noopener noreferrer">channel</a>
+            {% endif %}
+          </dd>
+          {% endif %}
+          {% if source_metadata.upload_date %}<dt>Uploaded</dt><dd>{{ source_metadata.upload_date.isoformat() }}</dd>{% endif %}
+          {% if source_metadata.tags %}<dt>Tags</dt><dd>{{ source_metadata.tags | join(", ") }}</dd>{% endif %}
+          {% if source_metadata.canonical_url %}
+          <dt>Page</dt><dd><a href="{{ source_metadata.canonical_url }}" rel="noopener noreferrer">{{ source_metadata.canonical_url }}</a></dd>
+          {% endif %}
+        </dl>
+        {% if source_metadata.description %}
+        <details class="mt-1">
+          <summary class="text-sm">Description</summary>
+          <p class="oc-muted">{{ source_metadata.description }}</p>
+        </details>
+        {% endif %}
+      </div>
+    </details>
+    {% endif %}
+    {% if selected_run %}
+    <a href="/runs/{{ selected_run.id }}" title="Restart, archive and technical details">Run details</a>
+    {% endif %}
+  </div>
+
+  {% if selected_run and selected_run.error %}
+  {% set nerr = normalize_error(selected_run.error) %}
+  <div class="notice text-sm" role="note">
+    {{ nerr.label if nerr else selected_run.error|truncate(120) }}
+    {% if nerr and nerr.hint %}<br><span class="oc-muted">{{ nerr.hint }}</span>{% endif %}
+    {% if nerr and nerr.raw != nerr.label %}
+    <details><summary>Details</summary><pre class="error-raw">{{ nerr.raw }}</pre></details>
     {% endif %}
   </div>
   {% endif %}
 
-  {% if source_metadata %}
-  <details class="card">
-    <summary>Source{% if source_metadata.title %}: {{ source_metadata.title }}{% endif %}</summary>
-    <dl class="oc-meta-list">
-      {% if source_metadata.title %}<dt>Title</dt><dd>{{ source_metadata.title }}</dd>{% endif %}
-      {% if source_metadata.uploader or source_metadata.channel %}
-      <dt>Uploader</dt>
-      <dd>
-        {{ source_metadata.uploader or source_metadata.channel }}
-        {% if source_metadata.channel and source_metadata.uploader and source_metadata.channel != source_metadata.uploader %}
-          · {{ source_metadata.channel }}
-        {% endif %}
-        {% if source_metadata.channel_url %}
-          · <a href="{{ source_metadata.channel_url }}" rel="noopener noreferrer">channel</a>
-        {% endif %}
-      </dd>
-      {% endif %}
-      {% if source_metadata.upload_date %}<dt>Uploaded</dt><dd>{{ source_metadata.upload_date.isoformat() }}</dd>{% endif %}
-      {% if source_metadata.tags %}<dt>Tags</dt><dd>{{ source_metadata.tags | join(", ") }}</dd>{% endif %}
-      {% if source_metadata.canonical_url %}
-      <dt>Page</dt><dd><a href="{{ source_metadata.canonical_url }}" rel="noopener noreferrer">{{ source_metadata.canonical_url }}</a></dd>
-      {% endif %}
-    </dl>
-    {% if source_metadata.description %}
-    <details class="mt-1">
-      <summary class="text-sm">Description</summary>
-      <p class="oc-muted">{{ source_metadata.description }}</p>
-    </details>
-    {% endif %}
-  </details>
-  {% endif %}
-
-  {% if selected_run %}
+  {% if not selected_run and detail.chooser %}
   <div class="card">
-    <h2>Notes for this run</h2>
-    {% if shell.can_write %}
-    <form method="post" action="/runs/{{ selected_run.id }}/notes" class="notes">
-      <input type="hidden" name="csrf_token" value="{{ csrf_notes }}">
-      <textarea name="notes" rows="3" maxlength="10000"
-                placeholder="Who is speaking, context, follow-ups...">{{ operator_notes or "" }}</textarea>
-      <button type="submit" class="text-sm">Save notes</button>
-    </form>
-    {% elif operator_notes %}
-    <p>{{ operator_notes }}</p>
-    {% else %}
-    <p class="oc-muted">No notes.</p>
-    {% endif %}
+    <h2>Runs</h2>
+    {% include "editor/_run_chooser.html" %}
   </div>
   {% endif %}
 </div>
@@ -193,7 +177,7 @@
         <ul class="oc-muted">
           {% for lane in speaker_timeline.lanes %}
           {% set total_seconds = lane.total_seconds|int %}
-          <li>{{ lane.speaker_name or lane.label }} ({{ total_seconds // 60 }}m {{ total_seconds % 60 }}s)</li>
+          <li>{{ lane.display_name }} ({{ total_seconds // 60 }}m {{ total_seconds % 60 }}s)</li>
           {% endfor %}
         </ul>
       </div>

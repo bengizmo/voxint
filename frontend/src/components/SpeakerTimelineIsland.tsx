@@ -14,6 +14,9 @@ export interface TimelineInterval {
 
 export interface TimelineLane {
   label: string;
+  // This recording's name for the voice (the transcript's rule): the person's
+  // name, or "Voice N" while unnamed. Raw labels stay out of the editor.
+  display_name: string;
   speaker_name: string | null;
   speaker_id: string | null;
   resolution: string;
@@ -51,11 +54,7 @@ const AXIS_HEIGHT = 34;
 const LARGE_INTERVAL_COUNT = 1_000;
 
 function intervalName(lane: TimelineLane): string {
-  if (lane.resolution === "human_exclude") return `${lane.label} (excluded)`;
-  if (lane.speaker_name && lane.speaker_name !== lane.label) {
-    return `${lane.label} · ${lane.speaker_name}`;
-  }
-  return lane.speaker_name ?? lane.label;
+  return lane.display_name;
 }
 
 function intervalAriaLabel(

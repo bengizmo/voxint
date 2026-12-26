@@ -18,6 +18,9 @@ export interface Turn {
   // True where the diarizer marked this turn as overlapping another speaker;
   // the strip renders these with a distinct marker (honest "two voices here").
   overlap: boolean;
+  // The diarization label the turn belongs to. The editor uses it to find a
+  // voice that speaks but has no transcript line of its own.
+  label?: string | null;
 }
 
 // A time range on the waveform strip (seconds). Invariant: 0 <= start < end.

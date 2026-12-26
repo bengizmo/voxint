@@ -209,6 +209,12 @@ _EDITOR_SEGMENTS: tuple[tuple[str, str, float | None], ...] = (
 # Must NOT include _CORRECTED_SEGMENT_INDEX (correction trace blocks splitting).
 _EDITOR_SPLIT_ELIGIBLE: frozenset[int] = frozenset({4, 7, 12, 19, 20, 23})
 
+# A short voice with no transcript line of its own (audit B3): one diarization
+# turn for label S4 inside split-eligible segment 4 (20-25 s), which the
+# transcript gives wholly to S2. The rail's card for it says where it talks,
+# plays the turn, and offers to split segment 4.
+_EDITOR_SILENT_VOICE: tuple[str, float, float] = ("S4", 20.0, 21.5)
+
 _RAIL_SEGMENTS: tuple[tuple[str, str, float | None], ...] = (
     ("S0", "Good morning everyone, thanks for joining.", 0.9),
     ("S0", "Let us begin with the project update.", 0.9),
@@ -811,6 +817,18 @@ def seed_browser_run(
                 start_seconds=float(index) * _SEGMENT_SECONDS,
                 end_seconds=float(index) * _SEGMENT_SECONDS + _SEGMENT_SECONDS,
                 label=label,
+                skip_reason="e2e seed: embedding lane not exercised",
+            )
+        )
+    if fixture == "editor":
+        silent_label, silent_start, silent_end = _EDITOR_SILENT_VOICE
+        session.add(
+            DiarizationTurn(
+                pipeline_run_id=run.id,
+                turn_index=len(segments),
+                start_seconds=silent_start,
+                end_seconds=silent_end,
+                label=silent_label,
                 skip_reason="e2e seed: embedding lane not exercised",
             )
         )

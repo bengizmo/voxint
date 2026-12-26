@@ -21,7 +21,8 @@ import {
 } from "../lib/playback";
 import { fetchPeaks, type PeaksPayload, type TimeRange, type Turn } from "../lib/peaks";
 import { type AnnotationLineSpan } from "../lib/annotations";
-import { SpeakerCombobox } from "./SpeakerCombobox";
+import { SpeakerCombobox, type Speaker } from "./SpeakerCombobox";
+import type { SpeakerGroup } from "../lib/speaker-groups";
 import { resolveJumpIndex } from "../lib/jump";
 import { AudioTransport, CapabilityBanner, SpeedControl } from "./PlaybackControls";
 import { WaveformStrip } from "./WaveformStrip";
@@ -198,6 +199,9 @@ export interface SplitFocus {
   segmentIndex: number;
   sourceSegmentId: string;
   words: SplitWord[];
+  // The word to cut before so another voice gets its own line (audit B3): the
+  // rail's "Split this line" marks it. Absent or null: no suggestion.
+  suggestedIndex?: number | null;
 }
 
 export interface TranscriptPlayerProps {
@@ -252,7 +256,9 @@ export interface TranscriptPlayerProps {
   // choice; ReviewStepper POSTs /relabel — the player never touches the DB.
   // reassignSpeakers is the ACTIVE roster; reassignBusy disables the picker while a
   // write is in flight. Absent on the read-only surface (no picker rendered).
-  reassignSpeakers?: { id: string; displayName: string }[];
+  reassignSpeakers?: { id: string; displayName: string; placeholder?: boolean }[];
+  // The picker's choices under headings (audit P3); absent lists the roster.
+  reassignGroups?: readonly SpeakerGroup<Speaker>[];
   onReassign?: (seg: Segment, speakerId: string | null) => void;
   reassignBusy?: boolean;
   // Operator annotation layer (issue #86). annotationSpans maps a line index to the
@@ -305,8 +311,14 @@ export interface TranscriptPlayerHandle {
   // Pause the media element and drop any turn guard (issue #714): a voice
   // sample on another element is about to play.
   pausePlayback: () => void;
+  // Play one stretch of the recording, such as a diarization turn that no
+  // line covers (audit B3). A no-op while seeking is not trusted.
+  playRange: (start: number, end: number) => void;
   playSegment: (index: number) => void;
   previewSegment: (index: number) => void;
+  // Render and scroll one line into view without playing it or moving the
+  // cursor (the silent-voice "Split that line" flow, audit B3).
+  revealSegment: (index: number) => void;
   focusCursorRow: () => HTMLElement | null;
 }
 
@@ -334,7 +346,8 @@ interface TranscriptRowProps {
   isStaleLocator: boolean;
   translationLine: string | undefined;
   translationLang: string | undefined;
-  reassignSpeakers?: { id: string; displayName: string }[];
+  reassignSpeakers?: { id: string; displayName: string; placeholder?: boolean }[];
+  reassignGroups?: readonly SpeakerGroup<Speaker>[];
   reassignBusy?: boolean;
   activeLineRef: React.RefObject<HTMLParagraphElement | null>;
   cursorLineRef: React.RefObject<HTMLParagraphElement | null>;
@@ -368,6 +381,7 @@ const TranscriptRow = memo(function TranscriptRow({
   translationLine,
   translationLang,
   reassignSpeakers,
+  reassignGroups,
   reassignBusy,
   activeLineRef,
   cursorLineRef,
@@ -486,9 +500,12 @@ const TranscriptRow = memo(function TranscriptRow({
               title={
                 wi === 0
                   ? "Cannot split before the first word"
-                  : `Split before "${w.word.trim()}"`
+                  : wi === splitting.suggestedIndex
+                    ? `Suggested cut: split before "${w.word.trim()}", where the other voice starts or stops`
+                    : `Split before "${w.word.trim()}"`
               }
-              className="tp-split-word px-0.5 rounded hover:bg-splitword/30 disabled:opacity-60 disabled:cursor-default"
+              data-suggested-cut={wi === splitting.suggestedIndex ? "" : undefined}
+              className={`tp-split-word px-0.5 rounded hover:bg-splitword/30 disabled:opacity-60 disabled:cursor-default${wi === splitting.suggestedIndex ? " tp-split-suggested" : ""}`}
             >
               {w.word}
             </button>
@@ -539,6 +556,7 @@ const TranscriptRow = memo(function TranscriptRow({
             {" · "}speaker:{" "}
             <SpeakerCombobox
               speakers={reassignSpeakers}
+              groups={reassignGroups}
               mode="controlled"
               value={seg.wordRangeSpeakerId ?? ""}
               label={`Reassign speaker for "${seg.text}"`}
@@ -602,6 +620,7 @@ export const TranscriptPlayer = forwardRef<
     splitFocus,
     onSplitAt,
     reassignSpeakers,
+    reassignGroups,
     onReassign,
     reassignBusy,
     wordMarks,
@@ -681,6 +700,9 @@ export const TranscriptPlayer = forwardRef<
   // jump. The useLayoutEffect fires after React commits the new rows, so the
   // target element exists in the DOM when we query it.
   const [pendingScrollTarget, setPendingScrollTarget] = useState<number | null>(null);
+  // revealSegment centres its line: "nearest" can leave it under the sticky
+  // segment-actions bar, which grows while split mode is on.
+  const pendingScrollCenterRef = useRef(false);
   useLayoutEffect(() => {
     if (pendingScrollTarget == null) return;
     const el = listRef.current?.querySelector<HTMLElement>(
@@ -688,8 +710,9 @@ export const TranscriptPlayer = forwardRef<
     );
     if (el) {
       scrollGuardUntil.current = performance.now() + SCROLL_GUARD_MS;
-      el.scrollIntoView({ block: "nearest" });
+      el.scrollIntoView({ block: pendingScrollCenterRef.current ? "center" : "nearest" });
     }
+    pendingScrollCenterRef.current = false;
     setPendingScrollTarget(null);
   }, [pendingScrollTarget]);
 
@@ -915,6 +938,18 @@ export const TranscriptPlayer = forwardRef<
         cancelActiveTurn();
         audioRef.current?.pause();
       },
+      playRange: (start: number, end: number) => {
+        const audio = audioRef.current;
+        if (audio && seek) {
+          // Follow-along would jump to whichever line the range starts in. Skip
+          // that one follow, but only when it would happen: a range in a gap or
+          // in the line already active changes nothing, and an unspent flag
+          // would skip a later, real follow.
+          const under = segments.findIndex((seg) => start >= seg.start && start < seg.end);
+          if (under >= 0 && under !== activeIndex) suppressFollowOnceRef.current = true;
+          playTurn(audio, start, end);
+        }
+      },
       playSegment: (index: number) => {
         const seg = segments[index];
         if (!seg) return;
@@ -928,13 +963,19 @@ export const TranscriptPlayer = forwardRef<
         suppressFollowOnceRef.current = true;
         play(seg);
       },
+      revealSegment: (index: number) => {
+        if (!segments[index]) return;
+        ensureRendered(index);
+        pendingScrollCenterRef.current = true;
+        setPendingScrollTarget(index);
+      },
       focusCursorRow: () => {
         cursorLineRef.current?.focus({ preventScroll: true });
         return cursorLineRef.current;
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [segments, seek, ensureRendered],
+    [segments, seek, ensureRendered, activeIndex],
   );
 
   return (
@@ -1025,6 +1066,7 @@ export const TranscriptPlayer = forwardRef<
               translationLine={translation?.lines[i] || undefined}
               translationLang={translation?.language}
               reassignSpeakers={reassignSpeakers}
+              reassignGroups={reassignGroups}
               reassignBusy={reassignBusy}
               activeLineRef={activeLineRef}
               cursorLineRef={cursorLineRef}

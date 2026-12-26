@@ -26,6 +26,7 @@ from voxint.adjudication.corrections_view import (
     build_declared_rule_index,
     resolve_segment_provenance,
 )
+from voxint.adjudication.naming import placeholder_speaker_ids
 from voxint.adjudication.review_state import verified_progress
 from voxint.adjudication.splits import child_ranges
 from voxint.adjudication.transcript import TranscriptLine, TranscriptText, attributed_transcript
@@ -41,6 +42,7 @@ from voxint.db.models import (
 )
 from voxint.enrichment.outline import build_outline
 from voxint.media.peaks import peaks_artifact_row
+from voxint.speakers.roster import active_speakers
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +60,26 @@ def _wants_island_json(request: Request) -> bool:
 # opposed to a present-but-untrusted timeline). Mirrors MEDIA_UNAVAILABLE_CODES
 # in frontend/src/components/PlaybackControls.tsx.
 _MEDIA_UNAVAILABLE_CODES = frozenset({"media_missing", "media_reclaimed", "media_unservable"})
+
+
+def speaker_choices(session: Session) -> list[dict[str, Any]]:
+    """The active roster as the editor's pickers read it.
+
+    ``placeholder`` marks an unnamed auto-enrolled voice (``Voice N``, see
+    :func:`~voxint.adjudication.naming.placeholder_speaker_ids`), so a picker can
+    leave out another recording's placeholders instead of offering a "Voice 2"
+    that is not this recording's Voice 2.
+    """
+    speakers = active_speakers(session)
+    placeholders = placeholder_speaker_ids(session, speakers)
+    return [
+        {
+            "id": str(sp.id),
+            "displayName": sp.display_name,
+            "placeholder": sp.id in placeholders,
+        }
+        for sp in speakers
+    ]
 
 
 def _transcript_island_props(
@@ -120,6 +142,7 @@ def _transcript_island_props(
                 "end": end,
                 "paletteIndex": palette.get(label),
                 "overlap": overlap,
+                "label": label,
             }
             for start, end, label, overlap in turn_rows
         ],
