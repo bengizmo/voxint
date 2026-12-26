@@ -13,7 +13,9 @@
 #                         the vendored pyannote config (network required)
 #   up | down             start/stop all three services under launchd
 #                         (KeepAlive restarts them after a crash -- the native
-#                         equivalent of the containers' restart policy)
+#                         equivalent of the containers' restart policy; the
+#                         agents in ~/Library/LaunchAgents bring them back at
+#                         the next login after a restart, until `down`)
 #   status                per-service /healthz + supervision state + a
 #                         working-tree vs image-tag skew warning
 #   logs <svc> [-f]       show (or follow) a service's log
@@ -23,6 +25,8 @@
 #
 # Layout (override the root with VOXINT_METAL_HOME):
 #   $HOME/.voxint-metal/{venvs,models,logs,run}
+# plus one launchd agent per service in $HOME/Library/LaunchAgents
+# (com.voxint.metal.<svc>.plist): `up` writes them, `down` removes them.
 #
 # Requirements: macOS on Apple Silicon, uv, curl. Python 3.11 venvs are
 # created per service to match the container images. Bash 3.2 compatible.
@@ -62,6 +66,11 @@ TITANET_ONNX_RELEASE=titanet-onnx-v1
 WHISPER_HF_REVISION=f0fe81560cb8b68660e564f55dd99207059c092e
 WHISPER_MODEL_REPO=Systran/faster-whisper-large-v2
 LAUNCHD_PREFIX=com.voxint.metal
+# launchd loads every plist in this directory into the user's gui domain at
+# login; a job bootstrapped from any other path lasts only until logout or
+# restart. These plists carry no secrets, so their env stays inline.
+LAUNCH_AGENTS_DIR=$HOME/Library/LaunchAgents
+AGENT_MARKER='Managed by Voxint (scripts/metal/voxint-metal.sh)'
 # Log rotation knobs (launchd StandardOutPath never rotates; KeepAlive keeps
 # services up for months). copytruncate rotation runs from cmd_up and from a
 # daily launchd job (com.voxint.metal.logrotate).
@@ -97,7 +106,10 @@ service_requirements() {
 
 service_venv()  { printf '%s/venvs/%s' "$VOXINT_METAL_HOME" "$1"; }
 plist_label()   { printf '%s.%s' "$LAUNCHD_PREFIX" "$1"; }
-plist_path()    { printf '%s/run/%s.plist' "$VOXINT_METAL_HOME" "$(plist_label "$1")"; }
+plist_path()    { printf '%s/%s.plist' "$LAUNCH_AGENTS_DIR" "$(plist_label "$1")"; }
+# Where releases before the LaunchAgents move rendered the plists; `up` and
+# `down` delete any left behind.
+legacy_plist_path() { printf '%s/run/%s.plist' "$VOXINT_METAL_HOME" "$(plist_label "$1")"; }
 service_log()   { printf '%s/logs/%s.log' "$VOXINT_METAL_HOME" "$1"; }
 
 # Python used for JSON/YAML verification work. Defaults to the pyannote venv
@@ -199,6 +211,7 @@ render_logrotate_plist() {
   {
     printf '<?xml version="1.0" encoding="UTF-8"?>\n'
     printf '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+    printf '<!-- %s. Written by "up", removed by "down". -->\n' "$AGENT_MARKER"
     printf '<plist version="1.0">\n<dict>\n'
     printf '  <key>Label</key><string>%s</string>\n' "$(plist_label logrotate)"
     printf '  <key>ProgramArguments</key>\n  <array>\n'
@@ -375,6 +388,7 @@ render_plist() {
   {
     printf '<?xml version="1.0" encoding="UTF-8"?>\n'
     printf '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+    printf '<!-- %s. Written by "up", removed by "down". -->\n' "$AGENT_MARKER"
     printf '<plist version="1.0">\n<dict>\n'
     printf '  <key>Label</key><string>%s</string>\n' "$(plist_label "$svc")"
     printf '  <key>ProgramArguments</key>\n  <array>\n'
@@ -404,6 +418,125 @@ render_plist() {
       "$(xml_escape "$(service_log "$svc")")"
     printf '</dict>\n</plist>\n'
   } > "$out"
+}
+
+# ---------------------------------------------------------------------------
+# launchd agent install / removal (same shape as scripts/native/voxint-native.sh)
+# ---------------------------------------------------------------------------
+agent_bootout() {
+  # $1 = label. bootout returns BEFORE the job is fully gone (an immediate
+  # bootstrap races it and fails with EIO), so wait (bounded, ~10s). Returns 0
+  # if it was loaded and is now gone, 1 if it was not loaded, 2 if it is still
+  # loaded after the wait.
+  local label=$1 was=1 i=0
+  launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1 && was=0
+  while launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; do
+    i=$((i + 1))
+    [ "$i" -le 50 ] || return 2
+    sleep 0.2
+  done
+  return "$was"
+}
+
+agent_install() {
+  # $1 = service whose plist is already rendered at plist_path. (Re)load it
+  # from ~/Library/LaunchAgents and drop any pre-move copy under run/.
+  local svc=$1 plist label rc=0
+  plist=$(plist_path "$svc")
+  label=$(plist_label "$svc")
+  plutil -lint -s "$plist" || fail "generated plist failed plutil lint: $plist"
+  agent_bootout "$label" || rc=$?
+  [ "$rc" -ne 2 ] || fail "$label did not unload within 10s (launchctl bootout race)"
+  rm -f "$(legacy_plist_path "$svc")"
+  if ! launchctl bootstrap "gui/$(id -u)" "$plist"; then
+    if label_disabled "$label" "$(launchd_disabled_overrides)"; then
+      fail "macOS has $label switched off, so it cannot start. Turn it back on with: launchctl enable gui/$(id -u)/$label -- then run: $0 up"
+    fi
+    fail "launchctl bootstrap failed for $label (see $(service_log "$svc")). If you switched a Voxint background item off under System Settings > General > Login Items, switch it back on and run: $0 up"
+  fi
+}
+
+agent_remove() {
+  # $1 = service. Stop it and delete its agent plist (and any pre-move copy),
+  # so nothing brings it back at the next login. agent_bootout's return codes;
+  # on a timeout (2) the files are kept, since the job is still loaded.
+  local svc=$1 rc=0
+  agent_bootout "$(plist_label "$svc")" || rc=$?
+  [ "$rc" -ne 2 ] || return 2
+  rm -f "$(plist_path "$svc")" "$(legacy_plist_path "$svc")"
+  return "$rc"
+}
+
+remove_legacy_plists() {
+  # Pre-move plists under run/. Deleted first thing in `up` and `down`.
+  local svc
+  for svc in $METAL_SERVICES logrotate; do
+    rm -f "$(legacy_plist_path "$svc")"
+  done
+}
+
+# Is $1 (a label) switched off in launchd's per-user overrides? $2 = captured
+# `launchctl print-disabled gui/<uid>` output (`=> disabled`, or `=> true` on
+# older macOS). A disabled agent is not started at login.
+label_disabled() {
+  # A glob match, not `printf | grep -q`: under pipefail grep -q's early exit
+  # can SIGPIPE the printf and turn a match into a false "not disabled".
+  local label=$1 out=$2
+  case $out in
+    *"\"$label\" => disabled"* | *"\"$label\" => true"*) return 0 ;;
+  esac
+  return 1
+}
+
+launchd_disabled_overrides() {
+  launchctl print-disabled "gui/$(id -u)" 2>/dev/null || true
+}
+
+restart_state() {
+  # $1 = print-disabled output, then the services. Prints `ok`, `none`,
+  # `missing <svc>...` or `disabled <svc>...`.
+  local disabled_out=$1 svc missing="" disabled="" present=0
+  shift
+  for svc in "$@"; do
+    if [ -f "$(plist_path "$svc")" ]; then
+      present=$((present + 1))
+      if label_disabled "$(plist_label "$svc")" "$disabled_out"; then
+        disabled="$disabled $svc"
+      fi
+    else
+      missing="$missing $svc"
+    fi
+  done
+  if [ "$present" -eq 0 ]; then
+    printf 'none\n'
+  elif [ -n "$missing" ]; then
+    printf 'missing%s\n' "$missing"
+  elif [ -n "$disabled" ]; then
+    printf 'disabled%s\n' "$disabled"
+  else
+    printf 'ok\n'
+  fi
+}
+
+restart_message() {
+  # $1 = restart_state output. Plain words for status/doctor/up.
+  local state=$1 svc fix=""
+  case $state in
+    ok)
+      printf 'The model services will start again on their own after a restart, once you log in to this Mac.' ;;
+    none)
+      printf 'The model services will not start after a restart: they are not set up as login services. Run: %s up' "$0" ;;
+    missing\ *)
+      printf 'The model services will not fully start after a restart: no login agent for%s. Run: %s up' \
+        "${state#missing}" "$0" ;;
+    disabled\ *)
+      for svc in ${state#disabled }; do
+        fix="$fix launchctl enable gui/$(id -u)/$(plist_label "$svc");"
+      done
+      printf 'The model services will not fully start after a restart: macOS has%s switched off. Turn them back on with:%s then run: %s up' \
+        "${state#disabled}" "$fix" "$0" ;;
+    *) printf 'Cannot tell whether the model services will start after a restart (%s).' "$state" ;;
+  esac
 }
 
 # ---------------------------------------------------------------------------
@@ -653,9 +786,11 @@ resolved_media_root_or_fail() {
 }
 
 cmd_up() {
+  local media_root svc label
+  # First, before any step that can fail: drop the pre-move plists under run/.
+  remove_legacy_plists
   require_macos
   validate_diarizer_override
-  local media_root svc plist label i
   media_root=$(resolved_media_root_or_fail)
   # Preflight the setup artifacts: bootstrapping a service with a missing
   # venv or weights would crash-loop under launchd KeepAlive with only a
@@ -675,54 +810,42 @@ cmd_up() {
   # KeepAlive the services can run for months without another `up`, so the
   # inline rotation alone would not bound log growth.
   cmd_rotate_logs || true
-  plist=$(plist_path logrotate)
+  mkdir -p "$LAUNCH_AGENTS_DIR"
+  render_logrotate_plist "$(plist_path logrotate)"
+  agent_install logrotate
   label=$(plist_label logrotate)
-  render_logrotate_plist "$plist"
-  plutil -lint -s "$plist" || fail "generated plist failed plutil lint: $plist"
-  launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1 || true
-  i=0
-  while launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; do
-    i=$((i + 1))
-    [ "$i" -le 50 ] || fail "$label did not unload within 10s (launchctl bootout race)"
-    sleep 0.2
-  done
-  launchctl bootstrap "gui/$(id -u)" "$plist" \
-    || fail "launchctl bootstrap failed for $label (see $(service_log logrotate))"
   say "installed $label (daily, keeps $VOXINT_METAL_LOG_ARCHIVES archives over ${VOXINT_METAL_LOG_MAX_MB}MB)"
   for svc in $METAL_SERVICES; do
-    plist=$(plist_path "$svc")
-    label=$(plist_label "$svc")
-    render_plist "$svc" "$media_root" "$plist"
-    plutil -lint -s "$plist" || fail "generated plist failed plutil lint: $plist"
-    # Idempotent restart: bootout is a no-op error when not loaded. It also
-    # RETURNS BEFORE the job is fully unloaded -- an immediate bootstrap
-    # races it and fails with EIO -- so wait (bounded) for the unload.
-    launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1 || true
-    i=0
-    while launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; do
-      i=$((i + 1))
-      [ "$i" -le 50 ] || fail "$label did not unload within 10s (launchctl bootout race)"
-      sleep 0.2
-    done
-    launchctl bootstrap "gui/$(id -u)" "$plist" \
-      || fail "launchctl bootstrap failed for $label (see $(service_log "$svc"))"
-    say "started $label (port $(service_port "$svc"))"
+    render_plist "$svc" "$media_root" "$(plist_path "$svc")"
+    # Idempotent: re-rendering replaces the plist, and agent_install's bootout
+    # + bounded wait + bootstrap keeps one registration per label.
+    agent_install "$svc"
+    say "started $(plist_label "$svc") (port $(service_port "$svc"))"
   done
   say "All three services starting. First pyannote MPS run pays a ~10s Metal"
-  say "shader warm-up. Check readiness with: $0 status"
+  # shellcheck disable=SC2086
+  say "shader warm-up. $(restart_message "$(restart_state "$(launchd_disabled_overrides)" $METAL_SERVICES)")"
+  say "Check readiness with: $0 status"
 }
 
 cmd_down() {
-  local svc label rc=0
+  # Also deletes each agent from ~/Library/LaunchAgents (agent_remove), so the
+  # stopped services stay stopped after a restart. A job that will not unload
+  # keeps its file; the rest still go, and `down` returns non-zero.
+  local svc label rc overall=0
+  remove_legacy_plists
   for svc in $METAL_SERVICES logrotate; do
     label=$(plist_label "$svc")
-    if launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1; then
-      say "stopped $label"
-    else
-      say "$label was not running"
-    fi
+    rc=0
+    agent_remove "$svc" || rc=$?
+    case $rc in
+      0) say "stopped $label" ;;
+      2) say "$label did not stop within 10s and is still running; its agent file is kept. Retry: $0 down"
+         overall=1 ;;
+      *) say "$label was not running" ;;
+    esac
   done
-  return $rc
+  return "$overall"
 }
 
 cmd_status() {
@@ -740,6 +863,10 @@ cmd_status() {
       || health="unreachable"
     printf '%-9s %-11s :%s  %s\n' "$svc" "[$state]" "$port" "$health"
   done
+
+  step "After a restart"
+  # shellcheck disable=SC2086
+  say "$(restart_message "$(restart_state "$(launchd_disabled_overrides)" $METAL_SERVICES)")"
 
   step "Version skew"
   # Native services run the WORKING TREE; the core stack runs pinned images.
@@ -922,6 +1049,16 @@ print(','.join(available))
   else
     doctor_report SKIP "core stack not running; loopback check skipped"
   fi
+
+  step "Restart recovery"
+  local rstate
+  # shellcheck disable=SC2086
+  rstate=$(restart_state "$(launchd_disabled_overrides)" $METAL_SERVICES)
+  case $rstate in
+    ok)   doctor_report PASS "$(restart_message "$rstate")" ;;
+    none) doctor_report SKIP "$(restart_message "$rstate")" ;;
+    *)    doctor_report FAIL "$(restart_message "$rstate")" ;;
+  esac
 
   if [ "$DOCTOR_RC" -eq 0 ]; then
     step "doctor: all checks passed"
