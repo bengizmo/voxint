@@ -1716,7 +1716,14 @@ be split rather than guessing at boundaries. Splitting and inline editing are
 **mutually exclusive**: a segment that has been split cannot then be edited (and a
 segment with an operator correction cannot be split): the box is disabled with a
 note to join the line back, edit it, then split it again, because a split's text
-is word-derived and a free-form edit would have nowhere faithful to live. A
+is word-derived and a free-form edit would have nowhere faithful to live. On an
+edited line, `GET /review/{run}/segments/{seg}/words` answers `splittable: false`
+with `blockedBy: "edited"` (null otherwise) and a plain reason, and the console
+offers **Undo my edit so I can split**, which posts an empty text to
+`/segments/{seg}/text`: the same revert as saving an empty box. It clears the
+verified mark, because the restored words are not the ones the operator checked
+(and a new cut clears the mark anyway). `blockedBy` is only set when the edit is
+the sole obstacle, so a line with no usable word timings never offers the undo. A
 segment can have one active cut (two children); a second, different cut is
 refused until the line is joined back.
 

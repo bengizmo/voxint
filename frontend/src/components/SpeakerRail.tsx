@@ -122,6 +122,9 @@ export function silentVoiceText(silent: SilentVoice): string {
       const rest = silent.midLine
         ? " A line splits once, so the piece after the cut also keeps the words after this voice stops."
         : "";
+      if (silent.hostEdited) {
+        return `${inside} You changed the words in that line, so it can't be split until you undo your edit.${which}`;
+      }
       return `${inside} Split the line to give it its own text.${rest}${which}`;
     }
   }
@@ -378,7 +381,8 @@ function SpeakerCard({
               disabled={busy}
               onClick={() => onSplitLine(state.label)}
             >
-              Split that line
+              {/* An edited line opens with the undo offer, not a split. */}
+              {silent.hostEdited ? "Go to that line" : "Split that line"}
             </button>
           )}
         </div>

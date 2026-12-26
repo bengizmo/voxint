@@ -1509,6 +1509,60 @@ describe("a voice with no line of its own (audit B3)", () => {
   });
 });
 
+describe("a line whose words were edited (#872)", () => {
+  const turns = [
+    { start: 0, end: 0.6, label: "VOICE/B", paletteIndex: 1, overlap: false },
+    { start: 0, end: 2, label: "VOICE/A", paletteIndex: 0, overlap: false },
+  ];
+  const edited = [{ ...segments[0], text: "Text zero", corrected: true, verified: true }, segments[1]];
+  const blocked = {
+    splittable: false, blockedBy: "edited", words: [],
+    reason: "You changed the words in this line. Split cuts the line at the words as they were first heard, so undo your edit before you split it.",
+  };
+
+  it("offers to undo the edit, then opens the words to split", async () => {
+    setup({ turns, segments: edited });
+    apiFetch
+      .mockResolvedValueOnce({ json: async () => blocked } as unknown as Response)
+      .mockResolvedValueOnce({
+        json: async () => ({
+          segmentId: "seg-0", verified: false, corrected: false, text: "Text 0",
+          progress: { verified: 0, total: 2 },
+        }),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        json: async () => ({
+          splittable: true, reason: null, blockedBy: null,
+          words: [{ start: 0, end: 0.3, word: "Text" }, { start: 0.7, end: 1, word: " 0" }],
+        }),
+      } as unknown as Response);
+    act(() => rail.props?.onSplitVoiceLine?.("VOICE/B"));
+    expect(await screen.findByText(blocked.reason)).toBeTruthy();
+    expect(screen.getByText(
+      "Undoing it puts back the words as first heard. Your changes to this line are lost, and its check mark goes, so check it again after you split.",
+    )).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo my edit so I can split" }));
+    await waitFor(() => expect(player.splitFocus).toMatchObject({
+      segmentIndex: 0, sourceSegmentId: "seg-0", suggestedIndex: 1,
+    }));
+    const calls = vi.mocked(apiFetch).mock.calls;
+    const write = calls.findIndex(([url]) => url === "/review/run/segments/seg-0/text");
+    expect(write).toBeGreaterThanOrEqual(0);
+    expect(body(write).get("text")).toBe("");
+    expect((screen.getByLabelText("Corrected transcript text for this segment") as HTMLTextAreaElement).value).toBe("Text 0");
+  });
+
+  it("does not offer the undo when something else blocks the split", async () => {
+    setup({ turns, segments: edited });
+    apiFetch.mockResolvedValueOnce({
+      json: async () => ({ splittable: false, blockedBy: null, words: [], reason: "no aligned word timings" }),
+    } as unknown as Response);
+    act(() => rail.props?.onSplitVoiceLine?.("VOICE/B"));
+    expect(await screen.findByText("no aligned word timings")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Undo my edit so I can split" })).toBeNull();
+  });
+});
+
 describe("split lines (#833)", () => {
   const pieces = [
     {

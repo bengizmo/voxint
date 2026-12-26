@@ -247,3 +247,102 @@ def test_words_endpoint_reports_unsplittable_reason(
     assert body["splittable"] is False
     assert body["reason"]
     assert body["words"] == []
+
+
+# The refusal for an edited line, in the words the console shows (#872 item 2).
+_EDITED_REASON = (
+    "You changed the words in this line. Split cuts the line at the words as "
+    "they were first heard, so undo your edit before you split it."
+)
+
+
+def test_words_endpoint_explains_an_edited_line_plainly(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id = _seed(session_factory)
+    token = _claim(client, run_id)
+    edited = client.post(
+        f"/review/{run_id}/segments/{seg_id}/text",
+        data={"token": token, "text": "Hello there, world!"},
+    )
+    assert edited.status_code == 200
+    body = client.get(f"/review/{run_id}/segments/{seg_id}/words").json()
+    assert body["splittable"] is False
+    assert body["blockedBy"] == "edited"
+    assert body["reason"] == _EDITED_REASON
+    assert body["words"] == []
+
+
+def test_words_endpoint_blames_missing_timings_not_the_edit(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    # Undoing the edit would not make this line splittable, so the console
+    # must not offer that: the reason names the real cause.
+    run_id, seg_id = _seed(session_factory, words=None)
+    token = _claim(client, run_id)
+    edited = client.post(
+        f"/review/{run_id}/segments/{seg_id}/text",
+        data={"token": token, "text": "Hello there, world!"},
+    )
+    assert edited.status_code == 200
+    body = client.get(f"/review/{run_id}/segments/{seg_id}/words").json()
+    assert body["splittable"] is False
+    assert body["blockedBy"] is None
+    assert body["reason"] != _EDITED_REASON
+
+
+def test_words_endpoint_reports_no_blocker_on_a_splittable_line(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id = _seed(session_factory)
+    _claim(client, run_id)
+    body = client.get(f"/review/{run_id}/segments/{seg_id}/words").json()
+    assert body["splittable"] is True
+    assert body["blockedBy"] is None
+
+
+def test_split_refusal_on_an_edited_line_is_plain(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id = _seed(session_factory)
+    token = _claim(client, run_id)
+    client.post(
+        f"/review/{run_id}/segments/{seg_id}/text",
+        data={"token": token, "text": "Hello there, world!"},
+    )
+    resp = client.post(
+        f"/review/{run_id}/segments/{seg_id}/split",
+        data={"token": token, "word_index": 2},
+    )
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == _EDITED_REASON
+
+
+def test_undoing_an_edit_lets_the_line_split(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    # The console's "Undo my edit so I can split" posts an empty text, the
+    # same revert as emptying the box. It drops the check mark: the words it
+    # puts back are ones the operator had changed, never checked, and a new
+    # split clears the mark anyway.
+    run_id, seg_id = _seed(session_factory)
+    token = _claim(client, run_id)
+    client.post(
+        f"/review/{run_id}/segments/{seg_id}/text",
+        data={"token": token, "text": "Hello there, world!"},
+    )
+    client.post(f"/review/{run_id}/segments/{seg_id}/verify", data={"token": token})
+    undone = client.post(
+        f"/review/{run_id}/segments/{seg_id}/text", data={"token": token, "text": ""}
+    )
+    assert undone.status_code == 200
+    assert undone.json()["corrected"] is False
+    assert undone.json()["verified"] is False
+    assert undone.json()["text"] == _RAW
+    body = client.get(f"/review/{run_id}/segments/{seg_id}/words").json()
+    assert body["splittable"] is True
+    split = client.post(
+        f"/review/{run_id}/segments/{seg_id}/split",
+        data={"token": token, "word_index": 2},
+    )
+    assert split.status_code == 200

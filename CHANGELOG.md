@@ -20,6 +20,20 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   `docs/operations.md`.
 
 ### Fixed
+- **A line you edited now says how to split it** (#872). Split mode used to
+  answer "this segment has an operator correction; clear it to split", with no
+  way to clear it short of emptying the box and saving. It now says that Split
+  works from the words as first heard, and offers **Undo my edit so I can
+  split**, which puts those words back. Your changes to the line are lost, and
+  a checked line loses its check mark, since the words you checked are gone.
+  A voice card whose line you edited says so and offers **Go to that line**
+  instead of **Split that line**. `GET /review/{run}/segments/{seg}/words`
+  gains a `blockedBy` field (`"edited"` or null). A line with no usable word
+  timings now gives that reason even when you also edited it.
+- **"Split that line" outlines the right word** (#872). It picked the gap
+  between words nearest the voice's start, so two words that touch could win
+  over the pause right before the voice, and the cut landed one word late. It
+  now prefers the pause the voice starts or stops in.
 - **Restarting from Enhance + match or Diarize + embed now warns when
   reviewed lines may change** (#830). Both restarts keep the transcript lines
   but redo the language model's clean-up on every one, so a line you had

@@ -180,6 +180,8 @@ export function MediaEditor({
     segmentId: string;
     splittable: boolean;
     reason: string | null;
+    // "edited" when only the operator's own edit blocks the split (#872).
+    blockedBy: string | null;
     words: SplitWord[];
   } | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -1016,7 +1018,10 @@ export function MediaEditor({
     setBusy,
   ]);
 
-  const saveEdit = useCallback(async () => {
+  // Write the line's text: `submitted` is the new correction ("" reverts to
+  // the words as first heard). The box takes the saved text only while it
+  // still shows `shown`, so typing that went on during the write is kept.
+  const writeText = useCallback(async (submitted: string, shown: string) => {
     if (current?.segmentId == null || busyRef.current) return;
     if (siblingCount(segments, current.sourceSegmentId) > 1) return;
     busyRef.current = true;
@@ -1025,7 +1030,6 @@ export function MediaEditor({
     try {
       const index = cursor;
       const segmentId = current.segmentId;
-      const submitted = editText;
       const result = await postJson(
         `/review/${runId}/segments/${segmentId}/text`,
         { text: submitted },
@@ -1037,7 +1041,7 @@ export function MediaEditor({
       // the pipeline text).
       if (currentRef.current?.segmentId === segmentId) {
         loadedRef.current = { segmentId, text: result.text };
-        if (editTextRef.current === submitted) setEditText(result.text);
+        if (editTextRef.current === shown) setEditText(result.text);
         // A save that leaves the line's text as it was never reruns the sync
         // effect, so clear the overtaken note here.
         setEditOvertaken(false);
@@ -1052,7 +1056,17 @@ export function MediaEditor({
       busyRef.current = false;
       setBusy(false);
     }
-  }, [current, cursor, postJson, runId, editText, applyResult, segments, busyRef, setBusy]);
+  }, [current, cursor, postJson, runId, applyResult, segments, busyRef, setBusy]);
+  const saveEdit = useCallback(
+    () => writeText(editText, editText),
+    [writeText, editText],
+  );
+  // "Undo my edit so I can split" (#872): clear only the line's correction,
+  // the same revert as saving an empty box. Split mode then reloads the words.
+  const undoEditForSplit = useCallback(
+    () => writeText("", current?.text ?? ""),
+    [writeText, current?.text],
+  );
 
   const splitAt = useCallback(
     async (sourceSegmentId: string, wordIndex: number) => {
@@ -1374,6 +1388,7 @@ export function MediaEditor({
         const data = (await res.json()) as {
           splittable: boolean;
           reason: string | null;
+          blockedBy?: string | null;
           words: SplitWord[];
         };
         if (!controller.signal.aborted) {
@@ -1381,6 +1396,7 @@ export function MediaEditor({
             segmentId: parentId,
             splittable: data.splittable,
             reason: data.reason,
+            blockedBy: data.blockedBy ?? null,
             words: data.words,
           });
         }
@@ -1392,6 +1408,7 @@ export function MediaEditor({
           segmentId: parentId,
           splittable: false,
           reason: "Could not load words for splitting.",
+          blockedBy: null,
           words: [],
         });
       }
@@ -2102,6 +2119,28 @@ export function MediaEditor({
                           "This segment can't be split at a word boundary.")}
                   </p>
                 )}
+                {splitMode &&
+                  !splitLine &&
+                  splitData?.blockedBy === "edited" &&
+                  splitData.segmentId === focusParentId &&
+                  current.corrected && (
+                    <div className="text-sm my-1">
+                      <p className="muted" role="note">
+                        Undoing it puts back the words as first heard. Your
+                        changes to this line are lost
+                        {current.verified
+                          ? ", and its check mark goes, so check it again after you split."
+                          : "."}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void undoEditForSplit()}
+                        disabled={busy}
+                      >
+                        Undo my edit so I can split
+                      </button>
+                    </div>
+                  )}
                 <div className="flex items-center my-1">
                   <button
                     type="button"

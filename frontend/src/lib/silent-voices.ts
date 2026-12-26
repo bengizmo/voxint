@@ -16,6 +16,8 @@ export interface SilentVoiceSegment {
   sourceSegmentId: string | null;
   // The split piece's own speaker ruling, when the operator gave it one.
   wordRangeSpeakerId?: string | null;
+  // The operator edited the line's words, which blocks a split until undone.
+  corrected?: boolean;
 }
 
 /**
@@ -53,6 +55,9 @@ export interface SilentVoice {
   // When the turn starts inside the host line the cut goes at its start;
   // when it starts with the line, at its end.
   boundary: number;
+  // A splittable host whose words the operator edited: the split waits until
+  // that edit is undone (#872).
+  hostEdited: boolean;
 }
 
 const EDGE = 0.05;
@@ -147,6 +152,7 @@ export function findSilentVoices(
         assignedTo,
         midLine: startsInside && endsInside,
         boundary: startsInside ? turn.start : turn.end,
+        hostEdited: status === "splittable" && host?.corrected === true,
       };
       if (chosen == null || RANK[status] < RANK[chosen.status]) chosen = candidate;
     });
@@ -155,24 +161,49 @@ export function findSilentVoices(
   return result;
 }
 
+// How far (seconds) a turn's edge can sit from the pause it belongs to.
+// Diarization places a speaker change to within a few hundred milliseconds,
+// so a real pause this close to the edge beats a touching word pair nearer it.
+const PAUSE_SLACK = 0.25;
+
 /**
  * The word to cut before so a split lands nearest `boundary`. A cut before word
- * i sits in the gap between words i-1 and i; the gap whose middle is closest to
- * the boundary wins. Null when the line has fewer than two words.
+ * i sits in the gap from the end of word i-1 to the start of word i. A gap's
+ * distance is how far the boundary is from that span (0 inside it). Voices
+ * change at pauses: a pause the boundary falls inside wins, else the widest
+ * gap within PAUSE_SLACK of the nearest wins. So a zero-length gap between two
+ * words that touch never beats the pause right before the voice starts (#872).
+ * Null when the line has fewer than two words.
  */
 export function suggestedCutIndex(
   words: readonly { start: number; end: number }[],
   boundary: number,
 ): number | null {
-  let bestIndex: number | null = null;
-  let bestDistance = Infinity;
+  const gaps: { index: number; distance: number; width: number }[] = [];
   for (let i = 1; i < words.length; i++) {
-    const gapMiddle = (words[i - 1].end + words[i].start) / 2;
-    const distance = Math.abs(gapMiddle - boundary);
-    if (distance < bestDistance) {
-      bestDistance = distance;
-      bestIndex = i;
+    const from = words[i - 1].end;
+    const to = words[i].start;
+    gaps.push({
+      index: i,
+      distance: Math.max(0, from - boundary, boundary - to),
+      width: Math.max(0, to - from),
+    });
+  }
+  if (gaps.length === 0) return null;
+  // A pause the boundary falls inside is where the voice changes.
+  const inside = gaps.find((gap) => gap.distance === 0 && gap.width > 0);
+  if (inside) return inside.index;
+  const nearest = Math.min(...gaps.map((gap) => gap.distance));
+  let best: (typeof gaps)[number] | null = null;
+  for (const gap of gaps) {
+    if (gap.distance > nearest + PAUSE_SLACK) continue;
+    if (
+      best == null ||
+      gap.width > best.width ||
+      (gap.width === best.width && gap.distance < best.distance)
+    ) {
+      best = gap;
     }
   }
-  return bestIndex;
+  return best?.index ?? null;
 }
