@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -39,7 +40,7 @@ from voxint.api.csrf import (
     CSRF_TRANSLATION_GENERATE,
     mint_csrf_token,
 )
-from voxint.api.editor_query import media_detail
+from voxint.api.editor_query import MediaDetail, media_detail
 from voxint.api.languages import LANGUAGE_NAMES, language_label
 from voxint.api.palette import PaletteCommand, palette_actions
 from voxint.api.playback import MediaResolutionError, playback_capability, resolve_servable_media
@@ -58,13 +59,14 @@ from voxint.api.routers.legacy_runs import (
     _ASSET_KIND_TITLES,
     _run_assets_state,
 )
+from voxint.api.run_progress import LIVE_STATUSES, RunProgress, load_run_progress
 from voxint.api.speaker_colors import run_label_universe, speaker_palette
 from voxint.api.speaker_timeline import build_speaker_timeline
 from voxint.api.transcript_view import _transcript_island_props, export_turn_slices
 from voxint.api.tutorial_view import _tutorial_banner
 from voxint.app_settings import get_app_settings, resolve_effective_translation_target_language
 from voxint.config import Settings
-from voxint.db.models import MediaItem, PipelineRun, RunStatus
+from voxint.db.models import MediaItem, PipelineRun, RunStatus, UserRole
 from voxint.enrichment.cleanup_jobs import cleanup_offered
 from voxint.enrichment.translation_jobs import (
     active_or_last_job as active_or_last_translation_job,
@@ -95,6 +97,46 @@ from voxint.speakers.voice_sample import (
 from voxint.tutorial.steps import TutorialPage
 
 router = APIRouter(dependencies=[Depends(require_onboarded)])
+
+
+def _progress_roles(request: Request) -> dict[str, bool]:
+    """What the progress card may tell this user to do.
+
+    The Status page is admin-only, and Resume/retry need a role that can
+    write; in single-operator mode the operator is both.
+    """
+    settings: Settings = request.app.state.settings
+    user = getattr(request.state, "current_user", None)
+    if not settings.voxint_multi_user:
+        return {"progress_is_admin": True, "progress_can_write": True}
+    role = getattr(user, "role", None)
+    return {
+        "progress_is_admin": role == UserRole.ADMIN.value,
+        "progress_can_write": role is not None and role != UserRole.VIEWER.value,
+    }
+
+
+def _progress_run_id(detail: MediaDetail) -> uuid.UUID | None:
+    """The run whose progress the page shows in place of the editor, if any.
+
+    A selected run that has not completed is shown as-is. With no selection
+    (no completed run and no ``?run=``), the newest live run wins, then the
+    newest unarchived run, so a failed or cancelled first run says so plainly.
+    An archived run is the last resort: it is hidden from the run lists and
+    cannot be retried.
+    """
+    if detail.selected_run is not None:
+        if detail.selected_run.status == RunStatus.COMPLETED.value:
+            return None
+        return detail.selected_run.id
+    for candidates in (
+        [e for e in detail.chooser if e.status in LIVE_STATUSES],
+        [e for e in detail.chooser if not e.archived],
+        detail.chooser,
+    ):
+        if candidates:
+            return candidates[0].id
+    return None
 
 
 @router.get("/media/{media_id}/editor", name="media_detail")
@@ -281,6 +323,13 @@ def media_detail_page(
                 "csrfCancel": mint_csrf_token(request.app.state.csrf_secret, CSRF_ASSETS_CANCEL),
             }
 
+    progress: RunProgress | None = None
+    progress_run_id = _progress_run_id(detail)
+    if progress_run_id is not None:
+        progress_run = session.get(PipelineRun, progress_run_id)
+        if progress_run is not None:
+            progress = load_run_progress(session, progress_run, now=datetime.now(tz=UTC))
+
     run_id_for_tutorial = detail.selected_run.id if detail.selected_run else None
     # #769: say so when the newest clean-up pass left segments unprocessed.
     enhancement = (
@@ -321,6 +370,8 @@ def media_detail_page(
             "island_props": island_props,
             "token": token if claim_valid else None,
             "progress": {"verified": verified_n, "total": total},
+            "run_progress": progress,
+            **_progress_roles(request),
             "active_nav": "media",
             "tutorial": tutorial,
             "palette_actions": palette_actions(
@@ -328,6 +379,46 @@ def media_detail_page(
             ),
         },
     )
+
+
+@router.get("/media/{media_id}/editor/progress")
+def editor_run_progress(
+    media_id: uuid.UUID,
+    run: uuid.UUID,
+    request: Request,
+    operator: OperatorDep,
+    session: SessionDep,
+    seen: str | None = None,
+) -> Response:
+    """The polled run-progress card for a run of this media item.
+
+    ``seen`` is the run status the polling card was rendered with. When the
+    run has completed, or its status differs from ``seen``, an htmx poll gets
+    ``HX-Refresh`` so the whole page re-renders: the editor for a completed
+    run, and status chips that match the card otherwise. The body still
+    renders (with a transcript link once completed) for a non-htmx caller.
+    Failed and cancelled renders carry no poll attributes.
+    """
+    pipeline_run = session.get(PipelineRun, run)
+    if pipeline_run is None or pipeline_run.media_item_id != media_id:
+        raise HTTPException(status_code=404, detail="not found")
+    progress = load_run_progress(session, pipeline_run, now=datetime.now(tz=UTC))
+    response = templates.TemplateResponse(
+        request,
+        "editor/_run_progress.html",
+        {
+            "request": request,
+            "progress": progress,
+            "media_id": media_id,
+            **_progress_roles(request),
+        },
+    )
+    changed = seen is not None and seen != progress.status
+    if request.headers.get("HX-Request") == "true" and (
+        progress.phase == "completed" or changed
+    ):
+        response.headers["HX-Refresh"] = "true"
+    return response
 
 
 @router.post("/media/{media_id}/editor/claim")
