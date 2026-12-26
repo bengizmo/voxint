@@ -122,10 +122,11 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   Exit codes and flags are unchanged.
 - **A failed sign-in says how to get back in** (#872). After a wrong
   password, or Cancel on the browser's sign-in box, the browser showed
-  "Request error: invalid credentials". It now shows "You are not signed in",
-  says the password is the one chosen at install time and the username is
-  `admin` unless `VOXINT_USER` says otherwise, and explains how to set a new
-  password in `.env`. The reply keeps its 401 status and `WWW-Authenticate`
+  "Request error: invalid credentials". It now shows "You are not signed in"
+  and the reset steps for the install it runs on: the `.env` file and
+  `docker compose up -d` for Docker, with the quoting the installer uses;
+  `~/.voxint-native/state.env` and the native launcher for the macOS install;
+  both places when the install type is unknown. The reply keeps its 401 status and `WWW-Authenticate`
   header, so a reload prompts again. Scripts and other clients that do not
   ask for HTML still get `{"detail": "invalid credentials"}`.
 - **The upload panel speaks plainly and tells same-name recordings apart**
