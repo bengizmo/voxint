@@ -106,8 +106,12 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 - **The merge preview counts the lines that change speaker** (#872). It said
   "4 turns moved" when only 2 lines moved: it counted every speaking turn of
   the ticked voices, including a voice already matched to the person you
-  chose. It now reads, for example, "1 line changes speaker". The preview reply
-  gains a `linesMoved` field; `turnsMoved` is unchanged.
+  chose. It now reads, for example, "1 line changes speaker". It counts each
+  line the editor shows, so each piece of a split line counts once, a line
+  with its own "Just this line" speaker is left out (the merge does not move
+  it), and when a new name renames an auto-saved voice, that voice's own lines
+  are left out too. The preview reply gains a `linesMoved` field; `turnsMoved`
+  is unchanged.
 
 ### Changed
 - **The run page's restart warnings say what you lose, in plain words**

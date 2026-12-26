@@ -70,6 +70,7 @@ from voxint.adjudication.merge import (
     MergeError,
     MergeNamingChanged,
     apply_merge,
+    lines_moved,
     plan_merge_naming,
     preview_merge,
     undo_inline_merge,
@@ -819,13 +820,15 @@ def merge_preview(
             "speakerId": str(target_speaker.id) if target_speaker else None,
             "speakerName": target_speaker.display_name if target_speaker else display_name,
             "turnsMoved": preview.total_turns,
-            # The lines whose speaker the merge changes (#872): every line of a
-            # merged voice that does not already resolve to the target. A new
-            # speaker changes them all.
-            "linesMoved": sum(
-                impact.segment_count
-                for impact in preview.labels
-                if target_speaker is None or impact.current_speaker_id != target_speaker.id
+            # The editor lines whose speaker the merge changes (#872), counted
+            # per line and split piece: see merge.lines_moved.
+            "linesMoved": lines_moved(
+                session,
+                run_id,
+                [impact.label for impact in preview.labels],
+                target_speaker.id
+                if target_speaker is not None
+                else (naming.speaker_id if naming is not None else None),
             ),
             "expected": json.loads(expected),
             "naming": _plan_json(naming, settings) if naming is not None else None,

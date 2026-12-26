@@ -28,6 +28,7 @@ from voxint.db.models import (
     AdjudicationDecision,
     Speaker,
     SpeakerEmbedding,
+    TranscriptSegment,
 )
 
 _CSRF_KEY = "review-api-test-csrf-key"
@@ -706,3 +707,106 @@ def test_merge_preview_into_a_new_name_moves_every_line(
     data = resp.json()
     assert data["turnsMoved"] == 4
     assert data["linesMoved"] == 3
+
+
+# ---- linesMoved counts each line's own speaker (#872) -------------------------
+
+
+def _segment_id(session_factory: sessionmaker[Session], run_id: uuid.UUID, index: int) -> uuid.UUID:
+    with session_factory() as session:
+        return session.execute(
+            select(TranscriptSegment.id).where(
+                TranscriptSegment.pipeline_run_id == run_id,
+                TranscriptSegment.segment_index == index,
+            )
+        ).scalar_one()
+
+
+def _add_speaker(session_factory: sessionmaker[Session], name: str) -> uuid.UUID:
+    with session_factory() as session:
+        speaker = Speaker(display_name=name)
+        session.add(speaker)
+        session.commit()
+        return speaker.id
+
+
+def _relabel(
+    client: TestClient,
+    run_id: uuid.UUID,
+    seg_id: uuid.UUID,
+    token: str,
+    speaker_id: uuid.UUID,
+    **word_range: int,
+) -> None:
+    resp = client.post(
+        f"/review/{run_id}/segments/{seg_id}/relabel",
+        data={
+            "token": token,
+            "nonce": uuid.uuid4().hex,
+            "action": "assign",
+            "speaker_id": str(speaker_id),
+            **{key: str(value) for key, value in word_range.items()},
+        },
+        headers=HX,
+    )
+    assert resp.status_code == 200, resp.text
+
+
+def _lines_moved(client: TestClient, run_id: uuid.UUID, token: str, target: str) -> int:
+    data = {"token": token, "labels": ["S0", "S1"], "target": target}
+    if target == "new":
+        data["new_name"] = "Ada"
+    resp = client.post(f"/review/{run_id}/merge/preview", data=data, headers=HX)
+    assert resp.status_code == 200, resp.text
+    return int(resp.json()["linesMoved"])
+
+
+def test_lines_moved_skips_a_line_with_its_own_speaker(
+    client: TestClient, session_factory: sessionmaker[Session], media_root: Path
+) -> None:
+    """A "Just this line" choice outranks the label ruling the merge writes,
+    so that line keeps its speaker and is not counted."""
+    with session_factory() as session:
+        run_id = seed_run(session, media_root)
+    other = _add_speaker(session_factory, "Other Person")
+    token = claim_token(client, run_id)
+    _relabel(client, run_id, _segment_id(session_factory, run_id, 0), token, other)
+
+    # Three lines; the overridden S0 line stays with Other Person.
+    assert _lines_moved(client, run_id, token, "new") == 2
+
+
+def test_lines_moved_counts_each_split_piece(
+    client: TestClient, session_factory: sessionmaker[Session], media_root: Path
+) -> None:
+    """A split line shows as separate pieces in the editor, so each piece is
+    a line; a piece with its own speaker stays put."""
+    with session_factory() as session:
+        run_id = seed_run(session, media_root)
+        known_id = session.execute(select(Speaker.id)).scalars().one()
+        seg = session.execute(
+            select(TranscriptSegment).where(
+                TranscriptSegment.pipeline_run_id == run_id,
+                TranscriptSegment.segment_index == 1,
+            )
+        ).scalar_one()
+        seg.words = [
+            {"start": 10.0, "end": 10.4, "word": "hi", "confidence": 0.9},
+            {"start": 10.5, "end": 10.9, "word": " back", "confidence": 0.9},
+        ]
+        seg_id = seg.id
+        session.commit()
+    token = claim_token(client, run_id)
+    split = client.post(
+        f"/review/{run_id}/segments/{seg_id}/split", data={"token": token, "word_index": 1}
+    )
+    assert split.status_code == 200, split.text
+
+    # S0's two lines already resolve to Known Voice; S1's one line is now two pieces.
+    assert _lines_moved(client, run_id, token, str(known_id)) == 2
+
+    other = _add_speaker(session_factory, "Other Person")
+    _relabel(
+        client, run_id, seg_id, token, other, start_word_index=1, end_word_index=2
+    )
+    assert _lines_moved(client, run_id, token, str(known_id)) == 1
