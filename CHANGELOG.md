@@ -80,6 +80,23 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   the line with the word nearest the boundary outlined, scrolled into view.
   The cut still waits for your click. Once the piece has a speaker, the card
   says who it went to and moves on to the voice's next turn.
+- **The download menu fits the recording** (#833). The enhanced downloads
+  show only when this recording has cleaned-up wording, from the language
+  model or your corrections list. A partly cleaned run still offers them. When
+  nothing changed the words, the enhanced copy would only repeat the raw one,
+  so the menu offers the reviewed and raw text and says there is no enhanced
+  version (or that there is none yet, while the run is still working). The
+  reading view's **enhanced** tab follows the same rule. When the transcript
+  and subtitle files would still call someone **Voice 2**, the menu says so
+  and, for anyone who can edit, links to the editor to name them. It says
+  nothing when every voice has a name.
+- **The plain-text reading copy in the download menu is laid out in speaker
+  turns** (#833), with a blank line between paragraphs, the same layout as the
+  Markdown reading copy. The menu link now asks for `style=turns`. No export
+  output changes: a `txt` export without a style keeps one line per segment,
+  on every route and in the CLI.
+- **The reading view is titled with the recording's name** (#833), in the page
+  heading and the browser tab, instead of the run's short id.
 
 - **Calmer Runs, Settings, Explore, Home and Speakers pages** (UX audit, second
   batch). With AI clean-up switched off, the Runs page shows one quiet line

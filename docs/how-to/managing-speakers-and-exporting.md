@@ -183,8 +183,8 @@ Click **Read on screen** in the Download transcript menu. This opens a clean
 reading view laid out like a conversation: each time the speaker changes, a new
 paragraph starts with that person's name in bold. A long turn is broken into
 paragraphs at pauses, and none of the per-line clutter of the review player
-shows. It is the quickest way to read a finished transcript or share your screen
-with someone.
+shows. The page is titled with the recording's name. It is the quickest way to
+read a finished transcript or share your screen with someone.
 
 Speakers are worked out word by word from the recording's timing, so two people
 trading short remarks are kept apart even when the transcriber put them in one
@@ -231,11 +231,21 @@ If you need the enhanced or raw wording instead, expand **Other text variants**
 at the bottom of the picker:
 
 - **Reviewed** is the text as you approved it, the everyday choice.
-- **Enhanced** is the cleaned-up wording from before you reviewed it.
+- **Enhanced** is the cleaned-up wording from before you reviewed it. It is
+  listed only when this recording has cleaned-up wording, from the language
+  model or your corrections list. Otherwise the menu says there is no enhanced
+  version, and the reading view has no **enhanced** tab.
 - **Raw** is the exact words the transcriber produced.
 
 Plain text and Markdown also offer a **reading copy** (no timestamps) alongside
-the **timed** version.
+the **timed** version. The plain-text reading copy is laid out like the
+Markdown one: a paragraph per speaker turn, with a blank line between them.
+
+If some voices in the recording have no name yet, the menu says so before you
+download, for example "One voice has no name yet, so the transcript and
+subtitle files call it Voice 2." Click **Name it in the editor** (or **Name
+them**) to give them names first. The note goes away once every voice is
+named.
 
 Each file is named after the recording and the copy it is, so two downloads
 never overwrite each other. For a recording called `interview.wav`, the reading
