@@ -12,7 +12,9 @@
 {% for error in features_errors %}
   <p class="notice" role="alert">{{ error }}</p>
 {% endfor %}
-{% for flag in feature_flags %}
+{#- On the tabbed General page the expert flags render in the Advanced
+    disclosure instead (_features_advanced.html); the legacy flat page lists all. -#}
+{% for flag in (feature_flags|rejectattr("advanced")|list if features_split_advanced else feature_flags) %}
   {{ tri_switch(
        name=flag.name,
        label=flag.label,

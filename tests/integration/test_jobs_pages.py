@@ -17,6 +17,7 @@ import re
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from secrets import token_urlsafe
 
 import httpx
 import pytest
@@ -25,12 +26,15 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tests.integration.conftest import seed_onboarded
 from voxint.api.app import create_app
+from voxint.api.auth import SESSION_COOKIE, create_session, new_session_token
 from voxint.api.resource_status import (
     _reset_cache_for_tests,
     collect_resource_status,
 )
+from voxint.app_settings import get_or_create
 from voxint.config import Settings
-from voxint.db.models import MediaItem, PipelineRun, RunStatus
+from voxint.db.models import MediaItem, PipelineRun, RunStatus, UserRole
+from voxint.users import create_user
 
 CREDS = ("reviewer", "s3cret")
 
@@ -181,6 +185,194 @@ def test_runs_page_uses_cached_service_degradation_for_banner_and_strip(
     assert "Pipeline idle" in response.text
     assert "Transcription is paused." in response.text
     assert "paused: transcriber is down" in response.text
+
+
+# ---- /runs AI clean-up note vs warning (UX audit P8) ----
+
+
+def _ai_client(
+    session_factory: sessionmaker[Session],
+    tmp_path: Path,
+    *,
+    row_llm_enabled: bool,
+    env_llm_enabled: bool,
+    **endpoint: str,
+) -> TestClient:
+    settings = Settings(
+        voxint_user=CREDS[0],
+        voxint_password=CREDS[1],
+        media_root=tmp_path,
+        llm_enabled=env_llm_enabled,
+        **endpoint,  # type: ignore[arg-type]
+    )
+    client = TestClient(
+        create_app(settings=settings, session_factory=session_factory),
+        follow_redirects=False,
+    )
+    client.auth = CREDS
+    seed_onboarded(session_factory, llm_enabled=row_llm_enabled)
+    return client
+
+
+_OLD_BANNERS = ("Enrichment is paused", "local AI model is off")
+
+
+def test_runs_ai_off_by_choice_shows_one_muted_note(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    # The row says off even though env says on: the row wins (issue #10), so
+    # the page must read the effective value, not the env default.
+    client = _ai_client(session_factory, tmp_path, row_llm_enabled=False, env_llm_enabled=True)
+    response = client.get("/runs")
+    assert response.status_code == 200
+    body = response.text
+    assert body.count("data-ai-cleanup-off") == 1
+    assert "Optional AI clean-up is off." in body
+    assert 'href="http://testserver/settings/ai">Settings &gt; AI</a>' in body
+    assert "AI clean-up has no model to use." not in body
+    for old in _OLD_BANNERS:
+        assert old not in body
+    strip = client.get("/runs/progress-strip")
+    assert "Enhance &amp; match paused" not in strip.text
+
+
+def test_runs_ai_on_without_a_model_warns(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    # Enabled in the UI, env off, default endpoint and no key: nothing to run on.
+    client = _ai_client(session_factory, tmp_path, row_llm_enabled=True, env_llm_enabled=False)
+    body = client.get("/runs").text
+    assert "AI clean-up has no model to use." in body
+    assert 'href="/settings/ai">Open AI settings</a>' in body
+    assert "data-ai-cleanup-off" not in body
+    for old in _OLD_BANNERS:
+        assert old not in body
+
+
+def test_runs_ai_on_with_a_configured_endpoint_shows_nothing(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    client = _ai_client(
+        session_factory,
+        tmp_path,
+        row_llm_enabled=True,
+        env_llm_enabled=True,
+        llm_base_url="http://127.0.0.1:9/v1",
+    )
+    body = client.get("/runs").text
+    assert "AI clean-up has no model to use." not in body
+    assert "data-ai-cleanup-off" not in body
+    for old in _OLD_BANNERS:
+        assert old not in body
+
+
+
+@pytest.mark.parametrize(
+    ("bundled_endpoint", "warns"),
+    [
+        # The bundle flag alone is inert: compose never injected its endpoint.
+        ({}, True),
+        (
+            {
+                "llm_bundled_base_url": "http://127.0.0.1:9/v1",
+                "llm_bundled_model": "bundled-model",
+            },
+            False,
+        ),
+    ],
+)
+def test_runs_ai_bundle_counts_only_when_its_endpoint_is_injected(
+    session_factory: sessionmaker[Session],
+    tmp_path: Path,
+    bundled_endpoint: dict[str, str],
+    warns: bool,
+) -> None:
+    """Review of UX batch 2: the READY vs NO_MODEL boundary for the bundle."""
+    client = _ai_client(
+        session_factory,
+        tmp_path,
+        row_llm_enabled=True,
+        env_llm_enabled=False,
+        **bundled_endpoint,
+    )
+    with session_factory() as session:
+        row = get_or_create(session, llm_enabled_default=False)
+        row.llm_bundled_enabled = True
+        session.commit()
+    body = client.get("/runs").text
+    assert ("AI clean-up has no model to use." in body) is warns
+
+
+def test_runs_ai_warns_when_the_budget_no_longer_fits(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """Review of UX batch 2: with the run budget past the stage lease the worker
+    skips clean-up on every run (apply_run_preferences), so the page says so."""
+    client = _ai_client(
+        session_factory,
+        tmp_path,
+        row_llm_enabled=True,
+        env_llm_enabled=False,
+        llm_base_url="http://127.0.0.1:9/v1",
+        llm_run_budget_seconds=10**7,  # type: ignore[arg-type]
+    )
+    body = client.get("/runs").text
+    assert "AI clean-up is skipped on every run." in body
+    assert "LLM_RUN_BUDGET_SECONDS" in body
+    assert "AI clean-up has no model to use." not in body
+
+
+def _member_client(
+    session_factory: sessionmaker[Session], tmp_path: Path, role: UserRole
+) -> TestClient:
+    seed_onboarded(session_factory, llm_enabled=False)
+    with session_factory() as session:
+        # The first account is always made an admin, so seed one first.
+        create_user(session, username="owner", password=token_urlsafe(16))
+        member = create_user(
+            session, username="member", password=token_urlsafe(16), role=role
+        )
+        session.commit()
+        cookie = new_session_token()
+        create_session(session, user_id=member.id, token=cookie, ttl_seconds=3600)
+        session.commit()
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        voxint_multi_user=True,
+        voxint_user="ignored",
+        voxint_password="ignored",
+        media_root=tmp_path,
+    )
+    return TestClient(
+        create_app(settings=settings, session_factory=session_factory),
+        cookies={SESSION_COOKIE: cookie},
+        follow_redirects=False,
+    )
+
+
+@pytest.mark.parametrize("role", [UserRole.REVIEWER, UserRole.VIEWER])
+def test_runs_settings_links_are_admin_only(
+    session_factory: sessionmaker[Session], tmp_path: Path, role: UserRole
+) -> None:
+    """Review of UX batch 2: Settings (Status included) is admin-only, so other
+    roles get "ask an admin" text instead of links that would 403."""
+    client = _member_client(session_factory, tmp_path, role)
+    assert client.get("/settings/status").status_code == 403
+    body = client.get("/runs").text
+    assert "Optional AI clean-up is off. An admin can turn it on in Settings &gt; AI." in body
+    assert 'href="http://testserver/settings/ai"' not in body
+    assert 'href="http://testserver/settings/status"' not in body
+    assert 'href="/settings/status"' not in body
+    assert 'href="/settings/ai"' not in body
+
+
+def test_runs_settings_links_show_for_admins(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    client = _member_client(session_factory, tmp_path, UserRole.ADMIN)
+    body = client.get("/runs").text
+    assert 'href="http://testserver/settings/ai">Settings &gt; AI</a>' in body
+    assert 'href="http://testserver/settings/status">Pipeline status</a>' in body
 
 
 # ---- /jobs redirect tests ----

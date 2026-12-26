@@ -170,32 +170,31 @@ class TestHeuristicSeconds:
 
 class TestDegradedStages:
     def test_transcription_down(self) -> None:
-        assert degraded_stages([("transcription", False)], llm_enabled=True) == {
+        assert degraded_stages([("transcription", False)]) == {
             "transcribe": "transcriber is down"
         }
 
     def test_diarization_and_embedding_down(self) -> None:
         assert degraded_stages(
             [("diarization", False), ("speaker embedding", False)],
-            llm_enabled=True,
         ) == {"diarize_embed": "voice separation is down and speaker matching is down"}
 
     def test_only_embedding_down(self) -> None:
-        assert degraded_stages([("speaker embedding", False)], llm_enabled=True) == {
+        assert degraded_stages([("speaker embedding", False)]) == {
             "diarize_embed": "speaker matching is down"
         }
 
-    def test_llm_disabled_with_services_up(self) -> None:
+    def test_ai_cleanup_never_marks_a_stage_paused(self) -> None:
+        # AI clean-up is best-effort and never pauses Enhance & match, so the
+        # strip carries no reason for it whatever the setting (UX audit P8).
         services = [(name, True) for name in _SERVICE_STAGE]
-        assert degraded_stages(services, llm_enabled=False) == {
-            "enhance_match": "local AI model is off"
-        }
+        assert degraded_stages(services) == {}
 
     def test_missing_telemetry_does_not_degrade(self) -> None:
-        assert degraded_stages([], llm_enabled=None) == {}
+        assert degraded_stages([]) == {}
 
     def test_unknown_service_ignored(self) -> None:
-        assert degraded_stages([("future service", False)], llm_enabled=True) == {}
+        assert degraded_stages([("future service", False)]) == {}
 
     def test_service_mapping_matches_probe_names(self) -> None:
         assert set(_SERVICE_STAGE) <= {name for name, _ in health_probe._SERVICES}

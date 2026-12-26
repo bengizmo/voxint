@@ -8,7 +8,12 @@ from sqlalchemy.orm import Session
 
 from voxint.clients.base import TranscriptionSegment, TranscriptionWord
 from voxint.db.models import PipelineRun, TranscriptSegment
+from voxint.pipeline.stage_metrics import record_stage_metric
 from voxint.pipeline.stages.context import StageContext, normalized_audio_path
+
+# StageRun.metrics key for the whisper batch sizes and out-of-memory retry of
+# this attempt's decode (#838).
+ASR_BATCHING_METRICS_KEY = "asr_batching"
 
 
 def _overlap(a_start: float, a_end: float, b_start: float, b_end: float) -> float:
@@ -96,6 +101,11 @@ def run(ctx: StageContext, session: Session, run_id: uuid.UUID) -> None:
         # stamp survives a later failed attempt's rollback.
         pipeline_run.detected_language = result.language
         pipeline_run.detected_language_probability = result.language_probability
+    # Batch provenance (#838) lives on this attempt's StageRun, not the run:
+    # it describes one decode, and the engine stores it only when the attempt
+    # completes. Absent when the service predates the field or did not batch.
+    if result.batching is not None:
+        record_stage_metric(session, ASR_BATCHING_METRICS_KEY, result.batching.as_metrics())
     session.execute(
         delete(TranscriptSegment).where(TranscriptSegment.pipeline_run_id == run_id)
     )

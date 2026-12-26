@@ -2,9 +2,10 @@
    Read-only in v1; the runner is CLI-driven. #}
 <section id="benchmark" aria-labelledby="benchmark-heading">
 <h2 id="benchmark-heading">Benchmark</h2>
-<p class="muted">Run the built-in benchmark corpus through the pipeline
-   to measure transcription accuracy (WER) and throughput. Compare results
-   across configuration changes or hardware upgrades.</p>
+<p class="muted">Run the built-in set of test recordings through the pipeline
+   to measure transcription accuracy and speed. Accuracy is the word error rate
+   (WER): the share of words the transcript gets wrong, so lower is better.
+   Compare results after a configuration change or a hardware upgrade.</p>
 
 {% if benchmark_runs %}
 <table class="runs-table" role="grid">

@@ -42,6 +42,15 @@ review and merge them if appropriate.
 ![The speaker roster: a table of enrolled speakers with initials badges, status
 chips, and voice match percentages.](../images/speakers.png)
 
+Some temporary voices end up with nothing to show: a **Voice 4** that Voxint saved
+from a recording you later ran again, for example, where the new run no longer
+uses it. The roster hides these **unused voices** (saved by Voxint itself, still
+on a temporary name, and in no current recording) so they don't crowd the page,
+and says how many it hid. A speaker you added yourself always shows, whatever
+its name. Click **Show unused voices** to see them. If a hidden voice sounds like
+another speaker, the to-do strip still lists the pair and marks the hidden one. Nothing is deleted: a hidden voice still matches
+future recordings, and you can name, merge or archive it like any other.
+
 Click **Open** on any row to see the speaker's detail page, which shows stat
 tiles (recordings, speaking time, segments, match strength, first and last
 heard), a profile panel, and a heard-in table listing every recording the

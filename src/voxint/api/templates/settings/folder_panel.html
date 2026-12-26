@@ -12,7 +12,7 @@
 
   <h3>Watched folders</h3>
   {% if not folder_rows %}
-    <p class="muted">No folders are registered yet — browse below and add one.</p>
+    <p class="muted">No folders are registered yet. Browse below and add one.</p>
   {% else %}
     <ul class="registered-folders">
       {% for f in folder_rows %}
@@ -59,19 +59,19 @@
       {% endfor %}
     </ul>
     {% if not folder_packs_available %}
-    <p class="muted">Domain packs can't be listed right now, so pack selection is
-       disabled — check your <code>DOMAIN_PACKS_DIR</code> / <code>DOMAIN_PACK_PATH</code>
-       configuration.</p>
+    <p class="muted">Domain packs can't be listed right now, so domain pack selection
+       is turned off. Check the <code>DOMAIN_PACKS_DIR</code> and
+       <code>DOMAIN_PACK_PATH</code> settings in your <code>.env</code>.</p>
     {% endif %}
   {% endif %}
 
   <h3>Add a folder</h3>
   {% set L = folder_listing %}
   {% if L.root_missing %}
-    <p class="notice">Your media root doesn't exist yet — create it, then reload.</p>
+    <p class="notice">Your media root doesn't exist yet. Create it, then reload.</p>
   {% else %}
     {% if L.invalid_path %}
-    <p class="notice" role="status">That folder isn't available — showing your media root instead.</p>
+    <p class="notice" role="status">That folder isn't available, so your media root is shown instead.</p>
     {% endif %}
 
     <nav class="breadcrumbs" aria-label="Folder path">
@@ -133,7 +133,7 @@
     {% endif %}
 
     {% if L.truncated %}
-    <p class="muted">Showing the first {{ L.entries|length }} sub-folders — this
+    <p class="muted">Showing the first {{ L.entries|length }} sub-folders. This
        directory has more. Use “go to folder” below to jump straight to one.</p>
     {% endif %}
 
