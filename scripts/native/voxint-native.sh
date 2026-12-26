@@ -1291,6 +1291,19 @@ require_macos() {
   [ "${VOXINT_NATIVE_LIB:-}" = "1" ] && return 0
   [ "$(uname -s)" = "Darwin" ] || fail "the native tier is macOS-only (this is $(uname -s))"
   [ "$(uname -m)" = "arm64" ] || fail "the native tier needs Apple Silicon (this is $(uname -m))"
+  require_model_tier_macos
+}
+
+# The model services need macOS 14 or later (#860). Check before any Homebrew
+# or database work, so an older Mac is refused up front rather than after a
+# half install. The rule lives in the metal launcher; ask it through its
+# library seam rather than keep a second copy here.
+require_model_tier_macos() {
+  local problem
+  models_delegated || return 0
+  problem=$(VOXINT_METAL_LIB=1 bash -c 'source "$1" && macos_version_problem' _ "$(metal_script)") \
+    || fail "could not check the macOS version with $(metal_script)"
+  [ -z "$problem" ] || fail "$problem"
 }
 
 require_tools() {

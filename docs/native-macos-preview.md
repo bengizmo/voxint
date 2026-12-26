@@ -19,7 +19,7 @@ whisper/pyannote/titanet.
 
 ## What you need
 
-- macOS on **Apple Silicon** (arm64).
+- macOS 14 or later on **Apple Silicon** (arm64).
 - [Homebrew](https://brew.sh): the launcher `brew install`s `postgresql@17`,
   `pgvector`, and `redis` (their binaries only; the cluster it runs is its own).
 - [uv](https://docs.astral.sh/uv/): builds the Python venvs.

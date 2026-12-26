@@ -852,3 +852,87 @@ def test_agent_install_explains_a_switched_off_agent(tmp_path: Path) -> None:
     assert proc.returncode != 0
     assert "macOS has com.voxint.metal.whisper switched off" in proc.stderr
     assert f"launchctl enable gui/{os.getuid()}/com.voxint.metal.whisper" in proc.stderr
+
+
+# --------------------------------------------------------------------------- #
+# require_macos: Apple Silicon on macOS 14 or later (#860)
+# --------------------------------------------------------------------------- #
+def _require_macos(
+    home: Path, kernel: str, machine: str, version_cmd: str
+) -> subprocess.CompletedProcess[str]:
+    stubs = (
+        f'uname() {{ case "$1" in -s) printf "{kernel}\\n" ;; '
+        f'-m) printf "{machine}\\n" ;; esac; }}\n'
+        f"sw_vers() {{ {version_cmd}; }}\n"
+    )
+    return run_lib(home, stubs + "require_macos && echo OK")
+
+
+@pytest.mark.parametrize("version", ["14.0", "15.7.1", "26.5.2"])
+def test_require_macos_accepts_macos_14_and_later(tmp_path: Path, version: str) -> None:
+    proc = _require_macos(tmp_path, "Darwin", "arm64", f'printf "{version}\\n"')
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "OK"
+
+
+@pytest.mark.parametrize("version", ["13.7.8", "12.6", "11.0", "9.9"])
+def test_require_macos_refuses_older_macos_with_the_version(tmp_path: Path, version: str) -> None:
+    proc = _require_macos(tmp_path, "Darwin", "arm64", f'printf "{version}\\n"')
+    assert proc.returncode == 1
+    assert "OK" not in proc.stdout
+    assert f"needs macOS 14 or later (this Mac runs macOS {version})" in proc.stderr
+
+
+@pytest.mark.parametrize(
+    ("version_cmd", "message"),
+    [
+        ("return 1", "could not read the macOS version (sw_vers failed)"),
+        ('printf "\\n"', "could not read the macOS version (sw_vers said '')"),
+        ('printf "Sonoma\\n"', "could not read the macOS version (sw_vers said 'Sonoma')"),
+    ],
+)
+def test_require_macos_refuses_an_unreadable_version(
+    tmp_path: Path, version_cmd: str, message: str
+) -> None:
+    proc = _require_macos(tmp_path, "Darwin", "arm64", version_cmd)
+    assert proc.returncode == 1
+    assert message in proc.stderr
+
+
+def test_require_macos_still_refuses_linux_and_intel_first(tmp_path: Path) -> None:
+    linux = _require_macos(tmp_path, "Linux", "x86_64", 'printf "15.0\\n"')
+    assert linux.returncode == 1 and "macOS-only (this is Linux)" in linux.stderr
+    intel = _require_macos(tmp_path, "Darwin", "x86_64", 'printf "15.0\\n"')
+    assert intel.returncode == 1 and "needs Apple Silicon (this is x86_64)" in intel.stderr
+
+
+def test_macos_version_problem_ignores_system_version_compat(tmp_path: Path) -> None:
+    # With SYSTEM_VERSION_COMPAT=1 a real sw_vers reports 10.16; the helper
+    # must ask with it set to 0.
+    stub = (
+        'sw_vers() { if [ "${SYSTEM_VERSION_COMPAT:-}" = 0 ]; then printf "15.1\\n"; '
+        'else printf "10.16\\n"; fi; }\n'
+    )
+    proc = run_lib(
+        tmp_path,
+        stub + 'p=$(macos_version_problem); printf "[%s]" "$p"',
+        {"SYSTEM_VERSION_COMPAT": "1"},
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout == "[]"
+
+
+@pytest.mark.parametrize(
+    ("version", "line"),
+    [
+        ("15.1", "[PASS] macOS 14 or later"),
+        ("13.7.8", "[FAIL] the metal tier needs macOS 14 or later (this Mac runs macOS 13.7.8)"),
+    ],
+)
+def test_doctor_reports_the_macos_version(tmp_path: Path, version: str, line: str) -> None:
+    stubs = (
+        'uname() { case "$1" in -s) printf "Darwin\\n" ;; -m) printf "arm64\\n" ;; esac; }\n'
+        f'sw_vers() {{ printf "{version}\\n"; }}\n'
+    )
+    proc = run_lib(tmp_path, stubs + "cmd_doctor")
+    assert line in proc.stdout + proc.stderr

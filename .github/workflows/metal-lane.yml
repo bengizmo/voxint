@@ -110,6 +110,12 @@ jobs:
         # provenance sha256s, vendored pyannote config generated and
         # param-checked. Free smoke coverage of `setup` itself on macOS.
         run: ./scripts/metal/voxint-metal.sh setup
+      - name: Record the whisper venv's numerics libraries
+        # The launcher installs quietly; this puts what Gate M measured in the
+        # log (#860: these resolve on the Mac at install time).
+        run: |
+          uv pip freeze --python "$HOME/.voxint-metal/venvs/whisper/bin/python" \
+            | grep -iE '^(ctranslate2|onnxruntime|av|tokenizers|faster-whisper|numpy)=='
       - name: Inject pytest into the service venvs
         # The parity modules run in-process from each venv (the documented
         # Gate M flow); pytest is the only addition to the shipped pins.

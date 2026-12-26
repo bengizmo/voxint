@@ -6,6 +6,15 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Fixed
+- **The Mac (metal tier) whisper install pins its speech-detection, decode
+  and tokenizer libraries** (#860). Its environment now pins onnxruntime
+  1.32.0, av 18.1.1 and tokenizers 0.23.3 beside ctranslate2, the versions the
+  macOS test lane measured. They used to resolve on your Mac at install time, so
+  two installs a week apart could get different builds. The metal tier now
+  says up front that it needs macOS 14 or later: on macOS 13, setup used to stop
+  partway through, trying to build av from source.
+
 ## [0.53.0] - 2026-12-26
 
 ### Added

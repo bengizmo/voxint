@@ -673,6 +673,39 @@ class TestWhisperFlavorPinParity:
         assert "onnxruntime-gpu" not in rocm_names
         assert "ctranslate2" not in rocm_names, "rocm installs ctranslate2 from its pinned wheel"
 
+    def test_metal_requirements_pin_the_numerics_libraries(self) -> None:
+        # #860: the native macOS venv resolves on the user's Mac at install
+        # time, so a floating pin moves with the install date. These are the
+        # versions the macOS 15 Gate M run measured (and the CPU image's
+        # Python 3.11 set); a move needs Gate M first.
+        import re
+
+        from tests.contracts.conftest import REPO_ROOT
+
+        text = (REPO_ROOT / "services" / "whisper" / "requirements.metal.txt").read_text()
+
+        def norm(name: str) -> str:
+            return re.sub(r"[-_.]+", "-", name).lower()
+
+        lines = [
+            line.split("#", 1)[0].strip()
+            for line in text.splitlines()
+            if line.split("#", 1)[0].strip()
+        ]
+        names = [norm(re.split(r"[\s;\[<>=!~]", line, maxsplit=1)[0]) for line in lines]
+        for pkg, pin in {
+            "ctranslate2": "ctranslate2==4.8.1",
+            "onnxruntime": "onnxruntime==1.32.0",
+            "av": "av==18.1.1",
+            "tokenizers": "tokenizers==0.23.3",
+        }.items():
+            found = [line for line, name in zip(lines, names, strict=True) if name == pkg]
+            assert found == [pin], (
+                f"services/whisper/requirements.metal.txt must pin {pin}, found {found}; "
+                "a move needs Gate M first"
+            )
+        assert "onnxruntime-gpu" not in names, "the metal venv uses CPU onnxruntime only"
+
     def test_every_flavor_is_torch_free(self) -> None:
         # #701: no whisper flavor installs torch. faster-whisper 1.2.x runs its
         # Silero VAD on onnxruntime, CTranslate2 loads cuBLAS from the CUDA base
