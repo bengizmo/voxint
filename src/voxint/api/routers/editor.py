@@ -210,7 +210,9 @@ def media_detail_page(
                 session, run_id, lines, palette, capability, settings,
                 export_turns=segment_turn_slices(turns),
             )
-            menu_facts = export_menu_facts(session, selected_run_obj, emissions, turns)
+            menu_facts = export_menu_facts(
+                session, selected_run_obj, emissions, turns, count_marks=True,
+            )
             island_props["mediaId"] = str(media_id)
             island_props["reviewToken"] = str(token) if claim_valid else None
             island_props["initialProgress"] = {

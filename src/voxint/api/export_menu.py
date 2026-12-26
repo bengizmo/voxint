@@ -154,14 +154,17 @@ def export_menu_facts(
     run: PipelineRun,
     emissions: Sequence[Emission],
     corrected_turns: Sequence[SpeakerTurn],
+    *,
+    count_marks: bool = False,
 ) -> ExportMenuFacts:
-    """Both facts for one run, from the caller's own walk.
+    """The facts for one run, from the caller's own walk.
 
     ``corrected_turns`` are the unfiltered turns over the corrected text, the
-    attribution every corrected download prints.
+    attribution every corrected download prints. ``count_marks`` (the editor,
+    whose menu applies the marks) loads the Omit marks; other callers get 0.
     """
     voices = unnamed_voices(session, export_identities(emissions, corrected_turns))
-    omits = omit_marks(session, run.id)
+    omits = omit_marks(session, run.id) if count_marks else {}
     marked = {key[0] for key in omits}
     placed = {
         (anchor.segment_id, anchor.token_start, anchor.token_end)

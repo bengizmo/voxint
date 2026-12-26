@@ -1221,8 +1221,12 @@ How it is built:
   format: the turns layouts run the filler pass with every filler kept, and
   the segment layouts (timed `txt`, `style=clock`, `md` blocks, `srt`, `vtt`,
   `json`) remove the marked words from each line under the same punctuation
-  and capitalisation rules. A line or turn left with no words is dropped, and
-  `srt` cues are numbered again. Keep marks change nothing without a filler
+  and capitalisation rules. When a line's first or last words go, its times
+  move to the kept words' timings, as the turns layouts time a turn by its
+  words, so a subtitle cue, a timed line and the JSON `start_seconds` and
+  `end_seconds` match "Markdown with times". A split piece or a line with its
+  own speaker ruling keeps its interval in every layout. A line or turn left
+  with no words is dropped, and `srt` cues are numbered again. Keep marks change nothing without a filler
   list. With `fillers=drop` the marks apply already, so adding `marks=apply`
   changes nothing. A run with no omit mark gives the same bytes with or without
   it. The editor's download menu adds `marks=apply` to its reviewed text links

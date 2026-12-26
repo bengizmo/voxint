@@ -171,7 +171,9 @@ def test_default_exports_are_byte_identical_everywhere(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Marks present, no ``marks`` parameter: the console, the API and the CLI
-    print the unmarked words exactly as before, and ``marks=ignore`` matches."""
+    agree byte for byte and still print the marked word, and ``marks=ignore``
+    matches. Bytes from before this change are pinned by the existing golden
+    export tests; this one pins that the three transports did not drift."""
     with session_factory() as session:
         _media, run_id, (first, _second) = _seed(session)
         mark(session, run_id, first, 1, WordMarkAction.OMIT)
@@ -398,9 +400,174 @@ def test_a_stale_omit_mark_is_named_in_the_menu(session_factory: sessionmaker[Se
     assert "Downloads leave out 1 word you marked." in menu
     assert (
         "1 word you marked no longer matches its line, so it is left in."
-        " Open the line to mark it again."
+        " Press Clear on that line, then mark the word again."
     ) in menu
     # The menu's own links download without a 409.
     for link in _menu_links(html):
         if "marks=apply" in link:
             assert client.get(link.replace("&amp;", "&")).status_code == 200
+
+
+# ------------------------------------------------------------------ timing and combinations
+
+
+def _json_line(text: str, index: int = 0) -> dict[str, object]:
+    import json
+
+    line: dict[str, object] = json.loads(text)[index]
+    return line
+
+
+def test_edge_omits_narrow_every_format_to_the_kept_words(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Leaving out a line's first and last words moves its times to the kept
+    words in every format, as the Markdown with times already did."""
+    with session_factory() as session:
+        _media, run_id, (first, _second) = _seed(session)
+        mark(session, run_id, first, 0, WordMarkAction.OMIT)  # "Um," 0-1 s
+        mark(session, run_id, first, 4, WordMarkAction.OMIT)  # "now." 4-5 s
+    client = _client(session_factory)
+
+    def get(fmt: str, query: str) -> str:
+        response = client.get(f"/review/{run_id}/export.{fmt}?{query}&marks=apply")
+        assert response.status_code == 200
+        return response.text
+
+    line = _json_line(get("json", "text=corrected"))
+    assert (line["start_seconds"], line["end_seconds"]) == (1.0, 4.0)
+    assert "00:00:01,000 --> 00:00:04,000" in get("srt", "text=corrected")
+    assert "00:00:01.000 --> 00:00:04.000" in get("vtt", "text=corrected")
+    assert get("txt", "text=corrected&style=clock").startswith("[0:01] Voice 1:")
+    assert get("txt", "text=corrected").startswith("[     1.00      4.00] Voice 1:")
+    assert "00:01" in get("md", "text=corrected").split("Voice 1")[0]
+    # The second line, untouched, keeps its own times.
+    assert _json_line(get("json", "text=corrected"), 1)["start_seconds"] == 6.0
+
+
+def test_a_middle_omit_keeps_the_line_times(session_factory: sessionmaker[Session]) -> None:
+    with session_factory() as session:
+        _media, run_id, (first, _second) = _seed(session)
+        mark(session, run_id, first, 2, WordMarkAction.OMIT)
+    client = _client(session_factory)
+    plain = _json_line(client.get(f"/review/{run_id}/export.json").text)
+    marked = _json_line(client.get(f"/review/{run_id}/export.json?marks=apply").text)
+    assert (marked["start_seconds"], marked["end_seconds"]) == (
+        plain["start_seconds"], plain["end_seconds"],
+    )
+    assert marked["text"] != plain["text"]
+
+
+def test_a_split_piece_keeps_its_times_like_the_turns_export(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """A split piece is one coarse unit in every layout: its times stay the piece's."""
+    from voxint.adjudication.splits import record_split
+
+    with session_factory() as session:
+        _media, run_id, (first, _second) = _seed(session)
+        parent = session.get(TranscriptSegment, first)
+        assert parent is not None
+        record_split(session, parent=parent, word_index=2, operator="test")
+        session.commit()
+        mark(session, run_id, first, 2, WordMarkAction.OMIT)  # "we", first word of piece 2
+    client = _client(session_factory)
+    plain = client.get(f"/review/{run_id}/export.json").text
+    marked = client.get(f"/review/{run_id}/export.json?marks=apply").text
+    assert "we start" in plain and "we start" not in marked
+    assert _json_line(marked, 1)["start_seconds"] == _json_line(plain, 1)["start_seconds"]
+
+
+def test_marks_apply_with_repeats_drop(session_factory: sessionmaker[Session]) -> None:
+    with session_factory() as session:
+        media = MediaItem(source_path=f"shows/{uuid.uuid4().hex}/r.wav", duration_seconds=9)
+        session.add(media)
+        session.flush()
+        run = PipelineRun(media_item_id=media.id, status=RunStatus.COMPLETED.value)
+        session.add(run)
+        session.flush()
+        body = "So we go to the the store."
+        words = body.split()
+        segment = TranscriptSegment(
+            pipeline_run_id=run.id, segment_index=0, start_seconds=0.0,
+            end_seconds=float(len(words)), raw_text=body, diarization_label="S0",
+            words=[{"word": (" " if i else "") + w, "start": float(i), "end": i + 1.0}
+                   for i, w in enumerate(words)],
+        )
+        session.add(segment)
+        session.add(DiarizationTurn(pipeline_run_id=run.id, turn_index=0, start_seconds=0.0,
+                                    end_seconds=float(len(words)), label="S0",
+                                    skip_reason="synthetic"))
+        session.commit()
+        run_id, segment_id = run.id, segment.id
+        mark(session, run_id, segment_id, 0, WordMarkAction.OMIT)
+    response = _client(session_factory).get(
+        f"/review/{run_id}/export.txt?style=turns&timestamps=false&repeats=drop&marks=apply",
+    )
+    assert response.status_code == 200
+    assert response.text == "S0: We go to the store.\n"
+
+
+def test_marks_apply_on_the_raw_text(session_factory: sessionmaker[Session]) -> None:
+    """A direct ``text=raw`` link applies marks the raw words still place."""
+    with session_factory() as session:
+        _media, run_id, (first, _second) = _seed(session)
+        mark(session, run_id, first, 1, WordMarkAction.OMIT)
+    response = _client(session_factory).get(f"/review/{run_id}/export.srt?text=raw&marks=apply")
+    assert response.status_code == 200
+    assert "Um, we start now." in response.text
+
+
+def test_the_reading_view_skips_the_marks_query(session_factory: sessionmaker[Session]) -> None:
+    """Only the editor's menu shows mark counts, so only it pays for them."""
+    from voxint.adjudication.turns import load_turn_inputs, project_turns
+    from voxint.api.export_menu import export_menu_facts
+
+    with session_factory() as session:
+        _media, run_id, (first, _second) = _seed(session)
+        mark(session, run_id, first, 1, WordMarkAction.OMIT)
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        states, spans, emissions = load_turn_inputs(session, run_id)
+        turns = project_turns(emissions, spans, states, text=TranscriptText.CORRECTED)
+        assert export_menu_facts(session, run, emissions, turns).marked_omits == 0
+        counted = export_menu_facts(session, run, emissions, turns, count_marks=True)
+        assert (counted.marked_omits, counted.stale_omits) == (1, 0)
+
+
+def test_a_line_left_with_only_punctuation_drops_in_every_layout(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Turn and segment layouts agree: words gone, leftover dots do not survive."""
+    with session_factory() as session:
+        media = MediaItem(source_path=f"shows/{uuid.uuid4().hex}/p.wav", duration_seconds=9)
+        session.add(media)
+        session.flush()
+        run = PipelineRun(media_item_id=media.id, status=RunStatus.COMPLETED.value)
+        session.add(run)
+        session.flush()
+        ids = []
+        for index, (label, body, words) in enumerate([
+            ("SPEAKER_00", "Hello there.", ["Hello", " there."]),
+            ("SPEAKER_01", "Okay ...", ["Okay", " ..."]),
+        ]):
+            segment = TranscriptSegment(
+                pipeline_run_id=run.id, segment_index=index, start_seconds=index * 3.0,
+                end_seconds=index * 3.0 + 2, raw_text=body, diarization_label=label,
+                words=[{"word": w, "start": index * 3.0 + i, "end": index * 3.0 + i + 1}
+                       for i, w in enumerate(words)],
+            )
+            session.add(segment)
+            session.add(DiarizationTurn(pipeline_run_id=run.id, turn_index=index,
+                                        start_seconds=index * 3.0, end_seconds=index * 3.0 + 2,
+                                        label=label, skip_reason="synthetic"))
+            session.flush()
+            ids.append(segment.id)
+        session.commit()
+        run_id = run.id
+        mark(session, run_id, ids[1], 0, WordMarkAction.OMIT)
+    client = _client(session_factory)
+    for fmt, query in MENU_TEXT_LINKS:
+        body = client.get(f"/review/{run_id}/export.{fmt}?{query}&marks=apply").text
+        assert "..." not in body and "Voice 2" not in body, (fmt, query)
+        assert "Hello there." in body

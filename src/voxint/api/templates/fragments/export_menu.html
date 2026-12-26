@@ -79,9 +79,9 @@
       </p>
       <p class="text-sm" id="export-marks-stale" role="note"{% if not stale %} hidden{% endif %}>
         {%- if stale == 1 -%}
-        1 word you marked no longer matches its line, so it is left in. Open the line to mark it again.
+        1 word you marked no longer matches its line, so it is left in. Press Clear on that line, then mark the word again.
         {%- elif stale -%}
-        {{ stale }} words you marked no longer match their lines, so they are left in. Open the lines to mark them again.
+        {{ stale }} words you marked no longer match their lines, so they are left in. Press Clear on those lines, then mark the words again.
         {%- endif -%}
       </p>
       {% endif %}<p class="my-1">

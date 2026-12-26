@@ -672,7 +672,10 @@ describe("a suggestion that is another recording's unnamed saved voice (#872)", 
     };
     render(<SpeakerRail {...props} labelStates={[suggested, labels[1]]} />);
     expect(screen.getByText("Possibly an unnamed voice from e-5min.wav")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Confirm this match" })).toBeTruthy();
+    const confirm = screen.getByRole("button", {
+      name: "Confirm this match: an unnamed voice from e-5min.wav",
+    });
+    expect(confirm.textContent).toBe("Confirm this match");
     expect(screen.queryByRole("button", { name: "Confirm Voice 3" })).toBeNull();
     expect(screen.queryByText("Possibly Voice 3")).toBeNull();
   });

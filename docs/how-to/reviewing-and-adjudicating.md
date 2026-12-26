@@ -683,8 +683,8 @@ A few honest limits:
 - **A mark that no longer fits** shows a short note on its line with a
   **Clear** button. The editor's downloads keep that word and still leave out
   the words whose marks fit, and the download menu says so: "1 word you marked
-  no longer matches its line, so it is left in." Mark the word again to leave
-  it out. Until you clear the mark, a reading copy with filler words removed
+  no longer matches its line, so it is left in." To leave it out, press
+  **Clear** on that line, then mark the word again. Until you clear the mark, a reading copy with filler words removed
   can't be made for that text version, and Voxint says which lines to fix.
 
 ### Reassign a segment (or half of one) to another speaker

@@ -21,6 +21,7 @@ from voxint.adjudication.turns import (
     attributed_turns,
     emission_anchors,
     translated_turns,
+    word_unit_times,
 )
 from voxint.adjudication.word_marks import effective_marks
 from voxint.api.presentation import (
@@ -190,21 +191,31 @@ def _lines_without_omits(
     The same F2-F4 punctuation and capitalisation as the speaker-turn exports
     (:func:`~voxint.export.fillers.delete_spans`), one line at a time; a line
     left with no words is dropped, as the turn exports drop an empty turn.
-    ``omits`` holds only marks the text places (the caller filters them).
+    When the line's first or last words go, its times narrow to the kept
+    words' (:func:`word_unit_times`), as the turns exports time a turn by its
+    pieces; a split piece or an overridden line keeps its interval there and
+    here. ``omits`` holds only marks the text places (the caller filters them).
     """
     out: list[TranscriptLine] = []
     for line, emission in zip(transcript_lines(emissions, text=text), emissions, strict=True):
         anchors = emission_anchors(emission, text=text).anchors
-        mine = [
-            key for key in ((a.segment_id, a.token_start, a.token_end) for a in anchors)
-            if key in omits
-        ]
+        keys = [(a.segment_id, a.token_start, a.token_end) for a in anchors]
+        mine = [key for key in keys if key in omits]
         if not mine:
             out.append(line)
             continue
         body = delete_spans(line.text, anchors, mine)
-        if any(char.isalnum() for char in body):
-            out.append(replace(line, text=body))
+        if not any(char.isalnum() for char in body):
+            continue
+        start, end = line.start_seconds, line.end_seconds
+        times = word_unit_times(emission)
+        kept = [key for key in keys if key not in omits]
+        if times and kept:
+            if keys[0] in omits:
+                start = times[kept[0][1:]][0]
+            if keys[-1] in omits:
+                end = times[kept[-1][1:]][1]
+        out.append(replace(line, text=body, start_seconds=start, end_seconds=end))
     return out
 
 
@@ -367,13 +378,9 @@ def render_run_transcript_report(
         raise ExportOptionError("marks cannot be combined with the cleaned variant")
     # marks=apply skips an Omit mark the requested text can no longer place
     # (it stays in the file; the editor's menu says so), unlike fillers=drop,
-    # which refuses. Only the walk's placeable marks apply.
-    emissions: list[Emission] = []
-    omits: dict[WordMarkKey, Literal["omit"]] = {}
-    if apply_marks and fillers is None and (marked := omit_marks(session, run_id)):
-        emissions = list(walk_attributions(session, run_id))
-        placed = placed_keys(emissions, text)
-        omits = {key: action for key, action in marked.items() if key in placed}
+    # which refuses. The turn layouts check their own pieces, the segment
+    # layouts the walk's anchors.
+    marked = omit_marks(session, run_id) if apply_marks and fillers is None else {}
     if cleaned is not None and (
         text is not TranscriptText.CORRECTED
         or translated_texts is not None
@@ -420,6 +427,11 @@ def render_run_transcript_report(
                 turns = translated_turns(session, run_id, translated_texts)
             except ValueError as exc:
                 raise TranslationMismatchError from exc
+        in_pieces = {
+            (anchor.segment_id, anchor.token_start, anchor.token_end)
+            for turn in turns for piece in turn.pieces for anchor in piece.anchors
+        } if marked else set()
+        omits = {key: action for key, action in marked.items() if key in in_pieces}
         try:
             filtered = apply_turn_filters(
                 turns,
@@ -452,8 +464,12 @@ def render_run_transcript_report(
             content, filtered.fillers_removed, filtered.repeats_removed,
             filtered.omitted, filtered.kept,
         )
-    if omits:
+    emissions = list(walk_attributions(session, run_id)) if marked else []
+    placed = placed_keys(emissions, text) if marked else set()
+    if omits := {key: action for key, action in marked.items() if key in placed}:
         lines = _lines_without_omits(emissions, omits, text)
+    elif marked:
+        lines = transcript_lines(emissions, text=text)
     else:
         lines = attributed_transcript(session, run_id, text=text)
     if cleaned is not None:

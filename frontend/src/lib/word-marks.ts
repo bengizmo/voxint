@@ -106,8 +106,8 @@ export function downloadMarksNote(omitted: number): string | null {
 export function staleMarksNote(stale: number): string | null {
   if (stale <= 0) return null;
   return stale === 1
-    ? "1 word you marked no longer matches its line, so it is left in. Open the line to mark it again."
-    : `${stale} words you marked no longer match their lines, so they are left in. Open the lines to mark them again.`;
+    ? "1 word you marked no longer matches its line, so it is left in. Press Clear on that line, then mark the word again."
+    : `${stale} words you marked no longer match their lines, so they are left in. Press Clear on those lines, then mark the words again.`;
 }
 
 // Request order, not lexicographic version order, governs adoption. Versions are
