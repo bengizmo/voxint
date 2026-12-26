@@ -334,7 +334,10 @@ are ready to drop into a video editor.
 - When the speaker changes, a new caption always starts.
 - A caption stays on screen until the next one starts, unless there is a long
   silence before it. It stays up for at least a second when there is room.
-- The speaker's name sits on its own line above the caption text, as before.
+- The speaker's name opens the first caption of each turn, for example
+  `Alex: Good morning,`, and counts toward that line's 42 characters. The
+  captions that follow while the same person keeps talking have no name, and
+  the name comes back whenever the speaker changes.
 - If you reworded a line so much that its words no longer match the
   recording, Voxint cannot tell when each word was said. That line stays one
   caption with its original start and end, wrapped onto as many lines as it

@@ -348,7 +348,7 @@ def test_export_formats_content_types_and_payloads(
     srt = client.get(f"/review/{run_id}/export.srt")
     assert srt.status_code == 200
     assert srt.headers["content-type"].startswith("application/x-subrip")
-    assert "1\n00:00:00,000 --> 00:00:08,000\nKnown Voice:\nhello there\n" in srt.text
+    assert "1\n00:00:00,000 --> 00:00:08,000\nKnown Voice: hello there\n" in srt.text
 
     vtt = client.get(f"/review/{run_id}/export.vtt")
     assert vtt.status_code == 200

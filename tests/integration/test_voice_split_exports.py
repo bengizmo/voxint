@@ -4,7 +4,8 @@ Alex speaks 0-1 s and Sam 1-3 s. Segment 0 (0-2 s, " Good morning, thanks")
 crosses the change; segment 1 (" for joining.") is Sam's alone. With a
 whole-segment ruling on segment 0 nothing is divided, and every export keeps
 the bytes it had before #872 (the subtitle files aside, which now drop the
-stray leading space and wrap long captions).
+stray leading space, wrap long captions and name the speaker inline at the
+start of each turn).
 """
 
 import json
@@ -53,19 +54,19 @@ DIVIDED: dict[tuple[str, str | None], str] = {
         "## Sam\n\n> [00:00:01.200\u201300:00:03.000] thanks for joining.\n"
     ),
     ("srt", None): (
-        "1\n00:00:00,000 --> 00:00:00,900\nAlex:\nGood morning,\n"
+        "1\n00:00:00,000 --> 00:00:00,900\nAlex: Good morning,\n"
         "\n"
-        "2\n00:00:01,200 --> 00:00:02,000\nSam:\nthanks\n"
+        "2\n00:00:01,200 --> 00:00:02,000\nSam: thanks\n"
         "\n"
-        "3\n00:00:02,000 --> 00:00:03,000\nSam:\nfor joining.\n"
+        "3\n00:00:02,000 --> 00:00:03,000\nfor joining.\n"
     ),
     ("vtt", None): (
         "WEBVTT\n\n"
-        "00:00:00.000 --> 00:00:00.900\nAlex:\nGood morning,\n"
+        "00:00:00.000 --> 00:00:00.900\nAlex: Good morning,\n"
         "\n"
-        "00:00:01.200 --> 00:00:02.000\nSam:\nthanks\n"
+        "00:00:01.200 --> 00:00:02.000\nSam: thanks\n"
         "\n"
-        "00:00:02.000 --> 00:00:03.000\nSam:\nfor joining.\n"
+        "00:00:02.000 --> 00:00:03.000\nfor joining.\n"
     ),
     ("json", None): json.dumps([
         {"start_seconds": 0.0, "end_seconds": 2.0, "speaker": "Alex",
@@ -80,7 +81,8 @@ DIVIDED: dict[tuple[str, str | None], str] = {
 }
 
 # The same exports with segment 0 ruled to Alex as a whole: the bytes every
-# format printed before #872, apart from the subtitle files' leading space.
+# format printed before #872, apart from the subtitle files' leading space and
+# inline speaker names.
 WHOLE: dict[tuple[str, str | None], str] = {
     ("txt", None): (
         "[     0.00      2.00] Alex:  Good morning, thanks\n"
@@ -94,15 +96,15 @@ WHOLE: dict[tuple[str, str | None], str] = {
         "## Sam\n\n> [00:00:02.000\u201300:00:03.000] for joining.\n"
     ),
     ("srt", None): (
-        "1\n00:00:00,000 --> 00:00:02,000\nAlex:\nGood morning, thanks\n"
+        "1\n00:00:00,000 --> 00:00:02,000\nAlex: Good morning, thanks\n"
         "\n"
-        "2\n00:00:02,000 --> 00:00:03,000\nSam:\nfor joining.\n"
+        "2\n00:00:02,000 --> 00:00:03,000\nSam: for joining.\n"
     ),
     ("vtt", None): (
         "WEBVTT\n\n"
-        "00:00:00.000 --> 00:00:02.000\nAlex:\nGood morning, thanks\n"
+        "00:00:00.000 --> 00:00:02.000\nAlex: Good morning, thanks\n"
         "\n"
-        "00:00:02.000 --> 00:00:03.000\nSam:\nfor joining.\n"
+        "00:00:02.000 --> 00:00:03.000\nSam: for joining.\n"
     ),
     ("json", None): json.dumps([
         {"start_seconds": 0.0, "end_seconds": 2.0, "speaker": "Alex",
@@ -209,11 +211,13 @@ def _seed_long(session_factory: sessionmaker[Session]) -> tuple[uuid.UUID, uuid.
 
 
 LONG_SRT = (
-    "1\n00:00:01,000 --> 00:00:07,800\nAlex:\n"
-    "So the first thing we did when we got to\nthe site was walk the whole perimeter.\n"
+    # "Alex: " takes 6 of the first caption's characters, so the first
+    # sentence no longer fits it and "perimeter." opens the second caption.
+    "1\n00:00:01,000 --> 00:00:07,400\n"
+    "Alex: So the first thing we did when\nwe got to the site was walk the whole\n"
     "\n"
-    "2\n00:00:07,800 --> 00:00:12,600\nAlex:\n"
-    "Nobody had told us the fence\nwas down on the north side.\n"
+    "2\n00:00:07,400 --> 00:00:12,600\n"
+    "perimeter. Nobody had told us the\nfence was down on the north side.\n"
 )
 
 
@@ -239,10 +243,10 @@ def test_reworded_text_keeps_the_caption_whole(session_factory: sessionmaker[Ses
     # No word lines up with the timings, so nothing is cut: one caption with
     # the line's own times, wrapped into as many rows as the text needs.
     assert client.get(f"/review/{run_id}/export.srt").text == (
-        "1\n00:00:01,000 --> 00:00:12,600\nAlex:\n"
-        "We walked the whole perimeter first, and\n"
-        "nobody had warned us that the north fence\n"
-        "was down.\n"
+        "1\n00:00:01,000 --> 00:00:12,600\n"
+        "Alex: We walked the whole perimeter first,\n"
+        "and nobody had warned us that the north\n"
+        "fence was down.\n"
     )
     # The original (raw) text still lines up and is cut as before.
     assert client.get(f"/review/{run_id}/export.srt", params={"text": "raw"}).text == LONG_SRT

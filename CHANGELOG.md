@@ -28,7 +28,12 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   in half, prefers to end at a sentence or a comma, and is shown for at least
   a second when there is room. A short line keeps its timing; a stray space
   at the start of a caption is gone, and a line break inside a line's text
-  becomes a space. A line whose words no longer match the recording
+  becomes a space. The speaker's name now appears at the start of each
+  turn's first caption, as `Alex: Good morning,` on the caption's first
+  line, instead of on a line of its own above every caption; a turn's later
+  captions carry no name, and the name counts toward the 42 characters, so
+  a caption never shows more than two lines. A line whose words no longer
+  match the recording
   (reworded, translated or LLM-cleaned text) stays one caption with its own
   times, wrapped onto as many lines as it needs, because Voxint will not
   invent timings. The limits are fixed constants. Details in

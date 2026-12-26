@@ -1131,7 +1131,7 @@ constants in `src/voxint/export/captions.py`, not settings:
 
 | Constant | Value | Meaning |
 |---|---|---|
-| `MAX_LINE_CHARS` | 42 | Characters per caption row (the speaker tag row is not counted). |
+| `MAX_LINE_CHARS` | 42 | Characters per caption row, the inline speaker name included. |
 | `MAX_CAPTION_LINES` | 2 | Rows of caption text. |
 | `MAX_CAPTION_SECONDS` | 7.0 | Longest time a caption is shown. |
 | `MIN_CAPTION_SECONDS` | 1.0 | Shortest a caption is held when the next one allows it. |
@@ -1155,6 +1155,12 @@ Rules:
   caption with its own timing, wrapped greedily into as many 42-character rows
   as it needs. Proportional splitting would print times that are not in the
   recording.
+- Speaker names: a turn is a run of captions by one speaker, across lines. Its
+  first caption opens with `Name: ` inline, counted inside the first row and
+  glued to the first word so it never breaks across rows; later captions of the
+  turn carry no name. There is no separate speaker row, and the files use no
+  WebVTT `<v>` voice tags (they never did), so `srt` and `vtt` carry the same
+  rows.
 - Text is whitespace-collapsed (line breaks included) and trimmed, then two rows
   are balanced at the word boundary that makes the longer row shortest, with a
   shorter first row on ties. `-->` still becomes `->`.

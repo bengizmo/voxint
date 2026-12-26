@@ -99,21 +99,19 @@ def _timestamp(seconds: float, *, sep: str) -> str:
 
 
 def _cue_text(caption: Caption) -> str:
-    """Subtitle cue payload: the speaker attribution then the caption's lines.
+    """Subtitle cue payload: the caption's rows.
 
-    Speaker on its own line (rather than an inline ``name: text`` prefix) keeps
-    the caption's own lines readable and matches how players render a speaker
-    tag above the text. The line limits (:mod:`voxint.export.captions`) apply to
-    the spoken text, not to this tag.
+    The speaker's name is inline at the start of the first row of each turn's
+    first caption, inside the row limit (:mod:`voxint.export.captions`), so a
+    caption never needs a third row for it. SRT and WebVTT get the same rows;
+    the files use no WebVTT ``<v>`` voice tags.
 
     ``-->`` is the SRT/VTT cue-timing delimiter and is outright forbidden inside a
     WebVTT cue payload; if it appears in speaker or transcript text it corrupts the
     cue. Neutralize it to ``->``, which with the caption wrapping is the only
     content change these subtitle formats make (JSON/TXT keep the text verbatim).
     """
-    speaker = caption.speaker.replace("-->", "->")
-    text = "\n".join(caption.lines).replace("-->", "->")
-    return f"{speaker}:\n{text}"
+    return "\n".join(caption.lines).replace("-->", "->")
 
 
 def to_txt(lines: Sequence[TranscriptLine], *, timestamps: bool = True) -> str:

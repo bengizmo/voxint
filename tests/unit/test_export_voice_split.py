@@ -72,15 +72,15 @@ def test_blocks_markdown_gives_each_share_to_its_voice() -> None:
 
 def test_subtitles_give_each_share_its_own_caption() -> None:
     assert to_srt([DIVIDED]) == (
-        "1\n00:00:02,000 --> 00:00:02,900\nAlex:\nGood morning,\n"
+        "1\n00:00:02,000 --> 00:00:02,900\nAlex: Good morning,\n"
         "\n"
-        "2\n00:00:03,200 --> 00:00:06,000\nSam:\nthanks for joining.\n"
+        "2\n00:00:03,200 --> 00:00:06,000\nSam: thanks for joining.\n"
     )
     assert to_vtt([DIVIDED]) == (
         "WEBVTT\n\n"
-        "00:00:02.000 --> 00:00:02.900\nAlex:\nGood morning,\n"
+        "00:00:02.000 --> 00:00:02.900\nAlex: Good morning,\n"
         "\n"
-        "00:00:03.200 --> 00:00:06.000\nSam:\nthanks for joining.\n"
+        "00:00:03.200 --> 00:00:06.000\nSam: thanks for joining.\n"
     )
 
 

@@ -54,21 +54,25 @@ def test_the_limits_live_in_one_place() -> None:
     )
 
 
-def test_a_short_line_keeps_its_bytes() -> None:
+def test_a_short_line_is_one_caption_named_inline() -> None:
+    # The speaker's name opens the caption's first row, inside its 42
+    # characters, so a caption never shows a third row for the name.
     lines = [line("Hello there.", 0.0, 2.5, words=timed("Hello there.", 0.0, 1.0))]
-    assert to_srt(lines) == "1\n00:00:00,000 --> 00:00:02,500\nAlex:\nHello there.\n"
-    assert to_vtt(lines) == "WEBVTT\n\n00:00:00.000 --> 00:00:02.500\nAlex:\nHello there.\n"
+    assert to_srt(lines) == "1\n00:00:00,000 --> 00:00:02,500\nAlex: Hello there.\n"
+    assert to_vtt(lines) == "WEBVTT\n\n00:00:00.000 --> 00:00:02.500\nAlex: Hello there.\n"
 
 
 def test_a_stray_outer_space_is_dropped() -> None:
-    assert to_srt([line(" Hello there. ", 0.0, 1.0)]).endswith("Alex:\nHello there.\n")
+    assert to_srt([line(" Hello there. ", 0.0, 1.0)]).endswith("\nAlex: Hello there.\n")
 
 
 def test_a_two_row_line_breaks_near_the_middle() -> None:
     text = "We walked the perimeter before the crew arrived on site."
     cues = captions([line(text, 0.0, 4.0, words=timed(text, 0.0, 0.4))])
+    # The name counts in the balance: "Alex: We walked the perimeter" (29)
+    # over "before the crew arrived on site." (32).
     assert cues == [Caption(0.0, 4.0, "Alex", (
-        "We walked the perimeter before", "the crew arrived on site.",
+        "Alex: We walked the perimeter", "before the crew arrived on site.",
     ))]
 
 
@@ -95,7 +99,11 @@ def test_a_long_line_is_cut_at_word_timings() -> None:
     assert_within_limits(cues)
     assert len(cues) > 2
     # No word is lost, duplicated or split across captions.
-    assert " ".join(" ".join(cue.lines) for cue in cues) == LONG
+    assert " ".join(" ".join(cue.lines) for cue in cues) == f"Alex: {LONG}"
+    # Only the turn's first caption carries the name.
+    assert [cue.lines[0].startswith("Alex: ") for cue in cues] == (
+        [True] + [False] * (len(cues) - 1)
+    )
     # The first caption starts with the line, the last ends with it, and every
     # caption in between starts on one of its words' recorded start times.
     assert cues[0].start_seconds == 3.0 and cues[-1].end_seconds == 21.5
@@ -103,24 +111,26 @@ def test_a_long_line_is_cut_at_word_timings() -> None:
     assert all(cue.start_seconds in starts for cue in cues[1:])
     # Captions follow on from each other: no flicker between them.
     assert all(a.end_seconds == b.start_seconds for a, b in itertools.pairwise(cues))
-    # A caption ends at a sentence or clause end when one keeps half its text.
-    assert cues[0].lines[-1].endswith("perimeter.") or cues[0].lines[-1].endswith(",")
+    # A caption ends at a clause end when one keeps half its text.
+    assert cues[1].lines[-1].endswith("side,")
 
 
 def test_the_long_line_golden() -> None:
-    # 46 words, one every 0.4 s. The first caption ends at the sentence; the
-    # second reaches 7 s at "there," and steps back to the comma after "side".
+    # 46 words, one every 0.4 s. "Alex: " leaves the first sentence 6 characters
+    # short, so the first caption ends at the text limit before "perimeter.";
+    # the second reaches 7 s at "there," and steps back to the comma after
+    # "side". Only the first caption carries the name.
     assert to_srt([line(LONG, 3.0, 21.5, words=timed(LONG, 3.0, 0.4))]) == (
-        "1\n00:00:03,000 --> 00:00:09,800\nAlex:\n"
-        "So the first thing we did when we got to\nthe site was walk the whole perimeter.\n"
+        "1\n00:00:03,000 --> 00:00:09,400\n"
+        "Alex: So the first thing we did when\nwe got to the site was walk the whole\n"
         "\n"
-        "2\n00:00:09,800 --> 00:00:14,600\nAlex:\n"
-        "Nobody had told us the fence\nwas down on the north side,\n"
+        "2\n00:00:09,400 --> 00:00:14,600\n"
+        "perimeter. Nobody had told us the\nfence was down on the north side,\n"
         "\n"
-        "3\n00:00:14,600 --> 00:00:20,200\nAlex:\n"
+        "3\n00:00:14,600 --> 00:00:20,200\n"
         "so we lost an hour there, and\nby the time the crew arrived it\n"
         "\n"
-        "4\n00:00:20,200 --> 00:00:21,500\nAlex:\n"
+        "4\n00:00:20,200 --> 00:00:21,500\n"
         "was already raining hard.\n"
     )
 
@@ -131,7 +141,7 @@ def test_a_short_line_with_a_long_span_is_cut_by_time() -> None:
     cues = captions([line(text, 0.0, 15.0, words=timed(text, 0.0, 1.5))])
     assert_within_limits(cues)
     assert cues == [
-        Caption(0.0, 6.0, "Alex", ("one two three four",)),
+        Caption(0.0, 6.0, "Alex", ("Alex: one two three four",)),
         Caption(6.0, 12.0, "Alex", ("five six seven eight",)),
         Caption(12.0, 15.0, "Alex", ("nine ten",)),
     ]
@@ -143,15 +153,15 @@ def test_a_long_pause_ends_the_caption_at_its_words() -> None:
     # The first caption is shown for its words (held for the minimum), not
     # through the 11 s of silence that follows.
     assert cues == [
-        Caption(0.0, 1.0, "Alex", ("Right, so.",)),
+        Caption(0.0, 1.0, "Alex", ("Alex: Right, so.",)),
         Caption(12.0, 13.5, "Alex", ("Where were we?",)),
     ]
 
 
 def test_a_short_last_caption_takes_words_from_the_one_before() -> None:
-    # Fast speech: the text limit ends the first caption after "mike", which
-    # would leave "november oscar papa" on screen for 0.6 s. Words move back
-    # into the last caption until it lasts at least a second.
+    # Fast speech: with "Alex: " the text limit ends the first caption after
+    # "lima", which would leave "mike november oscar papa" on screen for
+    # 0.75 s. Words move back into the last caption until it lasts a second.
     text = (
         "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike"
         " november oscar papa"
@@ -161,7 +171,7 @@ def test_a_short_last_caption_takes_words_from_the_one_before() -> None:
     assert_within_limits(cues)
     assert cues == [
         Caption(0.0, 2.0, "Alex", (
-            "alpha bravo charlie delta echo", "foxtrot golf hotel india juliet",
+            "Alex: alpha bravo charlie delta", "echo foxtrot golf hotel india juliet",
         )),
         Caption(2.0, 3.15, "Alex", ("kilo lima mike november oscar papa",)),
     ]
@@ -175,7 +185,7 @@ def test_without_word_timings_the_line_stays_whole() -> None:
     # Wrapped at word boundaries into as many rows as it needs.
     assert len(cue.lines) > MAX_CAPTION_LINES
     assert all(len(row) <= MAX_LINE_CHARS for row in cue.lines)
-    assert " ".join(cue.lines) == LONG
+    assert " ".join(cue.lines) == f"Alex: {LONG}"
 
 
 def test_a_speaker_change_always_starts_a_caption() -> None:
@@ -188,7 +198,38 @@ def test_a_speaker_change_always_starts_a_caption() -> None:
         ),
     )
     assert to_srt([divided]) == (
-        "1\n00:00:00,000 --> 00:00:00,900\nAlex:\nGood morning,\n"
+        "1\n00:00:00,000 --> 00:00:00,900\nAlex: Good morning,\n"
         "\n"
-        "2\n00:00:01,200 --> 00:00:03,000\nSam:\nthanks for joining.\n"
+        "2\n00:00:01,200 --> 00:00:03,000\nSam: thanks for joining.\n"
     )
+
+
+def test_the_name_opens_each_turn_only() -> None:
+    # A turn is a run of captions by one speaker, across lines: the name shows
+    # at its first caption and again whenever the speaker changes.
+    lines = [
+        line("Hi Sam.", 0.0, 1.0),
+        line("How are you?", 1.0, 2.0),
+        line("Fine.", 2.0, 3.0, speaker="Sam"),
+        line("Good.", 3.0, 4.0),
+    ]
+    assert [c.lines for c in captions(lines)] == [
+        ("Alex: Hi Sam.",), ("How are you?",), ("Sam: Fine.",), ("Alex: Good.",),
+    ]
+
+
+def test_the_name_counts_toward_the_first_row() -> None:
+    # 40 characters fit one row alone, but not after "Alex: ".
+    text = "abcdefghij abcdefghij abcdefghij abcdefg"
+    assert len(text) == 40
+    assert captions([line(text, 0.0, 2.0)])[0].lines == (
+        "Alex: abcdefghij abcdefghij", "abcdefghij abcdefg",
+    )
+
+
+def test_a_long_name_stays_with_the_first_word() -> None:
+    text = "and the rest of what she said here"
+    cue = captions([line(text, 0.0, 2.0, speaker="Maria del Carmen Ortega-Smith")])[0]
+    # The name is never broken across rows.
+    assert cue.lines[0].startswith("Maria del Carmen Ortega-Smith: and")
+    assert all(len(row) <= MAX_LINE_CHARS for row in cue.lines)
