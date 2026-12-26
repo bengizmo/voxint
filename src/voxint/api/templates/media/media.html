@@ -148,20 +148,28 @@
 </p>
 {% endif %}
 
-<div id="upload-panel" class="add-media-panel" data-upload-panel hidden>
+{# ?add=upload|server|fetch (Home's upload buttons) renders that panel open, so the
+   deep link lands ready to use with or without JavaScript. #}
+<div id="upload-panel" class="add-media-panel" data-upload-panel{% if open_panel != "upload" %} hidden{% endif %}>
   <form method="post" action="/media/submit" enctype="multipart/form-data">
     <input type="hidden" name="submission_id" value="{{ submission_id }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_media_submit }}">
-    <label class="dropzone" data-dropzone><span data-dropzone-label>Drop a file here, or choose one</span>
-      <input type="file" name="file" required>
-    </label>
+    <div class="dropzone" data-dropzone><label for="upload-file" data-dropzone-label>Drop a file here, or choose one</label>
+      {# The script hides the native input (and its "No file chosen" text) behind
+         this button, which opens the same file picker; the queue below lists the
+         chosen files instead. Without JavaScript the native control stays
+         visible. Only the text is the input's label: a label may not contain a
+         second labelable element such as this button. #}
+      <button type="button" class="dropzone-button" data-dropzone-button hidden>Choose files</button>
+      <input id="upload-file" type="file" name="file" required>
+    </div>
     {{ folder_picker("submit-folder") }}
     <div id="upload-queue" hidden></div>
     <button type="submit" class="primary" data-upload-submit>Submit for transcription</button>
   </form>
 </div>
 
-<div id="server-panel" class="add-media-panel" hidden>
+<div id="server-panel" class="add-media-panel"{% if open_panel != "server" %} hidden{% endif %}>
   <section class="folder-panel" aria-labelledby="folders-h">
     <h3 id="folders-h">Registered folders</h3>
     <p class="oc-muted">Registered folders share vocabulary and corrections across their files. Registering or unregistering a folder never moves any file.</p>
@@ -201,7 +209,7 @@
   </section>
 </div>
 
-<div id="fetch-panel" class="add-media-panel" hidden>
+<div id="fetch-panel" class="add-media-panel"{% if open_panel != "fetch" %} hidden{% endif %}>
   <form method="post" action="/media/fetch">
     <input type="hidden" name="submission_id" value="{{ fetch_submission_id }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_media_fetch }}">
@@ -241,6 +249,9 @@
 </form>
 {% endif %}
 
+{# #media-library is the region the upload panel re-fetches after a batch, so new
+   recordings appear without a reload (an empty library included). #}
+<div id="media-library">
 {% if rows %}
 <form method="post" action="{% if trashed %}/media/restore{% elif archived %}/media/unarchive{% else %}/media/assign{% endif %}" id="bulk-form">
   <input type="hidden" name="sort" value="{{ sort }}">
@@ -376,6 +387,7 @@
 </p>
 {% endif %}
 {% endif %}
+</div>
 
 {% if trashed and rows and shell.can_write %}
 <form method="post" action="/media/empty-trash" style="margin-top:var(--space-4)"
@@ -402,20 +414,21 @@
     });
   }
 
-  for (var choice of document.querySelectorAll('[data-show-panel]') ) {
-    choice.addEventListener('click', function () {
-      var id = this.getAttribute('data-show-panel');
-      var panel = document.getElementById(id);
-      if (!panel) return;
-      var wasHidden = panel.hidden;
-      for (var p of document.querySelectorAll('.add-media-panel')) { p.hidden = true; }
-      panel.hidden = !wasHidden;
-      var ddMenu = document.querySelector('[data-dropdown-menu]');
-      if (ddMenu) ddMenu.hidden = true;
-      var ddBtn = document.querySelector('[data-dropdown-toggle]');
-      if (ddBtn) ddBtn.setAttribute('aria-expanded', 'false');
-    });
-  }
+  // Delegated, so a button inside the library region still works after the upload
+  // panel re-fetches that region.
+  document.addEventListener('click', function (e) {
+    var choice = e.target.closest && e.target.closest('[data-show-panel]');
+    if (!choice) return;
+    var panel = document.getElementById(choice.getAttribute('data-show-panel'));
+    if (!panel) return;
+    var wasHidden = panel.hidden;
+    for (var p of document.querySelectorAll('.add-media-panel')) { p.hidden = true; }
+    panel.hidden = !wasHidden;
+    var ddMenu = document.querySelector('[data-dropdown-menu]');
+    if (ddMenu) ddMenu.hidden = true;
+    var ddBtn = document.querySelector('[data-dropdown-toggle]');
+    if (ddBtn) ddBtn.setAttribute('aria-expanded', 'false');
+  });
 
   function toggleFolder(folderId) {
     var btn = document.querySelector('button.folder-toggle[data-expand="' + folderId + '"]');
@@ -484,7 +497,22 @@
 
     fileInput.multiple = true;
     fileInput.required = false;
-    uploadForm.querySelector('[data-dropzone-label]').textContent = 'Drop files here, or choose them';
+    // Swap the native input (and its "No file chosen" text, which goes stale once
+    // files are queued) for a real button that opens the same picker. The input
+    // leaves the tab order so keyboard users get one stop, the button (Safari
+    // does not Tab to file inputs by default).
+    var chooseButton = uploadForm.querySelector('[data-dropzone-button]');
+    fileInput.classList.add('visually-hidden');
+    fileInput.tabIndex = -1;
+    chooseButton.hidden = false;
+    chooseButton.addEventListener('click', function () { if (!fileInput.disabled) fileInput.click(); });
+    // The drop zone is a plain box, not a label: a click on its empty area opens
+    // the picker too (the label text and the button already do).
+    var dropzone = uploadForm.querySelector('[data-dropzone]');
+    dropzone.addEventListener('click', function (e) {
+      if (e.target === dropzone && !fileInput.disabled) fileInput.click();
+    });
+    uploadForm.querySelector('[data-dropzone-label]').textContent = 'Drop files here, or';
     var list = document.createElement('ul');
     list.className = 'upload-queue';
     container.appendChild(list);
@@ -497,6 +525,85 @@
     stopButton.textContent = 'Stop after current file';
     stopButton.hidden = true;
     uploadForm.appendChild(stopButton);
+    var showNewButton = document.createElement('button');
+    showNewButton.type = 'button';
+    showNewButton.className = 'upload-action';
+    showNewButton.textContent = 'Show new recordings';
+    showNewButton.hidden = true;
+    container.appendChild(showNewButton);
+    showNewButton.addEventListener('click', function () { refreshLibrary(true); });
+    var summaryBase = '';
+    var refreshSeq = 0;
+    var lastBatch = [];  // the latest batch's entries, for the "not in the list" count
+
+    // The operator is working in the library (rows ticked, the folder picker
+    // open, a folder expanded, or focus inside it): swapping it now would drop
+    // that state, so wait for an explicit "Show new recordings".
+    function libraryBusy(lib) {
+      if (lib.querySelector('input[name=media_id]:checked')) return true;
+      var assign = document.getElementById('assign-panel-inline');
+      if (assign && !assign.hidden) return true;
+      if (lib.querySelector('button.folder-toggle[aria-expanded="true"]')) return true;
+      return lib.contains(document.activeElement);
+    }
+
+    // Re-fetch this page and swap in its library region and header count, so the
+    // new recordings show up without a manual reload. The URL drops the cursor
+    // (page 1) and is written back to the address bar so a reload matches.
+    function refreshLibrary(force) {
+      var lib = document.getElementById('media-library');
+      if (!lib) return;
+      var seq = ++refreshSeq;
+      var url = new URL(window.location.href);
+      url.searchParams.delete('cursor');
+      url.searchParams.delete('add');
+      window.fetch(url.toString(), { credentials: 'same-origin', headers: { Accept: 'text/html' } })
+        .then(function (response) {
+          if (!response.ok) throw new Error('HTTP ' + response.status);
+          return response.text();
+        })
+        .then(function (html) {
+          if (seq !== refreshSeq) return;  // a newer refresh superseded this one
+          var doc = new DOMParser().parseFromString(html, 'text/html');
+          var fresh = doc.getElementById('media-library');
+          if (!fresh) throw new Error('library region missing');
+          if (!force && libraryBusy(lib)) {
+            summary.textContent = summaryBase + ' New recordings are ready to show in the library.';
+            showNewButton.hidden = false;
+            return;
+          }
+          lib.innerHTML = fresh.innerHTML;
+          var count = document.getElementById('cb-summary');
+          var freshCount = doc.getElementById('cb-summary');
+          if (count && freshCount) count.innerHTML = freshCount.innerHTML;
+          window.history.replaceState(window.history.state, '', url.toString());
+          if (window.htmx) window.htmx.process(lib);
+          bindSelection();
+          if (force) {
+            // The clicked button is about to hide; land keyboard focus on the list.
+            var region = lib.querySelector('[role=region]') || lib.querySelector('a, input');
+            if (region) region.focus();
+          }
+          showNewButton.hidden = true;
+          // Say plainly when the current sort, search or folder view keeps a new
+          // recording out of the list, instead of implying it is in view.
+          var unseen = lastBatch.filter(function (entry) {
+            if (entry.status !== 'queued' || !entry.mediaId) return false;
+            var box = lib.querySelector('input[name=media_id][value="' + CSS.escape(entry.mediaId) + '"]');
+            return !box || box.closest('[hidden]');
+          }).length;
+          summary.textContent = summaryBase + (unseen ?
+            ' ' + unseen + (unseen === 1 ? ' new recording is' : ' new recordings are') +
+              ' not in the list below because of the current sort, search or folder view. ' +
+              (unseen === 1 ? 'Use its Open link above.' : 'Use their Open links above.') :
+            ' The library below now lists them.');
+        })
+        .catch(function () {
+          if (seq !== refreshSeq) return;
+          summary.textContent = summaryBase + ' Reload the page to see them in the library.';
+        });
+    }
+
     stopButton.addEventListener('click', function () {
       stopping = true;
       stopButton.disabled = true;
@@ -530,12 +637,23 @@
               startBatch([entry]);
             } else if (entry.status === 'pending') {
               queue.splice(queue.indexOf(entry), 1);
-              entry.row.remove();
+              // Move focus off the button before its row goes (else it falls to
+              // <body>), and remove the row after this click has finished
+              // bubbling: htmx's click tracking on the form reads the target's
+              // form and throws a TypeError on an already-detached button.
+              chooseButton.focus();
+              var row = entry.row;
+              window.setTimeout(function () { row.remove(); }, 0);
               summary.textContent = '';
               renderQueue();
             }
           });
-          [name, size, entry.progress, entry.message, entry.button].forEach(function (el) {
+          entry.link = document.createElement('a');
+          entry.link.className = 'upload-open';
+          entry.link.textContent = 'Open →';
+          entry.link.setAttribute('aria-label', 'Open ' + entry.file.name);
+          entry.link.hidden = true;
+          [name, size, entry.progress, entry.message, entry.link, entry.button].forEach(function (el) {
             entry.row.appendChild(el);
           });
           list.appendChild(entry.row);
@@ -544,9 +662,17 @@
         if (state === 'finalizing') state = 'uploading';
         entry.row.className = 'upload-row is-' + state;
         entry.progress.value = entry.percent || 0;
+        // "finalizing": every byte has arrived and the server is copying the file
+        // into the media folder (checksumming it as it goes), adding it to the
+        // library and queueing its transcription run, then it answers.
         entry.message.textContent = entry.status === 'uploading' ? 'Uploading (' + (entry.percent || 0) + '%)' :
-          entry.status === 'finalizing' ? 'Finalizing…' : entry.status === 'queued' ? 'Queued' :
+          entry.status === 'finalizing' ? 'Saving to the library…' :
+          entry.status === 'queued' ? (entry.deferred ?
+            'Saved. Voxint could not reach its job queue, so transcription will start on its own later' :
+            'Queued for transcription') :
           entry.status === 'failed' ? entry.error : 'Pending';
+        entry.link.hidden = !(entry.status === 'queued' && entry.mediaId);
+        if (entry.mediaId) entry.link.href = '/media/' + encodeURIComponent(entry.mediaId) + '/editor';
         entry.button.hidden = entry.status !== 'pending' && entry.status !== 'failed';
         entry.button.disabled = uploading;
         entry.button.textContent = entry.status === 'failed' ? 'Retry' : 'Remove';
@@ -585,9 +711,12 @@
       var failed = 0;
       var forbidden = false;
       uploading = true;
+      lastBatch = batch;
       stopping = false;
       fileInput.disabled = true;
+      chooseButton.disabled = true;
       folderInput.disabled = true;
+      showNewButton.hidden = true;
       stopButton.hidden = false;
       stopButton.disabled = false;
       summary.textContent = '';
@@ -597,15 +726,17 @@
       function finish() {
         uploading = false;
         fileInput.disabled = false;
+        chooseButton.disabled = false;
         folderInput.disabled = false;
         stopButton.hidden = true;
         var hasPending = queue.some(function (e) { return e.status === 'pending' || e.status === 'failed'; });
         if (!hasPending) window.removeEventListener('beforeunload', beforeUnload);
-        summary.textContent = queued + ' of ' + batch.length + ' queued for transcription' +
+        summaryBase = queued + ' of ' + batch.length + ' queued for transcription' +
           (failed ? ' (' + failed + ' failed)' : '') +
           (forbidden ? '. Uploads stopped: authorization failed. Reload before retrying.' :
-            stopping ? '. Stopped; remaining files are pending.' : '');
-        if (queued > 0) summary.textContent += ' Reload the page to see them in the library.';
+            stopping ? '. Stopped; remaining files are pending.' : '.');
+        summary.textContent = summaryBase;
+        if (queued > 0) refreshLibrary(false);
         renderQueue();
       }
 
@@ -677,6 +808,8 @@
           if (xhr.status >= 200 && xhr.status < 300 && ok) {
             entry.status = 'queued';
             entry.percent = 100;
+            entry.mediaId = typeof body.media_id === 'string' ? body.media_id : null;
+            entry.deferred = body.enqueue === 'deferred';
             queued++;
           } else if (xhr.status >= 200 && xhr.status < 300) {
             entry.status = 'failed';
@@ -725,8 +858,9 @@
     renderQueue();
   })();
 
-  var form = document.getElementById('bulk-form');
-  if (!form) return;
+  // Looked up on every bind: the upload panel can replace the whole library
+  // region, bulk form included (or add one to an empty library).
+  var form = null;
   var boxes, actionBar, countEl, selectAllBox;
 
   function refresh() {
@@ -752,6 +886,8 @@
   }
 
   function bindSelection() {
+    form = document.getElementById('bulk-form');
+    if (!form) return;
     boxes = Array.from(form.querySelectorAll('input[name=media_id]'));
     actionBar = form.querySelector('[data-action-bar]');
     countEl = form.querySelector('[data-selected-count]');

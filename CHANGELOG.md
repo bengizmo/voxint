@@ -60,6 +60,18 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   **Show unused voices**, without deleting them. Settings fragment links open
   the Advanced section they point into.
 
+- **Progress while a recording is processed.** A recording's page used to say
+  only "No completed runs yet" while its first run worked, which could last a
+  few silent minutes. It now lists the six stages in plain words (Getting the
+  recording, Preparing audio, Transcribing, Separating voices, Identifying
+  voices, Finishing), marks each one done, working or waiting, and shows how
+  long the current stage and the whole run have taken. It checks again every
+  3 seconds and opens the transcript by itself when the run finishes. A failed
+  or cancelled run says so and links to its run page; a failed run is still
+  checked every 15 seconds, so a retry brings the progress back. A paused run
+  says it will not go on until you resume it. The card also notes that the
+  first run after start-up can take a few minutes while models load, and after
+  5 minutes in the queue it points to the **Status** page.
 - **The guided tour is easier to find and starts in the editor.** Home now shows
   a "New here? Take the 5-minute tour" card while the tutorial sample is set up
   and the tour is neither finished nor closed. **Hide this** closes it for good:
@@ -151,6 +163,48 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   B1). The feed listed every new speaker row that way, including the voices
   Voxint saves by itself, so it contradicted Speakers' "0 verified by you". It
   now reads **Voice saved automatically** or **Speaker added**.
+
+- **Long vocabularies no longer fail long recordings on small GPUs** (#838).
+  On the CUDA images, when a batched transcription runs out of GPU memory
+  (seen on a 12 GB card shared with the other model services, with a long
+  vocabulary on a 10-minute recording), the whisper service now discards that attempt and
+  transcribes the whole recording again once at half the batch size. The
+  result equals a fresh transcription at that smaller batch. Transcriptions
+  that succeed on the first try are handled exactly as before, so their
+  output is unchanged byte for byte. The service also clears a CUDA error
+  that an out-of-memory left pending, which used to fail the next request
+  with `invalid device ordinal`. If the retry also runs out of memory, the
+  run fails as before, but the console now says the GPU ran out of memory
+  and, when a vocabulary was used, that a long vocabulary can increase
+  memory use. The ROCm and CPU images keep the old behaviour (not yet
+  measured there). The whisper response gains an additive `batching` object
+  (requested and used batch size, attempts, and the first attempt's error
+  and time on a retry), stored on the transcribe attempt's stage metrics
+  under `asr_batching`. No migration.
+
+- **Adding media from Home takes one click**. Home's **+ Add media** and
+  **Upload a recording** buttons (and the Runs page's **+ Add media**) open
+  `/media?add=upload`, which renders the upload area already open, with or
+  without JavaScript. `?add=server` and `?add=fetch` open the other two panels.
+- **Uploads show where they went**. When a batch finishes, the library below
+  the upload area refreshes in place, so the new recordings appear without a
+  reload, and each finished file gets an **Open →** link to its editor. If you
+  have rows ticked, a folder expanded, **Move to folder...** open, or focus in
+  the list, the refresh waits for a **Show new recordings** click instead. The
+  summary says when the current sort, search or folder view keeps a new
+  recording out of the list. The
+  JSON answer from `POST /media/submit` now includes `media_id` for that link.
+  The row's "Finalizing…" label now reads **Saving to the library…**, which is
+  what the server is doing at that point (storing and checksumming the file,
+  adding it to the library and queueing its run). When the broker is down the
+  row says the file is saved and that transcription will start on its own
+  later (the recovery sweep re-sends it), instead of claiming it is queued as
+  normal.
+- **No stale "No file chosen" text** next to queued uploads: the native file
+  input is visually hidden behind a real **Choose files** button that opens the
+  same picker, so it is one Tab stop in every browser. Without JavaScript the
+  native control stays.
+
 - **Long vocabularies reach the transcriber** (#743). Voxint capped the
   vocabulary hint at 2000 characters, but the transcriber only reads the last
   223 tokens of it. With a long vocabulary (around 30 or more names), the first
