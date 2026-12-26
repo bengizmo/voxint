@@ -130,6 +130,10 @@
 {% if selected_run and island_props %}
   {# Media editor island (#157). The server-rendered table inside is the
      JS-off / hydration-failure fallback. #}
+  {% if enhancement and selected_run %}
+  {% set compact = true %}{% set run_id = selected_run.id %}
+  {% include "legacy_runs/_enhancement_notice.html" %}
+  {% endif %}
   <div data-island="media-editor" data-props='{{ island_props|tojson }}' role="region" aria-label="Transcript editor">
     <div class="card" id="transcript-document">
       {% if not token %}

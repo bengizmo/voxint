@@ -48,6 +48,7 @@ import { UndoToast } from "./UndoToast";
 import { withEnrolledName } from "../lib/enroll-undo";
 import { findMergeCandidates, type MergeSuggestion } from "../lib/merge-candidates";
 import { MergeSuggestionToast } from "./MergeSuggestionToast";
+import { ExportTurnsNote } from "./ExportTurnsNote";
 import {
   type Segment,
   type SplitWord,
@@ -1962,6 +1963,7 @@ export function MediaEditor({
                     ))}
                   </ul>
                 )}
+                <ExportTurnsNote turns={current.exportTurns} />
                 <textarea
                   ref={editRef}
                   value={editText}

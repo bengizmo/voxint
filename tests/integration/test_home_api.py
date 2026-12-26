@@ -213,9 +213,10 @@ def test_home_empty_states_are_quiet_not_links(client: TestClient) -> None:
 def test_home_quick_actions(client: TestClient) -> None:
     body = client.get("/").text
     # Add media is the primary command-bar action; start actions row below.
-    # Both lead to the Media library, where media is added by default (#646).
-    assert '<a class="cb-btn cb-btn-primary" href="/media">+ Add media</a>' in body
-    assert '<a class="start-btn" href="/media">Upload a recording</a>' in body
+    # Both lead to the Media library, where media is added by default (#646),
+    # with the upload panel already open (?add=upload) so one click is enough.
+    assert '<a class="cb-btn cb-btn-primary" href="/media?add=upload">+ Add media</a>' in body
+    assert '<a class="start-btn" href="/media?add=upload">Upload a recording</a>' in body
     assert "/runs#add-media" not in body
     assert "Review speakers" in body
     # Projects ships dark: no New-project action while the flag is off.

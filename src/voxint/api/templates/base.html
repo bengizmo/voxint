@@ -850,6 +850,10 @@
        pair without competing. Tokens only; both themes come free. */
     .tp-translation { display: block; margin: .1rem 0 0 2rem; color: var(--ink-2);
                  font-style: italic; }
+    /* Projected speaker turns (issue #742): what an export prints for a line
+       the word-level turns split. Context under the line (no controls), quieter
+       than the line itself, in the same indent as the translation line. */
+    .tp-export-turns { display: block; margin: .1rem 0 0 2rem; font-size: .8rem; color: var(--ink-2); }
     .tp-uncertain { border-bottom: 1px dashed var(--uncertain); }
     /* LLM clean-up diff (issue #758): a removed word stays readable, struck
        through on a soft danger wash so it reads as removed in both themes. */
@@ -1400,6 +1404,14 @@
     .dropzone { border: 1px dashed var(--line); border-radius: var(--r-md);
                 padding: .8rem 1rem; background: var(--surface-2); cursor: pointer; }
     .dropzone.is-drag { border-color: var(--accent); background: var(--surface); }
+    .dropzone-button { display: inline-block; margin-left: var(--space-2); padding: .3rem var(--space-3);
+                border: 1px solid var(--line); border-radius: var(--r-md);
+                background: var(--surface); color: var(--ink); }
+    .dropzone:hover .dropzone-button { border-color: var(--line-strong); }
+    .dropzone-button { font: inherit; cursor: pointer; }
+    .dropzone:has(input:disabled) { cursor: default; }
+    .dropzone-button:disabled { opacity: .5; cursor: default; }
+    .upload-open { color: var(--accent); text-decoration: none; font-weight: 600; }
     #upload-queue { flex-basis: 100%; min-width: 0; }
     .upload-queue { list-style: none; padding: 0; margin: 0; color: var(--ink); }
     .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3);

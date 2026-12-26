@@ -244,6 +244,41 @@ def test_filter_characterization(case: dict[str, Any]) -> None:
         assert actual == captured["output"], "captured configuration"
 
 
+def test_english_registry_lists_render_the_pinned_bytes() -> None:
+    """#756: lists resolved through the language registry for a run detected
+    as English, or with no detected language, are the characterized lists, and
+    render every pinned case byte-identically."""
+    from voxint.app_settings import resolve_effective_filler_list
+    from voxint.config import Settings
+    from voxint.db.models import AppSettings
+    from voxint.export.filler_lists import filler_language
+
+    settings = Settings(_env_file=None, voxint_fillers_add="", voxint_fillers_keep="")
+    for detected in ("en", None):
+        language = filler_language(detected)
+        resolved: list[FillerList | None] = [None]
+        direct: list[FillerList | None] = [None]
+        for add, keep in ((None, None), ({"en": list(TIER_2)}, None), (None, {"en": ["um"]})):
+            row = AppSettings(fillers_add=add, fillers_keep=keep)
+            fillers = resolve_effective_filler_list(row, settings, language=language)
+            direct.append(fillers)
+            # Provenance fields differ by source; matching uses only these.
+            resolved.append(effective_filler_list(
+                fillers.added, fillers.kept, language=fillers.language,
+            ))
+            assert (fillers.words, fillers.phrases, fillers.preset_version) == (
+                resolved[-1].words, resolved[-1].phrases, "en-1",
+            )
+        assert resolved == list(_OPTIONS)
+        for case in _DATA["cases"]:
+            turns = _decode(case["input"])
+            for index, (option, repeats) in enumerate(
+                itertools.product(range(4), (False, True))
+            ):
+                actual = json.loads(json.dumps(_render(turns, direct[option], repeats)))
+                assert actual == case["outputs"][case["grid"][index]], case["name"]
+
+
 def test_characterization_fixture_present() -> None:
     assert len(_DATA["cases"]) >= 500
     generated = [c for c in _DATA["cases"] if c["name"].startswith("generated:")]

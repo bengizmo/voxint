@@ -1763,7 +1763,7 @@ def test_runs_add_media_points_at_media_library(client: TestClient) -> None:
     """Media is added on /media (#646, #682): the Runs page's "+ Add media"
     action links there and it carries no upload or URL-fetch form of its own."""
     body = client.get("/runs").text
-    assert '<a class="cb-btn cb-btn-primary" href="/media">+ Add media</a>' in body
+    assert '<a class="cb-btn cb-btn-primary" href="/media?add=upload">+ Add media</a>' in body
     assert 'id="add-media"' not in body
     assert 'action="/submit"' not in body
     assert 'action="/fetch"' not in body

@@ -22,6 +22,7 @@ from voxint.adjudication.turns import (
     emission_anchors,
     join_pieces,
     project_turns,
+    segment_turn_slices,
 )
 from voxint.db.models import AdjudicationDecision, SegmentReviewState, TranscriptSegment
 from voxint.export import to_markdown_turns
@@ -728,3 +729,57 @@ def test_emission_anchor_refusal_reason(missing: bool) -> None:
         if missing else "Clean-up marks need the text to match the recorded words. "
         "This segment's text was changed too much."
     )
+
+
+def _slices(turns: list[SpeakerTurn]) -> dict[uuid.UUID, list[tuple[str, str, float]]]:
+    return {
+        segment_id: [(part.speaker, part.text, part.start_seconds) for part in parts]
+        for segment_id, parts in segment_turn_slices(turns).items()
+    }
+
+
+def test_segment_turn_slices_name_each_speakers_share() -> None:
+    """#742: the editor learns where an export splits one whole segment."""
+    first = emission((" hello", " there", " world"))
+    second = emission((" and", " you"), start=10)
+    spans = [Span(0, 0, 2, A), Span(1, 2, 3, B), Span(2, 3, 9, A), Span(3, 9, 20, B)]
+    result = check([first, second], spans)
+    # The second segment is one speaker's (B); only the first is split.
+    assert _slices(result) == {first.seg.id: [("Alex", "hello there", 0), ("Sam", "world", 2)]}
+
+
+def test_segment_turn_slices_restart_in_each_segment_and_alternate() -> None:
+    first = emission((" a", " b", " c"))
+    second = emission((" d", " e"), start=3)
+    spans = [Span(0, 0, 1, A), Span(1, 1, 2, B), Span(2, 2, 4, A), Span(3, 4, 9, B)]
+    result = check([first, second], spans)
+    # A turn that runs on from one segment into the next starts a fresh slice
+    # in the second: each segment's slices cover exactly its own words.
+    assert _slices(result) == {
+        first.seg.id: [("Alex", "a", 0), ("Sam", "b", 1), ("Alex", "c", 2)],
+        second.seg.id: [("Alex", "d", 3), ("Sam", "e", 4)],
+    }
+
+
+def test_segment_turn_slices_follow_the_shown_text() -> None:
+    e = replace(
+        emission((" hello", " world")),
+        review=SegmentReviewState(corrected_text="Hello, world!"),
+    )
+    result = check([e], [Span(0, 0, 1, A), Span(1, 1, 2, B)], text=TranscriptText.CORRECTED)
+    assert _slices(result) == {e.seg.id: [("Alex", "Hello,", 0), ("Sam", "world!", 1)]}
+
+
+def test_segment_turn_slices_skip_unsplit_and_ruled_segments() -> None:
+    spans = [Span(0, 0, 1, A), Span(1, 1, 2, B)]
+    one_speaker = emission(start=0)
+    ruled = replace(emission(), seg_override=override(A))
+    child = replace(emission(), child=DerivedChild(0, 1, 0.25, 0.75, "hello"), child_index=0)
+    unmapped = replace(
+        emission(), review=SegmentReviewState(corrected_text="something else entirely")
+    )
+    assert segment_turn_slices(check([one_speaker], [Span(0, 0, 9, A)])) == {}
+    for e in (ruled, child):
+        assert segment_turn_slices(check([e], spans)) == {}
+    # Text the projection cannot map word by word stays whole under one speaker.
+    assert segment_turn_slices(check([unmapped], spans, text=TranscriptText.CORRECTED)) == {}

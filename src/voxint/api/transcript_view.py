@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
 from fastapi import Request
@@ -30,6 +31,7 @@ from voxint.adjudication.naming import placeholder_speaker_ids
 from voxint.adjudication.review_state import verified_progress
 from voxint.adjudication.splits import child_ranges
 from voxint.adjudication.transcript import TranscriptLine, TranscriptText, attributed_transcript
+from voxint.adjudication.turns import SegmentTurnSlice, attributed_turns, segment_turn_slices
 from voxint.api.playback import PlaybackCapability
 from voxint.api.speaker_colors import run_label_universe, speaker_palette
 from voxint.config import Settings
@@ -82,6 +84,21 @@ def speaker_choices(session: Session) -> list[dict[str, Any]]:
     ]
 
 
+ExportTurns = Mapping[uuid.UUID, tuple[SegmentTurnSlice, ...]]
+
+
+def export_turn_slices(session: Session, run_id: uuid.UUID) -> ExportTurns:
+    """Where the export's speaker turns split a whole segment (#742).
+
+    The same word-level projection the exports and read mode use, over the
+    corrected text the editor shows, so the editor can say what an export of
+    that line will print. Read-only: nothing here writes a ruling.
+    """
+    return segment_turn_slices(
+        attributed_turns(session, run_id, text=TranscriptText.CORRECTED)
+    )
+
+
 def _transcript_island_props(
     session: Session,
     run_id: uuid.UUID,
@@ -89,6 +106,7 @@ def _transcript_island_props(
     palette: dict[str, int],
     capability: PlaybackCapability,
     settings: Settings,
+    export_turns: ExportTurns | None = None,
 ) -> dict[str, Any]:
     """Shared island props for the linear transcript surfaces (issues #48/#50/#53).
 
@@ -151,7 +169,7 @@ def _transcript_island_props(
         # identically. A segment with confidence None is never flagged.
         "lowConfidenceThreshold": settings.review_low_confidence_threshold,
         "segments": [
-            _island_segment(ln, palette, rule_index) for ln in lines
+            _island_segment(ln, palette, rule_index, export_turns) for ln in lines
         ],
         # Navigable outline (issue #87): grounded entity-mention jump targets plus
         # inert summary/topics context. Read-only navigation, so it rides in the
@@ -185,6 +203,7 @@ def _island_segment(
     ln: TranscriptLine,
     palette: dict[str, int],
     rule_index: DeclaredRuleIndex | None = None,
+    export_turns: ExportTurns | None = None,
 ) -> dict[str, Any]:
     """One transcript line as the island's per-segment shape — the ONE builder the
     hydrated props and the split-route response share, so a page reload and a live
@@ -203,8 +222,17 @@ def _island_segment(
     is never split). The raw ASR text is deliberately not in this payload (#674):
     the editor has no raw compare, and the raw variant stays available in the
     reading view and the export menu.
+
+    ``exportTurns`` (#742) lists each speaker's share of a whole segment that
+    the export's speaker turns split, or is None. A split child is already one
+    speaker's line, so it never carries one.
     """
     is_split_child = ln.word_start is not None
+    slices = (
+        export_turns.get(ln.segment_id)
+        if export_turns is not None and ln.segment_id is not None and not is_split_child
+        else None
+    )
     # Operator edit supersedes pipeline provenance (#83): once the operator saves
     # their own text (`corrected`), the domain-pack trace's spans address the
     # PIPELINE-enhanced text, not the operator-effective text now shown — so the
@@ -260,6 +288,14 @@ def _island_segment(
         # materially fired (or on a split child). Never a text diff — driven by the
         # persisted trace (trace_has_entries) alone.
         "corrections": corrections,
+        "exportTurns": (
+            [
+                {"speaker": part.speaker, "text": part.text, "start": part.start_seconds}
+                for part in slices
+            ]
+            if slices
+            else None
+        ),
     }
 
 
@@ -270,7 +306,8 @@ def _run_island_segments(session: Session, run_id: uuid.UUID) -> list[dict[str, 
     palette = speaker_palette(run_label_universe(session, run_id))
     lines = attributed_transcript(session, run_id, text=TranscriptText.CORRECTED)
     rule_index = _load_run_rule_index(session, run_id)
-    return [_island_segment(ln, palette, rule_index) for ln in lines]
+    export_turns = export_turn_slices(session, run_id)
+    return [_island_segment(ln, palette, rule_index, export_turns) for ln in lines]
 
 
 def _run_reconcile_response(

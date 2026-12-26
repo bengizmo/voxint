@@ -14,18 +14,22 @@ from typing import Final
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
+from sqlalchemy.orm import Session
 
 from voxint.adjudication.resolver import adjudication_queue
+from voxint.api.csrf import CSRF_TUTORIAL, mint_csrf_token
 from voxint.api.home_query import group_activity, recent_activity
 from voxint.api.routers.deps import (
-    OperatorDep,
+    CurrentUserDep,
     SessionDep,
     require_onboarded,
     templates,
 )
 from voxint.api.stats_query import run_status_counts, windowed_counts
+from voxint.api.tutorial_view import tutorial_start_path
+from voxint.app_settings import get_app_settings, ready_tutorial_run_id
 from voxint.config import Settings
-from voxint.db.models import RunStatus
+from voxint.db.models import RunStatus, UserRole
 from voxint.speakers.matching import gates_from_settings
 
 router = APIRouter(dependencies=[Depends(require_onboarded)])
@@ -46,10 +50,46 @@ def _date_summary(now: datetime) -> str:
     return f"{weekday}, {now.strftime('%b')} {now.day} UTC"
 
 
+def _tour_card(request: Request, session: Session, role: str) -> dict[str, str] | None:
+    """The first-run "take the tour" card, or ``None`` when it should not show.
+
+    Shown only while a tutorial run is available and the tour is neither finished
+    nor closed (``tutorial_completed_at`` is unset; finishing the tour and the
+    card's own Close button both stamp it), and only to an admin: the tour's
+    Finish and the card's Close post to the admin-only Settings routes.
+    """
+    if role != UserRole.ADMIN.value:
+        return None
+    run_id = ready_tutorial_run_id(session)
+    if run_id is None:
+        return None
+    row = get_app_settings(session)
+    if row is not None and row.tutorial_completed_at is not None:
+        return None
+    return {
+        "start_href": tutorial_start_path(request, session, run_id),
+        "csrf_tutorial": mint_csrf_token(request.app.state.csrf_secret, CSRF_TUTORIAL),
+    }
+
+
+# Outcome codes the tour card's Hide form can come back with (PRG from
+# POST /settings/tutorial/dismiss). Read from a closed set, never echoed.
+_TOUR_NOTICES: Final[dict[str, str]] = {
+    "expired": (
+        "The page had been open too long, so the tour card was not hidden. "
+        "Click Hide this again."
+    ),
+    "unavailable": (
+        "The tutorial sample is not set up any more, so there is no tour to hide. "
+        "You can set it up again from Settings."
+    ),
+}
+
+
 @router.get("/", name="home")
 def home(
     request: Request,
-    operator: OperatorDep,
+    identity: CurrentUserDep,
     session: SessionDep,
     window: str | None = None,
 ) -> Response:
@@ -77,6 +117,8 @@ def home(
         "review_backlog": len(queue),
         "unresolved_voices": sum(entry.unresolved_labels for entry in queue),
         "failed_runs": status_counts.get(RunStatus.FAILED.value, 0),
+        "tour_card": _tour_card(request, session, identity.role),
+        "tour_notice": _TOUR_NOTICES.get(request.query_params.get("tour") or ""),
         "activity": group_activity(
             recent_activity(session, limit=30, gates=gates_from_settings(settings))
         )[:10],
