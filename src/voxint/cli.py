@@ -1761,11 +1761,13 @@ def _speakers_name(args: argparse.Namespace) -> int:
         list_voices,
         name_label,
         plan_naming,
+        qualified_voice,
         refuse_ambiguous_name,
         resolve_voice,
     )
     from voxint.adjudication.resolver import label_states
     from voxint.adjudication.slots import ClaimUnavailableError, require_unclaimed
+    from voxint.adjudication.voice_names import run_voice_names
     from voxint.config import SettingsError, get_settings
     from voxint.db.session import build_session_factory
     from voxint.speakers.matching import gates_from_settings
@@ -1805,9 +1807,17 @@ def _speakers_name(args: argparse.Namespace) -> int:
             except ClaimUnavailableError as exc:
                 raise NamingError(str(exc)) from exc
             states = label_states(session, args.run_id)
-            state = resolve_voice(states, args.voice)
-            plan = plan_naming(session, args.run_id, state.label, args.name, existing="assign")
-            refuse_ambiguous_name(session, states, state, plan)
+            names = run_voice_names(session, args.run_id, states=states)
+            state = resolve_voice(states, args.voice, names)
+            # A name typed as a saved voice is listed, "(saved voice)" and all,
+            # means that voice (#846): name the target its stored name.
+            chosen = qualified_voice(states, args.name, names, target=state)
+            new_name = chosen.speaker_name if chosen and chosen.speaker_name else args.name
+            plan = plan_naming(session, args.run_id, state.label, new_name, existing="assign")
+            refuse_ambiguous_name(
+                session, states, state, plan,
+                joined=chosen.speaker_id if chosen else None,
+            )
             if plan.needs_confirmation and not args.everywhere:
                 session.rollback()
                 if as_json:
@@ -1827,7 +1837,7 @@ def _speakers_name(args: argparse.Namespace) -> int:
                 session,
                 args.run_id,
                 state.label,
-                args.name,
+                new_name,
                 operator=settings.voxint_user,
                 user_id=None,
                 idempotency_key=str(uuid.uuid4()),

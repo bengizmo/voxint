@@ -103,6 +103,11 @@ export interface Segment {
   // child-scoped assignment only when one truly exists (never an inherited speaker
   // mislabeled as a child ruling), and "inherit" is selected exactly when null.
   wordRangeSpeakerId: string | null;
+  // The line's whole-segment override speaker id, or null when the line
+  // follows its label (#846). The editor maps a line to a speaker by this id,
+  // never by the shown name, which can carry "(saved voice)". Absent only in
+  // payloads older than the field; those fall back to the shown name.
+  segmentSpeakerId?: string | null;
   // Deterministic domain-pack correction provenance (issue #83): which pack + rule
   // produced each edit on this segment, or an honest "unavailable" state; null when
   // no rule materially fired (keyed off the persisted trace, never a text diff) or

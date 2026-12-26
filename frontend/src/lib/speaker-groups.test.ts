@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { LabelStateShape } from "./speaker-bands";
-import { groupSpeakers, speakerGroupsKey } from "./speaker-groups";
+import {
+  groupSpeakers,
+  labelLineName,
+  rosterIdForShownName,
+  speakerGroupsKey,
+} from "./speaker-groups";
 
 function state(over: Partial<LabelStateShape>): LabelStateShape {
   return {
@@ -85,5 +90,73 @@ describe("speakerGroupsKey", () => {
       [line("Voice 1", "SPEAKER_00")],
     );
     expect(speakerGroupsKey(renamed)).not.toBe(speakerGroupsKey(a));
+  });
+});
+
+describe("two voices that read the same (#846)", () => {
+  const saved = state({
+    label: "SPEAKER_00", displayName: "Voice 2 (saved voice)", resolution: "auto_enroll",
+    speakerId: "v2", speakerName: "Voice 2", displayQualifier: "saved voice",
+  });
+  const unnamed = state({ label: "SPEAKER_01", displayName: "Voice 2" });
+
+  it("reads a qualified line as the voice's own, not an override", () => {
+    expect(labelLineName(saved)).toBe("Voice 2 (saved voice)");
+    expect(labelLineName(unnamed)).toBeNull();
+    const plain = state({ displayName: "Priya", resolution: "human_assign", speakerId: "priya", speakerName: "Priya" });
+    expect(labelLineName(plain)).toBe("Priya");
+    const excluded = state({ displayName: "(excluded) Voice 1", resolution: "human_exclude" });
+    expect(labelLineName(excluded)).toBeNull();
+  });
+
+  it("maps a shown name only when it can't mean two speakers", () => {
+    const ids = new Map([["Voice 2", "v2"], ["Priya", "priya"]]);
+    expect(rosterIdForShownName(ids, "Priya")).toBe("priya");
+    // A qualified name with no exact roster match could be "Voice 2" shown
+    // in a clash or a person stored with the tail: no guess.
+    expect(rosterIdForShownName(ids, "Voice 2 (saved voice)")).toBeNull();
+    expect(rosterIdForShownName(ids, "Voice 2 (other)")).toBeNull();
+    // A person literally named "Voice 2 (saved voice)", no clash: theirs.
+    const literal = new Map([["Voice 2 (saved voice)", "lit"]]);
+    expect(rosterIdForShownName(literal, "Voice 2 (saved voice)")).toBe("lit");
+    // The literal and the stripped base are two speakers: no guess.
+    const both = new Map([["Voice 2 (saved voice)", "lit"], ["Voice 2", "v2"]]);
+    expect(rosterIdForShownName(both, "Voice 2 (saved voice)")).toBeNull();
+  });
+
+  it("keeps the saved voice in this recording and leaves the unnamed one unmapped", () => {
+    const person = { id: "p2", displayName: "voice 2" };
+    const groups = groupSpeakers(
+      [...roster, person],
+      [saved, unnamed],
+      [
+        line("Voice 2 (saved voice)", "SPEAKER_00"),
+        line("Voice 2", "SPEAKER_01"),
+        // A per-line override to a person whose name clashes too: by id,
+        // since the shown name alone is never guessed from.
+        { ...line("voice 2 (saved voice)", "SPEAKER_01"), segmentSpeakerId: "p2" },
+      ],
+    );
+    expect(groups[0]).toEqual({ heading: "In this recording", speakers: [
+      { id: "v2", displayName: "Voice 2", placeholder: true }, person,
+    ] });
+  });
+
+  it("maps a line to its speaker by id when the payload says who it is", () => {
+    // A person stored as "Voice 2 (saved voice)" before such names were refused.
+    const literal = { id: "lit", displayName: "Voice 2 (saved voice)" };
+    const groups = groupSpeakers(
+      [...roster, literal],
+      [saved, unnamed],
+      [
+        // Shown text alone would map to the literal person; the id says v2.
+        { ...line("Voice 2 (saved voice)", "SPEAKER_01"), segmentSpeakerId: "v2" },
+        // A line that follows its unnamed label maps to nobody by name.
+        { ...line("Priya", "SPEAKER_01"), segmentSpeakerId: null },
+      ],
+    );
+    expect(groups[0]).toEqual({ heading: "In this recording", speakers: [
+      { id: "v2", displayName: "Voice 2", placeholder: true },
+    ] });
   });
 });

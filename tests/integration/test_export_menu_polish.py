@@ -325,7 +325,11 @@ def test_a_nameless_voice_sharing_a_chosen_name_is_still_counted(
         _decide(session, run_id, "SPEAKER_01", Decision.ASSIGN, priya.id)
         session.commit()
         identities = _identities(session, run_id)
-        assert [name for _key, name in identities[:3]] == ["Voice 3", "Priya", "Voice 3"]
+        # #846: the person's "Voice 3" clashes with the unnamed one, so it
+        # prints with the qualifier.
+        assert [name for _key, name in identities[:3]] == [
+            "Voice 3 (saved voice)", "Priya", "Voice 3",
+        ]
         assert unnamed_voice_names(session, identities) == ("Voice 3",)
 
 
@@ -555,7 +559,8 @@ def test_two_voices_with_one_printed_name_count_as_two(
     session_factory: sessionmaker[Session],
 ) -> None:
     """Review L9: unresolved SPEAKER_01 and a line overridden to another
-    recording's placeholder both print "Voice 2"; that is two voices."""
+    recording's placeholder both read "Voice 2"; that is two voices, and the
+    placeholder prints with "(saved voice)" (#846)."""
     with session_factory() as session:
         _media, run_id = _seed(session, labels=("SPEAKER_00", "SPEAKER_01"))
         _other_media, other_run = _seed(session, labels=("SPEAKER_00",))
@@ -576,11 +581,14 @@ def test_two_voices_with_one_printed_name_count_as_two(
         session.commit()
         identities = _identities(session, run_id)
         assert len(unnamed_voices(session, identities)) == 2
-        assert unnamed_voice_names(session, identities) == ("Voice 2",)
+        # #846: the two no longer print alike; the placeholder is qualified.
+        assert unnamed_voice_names(session, identities) == (
+            "Voice 2 (saved voice)", "Voice 2",
+        )
     menu = _menu(_read(_client(session_factory), run_id))
     assert (
-        "2 voices have no name yet, so the transcript and subtitle files call them Voice 2."
-        in menu
+        "2 voices have no name yet, so the transcript and subtitle files call them"
+        " Voice 2 (saved voice) and Voice 2." in menu
     )
 
 

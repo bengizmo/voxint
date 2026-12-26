@@ -632,7 +632,7 @@ describe("heard-name suggestion (#833)", () => {
 it("marks the saved voice when two voices read the same (#846)", () => {
   const saved = {
     ...labels[0], resolution: "auto_enroll", speakerId: "v2", speakerName: "Voice 2",
-    displayName: "Voice 2", displayQualifier: "saved voice",
+    displayName: "Voice 2 (saved voice)", displayQualifier: "saved voice",
   };
   render(
     <SpeakerRail
@@ -643,4 +643,20 @@ it("marks the saved voice when two voices read the same (#846)", () => {
   expect(screen.getByText("Saved as Voice 2").parentElement?.textContent).toContain(
     "Saved as Voice 2 (saved voice)",
   );
+});
+
+it("keeps the qualifier off a suggested match's name (#846)", () => {
+  const saved = {
+    ...labels[0], resolution: "auto_enroll", speakerId: "v3", speakerName: "S3",
+    candidateSpeakerId: "b", candidateSpeakerName: "Blair Roster", candidatePromptAllowed: true,
+    displayName: "S3 (saved voice)", displayQualifier: "saved voice",
+  };
+  render(
+    <SpeakerRail
+      runId="run" reviewToken="token" writable labelStates={[saved, labels[1]]}
+      speakers={[]} onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} claimCsrf="csrf"
+    />,
+  );
+  expect(screen.getByText("Possibly Blair Roster")).toBeTruthy();
+  expect(document.body.textContent).not.toContain("Blair Roster (saved voice)");
 });

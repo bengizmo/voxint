@@ -29,6 +29,7 @@ from voxint.adjudication.resolver import (
     word_range_states,
 )
 from voxint.adjudication.splits import DerivedChild, boundaries_for_run, derive_children
+from voxint.adjudication.voice_names import VoiceNames, build_voice_names, visible_overrides
 from voxint.db.models import SegmentReviewState, TranscriptSegment
 
 
@@ -56,6 +57,9 @@ class Emission:
     seg_override: SegmentOverride | None
     range_override: SegmentOverride | None
     review: SegmentReviewState | None
+    # The run's shown-name rule (#846), the same object on every emission of
+    # one walk: built once from the label states and overrides loaded here.
+    names: VoiceNames
 
 
 @dataclass(frozen=True)
@@ -108,13 +112,24 @@ def walk_attributions(
         select(TranscriptSegment)
         .where(TranscriptSegment.pipeline_run_id == run_id)
         .order_by(TranscriptSegment.segment_index)
-    ).scalars()
+    ).scalars().all()
+    pieces = {
+        seg.id: derive_children(seg, boundaries[seg.id])
+        for seg in segments
+        if boundaries.get(seg.id)
+    }
+    # The run's shown-name rule sees exactly the voices this walk will show.
+    names = build_voice_names(
+        session,
+        states.values(),
+        visible_overrides(overrides, range_overrides, pieces),
+        {seg.diarization_label for seg in segments},
+    )
     for seg in segments:
         label_state = states.get(seg.diarization_label or "")
         seg_override = overrides.get(seg.id)
         rs = review.get(seg.id)
-        cuts = boundaries.get(seg.id)
-        children = derive_children(seg, cuts) if cuts else None
+        children = pieces.get(seg.id)
         if children is not None and len(children) > 1:
             for child_i, child in enumerate(children):
                 key: WordRangeKey = (seg.id, child.word_start, child.word_end)
@@ -126,6 +141,7 @@ def walk_attributions(
                     seg_override=seg_override,
                     range_override=range_overrides.get(key),
                     review=rs,
+                    names=names,
                 )
         else:
             yield Emission(
@@ -136,6 +152,7 @@ def walk_attributions(
                 seg_override=seg_override,
                 range_override=None,
                 review=rs,
+                names=names,
             )
 
 

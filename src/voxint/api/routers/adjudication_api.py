@@ -83,7 +83,6 @@ from voxint.adjudication.naming import (
     NamingPlanChanged,
     UndoWindows,
     asset_report_text,
-    display_qualifiers,
     name_label,
     placeholder_label,
     plan_naming,
@@ -118,7 +117,6 @@ from voxint.adjudication.transcript import (
     TranscriptText,
     attributed_transcript,
     effective_text,
-    label_display_name,
     parse_transcript_text,
 )
 from voxint.adjudication.turns import emission_anchors, load_turn_inputs
@@ -131,6 +129,7 @@ from voxint.adjudication.undo import (
     undo_enrollment,
     undo_segment_decision,
 )
+from voxint.adjudication.voice_names import VoiceNames, run_voice_names
 from voxint.adjudication.word_marks import effective_marks, record_word_mark, undo_word_mark
 from voxint.api.annotation_view import (
     annotation_shapes as _annotation_shapes,
@@ -260,6 +259,7 @@ from voxint.export.service import (
 )
 from voxint.speakers.matching import gates_from_settings
 from voxint.speakers.roster import is_active as roster_is_active
+from voxint.speakers.roster import new_display_name
 
 logger = logging.getLogger(__name__)
 
@@ -412,12 +412,16 @@ def _verify_annotation_claim(session: Session, run_id: uuid.UUID, token: uuid.UU
 
 
 def _label_state_shape(
-    s: LabelState, heard_name: dict[str, Any] | None = None, qualifier: str | None = None
+    s: LabelState, names: VoiceNames, heard_name: dict[str, Any] | None = None
 ) -> dict[str, Any]:
-    """One label's island/JSON shape (camelCase, matching the frontend SpeakerRail)."""
+    """One label's island/JSON shape (camelCase, matching the frontend SpeakerRail).
+
+    ``displayName`` is the name the transcript shows, qualifier included;
+    ``displayQualifier`` repeats the qualifier alone so a card can style it.
+    """
     return {
         "label": s.label,
-        "displayName": label_display_name(s, s.label),
+        "displayName": names.label(s, s.label),
         "turnCount": s.turn_count,
         "totalSeconds": s.total_seconds,
         "resolution": s.resolution.value,
@@ -440,7 +444,7 @@ def _label_state_shape(
         "matchVoteAgreement": s.match_vote_agreement,
         "matchEligibleSeconds": s.match_eligible_seconds,
         "heardName": heard_name,
-        "displayQualifier": qualifier,
+        "displayQualifier": names.label_qualifier(s),
     }
 
 
@@ -461,11 +465,11 @@ def _labels_response(
     verified_n, total = verified_progress(session, run.id)
     # One attributed walk feeds both the island's lines and the heard-name chip.
     lines = attributed_transcript(session, run.id, text=TranscriptText.CORRECTED)
-    heard = heard_name_payloads(session, run, states, settings, lines)
-    qualifiers = display_qualifiers(session, states)
+    names = run_voice_names(session, run.id, states=states)
+    heard = heard_name_payloads(session, run, states, settings, lines, names)
     payload: dict[str, Any] = {
         "labels": [
-            _label_state_shape(s, heard.get(s.label), qualifiers.get(s.label)) for s in states
+            _label_state_shape(s, names, heard.get(s.label)) for s in states
         ],
         "segments": _run_island_segments(session, run.id, lines),
         "progress": {"verified": verified_n, "total": total},
@@ -778,6 +782,10 @@ def merge_preview(
         display_name = (new_name or "").strip() or None
         if display_name is None:
             raise HTTPException(status_code=400, detail="enter a name for the new speaker")
+        try:
+            display_name = new_display_name(display_name)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     else:
         try:
             target_speaker = session.get(Speaker, uuid.UUID(target))

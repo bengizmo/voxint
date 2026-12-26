@@ -144,6 +144,9 @@ export interface Headline {
   title: string;
   detail: string;
   linkSpeakerId: string | null;
+  /** The title names this voice's own speaker, so its "(saved voice)" mark
+   *  belongs after it (#846). */
+  namesVoice?: boolean;
 }
 
 function voiceName(name: string | null): string {
@@ -175,6 +178,7 @@ export function headline(state: LabelStateShape): Headline {
   if (state.resolution === "grounded_cosine") {
     return {
       title: `Shown as ${voiceName(state.speakerName)}`,
+      namesVoice: true,
       detail: "Matched by voice.",
       linkSpeakerId: state.speakerId,
     };
@@ -182,6 +186,7 @@ export function headline(state: LabelStateShape): Headline {
   if (state.resolution === "auto_enroll") {
     return {
       title: `Saved as ${voiceName(state.speakerName)}`,
+      namesVoice: true,
       detail: "Saved automatically so Voxint can recognise this voice later. To name them, choose Change and type their name.",
       linkSpeakerId: state.speakerId,
     };
@@ -189,6 +194,7 @@ export function headline(state: LabelStateShape): Headline {
   if (state.resolution === "human_assign") {
     return {
       title: voiceName(state.speakerName),
+      namesVoice: true,
       detail: "Your ruling.",
       linkSpeakerId: state.speakerId,
     };

@@ -1,0 +1,358 @@
+"""The one place a voice's shown name is decided, per recording (#846).
+
+A label's plain name comes from :func:`label_display_name`: its speaker's name
+when a ruling names one, otherwise "Voice N" from its own label number
+(``SPEAKER_06`` is "Voice 7"), with excluded and unknown rulings annotated. A
+per-line override shows its speaker's name (:func:`segment_speaker`).
+
+Plain names can collide inside one recording. An unnamed label reads "Voice 7"
+from its label number while another label resolves to a roster speaker that
+auto-enrollment saved as "Voice 7" for a different recording. :class:`VoiceNames`
+holds the run's qualifiers, and every reader (the transcript, the editor and
+its islands, every export, the run assets, the search index, the API and
+``voxint speakers list``) names voices through it, so they all show the same
+string.
+
+The rule, comparing names with ``str.casefold`` as the CLI does:
+
+- The voices of a recording are its label states, less excluded and unknown
+  ones, plus every speaker an active per-line override names. Labels that
+  resolve to the same speaker are one voice.
+- A voice that shows its own label's "Voice N" (an unnamed label) never gets
+  a qualifier.
+- When a roster speaker's name reads the same as an unnamed label's, every
+  roster speaker with that name gets "(saved voice)".
+- When only roster speakers share a name (names are unique as stored, so they
+  differ in case, like a person named "voice 2" and the placeholder
+  "Voice 2"), the unnamed auto-saved placeholders get "(saved voice)" and a
+  name a person chose stays as it is.
+
+The rule reads only who the voices are, never their order, so the same state
+always gives the same text. With no clash every name is the plain one, byte for
+byte, and stored names never change: a qualifier appears while the clash exists
+and goes when it does.
+"""
+
+import re
+import uuid
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+
+from sqlalchemy import Select, String, and_, cast, select
+from sqlalchemy.orm import Session, aliased
+
+from voxint.adjudication.resolver import (
+    LabelState,
+    Resolution,
+    SegmentOverride,
+    WordRangeKey,
+    label_states,
+    segment_states,
+    word_range_states,
+)
+from voxint.adjudication.splits import DerivedChild, boundaries_for_run, derive_children
+from voxint.db.models import (
+    AdjudicationDecision,
+    AutoEnrollEvidence,
+    Decision,
+    SpeakerNameEvent,
+    SpeakerNameEventKind,
+    TranscriptSegment,
+)
+from voxint.speakers.auto_enroll import NAME_PREFIX
+from voxint.speakers.roster import QUALIFIER_SUFFIX as QUALIFIER_SUFFIX
+from voxint.speakers.roster import SAVED_VOICE_QUALIFIER as SAVED_VOICE_QUALIFIER
+from voxint.speakers.roster import ends_with_qualifier
+
+# Rulings under which a label shows its speaker's name.
+NAMED_RESOLUTIONS = frozenset(
+    {Resolution.HUMAN_ASSIGN, Resolution.GROUNDED_COSINE, Resolution.AUTO_ENROLL}
+)
+_NOT_A_CLASH = frozenset({Resolution.HUMAN_EXCLUDE, Resolution.HUMAN_UNKNOWN})
+
+_SPEAKER_RE = re.compile(r"^SPEAKER_(\d+)$")
+
+
+def humanize_label(label: str) -> str:
+    """Convert SPEAKER_00 to 'Voice 1'; pass through other labels."""
+    m = _SPEAKER_RE.match(label)
+    return f"Voice {int(m.group(1)) + 1}" if m else label
+
+
+def label_display_name(state: LabelState | None, label: str | None) -> str:
+    """A label's plain name, before the run's clash qualifier.
+
+    Readers show :meth:`VoiceNames.label` instead; this is the input to the
+    clash rule and to the CLI's voice lookup.
+    """
+    label = label or "(no speaker)"
+    if state is None:
+        return humanize_label(label)
+    if state.resolution in NAMED_RESOLUTIONS:
+        return state.speaker_name or humanize_label(label)
+    if state.resolution is Resolution.HUMAN_EXCLUDE:
+        return f"(excluded) {humanize_label(label)}"
+    if state.resolution is Resolution.HUMAN_UNKNOWN:
+        return f"Unknown ({humanize_label(label)})"
+    return humanize_label(label)
+
+
+def segment_speaker(override: SegmentOverride, seg: TranscriptSegment) -> str:
+    """A per-line override's plain name, before the run's clash qualifier.
+
+    Segment scope only assigns (inherit is filtered out upstream), so an override
+    always names a speaker; fall back to the raw label only if the assigned
+    speaker somehow has no name.
+    """
+    return override.speaker_name or seg.diarization_label or "(no speaker)"
+
+
+def _qualified(plain: str, qualifier: str | None) -> str:
+    return f"{plain} ({qualifier})" if qualifier else plain
+
+
+@dataclass(frozen=True)
+class VoiceNames:
+    """One recording's qualifiers, keyed by the roster speaker they mark.
+
+    Only roster speakers are ever qualified; an unnamed label keeps its
+    "Voice N". Empty when nothing clashes, so every name is the plain one.
+    """
+
+    qualifiers: Mapping[uuid.UUID, str] = field(default_factory=dict)
+
+    def label_qualifier(self, state: LabelState | None) -> str | None:
+        """The qualifier a label's shown name carries, or None."""
+        if (
+            state is None
+            or state.resolution not in NAMED_RESOLUTIONS
+            or state.speaker_id is None
+            or not state.speaker_name
+        ):
+            return None
+        return self.qualifiers.get(state.speaker_id)
+
+    def label(self, state: LabelState | None, label: str | None) -> str:
+        """The name a label shows in this recording."""
+        return _qualified(label_display_name(state, label), self.label_qualifier(state))
+
+    def override(self, override: SegmentOverride, seg: TranscriptSegment) -> str:
+        """The name a per-line override shows in this recording."""
+        qualifier = self.qualifiers.get(override.speaker_id) if override.speaker_name else None
+        return _qualified(segment_speaker(override, seg), qualifier)
+
+
+def build_voice_names(
+    session: Session,
+    states: Iterable[LabelState],
+    overrides: Iterable[SegmentOverride],
+    segment_labels: Iterable[str | None] = (),
+) -> VoiceNames:
+    """Apply the module's clash rule to one recording's voices.
+
+    ``overrides`` are the per-line overrides somebody can see (see
+    :func:`visible_overrides`). ``segment_labels`` are the labels the run's
+    lines carry: one with no resolver state still prints its "Voice N", so it
+    counts as an unnamed voice.
+    """
+    rows = list(states)
+    unnamed_labels: set[str] = set()
+    speakers: dict[uuid.UUID, str] = {}
+    for state in rows:
+        if state.resolution in _NOT_A_CLASH:
+            continue
+        if (
+            state.resolution in NAMED_RESOLUTIONS
+            and state.speaker_id is not None
+            and state.speaker_name
+        ):
+            speakers[state.speaker_id] = state.speaker_name
+        else:
+            unnamed_labels.add(label_display_name(state, state.label).casefold())
+    with_state = {state.label for state in rows}
+    for label in segment_labels:
+        if (label or "") not in with_state:
+            unnamed_labels.add(label_display_name(None, label).casefold())
+    for override in overrides:
+        if override.speaker_name:
+            speakers[override.speaker_id] = override.speaker_name
+
+    # A name stored before 0.54 can end in the qualifier ("Voice 2 (saved
+    # voice)"). It is grouped by what it reads as without that tail, so it
+    # meets the voices it would be mistaken for.
+    by_name: dict[str, list[uuid.UUID]] = {}
+    for speaker_id, name in speakers.items():
+        by_name.setdefault(_base_name(name).casefold(), []).append(speaker_id)
+
+    qualifiers: dict[uuid.UUID, str] = {}
+    roster_only: list[uuid.UUID] = []
+    for folded, ids in by_name.items():
+        if folded in unnamed_labels:
+            qualifiers.update(dict.fromkeys(ids, SAVED_VOICE_QUALIFIER))
+        elif len(ids) > 1:
+            roster_only.extend(i for i in ids if placeholder_name(speakers[i]))
+            # A qualifier-looking stored name is marked too, so it can never
+            # read as another voice's qualified name.
+            qualifiers.update(
+                (i, SAVED_VOICE_QUALIFIER) for i in ids if ends_with_qualifier(speakers[i])
+            )
+    if roster_only:
+        placeholders = unnamed_placeholder_ids(session, roster_only)
+        qualifiers.update(dict.fromkeys(placeholders, SAVED_VOICE_QUALIFIER))
+    return VoiceNames(qualifiers)
+
+
+def _base_name(name: str) -> str:
+    """``name`` without any trailing "(saved voice)" tails."""
+    base = name.strip()
+    tail = QUALIFIER_SUFFIX.strip()
+    while base.casefold().endswith(tail):
+        base = base[: -len(tail)].rstrip()
+    return base
+
+
+def visible_overrides(
+    overrides: Mapping[uuid.UUID, SegmentOverride],
+    range_overrides: Mapping[WordRangeKey, SegmentOverride],
+    children: Mapping[uuid.UUID, list[DerivedChild] | None],
+) -> list[SegmentOverride]:
+    """The per-line overrides somebody can see, given each split line's pieces.
+
+    ``children`` maps a split line's id to its derived pieces (the walk emits a
+    line whole when it has fewer than two). A word-range override shows only
+    when its range is one of its line's current pieces; a whole-line override
+    shows unless every piece has its own range override. The walk and
+    :func:`run_voice_names` both call this, so they count the same voices.
+    """
+    visible: list[SegmentOverride] = []
+    for segment_id, override in overrides.items():
+        pieces = children.get(segment_id)
+        if (
+            pieces is None
+            or len(pieces) < 2
+            or any((segment_id, p.word_start, p.word_end) not in range_overrides for p in pieces)
+        ):
+            visible.append(override)
+    for (segment_id, start, end), override in range_overrides.items():
+        pieces = children.get(segment_id)
+        if pieces is not None and len(pieces) > 1 and any(
+            p.word_start == start and p.word_end == end for p in pieces
+        ):
+            visible.append(override)
+    return visible
+
+
+def run_voice_names(
+    session: Session,
+    run_id: uuid.UUID,
+    *,
+    states: Iterable[LabelState] | Mapping[str, LabelState] | None = None,
+) -> VoiceNames:
+    """A recording's qualifiers, for a reader that does not walk the transcript.
+
+    ``states`` reuses the caller's label resolution, so a card's name matches
+    the card's own ruling. The walk (:func:`walk_attributions`) builds the same
+    object from what it already loaded; this loads the overrides, the split
+    lines and the lines' labels in four bulk queries.
+    """
+    if states is None:
+        rows: Iterable[LabelState] = label_states(session, run_id)
+    elif isinstance(states, Mapping):
+        rows = states.values()
+    else:
+        rows = states
+    overrides = segment_states(session, run_id)
+    range_overrides = word_range_states(session, run_id)
+    boundaries = boundaries_for_run(session, run_id)
+    split_lines = (
+        session.scalars(
+            select(TranscriptSegment).where(TranscriptSegment.id.in_(list(boundaries)))
+        ).all()
+        if boundaries
+        else []
+    )
+    children = {seg.id: derive_children(seg, boundaries[seg.id]) for seg in split_lines}
+    labels = session.scalars(
+        select(TranscriptSegment.diarization_label)
+        .where(TranscriptSegment.pipeline_run_id == run_id)
+        .distinct()
+    ).all()
+    return build_voice_names(
+        session, rows, visible_overrides(overrides, range_overrides, children), labels
+    )
+
+
+# ---- Placeholders --------------------------------------------------------------
+
+
+def auto_created_decisions() -> Select[uuid.UUID | None]:
+    """The ledger rows that prove auto-enrollment CREATED a speaker (not just
+    matched it): the system's own auto_enroll decision, keyed the way the
+    auto-enroll stage keys it, with "created" evidence for the same label."""
+    return (
+        select(AdjudicationDecision.speaker_id)
+        .join(
+            AutoEnrollEvidence,
+            and_(
+                AutoEnrollEvidence.pipeline_run_id == AdjudicationDecision.pipeline_run_id,
+                AutoEnrollEvidence.diarization_label == AdjudicationDecision.diarization_label,
+                AutoEnrollEvidence.decision == "created",
+            ),
+        )
+        .where(
+            AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
+            AdjudicationDecision.operator == "system:auto_enroll",
+            AdjudicationDecision.idempotency_key
+            == (
+                "auto_enroll:"
+                + cast(AdjudicationDecision.pipeline_run_id, String)
+                + ":"
+                + AdjudicationDecision.diarization_label
+            ),
+        )
+    )
+
+
+def auto_created_speaker_ids(
+    session: Session, speaker_ids: Iterable[uuid.UUID]
+) -> frozenset[uuid.UUID]:
+    """Which of ``speaker_ids`` auto-enrollment created: one query, same
+    predicate as the naming path's placeholder check."""
+    ids = list(speaker_ids)
+    if not ids:
+        return frozenset()
+    rows = session.scalars(
+        auto_created_decisions()
+        .where(AdjudicationDecision.speaker_id.in_(ids))
+        .distinct()
+    )
+    return frozenset(sid for sid in rows if sid is not None)
+
+
+def placeholder_name(display_name: str) -> bool:
+    """Whether a name has the auto-enrollment ``Voice N`` shape."""
+    return re.fullmatch(re.escape(NAME_PREFIX) + r"[0-9]+", display_name) is not None
+
+
+def renamed_by_person() -> Select[uuid.UUID]:
+    """Speakers with a rename event that no undo voided: a person named them."""
+    undo = aliased(SpeakerNameEvent)
+    return select(SpeakerNameEvent.speaker_id).where(
+        SpeakerNameEvent.kind == SpeakerNameEventKind.RENAME.value,
+        ~select(undo.id).where(undo.voids_event_id == SpeakerNameEvent.id).exists(),
+    )
+
+
+def unnamed_placeholder_ids(
+    session: Session, speaker_ids: Iterable[uuid.UUID]
+) -> frozenset[uuid.UUID]:
+    """Which of ``speaker_ids`` auto-enrollment created and no person renamed.
+
+    The caller pre-filters on the ``Voice N`` name shape."""
+    created = auto_created_speaker_ids(session, speaker_ids)
+    if not created:
+        return created
+    renamed = set(session.scalars(renamed_by_person().where(
+        SpeakerNameEvent.speaker_id.in_(list(created))
+    )))
+    return frozenset(created - renamed)

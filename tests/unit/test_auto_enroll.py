@@ -12,7 +12,7 @@ import pytest
 
 from voxint.adjudication.attribution import AttributionScope, winning_attribution
 from voxint.adjudication.resolver import Resolution
-from voxint.adjudication.transcript import display_name
+from voxint.adjudication.voice_names import label_display_name
 from voxint.db.models import Decision
 from voxint.harness_export.export import _truth_from_state
 
@@ -83,22 +83,18 @@ def test_attribution_auto_enroll_no_name_propagates_id() -> None:
 # -- Transcript display name -------------------------------------------------
 
 
-def _seg(label: str | None) -> SimpleNamespace:
-    return SimpleNamespace(diarization_label=label)
-
-
 def _display_state(resolution: Resolution, speaker_name: str | None) -> SimpleNamespace:
     return SimpleNamespace(resolution=resolution, speaker_name=speaker_name)
 
 
 def test_display_name_auto_enroll_shows_speaker_name() -> None:
     state = _display_state(Resolution.AUTO_ENROLL, "Voice 3")
-    assert display_name(state, _seg("SPEAKER_02")) == "Voice 3"
+    assert label_display_name(state, "SPEAKER_02") == "Voice 3"
 
 
 def test_display_name_auto_enroll_no_name_falls_back_to_label() -> None:
     state = _display_state(Resolution.AUTO_ENROLL, None)
-    assert display_name(state, _seg("SPEAKER_02")) == "Voice 3"
+    assert label_display_name(state, "SPEAKER_02") == "Voice 3"
 
 
 # -- Harness export (eval truth) ---------------------------------------------

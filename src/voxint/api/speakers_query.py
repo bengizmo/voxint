@@ -16,7 +16,7 @@ from typing import TypeGuard
 from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
-from voxint.adjudication.naming import unnamed_placeholder_ids
+from voxint.adjudication.voice_names import unnamed_placeholder_ids
 from voxint.db.models import (
     SpeakerAssignment,
 )

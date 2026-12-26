@@ -7,7 +7,6 @@ its own formatting (HTML vs plain text).
 """
 
 import enum
-import re
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -15,10 +14,7 @@ from dataclasses import dataclass
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.attribution import walk_attributions
-from voxint.adjudication.resolver import LabelState, Resolution, SegmentOverride
 from voxint.db.models import TranscriptSegment
-
-_SPEAKER_RE = re.compile(r"^SPEAKER_(\d+)$")
 
 
 class TranscriptText(enum.StrEnum):
@@ -81,6 +77,11 @@ class TranscriptLine:
     # assignment ONLY when one truly exists, never an inherited speaker dressed up
     # as a child ruling, and "inherit" is selected exactly when this is ``None``.
     word_range_speaker_id: uuid.UUID | None = None
+    # The canonical speaker id of the line's active whole-segment override, or
+    # ``None`` when the line follows its label (#846). The editor maps a line to
+    # its speaker by this id, never by the shown name, which can carry the
+    # "(saved voice)" qualifier.
+    segment_speaker_id: uuid.UUID | None = None
     # On a split child (issue #833): the speaker the whole line resolves to, which
     # the child follows when it has no word-range override. ``None`` elsewhere.
     line_speaker: str | None = None
@@ -192,49 +193,6 @@ def effective_text(seg: TranscriptSegment, corrected_text: str | None) -> str:
     return seg.raw_text
 
 
-def _humanize_label(label: str) -> str:
-    """Convert SPEAKER_00 to 'Voice 1'; pass through other labels."""
-    m = _SPEAKER_RE.match(label)
-    return f"Voice {int(m.group(1)) + 1}" if m else label
-
-
-def display_name(state: LabelState | None, seg: TranscriptSegment) -> str:
-    """The speaker string for a segment, given its label's resolved state.
-
-    A grounded/assigned label shows its speaker name; exclude/unknown rulings
-    annotate the humanized label; everything unresolved uses the humanized label.
-    """
-    return label_display_name(state, seg.diarization_label)
-
-
-def label_display_name(state: LabelState | None, label: str | None) -> str:
-    """Render a label ruling, preserving exclude and unknown annotations."""
-    label = label or "(no speaker)"
-    if state is None:
-        return _humanize_label(label)
-    if state.resolution in (
-        Resolution.HUMAN_ASSIGN,
-        Resolution.GROUNDED_COSINE,
-        Resolution.AUTO_ENROLL,
-    ):
-        return state.speaker_name or _humanize_label(label)
-    if state.resolution is Resolution.HUMAN_EXCLUDE:
-        return f"(excluded) {_humanize_label(label)}"
-    if state.resolution is Resolution.HUMAN_UNKNOWN:
-        return f"Unknown ({_humanize_label(label)})"
-    return _humanize_label(label)
-
-
-def segment_speaker(override: SegmentOverride, seg: TranscriptSegment) -> str:
-    """The speaker string for a segment carrying an active per-segment override.
-
-    Segment scope only assigns (inherit is filtered out upstream), so an override
-    always names a speaker; fall back to the raw label only if the assigned
-    speaker somehow has no name.
-    """
-    return override.speaker_name or seg.diarization_label or "(no speaker)"
-
-
 def attributed_transcript(
     session: Session, run_id: uuid.UUID, *, text: TranscriptText
 ) -> list[TranscriptLine]:
@@ -259,10 +217,16 @@ def attributed_transcript(
         # Most-specific scope wins for the rendered name: an active whole-segment
         # override beats the label's resolution (issue #54 Phase B); a word-range
         # override (below) beats both for its exact child range.
+        # Names come from the run's VoiceNames, which qualifies a voice only
+        # while another voice in the recording reads the same (#846).
+        names = emission.names
+        segment_speaker_id = (
+            emission.seg_override.speaker_id if emission.seg_override is not None else None
+        )
         if emission.seg_override is not None:
-            speaker = segment_speaker(emission.seg_override, seg)
+            speaker = names.override(emission.seg_override, seg)
         else:
-            speaker = display_name(emission.label_state, seg)
+            speaker = names.label(emission.label_state, seg.diarization_label)
         verified = rs is not None and rs.verified_at is not None
         # Reflects whether a correction EXISTS, independent of which variant is
         # rendered — so a ?text=raw view still badges "this segment was corrected"
@@ -272,7 +236,7 @@ def attributed_transcript(
             child = emission.child
             child_override = emission.range_override
             child_speaker = (
-                segment_speaker(child_override, seg) if child_override is not None else speaker
+                names.override(child_override, seg) if child_override is not None else speaker
             )
             lines.append(
                 TranscriptLine(
@@ -302,6 +266,7 @@ def attributed_transcript(
                         child_override.speaker_id if child_override is not None else None
                     ),
                     line_speaker=speaker,
+                    segment_speaker_id=segment_speaker_id,
                 )
             )
         else:
@@ -322,6 +287,7 @@ def attributed_transcript(
                     # above deliberately omit these (parent-scoped).
                     correction_trace=seg.correction_trace,
                     corrector_version=seg.corrector_version,
+                    segment_speaker_id=segment_speaker_id,
                 )
             )
     return lines

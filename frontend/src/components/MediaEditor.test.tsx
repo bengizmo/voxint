@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MediaEditor, type MediaEditorProps } from "./MediaEditor";
 import { ApiError } from "../lib/api-client";
@@ -380,7 +380,11 @@ function line(index: number, label: string, speaker: string, seconds = 1, extra 
 }
 
 function labelState(label: string, resolution: string, speakerId: string | null, speakerName: string | null) {
-  return { ...defaultLabelStates[0], label, resolution, speakerId, speakerName };
+  // displayName follows the server's rule: a named voice shows its speaker.
+  return {
+    ...defaultLabelStates[0], label, resolution, speakerId, speakerName,
+    displayName: speakerName ?? label,
+  };
 }
 
 const roster = [
@@ -596,6 +600,127 @@ it("suppresses Create option when segment scope is selected", () => {
   fireEvent.click(screen.getByRole("radio", { name: "Just this segment" }));
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "Mara" } });
   expect(screen.queryByRole("option", { name: 'Create "Mara"' })).toBeNull();
+});
+
+it("offers Rename on a line that shows its voice's qualified name (#846)", () => {
+  const qualified = "Alice (saved voice)";
+  render(<MediaEditor
+    mediaId="media" runId="run" mediaUrl="/audio"
+    segments={segments.map((seg) => ({ ...seg, speaker: qualified }))}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 2 }}
+    lowConfidenceThreshold={0.5}
+    reviewToken="claim"
+    initialProgress={{ verified: 0, total: 2 }}
+    speakers={[{ id: "alice", displayName: "Alice" }, { id: "bob", displayName: "Bob" }]}
+    labelStates={[{
+      ...defaultLabelStates[0], displayName: qualified, displayQualifier: "saved voice",
+    }]}
+    claimCsrf="claim-csrf"
+  />);
+  fireEvent.click(screen.getByRole("button", { name: `Speaker 1: ${qualified}` }));
+  // Rename starts from the stored name, never the qualified text (#846).
+  fireEvent.click(screen.getByRole("button", { name: "✎ Rename “Alice”…" }));
+  expect((screen.getByLabelText("Rename “Alice”") as HTMLInputElement).value).toBe("Alice");
+});
+
+describe("a person stored as \"Voice 2 (saved voice)\" (#846)", () => {
+  const literal = "Voice 2 (saved voice)";
+  const roster = [
+    { id: "lit", displayName: literal },
+    { id: "v2", displayName: "Voice 2", placeholder: true },
+  ];
+  function renderLiteral(displayName: string, segmentSpeakerId?: string | null) {
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio"
+      segments={segments.map((seg) => ({ ...seg, speaker: displayName, segmentSpeakerId }))}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 2 }}
+      lowConfidenceThreshold={0.5}
+      reviewToken="claim"
+      initialProgress={{ verified: 0, total: 2 }}
+      speakers={roster}
+      labelStates={[{
+        ...defaultLabelStates[0], speakerId: "lit", speakerName: literal, displayName,
+        displayQualifier: displayName === literal ? null : "saved voice",
+      }]}
+      claimCsrf="claim-csrf"
+    />);
+    fireEvent.click(screen.getAllByRole("button", { name: `Speaker 1: ${displayName}` })[0]);
+  }
+  async function renameTarget(): Promise<string> {
+    vi.mocked(apiFetch).mockResolvedValueOnce(planResponse({ action: "rename" }));
+    vi.mocked(apiFetch).mockResolvedValue({
+      json: async () => ({ labels: defaultLabelStates, segments, progress: { verified: 0, total: 2 } }),
+    } as Response);
+    fireEvent.click(screen.getByRole("button", { name: `✎ Rename “${literal}”…` }));
+    expect((screen.getByLabelText(`Rename “${literal}”`) as HTMLInputElement).value).toBe(literal);
+    fireEvent.change(screen.getByLabelText(`Rename “${literal}”`), { target: { value: "Robin" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.length).toBeGreaterThan(1));
+    return String(vi.mocked(apiFetch).mock.calls[1][0]);
+  }
+
+  it("renames that person, not the saved Voice 2, without a clash", async () => {
+    renderLiteral(literal, null);
+    expect(await renameTarget()).toBe("/review/run/speakers/lit/rename");
+  });
+
+  it("renames that person while a clash marks them", async () => {
+    renderLiteral(`${literal} (saved voice)`, null);
+    expect(await renameTarget()).toBe("/review/run/speakers/lit/rename");
+  });
+
+  it("renames that person from an older payload without line ids", async () => {
+    renderLiteral(literal);
+    expect(await renameTarget()).toBe("/review/run/speakers/lit/rename");
+  });
+});
+
+it("never offers a voice sample it had to guess from a shown name (#846)", () => {
+  // An older payload: line 2 shows "Voice 2 (saved voice)" with no ids, which
+  // could be the saved Voice 2 or a person stored with that tail.
+  render(<MediaEditor
+    mediaId="media" runId="run" mediaUrl="/audio"
+    segments={segments.map((seg, index) => index === 1
+      ? { ...seg, label: "VOICE/B", speaker: "Voice 2 (saved voice)", end: 5 }
+      : seg)}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 5 }}
+    lowConfidenceThreshold={0.5}
+    reviewToken="claim"
+    initialProgress={{ verified: 0, total: 2 }}
+    speakers={[
+      { id: "alice", displayName: "Alice" },
+      { id: "lit", displayName: "Voice 2 (saved voice)" },
+      { id: "v2", displayName: "Voice 2", placeholder: true },
+    ]}
+    labelStates={[
+      defaultLabelStates[0],
+      { ...defaultLabelStates[0], label: "VOICE/B", displayName: "Voice 7", speakerId: "v7",
+        speakerName: "Voice 7", resolution: "auto_enroll" },
+    ]}
+    claimCsrf="claim-csrf"
+  />);
+  fireEvent.click(screen.getAllByRole("button", { name: /^Speaker \d+: Alice$/ })[0]);
+  const menu = screen.getByRole("dialog", { name: "Assign speaker for Alice" });
+  expect(within(menu).queryByRole("button", { name: /^Hear Voice 2/ })).toBeNull();
+});
+
+it("hides Rename on a line overridden to someone else, whatever it shows (#846)", () => {
+  render(<MediaEditor
+    mediaId="media" runId="run" mediaUrl="/audio"
+    segments={segments.map((seg) => ({ ...seg, segmentSpeakerId: "bob" }))}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 2 }}
+    lowConfidenceThreshold={0.5}
+    reviewToken="claim"
+    initialProgress={{ verified: 0, total: 2 }}
+    speakers={[{ id: "alice", displayName: "Alice" }, { id: "bob", displayName: "Bob" }]}
+    labelStates={defaultLabelStates}
+    claimCsrf="claim-csrf"
+  />);
+  // The lines still read "Alice" but their override names Bob: renaming
+  // would rename the label's Alice, not the speaker the line holds.
+  fireEvent.click(screen.getAllByRole("button", { name: /^Speaker 1: Alice/ })[0]);
+  const menu = screen.getByRole("dialog", { name: "Assign speaker for Alice" });
+  expect(within(menu).queryByRole("button", { name: /Rename/ })).toBeNull();
 });
 
 it("renames a person with the claim CSRF and adopts the server's labels and undo", async () => {

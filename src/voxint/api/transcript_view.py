@@ -300,6 +300,11 @@ def _island_segment(
         "wordRangeSpeakerId": (
             str(ln.word_range_speaker_id) if ln.word_range_speaker_id is not None else None
         ),
+        # The whole-segment override's speaker id (None when the line follows
+        # its label): how the editor maps a line to a speaker (#846).
+        "segmentSpeakerId": (
+            str(ln.segment_speaker_id) if ln.segment_speaker_id is not None else None
+        ),
         "lineSpeaker": ln.line_speaker if is_split_child else None,
         "splitRevision": split_revision,
         # Deterministic domain-pack correction provenance (#83): which pack/rule

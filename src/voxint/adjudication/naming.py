@@ -38,14 +38,13 @@ name until it reloads. The caller owns commit and rollback.
 
 import hashlib
 import json
-import re
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from sqlalchemy import Select, String, and_, cast, or_, select, true
+from sqlalchemy import and_, or_, select, true
 from sqlalchemy.orm import Session, aliased
 
 from voxint.activity import record_speaker_identified, resolve_run_completed_snapshot
@@ -62,7 +61,6 @@ from voxint.adjudication.resolver import (
     newest_in_scope,
 )
 from voxint.adjudication.slots import ClaimUnavailableError
-from voxint.adjudication.transcript import label_display_name
 from voxint.adjudication.undo import (
     UndoDriftError,
     UndoError,
@@ -70,9 +68,16 @@ from voxint.adjudication.undo import (
     _append_revoke,
     undo_key,
 )
+from voxint.adjudication.voice_names import (
+    VoiceNames,
+    auto_created_decisions,
+    label_display_name,
+    placeholder_name,
+    run_voice_names,
+    unnamed_placeholder_ids,
+)
 from voxint.db.models import (
     AdjudicationDecision,
-    AutoEnrollEvidence,
     Decision,
     PipelineRun,
     RunEnrichmentAsset,
@@ -83,7 +88,6 @@ from voxint.db.models import (
 )
 from voxint.enrichment import index_speakers
 from voxint.enrichment.run_assets import RunAssetError, load_source, source_content_hash
-from voxint.speakers.auto_enroll import NAME_PREFIX
 from voxint.speakers.matching import MatchingGates
 from voxint.speakers.roster import (
     RosterConflictError,
@@ -91,7 +95,7 @@ from voxint.speakers.roster import (
     alias_ids,
     describe_name_owner,
     is_active,
-    normalize_display_name,
+    new_display_name,
     rename_speaker,
 )
 
@@ -115,13 +119,15 @@ class VoiceRow:
 def list_voices(session: Session, run_id: uuid.UUID) -> list[VoiceRow]:
     if session.get(PipelineRun, run_id) is None:
         raise NamingError(f"no run {run_id}")
+    states = sorted(label_states(session, run_id), key=lambda s: s.label)
+    names = run_voice_names(session, run_id, states=states)
     rows = []
-    for state in sorted(label_states(session, run_id), key=lambda s: s.label):
+    for state in states:
         minutes, seconds = divmod(int(state.total_seconds), 60)
         rows.append(
             VoiceRow(
                 state.label,
-                label_display_name(state, state.label),
+                names.label(state, state.label),
                 state.resolution.value,
                 f"{minutes}:{seconds:02}",
             )
@@ -129,25 +135,34 @@ def list_voices(session: Session, run_id: uuid.UUID) -> list[VoiceRow]:
     return rows
 
 
-def resolve_voice(states: list[LabelState], voice: str) -> LabelState:
-    """The one voice ``voice`` names: a label id, or a display name that no
-    other voice in the recording shares, ignoring case (#846).
+def resolve_voice(states: list[LabelState], voice: str, names: VoiceNames) -> LabelState:
+    """The one voice ``voice`` names: a label id, or a name that no other voice
+    in the recording shares, ignoring case (#846).
+
+    A voice answers to its name with and without the "(saved voice)"
+    qualifier ``list_voices`` prints (``names``). So in a clash the plain
+    "Voice 2" still matches both voices and is refused, as before the
+    qualifier existed, while "Voice 2 (saved voice)", typed as listed, picks
+    the saved one.
 
     Exact case never short-circuits: "Voice 7" and "voice 7" both refuse when
     two voices read "Voice 7" in any casing, and the refusal lists every voice
-    by label so the operator can name one unambiguously. Neither does a label:
-    "SPEAKER_01" refuses when another voice is shown under that name.
+    as shown, by label, so the operator can name one unambiguously. Neither
+    does a label: "SPEAKER_01" refuses when another voice is shown under that
+    name.
     """
     folded = voice.casefold()
     matches = [s for s in states if s.label == voice]
     matches += [
         s
         for s in states
-        if s.label != voice and label_display_name(s, s.label).casefold() == folded
+        if s.label != voice
+        and folded
+        in (label_display_name(s, s.label).casefold(), names.label(s, s.label).casefold())
     ]
     if len(matches) == 1:
         return matches[0]
-    voices = ", ".join(f'{s.label} "{label_display_name(s, s.label)}"' for s in states)
+    voices = ", ".join(f'{s.label} "{names.label(s, s.label)}"' for s in states)
     if matches and any(s.label == voice for s in matches):
         others = ", ".join(s.label for s in matches if s.label != voice)
         raise NamingError(
@@ -155,11 +170,57 @@ def resolve_voice(states: list[LabelState], voice: str) -> LabelState:
             f"that name too; rename {others} first, then name {voice}; voices: {voices}"
         )
     if matches:
+        qualified = [
+            names.label(s, s.label) for s in matches if names.label_qualifier(s) is not None
+        ]
+        how = (
+            f'type its label, or its name exactly as listed, such as "{qualified[0]}"'
+            if qualified
+            else "name one by its label instead"
+        )
         raise NamingError(
             f"ambiguous voice {voice!r}: {len(matches)} voices are called that; "
-            f"name one by its label instead; voices: {voices}"
+            f"{how}; voices: {voices}"
         )
     raise NamingError(f"unknown voice {voice!r}; voices: {voices}")
+
+
+def qualified_voice(
+    states: list[LabelState],
+    name: str,
+    names: VoiceNames,
+    target: LabelState | None = None,
+) -> LabelState | None:
+    """The voice whose qualified shown name ``name`` is, ignoring case and
+    surrounding whitespace, or None (#846). A new name typed that way means
+    joining that saved voice, since the qualifier is never part of a name.
+
+    Raises :class:`NamingError` when the name matches voices of more than one
+    saved speaker (a saved "Voice 2" and a person "voice 2" are both marked),
+    listing their labels: letter case alone must not decide which to join.
+    The exception is ``target``'s own speaker: typing the name a voice is
+    already listed under means that voice, so it changes nothing.
+    """
+    folded = name.strip().casefold()
+    matches = [
+        state
+        for state in states
+        if names.label_qualifier(state) is not None
+        and state.speaker_name
+        and names.label(state, state.label).casefold() == folded
+    ]
+    if target is not None and target.speaker_id is not None:
+        own = [state for state in matches if state.speaker_id == target.speaker_id]
+        if own:
+            return own[0]
+    if len({state.speaker_id for state in matches}) > 1:
+        labels = ", ".join(state.label for state in matches)
+        raise NamingError(
+            f'"{name.strip()}" is how more than one saved voice here is listed '
+            f"({labels}), in different letter case, so it does not say which to "
+            "join; assign this voice to one of them in the review console instead"
+        )
+    return matches[0] if matches else None
 
 
 def _shown_speaker_id(state: LabelState) -> uuid.UUID | None:
@@ -175,7 +236,12 @@ def _shown_speaker_id(state: LabelState) -> uuid.UUID | None:
 
 
 def refuse_ambiguous_name(
-    session: Session, states: list[LabelState], target: LabelState, plan: "NamingPlan"
+    session: Session,
+    states: list[LabelState],
+    target: LabelState,
+    plan: "NamingPlan",
+    *,
+    joined: uuid.UUID | None = None,
 ) -> None:
     """Refuse a naming that would leave two voices reading the same while
     meaning different ones (#846). Call it with the plan the write will apply.
@@ -187,10 +253,18 @@ def refuse_ambiguous_name(
     name that matches another voice's only in letter case; a name the target
     shows only from its label number (that is not a name yet, and a saved
     voice from another recording may already be called that); and a rename
-    that would clash in any other recording it reaches.
+    that would clash in any other recording it reaches. (A name ending in
+    "(saved voice)" never gets here: the shared path refuses it.)
+
+    Names compare without the "(saved voice)" qualifier (#846), so a saved
+    "Voice 9" listed as "Voice 9 (saved voice)" still refuses "voice 9".
+    ``joined`` is the saved voice the operator picked by typing its qualified
+    name (:func:`qualified_voice`): assigning the target to it is the join they
+    asked for, so the in-recording name checks pass it.
     """
     if plan.action == "noop":
         return
+    joining = joined is not None and plan.action == "assign" and plan.speaker_id == joined
     name = plan.name
     folded = name.casefold()
     owner = _owner(session, name, lock=False)
@@ -203,12 +277,12 @@ def refuse_ambiguous_name(
             )
     for state in states:
         shown_name = label_display_name(state, state.label)
-        if shown_name.casefold() != folded:
+        if joining or shown_name.casefold() != folded:
             continue
         shown = _shown_speaker_id(state)
         if state.label == target.label:
             if shown is None:
-                joined = (
+                would_join = (
                     f'; a saved voice is already called "{name}", so naming it that '
                     "would join the two"
                     if owner_id is not None
@@ -216,7 +290,7 @@ def refuse_ambiguous_name(
                 )
                 raise NamingError(
                     f'{target.label} only shows "{shown_name}" from its label number, '
-                    f"which is not a name yet{joined}. Give this voice a person's name"
+                    f"which is not a name yet{would_join}. Give this voice a person's name"
                 )
             raise NamingError(
                 f'{target.label} already shows "{shown_name}"; type it exactly as shown '
@@ -325,66 +399,17 @@ def other_run_ids(
     return set(session.scalars(live.union(machine)).all())
 
 
-def _auto_created_decisions() -> Select[uuid.UUID | None]:
-    """The ledger rows that prove auto-enrollment CREATED a speaker (not just
-    matched it): the system's own auto_enroll decision, keyed the way the
-    auto-enroll stage keys it, with "created" evidence for the same label."""
-    return (
-        select(AdjudicationDecision.speaker_id)
-        .join(
-            AutoEnrollEvidence,
-            and_(
-                AutoEnrollEvidence.pipeline_run_id == AdjudicationDecision.pipeline_run_id,
-                AutoEnrollEvidence.diarization_label == AdjudicationDecision.diarization_label,
-                AutoEnrollEvidence.decision == "created",
-            ),
-        )
-        .where(
-            AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
-            AdjudicationDecision.operator == "system:auto_enroll",
-            AdjudicationDecision.idempotency_key
-            == (
-                "auto_enroll:"
-                + cast(AdjudicationDecision.pipeline_run_id, String)
-                + ":"
-                + AdjudicationDecision.diarization_label
-            ),
-        )
-    )
-
-
 def _auto_created(session: Session, speaker_id: uuid.UUID) -> bool:
     """Creation provenance belongs to the identity, not its current label."""
     return bool(
         session.scalar(
             select(
-                _auto_created_decisions()
+                auto_created_decisions()
                 .where(AdjudicationDecision.speaker_id == speaker_id)
                 .exists()
             )
         )
     )
-
-
-def auto_created_speaker_ids(
-    session: Session, speaker_ids: Iterable[uuid.UUID]
-) -> frozenset[uuid.UUID]:
-    """Which of ``speaker_ids`` auto-enrollment created: one query, same
-    predicate as the naming path's placeholder check."""
-    ids = list(speaker_ids)
-    if not ids:
-        return frozenset()
-    rows = session.scalars(
-        _auto_created_decisions()
-        .where(AdjudicationDecision.speaker_id.in_(ids))
-        .distinct()
-    )
-    return frozenset(sid for sid in rows if sid is not None)
-
-
-def placeholder_name(display_name: str) -> bool:
-    """Whether a name has the auto-enrollment ``Voice N`` shape."""
-    return re.fullmatch(re.escape(NAME_PREFIX) + r"[0-9]+", display_name) is not None
 
 
 def placeholder_speaker_ids(session: Session, speakers: Iterable[Speaker]) -> set[uuid.UUID]:
@@ -395,32 +420,6 @@ def placeholder_speaker_ids(session: Session, speakers: Iterable[Speaker]) -> se
     """
     candidates = [speaker.id for speaker in speakers if placeholder_name(speaker.display_name)]
     return set(unnamed_placeholder_ids(session, candidates))
-
-
-
-
-def _renamed_by_person() -> Select[uuid.UUID]:
-    """Speakers with a rename event that no undo voided: a person named them."""
-    undo = aliased(SpeakerNameEvent)
-    return select(SpeakerNameEvent.speaker_id).where(
-        SpeakerNameEvent.kind == SpeakerNameEventKind.RENAME.value,
-        ~select(undo.id).where(undo.voids_event_id == SpeakerNameEvent.id).exists(),
-    )
-
-
-def unnamed_placeholder_ids(
-    session: Session, speaker_ids: Iterable[uuid.UUID]
-) -> frozenset[uuid.UUID]:
-    """Which of ``speaker_ids`` auto-enrollment created and no person renamed.
-
-    The caller pre-filters on the ``Voice N`` name shape."""
-    created = auto_created_speaker_ids(session, speaker_ids)
-    if not created:
-        return created
-    renamed = set(session.scalars(_renamed_by_person().where(
-        SpeakerNameEvent.speaker_id.in_(list(created))
-    )))
-    return frozenset(created - renamed)
 
 
 def is_placeholder(session: Session, speaker: Speaker) -> bool:
@@ -661,7 +660,7 @@ def _asset_states(session: Session, run_ids: Iterable[uuid.UUID]) -> tuple[Asset
 
 def _normalize(name: str) -> str:
     try:
-        return normalize_display_name(name)
+        return new_display_name(name)
     except ValueError as exc:
         raise NamingError(str(exc)) from exc
 
@@ -1524,34 +1523,3 @@ def _asset_report(session: Session, event: SpeakerNameEvent) -> tuple[int, int]:
         elif state.fresh:
             restored += 1
     return restored, regenerated
-
-
-SAVED_VOICE_QUALIFIER = "saved voice"
-
-
-def display_qualifiers(session: Session, states: Iterable[LabelState]) -> dict[str, str]:
-    """Console-only qualifiers for two voices that read the same (#846).
-
-    An unnamed voice shows "Voice N" from its own label number, while an
-    auto-saved placeholder from the roster keeps its global "Voice N" name, so
-    one recording can show "Voice 7" twice. The placeholder side gets a
-    qualifier in the voice cards. Stored names, exports and asset hashes are
-    untouched, so nothing else changes when a clash appears or goes away.
-    """
-    rows = list(states)
-    shown = {s.label: label_display_name(s, s.label).casefold() for s in rows}
-    counts: dict[str, int] = {}
-    for name in shown.values():
-        counts[name] = counts.get(name, 0) + 1
-    clashing = [
-        s
-        for s in rows
-        if counts[shown[s.label]] > 1
-        and s.speaker_id is not None
-        and s.speaker_name is not None
-        and placeholder_name(s.speaker_name)
-    ]
-    if not clashing:
-        return {}
-    ids = unnamed_placeholder_ids(session, [s.speaker_id for s in clashing if s.speaker_id])
-    return {s.label: SAVED_VOICE_QUALIFIER for s in clashing if s.speaker_id in ids}

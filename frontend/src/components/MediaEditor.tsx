@@ -33,7 +33,14 @@ import { partition, type LabelStateShape } from "../lib/speaker-bands";
 import { usePointerCoarse } from "../lib/pointer";
 import { findSilentVoices, suggestedCutIndex } from "../lib/silent-voices";
 import { heardNameViews } from "../lib/heard-name";
-import { groupSpeakers, speakerGroupsKey } from "../lib/speaker-groups";
+import {
+  groupSpeakers,
+  labelLineName,
+  NAMED_RESOLUTIONS,
+  overrideSpeakerId,
+  rosterIdForShownName,
+  speakerGroupsKey,
+} from "../lib/speaker-groups";
 import { useAnnotations } from "./AnnotationLayer";
 import { KeymapHelp } from "./KeymapHelp";
 import { OutlinePanel } from "./OutlinePanel";
@@ -434,6 +441,9 @@ export function MediaEditor({
     return new Map(labelStates.map((ls) => [ls.label, {
       speakerId: ls.speakerId,
       speakerName: ls.speakerName,
+      // What this label's own lines show, "(saved voice)" included (#846).
+      lineName: labelLineName(ls),
+      named: NAMED_RESOLUTIONS.has(ls.resolution),
       resolved: ["human_assign", "human_exclude", "human_unknown", "grounded_cosine", "auto_enroll"].includes(ls.resolution),
       segmentCount: counts.get(ls.label) ?? 0,
     }]));
@@ -491,16 +501,23 @@ export function MediaEditor({
   }, [busyRef]);
   const popoverSegment = popoverTarget ? segments[popoverTarget.segmentIndex] : undefined;
   const popoverResolution = labelResolutions.get(popoverSegment?.label ?? "");
+  // The speaker the line holds, by id: its own override's, else its label's.
   const popoverSpeakerId = popoverSegment
-    ? popoverSegment.wordRangeSpeakerId ?? popoverResolution?.speakerId ?? null
+    ? overrideSpeakerId(popoverSegment) ?? popoverResolution?.speakerId ?? null
     : null;
   // Hide rename when the segment's effective speaker differs from the label's
   // resolution (a per-segment override exists). Renaming via the label's ID
   // would silently rename a different roster speaker than the one displayed.
+  // Compared by id; only an older payload without segmentSpeakerId compares
+  // the shown name.
+  const popoverOverrideId = popoverSegment ? overrideSpeakerId(popoverSegment) : undefined;
   const popoverCanRename =
     popoverSpeakerId != null &&
     popoverResolution?.speakerId != null &&
-    popoverSegment?.speaker === popoverResolution.speakerName;
+    (popoverOverrideId === undefined
+      ? popoverSegment?.speaker === popoverResolution.lineName
+      : popoverResolution.named &&
+        (popoverOverrideId ?? popoverResolution.speakerId) === popoverResolution.speakerId);
 
   const { cursor, setCursor, goTo, select, jumpNext, remaining } = useWalkCursor(
     segments,
@@ -619,14 +636,19 @@ export function MediaEditor({
         segment.label != null ? labelResolutions.get(segment.label) : undefined;
       let speakerId: string | null | undefined = null;
       let byOperator = true;
-      if (segment.wordRangeSpeakerId != null) {
-        speakerId = segment.wordRangeSpeakerId;
+      const overrideId = overrideSpeakerId(segment);
+      if (overrideId) {
+        speakerId = overrideId;
       } else if (resolution?.speakerId != null) {
-        if (segment.speaker === resolution.speakerName) {
+        if (overrideId === null) {
+          if (!resolution.named) return;
+          speakerId = resolution.speakerId;
+          byOperator = segment.label != null && humanLabels.has(segment.label);
+        } else if (segment.speaker === resolution.lineName) {
           speakerId = resolution.speakerId;
           byOperator = segment.label != null && humanLabels.has(segment.label);
         } else {
-          speakerId = idByName.get(segment.speaker);
+          speakerId = rosterIdForShownName(idByName, segment.speaker);
         }
       }
       if (speakerId == null) return;
@@ -1605,7 +1627,7 @@ export function MediaEditor({
             break;
           }
           const prevResolution = labelResolutions.get(prevSeg.label);
-          const prevSpeakerId = prevSeg.wordRangeSpeakerId ?? prevResolution?.speakerId ?? null;
+          const prevSpeakerId = overrideSpeakerId(prevSeg) ?? prevResolution?.speakerId ?? null;
           if (!prevSpeakerId) {
             setAssignStatus("Previous segment has no assigned speaker.");
             break;
@@ -2240,6 +2262,7 @@ export function MediaEditor({
                 anchorRect={popoverTarget.anchorRect}
                 currentSpeaker={popoverSegment.speaker}
                 currentSpeakerId={popoverCanRename ? popoverSpeakerId : null}
+                renameFrom={popoverResolution?.speakerName ?? popoverSegment.speaker}
                 currentLabel={popoverSegment.label}
                 resolved={popoverResolution?.resolved ?? false}
                 labelSegmentCount={popoverResolution?.segmentCount ?? 1}

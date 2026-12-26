@@ -206,6 +206,7 @@ describe("headline", () => {
       headline(make({ resolution: "auto_enroll", speakerId: "spk-auto", speakerName: "Voice 2" })),
     ).toEqual({
       title: "Saved as Voice 2",
+      namesVoice: true,
       detail:
         "Saved automatically so Voxint can recognise this voice later. To name them, choose Change and type their name.",
       linkSpeakerId: "spk-auto",
@@ -222,6 +223,7 @@ describe("headline", () => {
       headline(make({ resolution: "grounded_cosine", speakerId: "spk-grace", speakerName: "Grace" })),
     ).toEqual({
       title: "Shown as Grace",
+      namesVoice: true,
       detail: "Matched by voice.",
       linkSpeakerId: "spk-grace",
     });
@@ -232,6 +234,7 @@ describe("headline", () => {
       headline(make({ resolution: "human_assign", speakerId: "spk-lin", speakerName: "Lin" })),
     ).toEqual({
       title: "Lin",
+      namesVoice: true,
       detail: "Your ruling.",
       linkSpeakerId: "spk-lin",
     });

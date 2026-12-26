@@ -66,6 +66,32 @@ def normalize_display_name(raw: str) -> str:
     return name
 
 
+# The console shows a saved voice as "Voice 2 (saved voice)" while another
+# voice in the recording reads "Voice 2" (#846, ``adjudication.voice_names``).
+SAVED_VOICE_QUALIFIER = "saved voice"
+QUALIFIER_SUFFIX = f" ({SAVED_VOICE_QUALIFIER})"
+_QUALIFIER_TAIL = f"({SAVED_VOICE_QUALIFIER})"
+
+
+def ends_with_qualifier(name: str) -> bool:
+    """Whether ``name`` ends in "(saved voice)", ignoring case and whitespace."""
+    return name.strip().casefold().endswith(_QUALIFIER_TAIL)
+
+
+def new_display_name(raw: str) -> str:
+    """A name about to be stored or looked up for storing: the trim and length
+    rule, plus no "(saved voice)" ending. Stored that way, a name would read as
+    the qualifier once the clash it mimics is gone, so every naming path
+    (create, rename, enroll, merge, the CLI) refuses it here."""
+    name = normalize_display_name(raw)
+    if ends_with_qualifier(name):
+        raise ValueError(
+            f'"{name}" ends with "{_QUALIFIER_TAIL}", which Voxint adds on screen to tell '
+            "two voices with the same name apart; choose a name without it"
+        )
+    return name
+
+
 def active_speaker_clause() -> ColumnElement[bool]:
     """SQL predicate for a curatable, matchable roster identity."""
     return and_(Speaker.merged_into_id.is_(None), Speaker.deleted_at.is_(None))
@@ -87,7 +113,7 @@ def active_speakers(session: Session) -> list[Speaker]:
 def create_speaker(session: Session, raw_name: str) -> Speaker:
     """Create a bare roster entry with just a display name (no embeddings)."""
     try:
-        name = normalize_display_name(raw_name)
+        name = new_display_name(raw_name)
     except ValueError as exc:
         raise RosterError(str(exc)) from exc
     owner = session.execute(
@@ -311,7 +337,7 @@ def rename_speaker(session: Session, speaker_id: uuid.UUID, new_name: str) -> Sp
     if not is_active(speaker):
         raise RosterError("only active speakers can be renamed")
     try:
-        name = normalize_display_name(new_name)
+        name = new_display_name(new_name)
     except ValueError as exc:
         raise RosterError(str(exc)) from exc
     if name == speaker.display_name:
