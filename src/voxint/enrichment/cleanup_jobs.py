@@ -74,7 +74,7 @@ from voxint.enrichment.translations import (
     load_translation_source,
     translation_source_hash,
 )
-from voxint.export.filler_lists import FillerListError
+from voxint.export.filler_lists import FillerListError, filler_language
 from voxint.gpu_phase.state import admit_lane
 
 logger = logging.getLogger(__name__)
@@ -215,7 +215,11 @@ def create_job(
     if refusal is not None:
         raise CleanupJobError(refusal)
     try:
-        fillers = filler_list_snapshot(resolve_effective_filler_list(row, settings))
+        # language_refusal admits only English and undetected runs, so this
+        # always resolves the English preset, from the same registry as exports.
+        fillers = filler_list_snapshot(resolve_effective_filler_list(
+            row, settings, language=filler_language(source.translation.source_language),
+        ))
     except FillerListError as exc:
         raise CleanupJobError(str(exc)) from exc
     base_url, model = resolve_effective_llm_endpoint(row, settings)

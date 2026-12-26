@@ -120,15 +120,19 @@ tab).
 
 ### Guided tutorial
 
-A short, hands-on walkthrough of one full run on a bundled three-speaker sample
-(submit, review, attribute, export), with no command line needed.
+A short, hands-on walkthrough of one full review on a bundled three-speaker
+sample, with no command line needed. It opens in the editor, where you name the
+voices, check the words and export the transcript.
 
 - If you have not set it up yet, **Set up and start the guided tutorial** stages
   the sample and drops you straight into it.
-- Once you have set it up, you can **Start** it.
-- After you finish, the button becomes **Replay**. Replaying walks you through
-  the sample again and is **non-destructive**: your previous speaker rulings on
-  the tutorial run are preserved, not reset.
+- Once you have set it up, you can **Start** it. Home also offers it, on a
+  **"New here? Take the 5-minute tour"** card, until you take the tour or click
+  **Hide this**.
+- After you finish the tour, or hide the Home card, Settings shows **Finished or
+  closed** with the date, and the button becomes **Replay**. Replaying walks you
+  through the sample again and is **non-destructive**: your previous speaker
+  rulings on the tutorial run are preserved, not reset.
 
 ---
 

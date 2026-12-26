@@ -170,10 +170,18 @@ class RenderedTranscript:
 def filler_report_comment(
     fillers: FillerList, removed: int, *, omitted: int = 0, kept: int = 0,
 ) -> str:
-    """Describe the effective custom list and this export's removal count."""
-    detail = f"<!-- Filler words left out: {removed}. Preset {fillers.preset_version}"
-    if fillers.extra_entries:
-        detail += f"; also removed: {', '.join(fillers.extra_entries)}"
+    """Describe the effective custom list and this export's removal count.
+
+    A language without a preset (#756) names that reason instead of a preset.
+    """
+    detail = f"<!-- Filler words left out: {removed}. "
+    note = fillers.no_preset_note
+    if note is not None:
+        detail += note
+    else:
+        detail += f"Preset {fillers.preset_version}"
+        if fillers.extra_entries:
+            detail += f"; also removed: {', '.join(fillers.extra_entries)}"
     if fillers.effective_keeps:
         detail += f"; kept: {', '.join(fillers.effective_keeps)}"
     if omitted:

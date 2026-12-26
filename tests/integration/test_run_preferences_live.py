@@ -8,6 +8,7 @@ initial_prompt it was handed, so we can assert the vocabulary that actually
 reached ASR changed — without ever rebuilding the base context.
 """
 
+import dataclasses
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,6 +18,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tests.fakes import FakeASR, FakeDiarizer, FakeEmbedder, FakeLLM
 from voxint import app_settings as store
+from voxint.clients.base import TranscriptionResult
 from voxint.config import Settings
 from voxint.db.models import ArtifactKind, AudioArtifact, MediaItem, PipelineRun, RunStatus, Stage
 from voxint.domain_packs.base import DomainPack
@@ -445,3 +447,48 @@ def test_run_pipeline_closes_per_run_llm_client(
 
     worker_tasks.run_pipeline.apply(args=[str(uuid.uuid4())]).get()
     assert closes == [1]  # exactly one per-run client, closed exactly once
+
+
+def test_transcribe_stamps_the_prompt_the_service_reports(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """#743: the stage sends the vocabulary and sidecar terms as terms and stamps
+    the prompt the service says it submitted to the engine, which can hold fewer
+    terms than were sent when the engine's token window binds."""
+
+    class WindowedASR(FakeASR):
+        def transcribe(
+            self,
+            audio_path: Path,
+            *,
+            prompt_terms: tuple[str, ...] = (),
+            reserved_terms: tuple[str, ...] = (),
+        ) -> TranscriptionResult:
+            result = super().transcribe(
+                audio_path, prompt_terms=prompt_terms, reserved_terms=reserved_terms
+            )
+            return dataclasses.replace(
+                result, initial_prompt_used="Alpha, Sidecar", prompt_tokens=5
+            )
+
+    asr = WindowedASR()
+    ctx = StageContext(
+        asr=asr,
+        diarizer=FakeDiarizer(),
+        embedder=FakeEmbedder(),
+        llm=None,
+        media_root=tmp_path,
+        vocabulary=("Alpha", "Beta", "Gamma", "Sidecar"),
+        sidecar_vocabulary=("Sidecar",),
+    )
+    run_id = _seed_run(session_factory)
+    with session_factory() as session:
+        transcribe.run(ctx, session, run_id)
+        session.commit()
+
+    assert asr.last_prompt_terms == ("Alpha", "Beta", "Gamma", "Sidecar")
+    assert asr.last_reserved_terms == ("Sidecar",)
+    with session_factory() as session:
+        stored = session.get(PipelineRun, run_id)
+        assert stored is not None
+        assert stored.initial_prompt == "Alpha, Sidecar"

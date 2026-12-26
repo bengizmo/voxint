@@ -1,6 +1,6 @@
 {# Settings → Guided tutorial (issue #3): start / replay the bundled walkthrough.
-   Self-contained — renders from _settings_context, its replay POST carries its own
-   CSRF token. #}
+   Renders from _settings_context. Seed posts with the Settings token; replay
+   with the tour's own (CSRF_TUTORIAL). #}
 <section id="tutorial" aria-labelledby="tutorial-heading">
 <h2 id="tutorial-heading">Guided tutorial</h2>
 {# Rendered above the state chain so a seed failure surfaces in every state,
@@ -15,16 +15,18 @@
     <button type="submit">Set up &amp; start the guided tutorial →</button>
   </form>
 {% elif tutorial_completed_at %}
-  <p>Completed <strong>{{ tutorial_completed_at.strftime("%Y-%m-%d %H:%M") }}</strong>.</p>
+  {# The stamp is set by finishing the tour or by closing its Home card, so the
+     copy names both rather than claiming a completion that may not have happened. #}
+  <p>Finished or closed <strong>{{ tutorial_completed_at.strftime("%Y-%m-%d %H:%M") }}</strong>.</p>
   <p class="muted">Replaying walks you through the sample again. Your previous speaker
      rulings on the tutorial run are kept: replaying doesn't reset them.</p>
   <form method="post" action="/settings/tutorial/replay" class="inline">
-    <input type="hidden" name="csrf_token" value="{{ csrf_settings }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_tutorial }}">
     <button type="submit">Replay tutorial →</button>
   </form>
 {% else %}
   <p class="muted">A short, hands-on walkthrough of one full run on a bundled
      three-speaker sample.</p>
-  <p><a href="/runs/{{ tutorial_run_id }}?tutorial=run">Start the guided tutorial →</a></p>
+  <p><a href="{{ tutorial_start_href }}">Start the guided tutorial →</a></p>
 {% endif %}
 </section>
