@@ -72,8 +72,10 @@ three settings:
 
 The optional features are:
 
-- **Speaker name suggestions**: scans finished transcripts for likely speaker
-  names. This runs fully on your machine and needs no LLM.
+- **Speaker name suggestions**: when a voice introduces itself in an English
+  recording ("Hi, I'm Priya"), its card in the editor offers that name with an
+  **It's Priya** button (see [When a voice introduces itself](reviewing-and-adjudicating.md#when-a-voice-introduces-itself)).
+  This runs fully on your machine and needs no LLM.
 - **LLM name pass**: additionally asks the enhancement LLM to propose speaker
   names. This one needs both LLM enhancement (on the AI tab) and Speaker name
   suggestions to be on.

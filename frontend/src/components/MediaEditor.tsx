@@ -28,6 +28,7 @@ import type { OutlineProps } from "../lib/outline";
 import { partition, type LabelStateShape } from "../lib/speaker-bands";
 import { usePointerCoarse } from "../lib/pointer";
 import { findSilentVoices, suggestedCutIndex } from "../lib/silent-voices";
+import { heardNameViews } from "../lib/heard-name";
 import { groupSpeakers, NAMED_RESOLUTIONS, speakerGroupsKey } from "../lib/speaker-groups";
 import { useAnnotations } from "./AnnotationLayer";
 import { KeymapHelp } from "./KeymapHelp";
@@ -538,6 +539,11 @@ export function MediaEditor({
   const silentVoices = useMemo(
     () => findSilentVoices(turns ?? [], segments),
     [turns, segments],
+  );
+  // Self-introductions the server heard, while their lines still stand (#833).
+  const heardNames = useMemo(
+    () => heardNameViews(labelStates, segments, speakers),
+    [labelStates, segments, speakers],
   );
   const hearableLabels = useMemo(
     () =>
@@ -2187,6 +2193,8 @@ export function MediaEditor({
             speakerGroups={speakerGroups}
             silentVoices={silentVoices}
             onSplitVoiceLine={writable ? splitVoiceLine : undefined}
+            heardNames={heardNames}
+            onPlayLine={capability.seekEnabled ? jumpTo : undefined}
             writeGuard={writeGuard}
           />
         </div>

@@ -45,6 +45,7 @@ from voxint.api.csrf import (
     mint_csrf_token,
 )
 from voxint.api.editor_query import MediaDetail, media_detail
+from voxint.api.heard_names_view import heard_name_payloads
 from voxint.api.languages import LANGUAGE_NAMES, language_label
 from voxint.api.palette import PaletteCommand, palette_actions
 from voxint.api.playback import MediaResolutionError, playback_capability, resolve_servable_media
@@ -216,6 +217,7 @@ def media_detail_page(
             island_props["annotationTags"] = ann_payload["tags"]
             island_props["annotationLimits"] = annotation_limits()
             states = label_states(session, run_id, gates=gates_from_settings(settings))
+            heard = heard_name_payloads(session, selected_run_obj, states, settings, lines)
             island_props["labelStates"] = [
                 {
                     "label": s.label,
@@ -244,6 +246,7 @@ def media_detail_page(
                     "matchMargin": s.match_margin,
                     "matchVoteAgreement": s.match_vote_agreement,
                     "matchEligibleSeconds": s.match_eligible_seconds,
+                    "heardName": heard.get(s.label),
                 }
                 for s in states
             ]

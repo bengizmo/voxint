@@ -17,19 +17,13 @@
 <input type="hidden" name="csrf_token" value="{{ csrf_archive }}" data-csrf-archive>
 
 {# TO DO strip (#159 R4): action reminders the operator needs to address. #}
-{% if overview.unverified_active or overview.name_suggestions or overview.possible_duplicates %}
+{% if overview.unverified_active or overview.possible_duplicates %}
 <div class="spk-todo-strip" aria-label="Action reminders">
   <span class="spk-todo-label">TO DO</span>
   {% if overview.unverified_active %}
   <span class="spk-todo-item">
     {{ overview.unverified_active_total }} voice{{ "s" if overview.unverified_active_total != 1 }} waiting for a name
     <a href="#unnamed-voices" class="spk-todo-action">Review them</a>
-  </span>
-  {% endif %}
-  {% if overview.name_suggestions %}
-  <span class="spk-todo-item">
-    {{ overview.name_suggestion_total }} name suggestion{{ "s" if overview.name_suggestion_total != 1 }} to review
-    <a href="/review/{{ overview.name_suggestions[0].run_id }}" class="spk-todo-action">Review</a>
   </span>
   {% endif %}
   {% if overview.possible_duplicates %}

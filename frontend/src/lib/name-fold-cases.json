@@ -1,0 +1,97 @@
+{
+  "_comment": "Shared corpus: fold_name (Python) and foldName (TS) must give these exact outputs. Edit both functions together.",
+  "cases": [
+    {
+      "input": "Priya",
+      "folded": "priya"
+    },
+    {
+      "input": "  Priya   Sharma ",
+      "folded": "priya sharma"
+    },
+    {
+      "input": "PRIYA",
+      "folded": "priya"
+    },
+    {
+      "input": "O’Neil",
+      "folded": "o'neil"
+    },
+    {
+      "input": "O'Neil",
+      "folded": "o'neil"
+    },
+    {
+      "input": "o‘neil",
+      "folded": "o'neil"
+    },
+    {
+      "input": "Straße",
+      "folded": "strasse"
+    },
+    {
+      "input": "STRASSE",
+      "folded": "strasse"
+    },
+    {
+      "input": "Straẞe",
+      "folded": "strasse"
+    },
+    {
+      "input": "οδυσσευς",
+      "folded": "οδυσσευσ"
+    },
+    {
+      "input": "ΟΔΥΣΣΕΥΣ",
+      "folded": "οδυσσευσ"
+    },
+    {
+      "input": "İrem",
+      "folded": "i̇rem"
+    },
+    {
+      "input": "ﬁona",
+      "folded": "fiona"
+    },
+    {
+      "input": "José",
+      "folded": "josé"
+    },
+    {
+      "input": "José",
+      "folded": "josé"
+    },
+    {
+      "input": "Zoë",
+      "folded": "zoë"
+    },
+    {
+      "input": "Ñoño Pérez",
+      "folded": "ñoño pérez"
+    },
+    {
+      "input": "Mary Ann",
+      "folded": "mary ann"
+    },
+    {
+      "input": "Ｐｒｉｙａ",
+      "folded": "priya"
+    },
+    {
+      "input": "Jean-Luc",
+      "folded": "jean-luc"
+    },
+    {
+      "input": "Łukasz",
+      "folded": "łukasz"
+    },
+    {
+      "input": "Åsa",
+      "folded": "åsa"
+    },
+    {
+      "input": "Nguyễn",
+      "folded": "nguyễn"
+    }
+  ]
+}

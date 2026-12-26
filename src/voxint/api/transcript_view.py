@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from fastapi import Request
@@ -299,12 +299,16 @@ def _island_segment(
     }
 
 
-def _run_island_segments(session: Session, run_id: uuid.UUID) -> list[dict[str, Any]]:
+def _run_island_segments(
+    session: Session, run_id: uuid.UUID, lines: Sequence[TranscriptLine] | None = None
+) -> list[dict[str, Any]]:
     """The run's island segment payload (issue #59) — CORRECTED variant, split
     parents expanded — for a live write to reconcile the console against server
-    truth. Same builder as hydration, so a split response and a page reload agree."""
+    truth. Same builder as hydration, so a split response and a page reload agree.
+    A caller that already walked the CORRECTED transcript passes its ``lines``."""
     palette = speaker_palette(run_label_universe(session, run_id))
-    lines = attributed_transcript(session, run_id, text=TranscriptText.CORRECTED)
+    if lines is None:
+        lines = attributed_transcript(session, run_id, text=TranscriptText.CORRECTED)
     rule_index = _load_run_rule_index(session, run_id)
     export_turns = export_turn_slices(session, run_id)
     return [_island_segment(ln, palette, rule_index, export_turns) for ln in lines]
