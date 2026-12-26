@@ -40,6 +40,7 @@ from voxint.db.models import (
     RunStatus,
     Speaker,
     SpeakerEmbedding,
+    SpeakerNameEvent,
     TranscriptSegment,
 )
 
@@ -383,9 +384,11 @@ def test_two_voices_claiming_one_name_get_no_chip(
     assert _heard(client, media_id) == {}
 
 
-def test_a_saved_placeholder_voice_gets_no_chip(
+def test_a_saved_placeholder_voice_gets_a_placeholder_chip(
     client: TestClient, session_factory: sessionmaker[Session]
 ) -> None:
+    """An unnamed auto-saved "Voice N" now gets the chip too; its click goes
+    through the shared naming path, which renames the placeholder in place."""
     with session_factory() as session:
         media_id, run_id = _seed(session, INTRO)
         placeholder = Speaker(display_name="Voice 3")
@@ -406,6 +409,24 @@ def test_a_saved_placeholder_voice_gets_no_chip(
                 diarization_label="SPEAKER_00",
                 decision="created",
                 reason="synthetic",
+            )
+        )
+        session.commit()
+    chip = _heard(client, media_id)["SPEAKER_00"]
+    assert chip["placeholder"] is True and chip["blocked"] is None
+    # A person-named speaker that only looks like "Voice N" is not a placeholder.
+    with session_factory() as session:
+        session.add(
+            SpeakerNameEvent(
+                speaker_id=placeholder.id,
+                kind="rename",
+                old_name="Voice 3",
+                new_name="Voice 3",
+                placeholder=True,
+                affected_run_ids=[],
+                undo_expires_at=datetime.now(UTC),
+                operator="ben",
+                idempotency_key=uuid.uuid4().hex,
             )
         )
         session.commit()

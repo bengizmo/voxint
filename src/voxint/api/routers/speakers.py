@@ -11,13 +11,27 @@ import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any
+from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
+from voxint.adjudication.ledger import ConflictingReplayError
+from voxint.adjudication.naming import (
+    NamingConfirmRequired,
+    NamingError,
+    NamingPlanChanged,
+    UndoWindows,
+    name_event,
+    plan_rename,
+    rename_speaker_recorded,
+    undo_asset_text,
+    undo_naming,
+)
+from voxint.adjudication.undo import UndoError
 from voxint.api.csrf import (
     CSRF_PROFILE_DECISION,
     CSRF_RESEARCH_CANCEL,
@@ -64,6 +78,7 @@ from voxint.db.models import (
     ResearchJob,
     ResearchJobStatus,
     Speaker,
+    SpeakerNameEvent,
     UserRole,
 )
 from voxint.enrichment.queries import (
@@ -98,7 +113,6 @@ from voxint.speakers.roster import (
     delete_embedding,
     merge_map,
     merge_speakers,
-    rename_speaker,
     restore_speaker,
     roster_overview,
     voiceprint_bars,
@@ -402,28 +416,176 @@ def speaker_create(
     return RedirectResponse(target, status_code=303)
 
 
+def _roster_windows(request: Request) -> UndoWindows:
+    settings: Settings = request.app.state.settings
+    return UndoWindows(
+        grace_seconds=settings.UNDO_GRACE_SECONDS,
+        cross_recording_seconds=settings.UNDO_CROSS_RECORDING_GRACE_SECONDS,
+    )
+
+
+def _confirm_url(speaker_id: uuid.UUID, display_name: str) -> str:
+    return f"/speakers/{speaker_id}/rename?{urlencode({'display_name': display_name})}"
+
+
 @router.post("/speakers/{speaker_id}/rename")
 def speaker_rename(
     speaker_id: uuid.UUID,
     request: Request,
+    identity: CurrentUserDep,
     operator: OperatorDep,
     session: SessionDep,
     display_name: Annotated[str, Form()],
     csrf_token: Annotated[str | None, Form()] = None,
+    nonce: Annotated[str | None, Form(max_length=64)] = None,
+    expected: Annotated[str | None, Form()] = None,
 ) -> Response:
+    """Rename a speaker with history and undo (the shared naming path).
+
+    An auto-saved "Voice N" needs the confirm page first: without ``expected``
+    the form is sent there (JSON callers get a 409 with the plan)."""
     _require_csrf(request, CSRF_ROSTER_RENAME, csrf_token)
+    wants_json = "application/json" in request.headers.get("accept", "")
+    if session.get(Speaker, speaker_id) is None:
+        raise HTTPException(status_code=404, detail="speaker not found")
     try:
-        speaker = rename_speaker(session, speaker_id, display_name)
-    except RosterNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except RosterError as exc:
+        outcome = rename_speaker_recorded(
+            session,
+            speaker_id,
+            display_name,
+            run_id=None,
+            operator=operator,
+            user_id=identity.user_id,
+            idempotency_key=nonce or str(uuid.uuid4()),
+            expected=expected or None,
+            windows=_roster_windows(request),
+        )
+    except (NamingConfirmRequired, NamingPlanChanged) as exc:
         session.rollback()
-        if "application/json" in request.headers.get("accept", ""):
+        if wants_json:
+            return JSONResponse(
+                {"detail": str(exc), "plan": exc.plan.to_json()},
+                status_code=409,
+                headers={"X-Voxint-Conflict": "naming-plan"},
+            )
+        target = _confirm_url(speaker_id, display_name)
+        if isinstance(exc, NamingPlanChanged):
+            target += "&changed=1"
+        if request.query_params.get("return") == "profile":
+            target += "&return=profile"
+        if request.headers.get("HX-Request"):
+            return Response(status_code=200, headers={"HX-Redirect": target})
+        return RedirectResponse(target, status_code=303)
+    except NamingError as exc:
+        session.rollback()
+        if wants_json:
             return JSONResponse({"detail": str(exc)}, status_code=400)
         return _roster_response(request, session, error=str(exc))
-    if "application/json" in request.headers.get("accept", ""):
-        return JSONResponse({"id": str(speaker.id), "displayName": speaker.display_name})
+    except ConflictingReplayError as exc:
+        # The nonce was already used for a different rename: refuse, write nothing.
+        session.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    session.commit()
+    if wants_json:
+        return JSONResponse(
+            {
+                "id": str(speaker_id),
+                "displayName": outcome.speaker_name,
+                "eventId": str(outcome.event_id) if outcome.event_id else None,
+                "undoExpiresAt": (
+                    outcome.undo_expires_at.isoformat() if outcome.undo_expires_at else None
+                ),
+            }
+        )
+    if (
+        _speakers_flag_on(request)
+        and request.query_params.get("return") == "profile"
+        and not request.headers.get("HX-Request")
+    ):
+        suffix = f"?renamed={outcome.event_id}" if outcome.event_id else ""
+        return RedirectResponse(f"/speakers/{speaker_id}{suffix}", status_code=303)
     return _roster_response(request, session)
+
+
+@router.get("/speakers/{speaker_id}/rename")
+def speaker_rename_confirm(
+    speaker_id: uuid.UUID,
+    request: Request,
+    operator: OperatorDep,
+    session: SessionDep,
+    display_name: str,
+    changed: int = 0,
+    return_: Annotated[str | None, Query(alias="return")] = None,
+) -> Response:
+    """The confirm step for renaming an auto-saved voice: what it reaches."""
+    speaker = _speaker_or_404(session, speaker_id)
+    error: str | None = None
+    plan = None
+    try:
+        plan = plan_rename(session, speaker.id, display_name)
+    except NamingError as exc:
+        error = str(exc)
+    return_profile = return_ == "profile" and _speakers_flag_on(request)
+    back = f"/speakers/{speaker.id}" if return_profile else "/speakers"
+    return templates.TemplateResponse(
+        request,
+        "speakers/rename_confirm.html",
+        {
+            "request": request,
+            "speaker": speaker,
+            "plan": plan,
+            "error": error,
+            "changed": bool(changed),
+            "back_href": back,
+            "return_profile": return_profile,
+            "active_nav": "speakers",
+            "nonce": str(uuid.uuid4()),
+            "csrf_rename": mint_csrf_token(request.app.state.csrf_secret, CSRF_ROSTER_RENAME),
+        },
+        status_code=200 if error is None else 400,
+    )
+
+
+@router.post("/speakers/name-events/{event_id}/undo")
+def speaker_rename_undo(
+    event_id: uuid.UUID,
+    request: Request,
+    identity: CurrentUserDep,
+    operator: OperatorDep,
+    session: SessionDep,
+    csrf_token: Annotated[str | None, Form()] = None,
+) -> Response:
+    """Undo a rename made on the Speakers page, or say why it cannot be."""
+    _require_csrf(request, CSRF_ROSTER_RENAME, csrf_token)
+    try:
+        event = name_event(session, event_id)
+    except UndoError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    speaker_id = event.speaker_id
+    try:
+        undo_naming(
+            session,
+            event_id,
+            operator=operator,
+            user_id=identity.user_id,
+            idempotency_key=f"undo-name:{event_id}",
+            run_id=None,
+            allow_decision=False,
+        )
+    except (UndoError, NamingError) as exc:
+        session.rollback()
+        if not _speakers_flag_on(request):
+            return _roster_response(request, session, error=str(exc))
+        speaker = _speaker_or_404(session, speaker_id)
+        context = _profile_context(request, session, speaker)
+        context["name_notice"] = {"kind": "undo_error", "text": str(exc)}
+        return templates.TemplateResponse(
+            request, "speakers/profile.html", context, status_code=409
+        )
+    session.commit()
+    if not _speakers_flag_on(request):
+        return _roster_response(request, session)
+    return RedirectResponse(f"/speakers/{speaker_id}?undone={event_id}", status_code=303)
 
 
 @router.post("/speakers/{speaker_id}/merge")
@@ -752,6 +914,8 @@ def _profile_context(
         "active_nav": "speakers",
         "now": datetime.now(UTC),
         "csrf_archive": mint_csrf_token(request.app.state.csrf_secret, CSRF_ROSTER_ARCHIVE),
+        "csrf_rename": mint_csrf_token(request.app.state.csrf_secret, CSRF_ROSTER_RENAME),
+        "rename_nonce": str(uuid.uuid4()),
         **_profile_panel_context(request, session, speaker, error),
         **_research_csrf(request),
     }
@@ -767,9 +931,58 @@ def speaker_profile_page(
         # so old bookmarks land on the speaker that absorbed it.
         canonical = canonicalize(speaker.id, merge_map(session))
         return RedirectResponse(f"/speakers/{canonical}", status_code=303)
-    return templates.TemplateResponse(
-        request, "speakers/profile.html", _profile_context(request, session, speaker)
-    )
+    context = _profile_context(request, session, speaker)
+    context["name_notice"] = _name_notice(request, session, speaker)
+    return templates.TemplateResponse(request, "speakers/profile.html", context)
+
+
+def _name_notice(
+    request: Request, session: Session, speaker: Speaker
+) -> dict[str, Any] | None:
+    """The rename / undo notice after a Speakers page rename (?renamed= / ?undone=)."""
+    for key in ("renamed", "undone"):
+        raw = request.query_params.get(key)
+        if not raw:
+            continue
+        try:
+            event = name_event(session, uuid.UUID(raw))
+        except (ValueError, UndoError):
+            return None
+        if event.speaker_id != speaker.id:
+            return None
+        others = len(event.affected_run_ids)
+        where = (
+            f" here and in {others} other recording{'s' if others != 1 else ''}"
+            if others
+            else ""
+        )
+        if key == "undone":
+            text = f"{event.new_name} is {event.old_name} again{where}."
+            assets = undo_asset_text(session, event)
+            return {"kind": "undone", "text": f"{text} {assets}" if assets else text}
+        voided = session.scalar(
+            select(SpeakerNameEvent.id).where(SpeakerNameEvent.voids_event_id == event.id)
+        )
+        expires = event.undo_expires_at
+        undoable = (
+            voided is None
+            and expires is not None
+            and expires > datetime.now(UTC)
+            and event.decision_id is None
+        )
+        return {
+            "kind": "renamed",
+            "text": (
+                f"Renamed {event.old_name} to {event.new_name}"
+                + (f" in {others} recording{'s' if others != 1 else ''}" if others else "")
+                + ". Their transcripts and future exports use the new name."
+            ),
+            "event_id": str(event.id),
+            "undoable": undoable,
+            "expires": expires,
+            "csrf_rename": mint_csrf_token(request.app.state.csrf_secret, CSRF_ROSTER_RENAME),
+        }
+    return None
 
 
 @router.get(

@@ -1,0 +1,119 @@
+/**
+ * The shared naming path's client side: the plan the server returns, the
+ * plain-words confirm copy, and the undo toast's wording. Every console way of
+ * naming a voice (the card's Create, the "It's <name>" chip, the popover's
+ * Create and Rename) asks the server for a plan first, shows the confirm step
+ * when the plan needs one (renaming an auto-saved "Voice N"), then sends the
+ * plan's fingerprint back, so what is applied is exactly what was confirmed.
+ * Pure functions, tested with vitest.
+ */
+import { ApiError } from "./api-client";
+
+export interface OtherRecording {
+  runId: string;
+  title: string;
+  href: string;
+}
+
+export interface NamingPlan {
+  runId: string | null;
+  label: string | null;
+  name: string;
+  action: "noop" | "assign" | "rename" | "enroll";
+  speakerId: string | null;
+  oldName: string | null;
+  placeholder: boolean;
+  needsConfirmation: boolean;
+  otherRecordings: OtherRecording[];
+  assetRecordings: number;
+  fingerprint: string;
+  // How long the rename stays undoable, as the server will stamp it.
+  undoSeconds?: number;
+}
+
+export interface NameUndo {
+  kind: "name";
+  eventId: string;
+  expiresAt: string;
+  speakerName?: string | null;
+  oldName?: string | null;
+  otherRecordings: number;
+}
+
+export interface NameTaken {
+  speakerId: string;
+  name: string;
+}
+
+const SHOWN = 5;
+
+function recordings(count: number): string {
+  return `${count} other recording${count === 1 ? "" : "s"}`;
+}
+
+export interface ConfirmCopy {
+  title: string;
+  lines: string[];
+  recordings: OtherRecording[];
+  more: number;
+  confirmLabel: string;
+}
+
+/** The confirm step for a placeholder rename, in plain words. */
+export function confirmCopy(plan: NamingPlan, undoMinutes: number): ConfirmCopy {
+  const old = plan.oldName ?? "This voice";
+  const others = plan.otherRecordings;
+  const lines: string[] = [];
+  if (others.length > 0) {
+    lines.push(
+      `Naming it ${plan.name} changes the name in their transcripts and future exports too.`,
+    );
+  } else {
+    lines.push(
+      `${old} is a voice Voxint saved automatically. No other recording uses it now; recordings that match this voice later will use the new name.`,
+    );
+  }
+  if (plan.assetRecordings > 0) {
+    lines.push(
+      `Summaries and topic lists already made for ${plan.assetRecordings} of these recordings will be marked out of date.`,
+    );
+  }
+  const window = undoMinutes >= 60 && undoMinutes % 60 === 0
+    ? `${undoMinutes / 60} hour${undoMinutes === 60 ? "" : "s"}`
+    : `${undoMinutes} minutes`;
+  lines.push(`You can undo this for ${window}, unless the name is changed or used before then.`);
+  return {
+    title:
+      others.length > 0
+        ? `${old} is also in ${recordings(others.length)}:`
+        : `Name ${old} ${plan.name}?`,
+    lines,
+    recordings: others.slice(0, SHOWN),
+    more: Math.max(0, others.length - SHOWN),
+    confirmLabel:
+      others.length > 0 ? `Name it ${plan.name} everywhere` : `Name it ${plan.name}`,
+  };
+}
+
+/** The undo toast's line after a rename. */
+export function nameUndoText(undo: NameUndo): string {
+  const name = undo.speakerName ?? "this voice";
+  const named = undo.oldName ? `Renamed ${undo.oldName} to ${name}` : `Renamed to ${name}`;
+  return undo.otherRecordings > 0
+    ? `${named} here and in ${recordings(undo.otherRecordings)}.`
+    : `${named}.`;
+}
+
+/** The fresh plan a 409 carries (confirm required, or the plan changed). */
+export function planFromConflict(err: unknown): NamingPlan | null {
+  if (!(err instanceof ApiError) || err.conflictKind !== "naming-plan") return null;
+  const body = err.body as { plan?: NamingPlan } | undefined;
+  return body?.plan ?? null;
+}
+
+/** The owner a 400 names when the typed name belongs to an active person. */
+export function nameTakenFrom(err: unknown): NameTaken | null {
+  if (!(err instanceof ApiError) || err.status !== 400) return null;
+  const body = err.body as { nameTaken?: NameTaken } | undefined;
+  return body?.nameTaken ?? null;
+}

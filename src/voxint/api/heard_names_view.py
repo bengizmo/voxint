@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.heard_names import HeardLine, fold_name, heard_names, language_allows
+from voxint.adjudication.naming import placeholder_name, unnamed_placeholder_ids
 from voxint.adjudication.resolver import LabelState, Resolution
 from voxint.adjudication.transcript import TranscriptLine, label_display_name
 from voxint.app_settings import get_app_settings, resolve_effective_enrichment_names_enabled
@@ -94,12 +95,27 @@ def heard_name_payloads(
 ) -> dict[str, dict[str, Any]]:
     """The chip for each voice that may show one, keyed by diarization label.
 
-    Only voices nobody has ruled on and that are not already a saved person
-    (unresolved) qualify; an auto-saved "Voice N" gets none in this version.
+    Only voices no person has ruled on qualify: unresolved voices, and voices
+    that resolve to an unnamed auto-saved "Voice N" (``placeholder`` in the
+    payload). Naming a placeholder renames it in place through the shared
+    naming path, which asks the operator to confirm first.
     """
     if not language_allows(run.detected_language, run.detected_language_probability):
         return {}
-    unresolved = {s.label: s for s in states if s.resolution is Resolution.UNRESOLVED}
+    machine = [
+        s
+        for s in states
+        if s.resolution in (Resolution.AUTO_ENROLL, Resolution.GROUNDED_COSINE)
+        and s.speaker_id is not None
+        and s.speaker_name is not None
+        and placeholder_name(s.speaker_name)
+    ]
+    placeholders = unnamed_placeholder_ids(session, [s.speaker_id for s in machine if s.speaker_id])
+    unresolved = {
+        s.label: s
+        for s in states
+        if s.resolution is Resolution.UNRESOLVED or (s in machine and s.speaker_id in placeholders)
+    }
     if not unresolved:
         return {}
     if not resolve_effective_enrichment_names_enabled(get_app_settings(session), settings):
@@ -137,5 +153,6 @@ def heard_name_payloads(
             "wordStart": heard.word_start,
             "lineText": heard.shown_text,
             "blocked": blocked,
+            "placeholder": state.resolution is not Resolution.UNRESOLVED,
         }
     return payloads

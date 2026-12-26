@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, apiFetch } from "../lib/api-client";
 import { SpeakerRail, type LabelsResult } from "./SpeakerRail";
 import type { SilentVoice } from "../lib/silent-voices";
+import type { HeardNameView } from "../lib/heard-name";
 
 vi.mock("../lib/api-client", async (original) => ({
   ...await original<typeof import("../lib/api-client")>(),
@@ -46,12 +47,18 @@ function heldDuringAdopt(props: ComponentProps<typeof SpeakerRail>): boolean {
 function jsonResponse(value: unknown): Response {
   return { json: async () => value } as Response;
 }
+// The plan the server answers for an ordinary name: no confirm step.
+const enrollPlan = {
+  runId: "run", label: "SPEAKER_00", name: "Bob", action: "enroll", speakerId: null,
+  oldName: null, placeholder: false, needsConfirmation: false, otherRecordings: [],
+  assetRecordings: 0, fingerprint: "fp-enroll",
+};
 function setup() {
   const writeGuard = { busy: false, busyRef: { current: false }, setBusy: vi.fn() };
   const props: ComponentProps<typeof SpeakerRail> = {
     runId: "run", reviewToken: "token", writable: true, labelStates: labels,
     speakers: [{ id: "alice", displayName: "Alice" }],
-    onClaimLost: vi.fn(), writeGuard,
+    onClaimLost: vi.fn(), writeGuard, claimCsrf: "csrf",
     onLabelsChanged: vi.fn(() => { guardAtAdopt.push(writeGuard.busyRef.current); }),
   };
   return { ...render(<SpeakerRail {...props} />), props, writeGuard };
@@ -90,12 +97,15 @@ it.each(["decide", "enroll"])("%s no-ops while the shared ref is held", async (a
 
 it.each(["decide", "enroll"])("%s holds the shared guard until its response is adopted", async (action) => {
   let respond!: (response: Response) => void;
+  if (action === "enroll") vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse(enrollPlan));
   vi.mocked(apiFetch).mockReturnValueOnce(new Promise<Response>((resolve) => { respond = resolve; }));
   const { props, writeGuard } = setup();
   if (action === "decide") fireEvent.click(screen.getAllByRole("button", { name: "Can't tell" })[0]);
   else createSpeaker();
-  expect(apiFetch).toHaveBeenCalledExactlyOnceWith(
-    `/review/run/labels/SPEAKER_00/${action === "decide" ? "decision" : "enroll"}`,
+  const posted = action === "decide" ? 1 : 2;
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(posted));
+  expect(apiFetch).toHaveBeenLastCalledWith(
+    `/review/run/labels/SPEAKER_00/${action === "decide" ? "decision" : "name"}`,
     expect.objectContaining({ method: "POST" }),
   );
   expect(writeGuard.busyRef.current).toBe(true);
@@ -244,7 +254,9 @@ it("names the created person on the enroll undo so the toast can say who", async
   const undo = { kind: "enroll" as const, decisionId: "dec-1", expiresAt: "2099-01-01T00:00:00Z" };
   const stored = labels.map((s) =>
     s.label === "SPEAKER_00" ? { ...s, speakerName: "Bob", resolution: "human_assign" } : s);
-  vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({ ...data, labels: stored, undo }));
+  vi.mocked(apiFetch)
+    .mockResolvedValueOnce(jsonResponse(enrollPlan))
+    .mockResolvedValueOnce(jsonResponse({ ...data, labels: stored, undo }));
   const { props } = setup();
   createSpeaker();
   await act(async () => {});
@@ -358,17 +370,17 @@ it("names voices in the merge tool by this recording's names, never raw labels",
 describe("heard-name suggestion (#833)", () => {
   const heard = {
     label: "SPEAKER_00", name: "Priya", quote: { before: "Hi, I'm ", name: "Priya", after: ", I run the lab." },
-    start: 42, segmentIndex: 3, blocked: null,
-  } as const;
+    start: 42, segmentIndex: 3, blocked: null as HeardNameView["blocked"], placeholder: false,
+  };
   function setupHeard(
-    view: Partial<typeof heard> | { blocked: "name_taken" } = {},
+    view: Partial<typeof heard> = {},
     over: Partial<ComponentProps<typeof SpeakerRail>> = {},
   ) {
     const onPlayLine = vi.fn();
     const props: ComponentProps<typeof SpeakerRail> = {
       runId: "run", reviewToken: "token", writable: true, labelStates: labels,
       speakers: [{ id: "alice", displayName: "Alice" }],
-      onClaimLost: vi.fn(), onLabelsChanged: vi.fn(),
+      onClaimLost: vi.fn(), onLabelsChanged: vi.fn(), claimCsrf: "csrf",
       heardNames: new Map([["SPEAKER_00", { ...heard, ...view }]]),
       onPlayLine,
       ...over,
@@ -376,23 +388,100 @@ describe("heard-name suggestion (#833)", () => {
     return { ...render(<SpeakerRail {...props} />), props, onPlayLine };
   }
 
-  it("quotes the line and names the voice through the ordinary enroll", async () => {
-    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse(data));
+  it("quotes the line and names the voice through the shared naming path", async () => {
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse({ ...enrollPlan, name: "Priya" }))
+      .mockResolvedValueOnce(jsonResponse(data));
     const { props } = setupHeard();
     expect(screen.getByRole("note").textContent).toContain(
       "At 0:42 this voice says: \u201cHi, I'm Priya, I run the lab.\u201d",
     );
     fireEvent.click(screen.getByRole("button", { name: "It\u2019s Priya" }));
     await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalled());
-    expect(apiFetch).toHaveBeenCalledExactlyOnceWith(
-      "/review/run/labels/SPEAKER_00/enroll",
-      expect.objectContaining({ method: "POST" }),
+    expect(apiFetch).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe(
+      "/review/run/labels/SPEAKER_00/name-plan?token=token&display_name=Priya",
     );
-    const body = new URLSearchParams(String(vi.mocked(apiFetch).mock.calls[0][1]?.body));
+    expect(vi.mocked(apiFetch).mock.calls[1][0]).toBe("/review/run/labels/SPEAKER_00/name");
+    const body = new URLSearchParams(String(vi.mocked(apiFetch).mock.calls[1][1]?.body));
     expect(body.get("display_name")).toBe("Priya");
     expect(body.get("token")).toBe("token");
-    // The same body typing the name and choosing Create sends.
-    expect([...body.keys()].sort()).toEqual(["display_name", "nonce", "token"]);
+    // The same body typing the name and choosing Create sends, bound to the plan.
+    expect([...body.keys()].sort()).toEqual(
+      ["csrf_token", "display_name", "expected", "nonce", "token"],
+    );
+    expect(body.get("expected")).toBe("fp-enroll");
+  });
+
+  const plan = {
+    runId: "run", label: "SPEAKER_00", name: "Priya", action: "rename", speakerId: "v7",
+    oldName: "Voice 7", placeholder: true, needsConfirmation: true,
+    otherRecordings: [{ runId: "r2", title: "standup.wav", href: "/media/m2" }],
+    assetRecordings: 0, fingerprint: "fp-1", undoSeconds: 3600,
+  };
+
+  it("renames a saved voice only after a confirm that names its other recordings", async () => {
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse(plan))
+      .mockResolvedValueOnce(jsonResponse(data));
+    const { props } = setupHeard({ placeholder: true });
+    fireEvent.click(screen.getByRole("button", { name: "It\u2019s Priya" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("Voice 7 is also in 1 other recording:");
+    expect(dialog.textContent).toContain("standup.wav");
+    expect(dialog.textContent).toContain("You can undo this for 1 hour");
+    expect(props.onLabelsChanged).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Name it Priya everywhere" }));
+    await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalledOnce());
+    const second = new URLSearchParams(String(vi.mocked(apiFetch).mock.calls[1][1]?.body));
+    expect(second.get("expected")).toBe("fp-1");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("writes nothing when the confirm is cancelled", async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse(plan));
+    const { props } = setupHeard({ placeholder: true });
+    fireEvent.click(screen.getByRole("button", { name: "It\u2019s Priya" }));
+    await screen.findByRole("dialog");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(apiFetch).toHaveBeenCalledOnce();
+    expect(props.onLabelsChanged).not.toHaveBeenCalled();
+  });
+
+  it("sends a fresh plan that needs no confirm without the rename dialog", async () => {
+    const fresh = { ...plan, action: "enroll", placeholder: false, needsConfirmation: false,
+      otherRecordings: [], fingerprint: "fp-3" };
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse(plan))
+      .mockRejectedValueOnce(new ApiError(409, "Changed.", "naming-plan", { plan: fresh }))
+      .mockResolvedValueOnce(jsonResponse(data));
+    const { props } = setupHeard({ placeholder: true });
+    fireEvent.click(screen.getByRole("button", { name: "It\u2019s Priya" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Name it Priya everywhere" }));
+    await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalledOnce());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const third = new URLSearchParams(String(vi.mocked(apiFetch).mock.calls[2][1]?.body));
+    expect(third.get("expected")).toBe("fp-3");
+  });
+
+  it("shows the fresh plan when it changed after the confirm", async () => {
+    const fresh = { ...plan, fingerprint: "fp-2", otherRecordings: [
+      ...plan.otherRecordings, { runId: "r3", title: "call.wav", href: "/media/m3" },
+    ] };
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse(plan))
+      .mockRejectedValueOnce(new ApiError(409, "Changed.", "naming-plan", { plan: fresh }))
+      .mockResolvedValueOnce(jsonResponse(data));
+    const { props } = setupHeard({ placeholder: true });
+    fireEvent.click(screen.getByRole("button", { name: "It\u2019s Priya" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Name it Priya everywhere" }));
+    expect(await screen.findByText("Something changed since you looked. Check the list again.")).toBeTruthy();
+    expect(screen.getByRole("dialog").textContent).toContain("call.wav");
+    fireEvent.click(screen.getByRole("button", { name: "Name it Priya everywhere" }));
+    await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalledOnce());
+    const third = new URLSearchParams(String(vi.mocked(apiFetch).mock.calls[2][1]?.body));
+    expect(third.get("expected")).toBe("fp-2");
   });
 
   it("plays the evidence line", () => {
@@ -419,17 +508,29 @@ describe("heard-name suggestion (#833)", () => {
   });
 
   it("says plainly when the name was taken meanwhile", async () => {
-    vi.mocked(apiFetch).mockRejectedValueOnce(
-      new ApiError(400, "a speaker named 'Priya' already exists \u2014 use assign-to-existing instead"),
-    );
-    setupHeard();
+    vi.mocked(apiFetch)
+      .mockRejectedValueOnce(
+        new ApiError(
+          400,
+          "Priya is already on your list of people. If this is them, choose Priya in the list instead.",
+          null,
+          { nameTaken: { speakerId: "p1", name: "Priya" } },
+        ),
+      )
+      .mockResolvedValueOnce(jsonResponse(data));
+    const { props } = setupHeard();
     fireEvent.click(screen.getByRole("button", { name: "It\u2019s Priya" }));
     expect(
       await screen.findByText(
-        "Someone named Priya is already in your people. If this is them, choose them in the list instead.",
+        "Priya is already on your list of people. If this is them, choose Priya in the list instead.",
       ),
     ).toBeTruthy();
-    expect(document.body.textContent).not.toMatch(/assign-to-existing/);
+    // The refusal offers the person instead.
+    fireEvent.click(screen.getByRole("button", { name: "Choose Priya" }));
+    await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalledOnce());
+    expect(vi.mocked(apiFetch).mock.calls[1][0]).toBe("/review/run/labels/SPEAKER_00/decision");
+    const body = new URLSearchParams(String(vi.mocked(apiFetch).mock.calls[1][1]?.body));
+    expect(body.get("speaker_id")).toBe("p1");
   });
 
   it("shows the line with no button when the name is taken", () => {
@@ -443,4 +544,20 @@ describe("heard-name suggestion (#833)", () => {
     expect(screen.getByText(/this voice says/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /It\u2019s Priya/ })).toBeNull();
   });
+});
+
+it("marks the saved voice when two voices read the same (#846)", () => {
+  const saved = {
+    ...labels[0], resolution: "auto_enroll", speakerId: "v2", speakerName: "Voice 2",
+    displayName: "Voice 2", displayQualifier: "saved voice",
+  };
+  render(
+    <SpeakerRail
+      runId="run" reviewToken="token" writable labelStates={[saved, labels[1]]}
+      speakers={[]} onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} claimCsrf="csrf"
+    />,
+  );
+  expect(screen.getByText("Saved as Voice 2").parentElement?.textContent).toContain(
+    "Saved as Voice 2 (saved voice)",
+  );
 });

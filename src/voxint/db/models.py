@@ -3789,3 +3789,123 @@ class AutoEnrollEvidence(Base):
     eligible_seconds: Mapped[float] = mapped_column(Float, default=0.0)
     roster_size: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SpeakerNameEventKind(enum.StrEnum):
+    """What one ``speaker_name_events`` row records (migration 0075)."""
+
+    RENAME = "rename"
+    UNDO = "undo"
+
+
+class SpeakerNameEvent(Base):
+    """Append-only history of speaker renames and their undos (migration 0075).
+
+    ``speakers.display_name`` is mutable and global: a rename re-renders every
+    recording linked to the speaker, because the ledger stores ids, never
+    names. This table is the record of who changed a name, from what, and when,
+    so a rename can be undone safely and a human-named voice is never mistaken
+    for an auto-enrolled "Voice N" placeholder again. It lives outside the
+    ``(run, label)``-scoped adjudication ledger: a name belongs to the speaker.
+
+    A ``rename`` row may point at the human ASSIGN written with it
+    (``decision_id``), so its undo also revokes that ruling. An ``undo`` row
+    voids exactly one rename (partial unique index). ``undo_expires_at`` is
+    stamped at rename time, so the window the toast shows is the window the
+    server enforces. ``affected_run_ids`` is the audit snapshot of the
+    recordings the operator was warned about; an undo refuses when the speaker
+    has reached any other recording since. ``asset_snapshot`` records the run
+    assets the rename made stale and the hash each was made from.
+    """
+
+    __tablename__ = "speaker_name_events"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="speaker_name_events_idempotency_key"),
+        CheckConstraint(
+            f"kind IN ({_enum_values(SpeakerNameEventKind)})",
+            name="speaker_name_events_kind_check",
+        ),
+        CheckConstraint(
+            "(kind = 'undo') = (voids_event_id IS NOT NULL)",
+            name="speaker_name_events_voids_check",
+        ),
+        CheckConstraint(
+            "(kind = 'rename') = (undo_expires_at IS NOT NULL)",
+            name="speaker_name_events_window_check",
+        ),
+        CheckConstraint(
+            "decision_id IS NULL OR (kind = 'rename' AND pipeline_run_id IS NOT NULL)",
+            name="speaker_name_events_decision_check",
+        ),
+        CheckConstraint(
+            "user_id IS NULL OR operator NOT LIKE 'system:%'",
+            name="speaker_name_events_user_not_system_check",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(affected_run_ids) = 'array'",
+            name="speaker_name_events_affected_array_check",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(asset_snapshot) = 'array'",
+            name="speaker_name_events_assets_array_check",
+        ),
+        Index(
+            "ix_speaker_name_events_voids",
+            "voids_event_id",
+            unique=True,
+            postgresql_where=text("voids_event_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    speaker_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("speakers.id"), index=True)
+    kind: Mapped[str] = mapped_column(Text)
+    old_name: Mapped[str] = mapped_column(Text)
+    new_name: Mapped[str] = mapped_column(Text)
+    voids_event_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("speaker_name_events.id"), nullable=True
+    )
+    # Audit ids, deliberately without foreign keys: a name event never blocks
+    # deleting a run or decision and keeps the id afterwards (0075).
+    pipeline_run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    diarization_label: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decision_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    placeholder: Mapped[bool] = mapped_column(Boolean, default=False)
+    affected_run_ids: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    # [{"asset", "run", "kind", "hash", "fresh"}]: the run assets the rename
+    # made stale, as they stood before it.
+    asset_snapshot: Mapped[list[dict[str, object]]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    undo_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    operator: Mapped[str] = mapped_column(Text)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    idempotency_key: Mapped[str] = mapped_column(Text)
+    # clock_timestamp(): ordered by write time, not transaction start.
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("clock_timestamp()")
+    )
+
+
+class SpeakerVoiceCounter(Base):
+    """The one-row counter behind auto-enrollment's "Voice N" names (0075).
+
+    Numbers are never reused: allocation takes the larger of this counter and
+    the highest current "Voice N" name, plus one, so a renamed placeholder's
+    number stays retired. Numbers retired before this table existed are
+    unknowable and may come back once (the migration starts the counter at the
+    highest current name).
+    """
+
+    __tablename__ = "speaker_voice_counter"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="speaker_voice_counter_singleton_check"),
+        CheckConstraint("last_number >= 0", name="speaker_voice_counter_nonneg_check"),
+    )
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    last_number: Mapped[int] = mapped_column(Integer)
