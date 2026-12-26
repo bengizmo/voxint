@@ -170,12 +170,15 @@ short clips: the transcriber gave one line to a single speaker, but a second
 voice talks during part of it. The card then says so, for example "This voice
 talks from 0:00 to 0:03, inside Voice 1's line. Split the line to give it its
 own text." **Hear this voice** plays just that stretch. **Split that line**
-moves to the line, turns on split mode, and outlines the word nearest the point
-where this voice starts or stops. Click that word (or another one) to make the
+moves to the line, turns on split mode, and outlines the word where this voice
+starts or stops, at the pause nearest that point. Click that word (or another one) to make the
 cut, then give the new piece its speaker (see [Split a segment at a
 word](#split-a-segment-at-a-word)). Nothing changes until you click a word.
 A line splits only once, so when the voice talks in the middle of a line, the
 piece you cut off also keeps the words after it stops, and the card says so.
+If you changed the words in that line, the card says it can't be split until
+you undo your edit, and its button reads **Go to that line** (see [Split a
+segment at a word](#split-a-segment-at-a-word)).
 
 Once that piece has a speaker, the card says who it went to. If the voice talks
 in more than one line, the card then moves on to its next turn, for example
@@ -185,7 +188,9 @@ in more than one line, the card then moves on to its next turn, for example
 
 The pickers that name a voice or a line split choices into two groups:
 
-- **In this recording** lists the people this transcript already shows.
+- **In this recording** lists the people this transcript already shows. In
+  the menu on a piece of a split line, it also lists this recording's voices
+  that have no name yet, such as "Voice 2 (no name yet)".
 - **Named people** lists everyone else on your roster that has a name.
 
 Voices Voxint saved automatically from other recordings and that still have a
@@ -611,8 +616,27 @@ speakers changed and need a fresh listen.
   piece after the note appears, its **Undo** no longer works; join the line
   from the edit box instead. If someone changed the line in another tab,
   Voxint refuses the join and reloads the line so you can try again.
+- **Giving a piece to a voice with no name yet.** A piece can only go to a
+  named person, so choosing "Voice 2 (no name yet)" in the piece's menu asks
+  you to name it first: type the name in the box that reads "Name Voice 2 to
+  give it this piece", then press **Name and give this piece**. Voxint names
+  the voice the same way the voice card's name box does, then gives it the
+  piece. These are two changes. The **Undo** note that stays on screen is the
+  piece's: it puts back the speaker the piece had before, and the voice keeps
+  its new name. To change the name, rename the voice from its card. A voice
+  with too little clear speech to save as a person isn't listed. If naming
+  still fails for that reason, Voxint says so; choose someone already named
+  for the piece instead. If the name you type belongs to someone already, the
+  box closes so you can choose that person in the menu.
 - **Fixing the words of a split line.** A piece's words can't be edited. Join
   the line back into one line, edit it, then split it again.
+- **A line you edited can't be split.** Split cuts a line at the words as they
+  were first heard, because those are the words Voxint has timings for. If you
+  changed a line's words, split mode says so and offers **Undo my edit so I can
+  split**. That puts back the words as first heard, and your changes to the line
+  are lost. If you had checked the line, its check mark goes too, since the
+  words you checked are gone; check it again after you split. Your edit can't
+  be carried over to the pieces, and a piece's words can't be edited.
 - **A split line whose text changed later.** If Voxint rewrites a line's text
   after you split it (for example when a recording is processed again), it can't
   show the pieces any more and shows the whole line instead. The editor says so

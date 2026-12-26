@@ -43,6 +43,11 @@ class EnrollmentError(Exception):
     """The enrollment cannot proceed as requested — operator-visible."""
 
 
+class NoSpeakerAudioError(EnrollmentError):
+    """The voice has no eligible speech to build a voice sample from: its
+    turns are too short, overlapped, or were never embedded."""
+
+
 @dataclass(frozen=True)
 class EnrollmentResult:
     speaker_id: uuid.UUID
@@ -119,7 +124,7 @@ def enroll_new_speaker(
 
     derived = centroid_for_label(session, run_id, diarization_label, gates)
     if derived is None:
-        raise EnrollmentError(
+        raise NoSpeakerAudioError(
             f"label {diarization_label!r} has no speaker audio to create an identity from"
         )
     space, centroid = derived

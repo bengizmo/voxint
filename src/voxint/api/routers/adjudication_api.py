@@ -81,6 +81,7 @@ from voxint.adjudication.naming import (
     NamingOutcome,
     NamingPlan,
     NamingPlanChanged,
+    TooLittleSpeechError,
     UndoWindows,
     asset_report_text,
     name_label,
@@ -273,6 +274,21 @@ router = APIRouter(dependencies=[Depends(require_onboarded)])
 # loop and prompt a re-claim; a state conflict shows an inline reason and keeps
 # the claim. The value is opaque; only presence + "claim" matters to the client.
 _CLAIM_CONFLICT_HEADERS = {"X-Voxint-Conflict": "claim"}
+
+# Why a voice can't be named as a new person, in the console's words (#872):
+# naming needs a voice sample, and short or overlapped turns give none.
+TOO_LITTLE_SPEECH_REASON = (
+    "This voice has too little clear speech to save as a new person. "
+    "Choose someone already named instead."
+)
+
+# Why an edited line can't be split, in the console's words (#872). Split cuts
+# at the stored word timings, which match the words as first heard; an edit's
+# free-form text can't be divided across them.
+EDITED_LINE_SPLIT_REASON = (
+    "You changed the words in this line. Split cuts the line at the words as "
+    "they were first heard, so undo your edit before you split it."
+)
 
 
 def _claim_conflict(exc: ClaimMismatchError) -> HTTPException:
@@ -1256,10 +1272,7 @@ def split_segment(
             return response
     row = session.get(SegmentReviewState, segment_id)
     if row is not None and row.corrected_text is not None:
-        raise HTTPException(
-            status_code=409,
-            detail="cannot split a corrected segment; clear the correction first",
-        )
+        raise HTTPException(status_code=409, detail=EDITED_LINE_SPLIT_REASON)
     # This release supports a SINGLE active cut per parent (two children). A
     # second, DISTINCT cut would re-derive the children and orphan any word-range
     # reassignment keyed on the old child coordinates — a written ruling the
@@ -1521,27 +1534,37 @@ def segment_words(
     LAZILY only when the operator enters split mode — never bloating the shared
     read payload with every run's words. Reports ``splittable`` (+ a reason when
     not) so the console shows an honest disabled affordance rather than a
-    split that would fail."""
+    split that would fail, and ``blockedBy: "edited"`` when the operator's own
+    edit is the only obstacle, so the console can offer to undo it (#872)."""
     segment = session.get(TranscriptSegment, segment_id)
     if segment is None or segment.pipeline_run_id != run_id:
         raise HTTPException(status_code=404, detail="no such segment in this run")
     words = splittable_words(segment)
     if words is None:
-        if _segment_is_corrected(session, segment_id):
-            reason = "this segment has an operator correction; clear it to split"
-        elif trace_has_entries(segment.correction_trace):
+        # The real cause, even when the line is also edited: undoing an edit
+        # would not make it splittable, so the console must not offer that.
+        if trace_has_entries(segment.correction_trace):
             reason = "a domain-pack correction was applied here; splitting is disabled"
         else:
             reason = "no aligned word timings for this segment (or its text was enhanced)"
         return JSONResponse(
-            {"segmentId": str(segment_id), "splittable": False, "reason": reason, "words": []}
+            {
+                "segmentId": str(segment_id),
+                "splittable": False,
+                "reason": reason,
+                "blockedBy": None,
+                "words": [],
+            }
         )
     if _segment_is_corrected(session, segment_id):
+        # Only the operator's edit stands in the way; "blockedBy" lets the
+        # console offer to undo it (#872).
         return JSONResponse(
             {
                 "segmentId": str(segment_id),
                 "splittable": False,
-                "reason": "this segment has an operator correction; clear it to split",
+                "reason": EDITED_LINE_SPLIT_REASON,
+                "blockedBy": "edited",
                 "words": [],
             }
         )
@@ -1550,6 +1573,7 @@ def segment_words(
             "segmentId": str(segment_id),
             "splittable": True,
             "reason": None,
+            "blockedBy": None,
             "words": [{"start": w.start, "end": w.end, "word": w.text} for w in words],
         }
     )
@@ -1646,7 +1670,9 @@ def _naming_error(exc: NamingError, settings: Settings) -> Response:
             status_code=409,
             headers=_NAMING_CONFLICT_HEADERS,
         )
-    body: dict[str, Any] = {"detail": str(exc)}
+    body: dict[str, Any] = {
+        "detail": TOO_LITTLE_SPEECH_REASON if isinstance(exc, TooLittleSpeechError) else str(exc)
+    }
     if isinstance(exc, NameTakenError):
         body["nameTaken"] = {"speakerId": str(exc.speaker_id), "name": exc.name}
     return JSONResponse(body, status_code=400)
