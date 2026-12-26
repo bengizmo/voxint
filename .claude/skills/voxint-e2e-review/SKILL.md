@@ -228,9 +228,10 @@ the rail mounts as `[aria-label="Speaker rail"]`. Assert, in order:
   auto-saved path) → `POST …/labels/S5/decision`.
 - **Rulings.** `Can't tell` on S3 and, after opening the too-short group,
   `Not a person` on S4 → one decision POST each; S4's row reads "Left out".
-- **Add a new person.** On S2 open the picker (`aria-label="S2: choose who
-  this is"`) and type a name that is not on the roster → the listbox offers a
-  `Create "<name>"` row. Choosing it fires `POST …/labels/S2/enroll`; on this
+- **Add a new person.** On S2 open the picker (the **Name this voice (S2)**
+  button) and type a name that is not on the roster → the listbox offers a
+  `Create "<name>"` row. Choosing it fires exactly one `POST …/labels/S2/name`
+  (the shared naming route since 0.53.0; no `/enroll` POST); on this
   seed it returns **400** ("no speaker audio to create an identity from": the
   seed's turns carry no embeddings) and the rail shows that message in its
   `[role="alert"]` without losing the card. The picker stays open with the typed
@@ -334,8 +335,10 @@ its `everyone` to `everybody` correction. This lane only reads data.
   keeps both active filter states. Raw uses `everyone`; enhanced and corrected
   use `everybody`.
 - Check every menu href: Markdown copies carry the active filters, reading-copy
-  txt links also carry `style=turns`, and **Read on screen** keeps the filters.
-  Timed txt, subtitle, data and translated links keep their original options.
+  txt links also carry `style=reading`, and **Read on screen** keeps the filters.
+  Timed txt links use `style=clock` (each line starts with its time in
+  brackets, such as `[1:05]`); subtitle, data and translated links keep their
+  original options.
   The filtered menu says `Reading copies leave out the same words as this page.`
 - On corrected text with timestamps hidden, fetch the menu's Markdown reading
   copy and compare its speaker and continuation paragraphs with the page.
@@ -400,7 +403,7 @@ The same four-segment fixture serves this lane. Its final `know.` is stored as
 - **Keep and undo.** Focus `uh` on segment 1, press `f`: exactly one
   `POST …/segments/<SEGMENT_1_ID>/word-marks` with `action=keep`, `start=0`,
   `end=1`, claim `token` and a fresh `nonce` (200). The button has `.wm-keep`,
-  title `kept`, and a **Clean-up mark applied.** toast. Click **Undo**: one
+  title `kept`, and a **Clean-up mark saved.** toast. Click **Undo**: one
   `POST …/undo/word-mark` with `mark_id` from the write response, claim
   `csrf_token`, `token` and `nonce=undo:<markId>` (200). The word returns to
   `.wm-removed`, and the toast disappears. Repeat keep on `uh` in segment 1

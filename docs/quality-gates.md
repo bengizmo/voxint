@@ -45,6 +45,9 @@ forever), and its failure semantics follow from that:
   older attempt's notice. The retry is Restart from **Enhance + match**, which
   keeps the transcription and the operator's review work and redoes the
   clean-up and the speaker suggestions.
+- **Scripts see the same outcome** (#830). The run API reports it as the
+  `enhancement` field; see "Checking a run's LLM clean-up over the API" in
+  [operations.md](operations.md).
 - **Segment text is content, never instructions.** The enhancement prompt
   instructs the model to treat every segment's words strictly as transcript
   content to edit. A segment that reads like a command ("ignore previous
