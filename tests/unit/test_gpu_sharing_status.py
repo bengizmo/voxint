@@ -15,7 +15,7 @@ from sqlalchemy import create_engine
 from tests.unit.test_gpu_phase import phase_settings
 from voxint.api.health_probe import _probe_one
 from voxint.api.pipeline_dashboard_query import degraded_stages
-from voxint.api.routers.jobs import _detect_degraded, _pipeline_summary
+from voxint.api.routers.jobs import AiCleanupState, _detect_degraded, _pipeline_summary
 from voxint.api.routers.settings import _build_components
 from voxint.api.service_control import NoopController, ServiceState
 from voxint.cli import main
@@ -653,7 +653,6 @@ def test_degraded_stages_uses_the_gpu_sharing_reason_once() -> None:
     everything = frozenset(name for name, _ in services)
     assert degraded_stages(
         services,
-        llm_enabled=True,
         expected_stop_reason=reason,
         expected_stop_services=everything,
     ) == {
@@ -663,29 +662,32 @@ def test_degraded_stages_uses_the_gpu_sharing_reason_once() -> None:
     # A service that answered with an error keeps its own reason beside it.
     mixed = degraded_stages(
         services,
-        llm_enabled=True,
         expected_stop_reason=reason,
         expected_stop_services=frozenset({"diarization", "speaker embedding"}),
     )
     assert mixed["transcribe"] == "transcriber is down"
     assert mixed["diarize_embed"] == "the GPU is serving the language model"
     # Without GPU sharing the per-service reasons are unchanged.
-    assert degraded_stages(services, llm_enabled=True)["transcribe"] == "transcriber is down"
+    assert degraded_stages(services)["transcribe"] == "transcriber is down"
 
 
 def test_detect_degraded_suppresses_model_banners_for_expected_stops() -> None:
     services = [("transcription", False), ("diarization", False)]
     both = frozenset({"transcription", "diarization"})
-    assert _detect_degraded(services, llm_enabled=True, expected_stop_services=both) == []
+    ready = AiCleanupState.READY
+    assert _detect_degraded(services, ai_cleanup=ready, expected_stop_services=both) == []
     names = [
-        d.name for d in _detect_degraded(services, llm_enabled=False, expected_stop_services=both)
+        d.name
+        for d in _detect_degraded(
+            services, ai_cleanup=AiCleanupState.NO_MODEL, expected_stop_services=both
+        )
     ]
     assert names == ["enrichment"]
     only = _detect_degraded(
-        services, llm_enabled=True, expected_stop_services=frozenset({"diarization"})
+        services, ai_cleanup=ready, expected_stop_services=frozenset({"diarization"})
     )
     assert [d.name for d in only] == ["transcription"]
-    assert len(_detect_degraded(services, llm_enabled=True)) == 2
+    assert len(_detect_degraded(services, ai_cleanup=ready)) == 2
 
 
 def test_pipeline_summary_carries_the_gpu_note() -> None:

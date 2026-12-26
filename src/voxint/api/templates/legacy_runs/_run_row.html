@@ -2,10 +2,12 @@
 {% macro run_row(it, progress, now, csrf_requeue, oob=false, just_finished=false) %}
   <div class="gt-row{% if it.status == 'running' %} is-machine-active{% elif it.unresolved_count > 0 and it.status == 'completed' %} is-needs-human{% endif %}{% if just_finished %} is-just-finished{% endif %}" id="run-row-{{ it.run_id }}"{% if oob %} hx-swap-oob="true"{% endif %}>
     <span>
+      {#- The short run id lives in the tooltip and data attribute, not the row
+          text: it is only needed to tell runs apart, which the run page shows. -#}
       <a href="/runs/{{ it.run_id }}" class="media-title" style="color:var(--ink);text-decoration:none"
-         title="{{ it.source_path }}">{{ friendly_media_label(it.title, it.source_path) }}</a>
+         data-run-short-id="{{ it.run_id.hex[:8] }}"
+         title="{{ it.source_path }} (run {{ it.run_id.hex[:8] }})">{{ friendly_media_label(it.title, it.source_path) }}</a>
       {% if it.folder_path and not is_media_root_path(it.folder_path) %}<br><span class="oc-muted" style="font-size:var(--t-sm)">{{ it.folder_path }}</span>{% endif %}
-      <br><span class="run-id-secondary oc-muted" style="font-size:var(--t-sm)"><code>{{ it.run_id.hex[:8] }}</code></span>
     </span>
     <span>
       {% if it.status == "running" and progress %}

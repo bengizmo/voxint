@@ -1,0 +1,34 @@
+{# Settings → AI → Advanced (UX audit P10): your own OpenAI-compatible endpoint,
+   model and key. On the AI tab this renders in the Advanced disclosure, outside
+   the AI <form>, so each control names it via ``form_id``; the legacy flat page
+   includes it inside the form with no ``form_id``. #}
+<section id="llm-endpoint" aria-labelledby="llm-endpoint-heading">
+<h2 id="llm-endpoint-heading">Your own AI model</h2>
+<p class="muted">Connect an OpenAI-compatible model you run or pay for. Leave a field
+   blank to keep the installation setting.</p>
+  <div class="field">
+    <label for="llm_base_url">Endpoint base URL <span class="muted">(blank = use the installation setting)</span></label>
+    <input type="url" id="llm_base_url" name="llm_base_url"{% if form_id %} form="{{ form_id }}"{% endif %} value="{{ llm_base_url }}"
+           placeholder="{{ llm_base_url_default }}">
+  </div>
+  <div class="field">
+    <label for="llm_model">Model <span class="muted">(blank = use the installation setting)</span></label>
+    <input type="text" id="llm_model" name="llm_model"{% if form_id %} form="{{ form_id }}"{% endif %} value="{{ llm_model }}"
+           placeholder="{{ llm_model_default }}">
+  </div>
+  <div class="field">
+    <label for="llm_api_key">API key
+      <span class="muted">(blank = keep {{ "the saved key" if llm_key_source == "stored" else "current setting" }})</span></label>
+    <input type="password" id="llm_api_key" name="llm_api_key"{% if form_id %} form="{{ form_id }}"{% endif %} value=""
+           autocomplete="new-password" maxlength="512" placeholder="sk-…">
+    <p class="muted">Stored in Voxint's database and used for all AI features. Never
+       shown again after saving. You can also set <code>LLM_API_KEY</code> in the
+       environment, or point <code>LLM_BASE_URL</code> at an endpoint that needs no key.</p>
+  </div>
+  {% if llm_key_source == "stored" %}
+  <div class="field">
+    <label><input type="checkbox" name="remove_llm_api_key" value="true"{% if form_id %} form="{{ form_id }}"{% endif %}>
+      Remove saved key (revert to environment)</label>
+  </div>
+  {% endif %}
+</section>

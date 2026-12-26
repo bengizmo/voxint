@@ -1,0 +1,25 @@
+{# Settings → General → Advanced (UX audit P10): the feature switches that need an
+   AI model or name one. They render outside the Features <form> (the disclosure
+   sits at the bottom of the tab), so every control names that form by id and the
+   one Save submits them with the rest. #}
+{% from "settings/_switch.html" import tri_switch %}
+<section id="features-advanced" aria-labelledby="features-advanced-heading">
+<h2 id="features-advanced-heading">AI features</h2>
+<p class="muted">These need AI clean-up (AI tab) or a separate model service. They
+   save with the Features switches above.</p>
+{% for flag in feature_flags if flag.advanced %}
+  {{ tri_switch(
+       name=flag.name,
+       label=flag.label,
+       help_text=flag.help,
+       state=flag.state,
+       effective=flag.effective,
+       env_default=flag.env_default,
+       disabled=flag.disabled,
+       disabled_reason=flag.disabled_reason,
+       dependent=flag.dependent,
+       form_id=form_id,
+  ) }}
+{% endfor %}
+<div class="switch-save"><button type="submit" form="{{ form_id }}">Save settings</button></div>
+</section>

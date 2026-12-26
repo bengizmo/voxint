@@ -325,8 +325,9 @@
     .palette-status { padding: .5rem .75rem; font-size: var(--t-xs);
               color: var(--ink-3); }
     @media (max-width: 50rem) {
-      /* On narrow viewports hide label + kbd but keep a minimal icon pill */
-      .cb-search .cb-search-label, .cb-search kbd { display: none; }
+      /* On narrow viewports keep the "Search" label (the box would otherwise
+         read as an empty field) and drop only the keyboard shortcut. */
+      .cb-search kbd { display: none; }
       .cb-search { min-width: unset; padding: 3px 8px; }
     }
 
@@ -712,10 +713,22 @@
        #setup re-entry section and the six settings partials get carded; the
        _corrections section holds the hydrated corrections-editor island, and
        the card frames only its outer <section>. */
-    .settings > section:not(.tutorial-banner) { background: var(--surface);
+    .settings > section:not(.tutorial-banner),
+    .settings-advanced > section { background: var(--surface);
                       border: 1px solid var(--line); border-radius: var(--r-lg);
                       box-shadow: var(--shadow-1); padding: var(--card-pad); margin: var(--space-5) 0; }
-    .settings > section:not(.tutorial-banner) > h2:first-child { margin-top: 0; }
+    .settings > section:not(.tutorial-banner) > h2:first-child,
+    .settings-advanced > section > h2:first-child { margin-top: 0; }
+    /* Advanced disclosure (UX audit P10): the expert sections of each settings
+       tab sit in one closed <details> at the bottom, still in the DOM (and in
+       their form) so nothing becomes unreachable. */
+    .settings details.settings-advanced { margin: var(--space-6) 0 var(--space-5); }
+    .settings details.settings-advanced > summary { cursor: pointer; font-weight: 600;
+                      font-size: var(--t-lg); }
+    .settings details.settings-advanced > summary .muted { font-weight: 400;
+                      font-size: var(--t-sm); }
+    /* Labels sit above textareas, not beside their bottom edge. */
+    .settings .field textarea { display: block; margin-top: var(--space-1); }
     /* Tri-state switch rows (#379): toggle + badge + reset for feature flags.
        Each .switch-row is a self-contained control inside a settings card. */
     .switch-row { padding: var(--space-3) 0; border-top: 1px solid var(--line-subtle); }
@@ -1124,7 +1137,6 @@
     details.runs-aux-jobs { margin: 1rem 0; }
     details.runs-aux-jobs > summary { cursor: pointer; }
     details.runs-aux-jobs[open] > summary { margin-bottom: .4rem; }
-    .run-id-secondary { user-select: all; }
 
     /* Multi-select action bar */
     .gt-action-bar { display: flex; align-items: center; gap: var(--space-3);
