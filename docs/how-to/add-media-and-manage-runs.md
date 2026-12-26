@@ -78,9 +78,12 @@ updates to list the new recordings. Two cases work differently:
 - If the current sort, search or folder view keeps a new recording out of the
   list below, the summary says so. Use the file's **Open →** link to reach it.
 
-If two recordings in the list have the same name (say you uploaded the same
-file twice), each name also shows when it was added, such as **talk.wav (added
-26 Dec 2026, 14:05 UTC)**, so you can tell them apart.
+If two recordings in the library have the same name, even on different pages,
+each name also shows something that tells them apart. When each sits in a
+different folder, that is the folder, such as **talk.wav (in day1)**. Otherwise
+it is when the recording was added, such as **talk.wav (added 26 Dec 2026,
+14:05 UTC)**, with seconds if two arrived in the same minute and **1 of 2** if
+they arrived in the same second.
 
 On the **Media** page, use the search box to find a recording by name or folder.
 The status filter offers **Needs review**, **Failed**, **Reviewed**, and **All**.

@@ -805,3 +805,40 @@ def test_folder_rows_label_their_item_count_on_phones(
     body = client.get("/media?view=table").text
 
     assert re.search(r'<span class="num" data-label="Items">3</span>', body)
+
+
+def test_a_same_named_recording_on_another_page_still_qualifies(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """Kimi review (#872): the match uses the whole library, not the page."""
+    first = datetime(2026, 12, 26, 14, 5, tzinfo=UTC)
+    with session_factory() as session:
+        _add_media(session, source_path="incoming/aaa/smoke.wav", created_at=first)
+        for i in range(3):
+            _add_media(
+                session,
+                source_path=f"incoming/f{i}/filler{i}.wav",
+                created_at=first + timedelta(hours=1 + i),
+            )
+        _add_media(
+            session,
+            source_path="incoming/bbb/smoke.wav",
+            created_at=first + timedelta(hours=9),
+        )
+        session.commit()
+    settings = Settings(
+        voxint_user=CREDS[0],
+        voxint_password=CREDS[1],
+        media_root=tmp_path,
+        media_page_size=2,
+    )
+    client = TestClient(create_app(settings=settings, session_factory=session_factory))
+    client.auth = CREDS
+    seed_onboarded(session_factory)
+
+    page = client.get("/media?view=table").text
+
+    # Newest first: page one holds the later smoke.wav and one filler, so the
+    # earlier smoke.wav is on a later page.
+    assert "smoke.wav (added 26 Dec 2026, 23:05 UTC)" in page
+    assert "14:05 UTC" not in page

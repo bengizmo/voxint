@@ -142,8 +142,9 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   disagreed with the library once the run started; it now says **Sent for
   transcription** and leaves the run's progress to the library row (the batch
   summary reads "5 of 5 sent for transcription."). When two recordings in the
-  library have the same name, each also shows when it was added, such as
-  "talk.wav (added 26 Dec 2026, 14:05 UTC)".
+  library have the same name, even on different pages, each also shows its
+  folder, such as "talk.wav (in day1)", or, when that does not tell them apart,
+  when it was added, such as "talk.wav (added 26 Dec 2026, 14:05 UTC)".
 - **The review loop says "lines", not "segments", and its leftover jargon is
   gone** (#872). The counter reads "7 of 32 lines verified", the speaker menu
   offers **All lines with this voice** and **Just this line**, and the

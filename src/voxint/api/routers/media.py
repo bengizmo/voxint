@@ -50,6 +50,7 @@ from voxint.api.media_query import (
     MediaCursor,
     folder_options,
     group_by_folder,
+    media_label_rows,
     media_library,
     media_summary,
     media_url,
@@ -497,8 +498,11 @@ def _library_context(
         "selected_ids": selected_ids,
         "attempted_folder_id": attempted_folder_id,
         "missing_file_ids": missing_file_ids,
-        # Display names, with the time added when two rows share one (#872).
-        "media_labels": disambiguated_media_labels(rows),
+        # Display names, told apart when two recordings anywhere in this list
+        # share one (#872); only this page's rows are returned.
+        "media_labels": disambiguated_media_labels(
+            media_label_rows(session, trashed=trashed), only={row.id for row in rows}
+        ),
         "search": clean_search,
         "status": selected_status,
         "statuses": STATUS_LABELS,

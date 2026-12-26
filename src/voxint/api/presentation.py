@@ -26,7 +26,7 @@ import math
 import re
 import uuid
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Protocol
@@ -142,32 +142,68 @@ class _LabelledMedia(Protocol):
     def source_path(self) -> str: ...
     @property
     def added_at(self) -> datetime: ...
+    @property
+    def folder_path(self) -> str | None: ...
 
 
-def disambiguated_media_labels(rows: Iterable[_LabelledMedia]) -> dict[uuid.UUID, str]:
+def disambiguated_media_labels(
+    rows: Iterable[_LabelledMedia], *, only: Collection[uuid.UUID] | None = None
+) -> dict[uuid.UUID, str]:
     """Each row's :func:`friendly_media_label`, told apart when two share one (#872).
 
-    Two uploads of the same file name otherwise read identically in the library.
-    A shared name gains the time it was added, ``"talk.wav (added 26 Dec 2026,
-    14:05 UTC)"``; when that still collides (a batch added in the same minute)
-    the seconds are shown too. A unique name is returned unchanged.
+    Two recordings with one file name otherwise read identically in the library.
+    Pass every recording the operator could see side by side (the route passes
+    the whole library), and ``only`` the ids to return, so a same-named file on
+    another page still counts. A shared name gains, in order of preference:
+
+    - its folder, ``"talk.wav (in day1)"``, when every recording sharing the
+      name sits in a different settings folder (a folder scan adds them all in
+      the same second, so the time would not help);
+    - otherwise the time it was added, ``"talk.wav (added 26 Dec 2026, 14:05
+      UTC)"``, with seconds when two share the minute, and ``", 1 of 2"`` in the
+      order added when two share the second (one upload batch).
+
+    A unique name is returned unchanged.
     """
     items = list(rows)
     labels = {row.id: friendly_media_label(row.source_title, row.source_path) for row in items}
-    counts = Counter(labels.values())
-    shared = [row for row in items if counts[labels[row.id]] > 1]
+    groups: dict[str, list[_LabelledMedia]] = {}
+    for row in items:
+        groups.setdefault(labels[row.id], []).append(row)
 
     def added(row: _LabelledMedia, clock: str) -> str:
         at = row.added_at if row.added_at.tzinfo else row.added_at.replace(tzinfo=UTC)
         at = at.astimezone(UTC)
-        return f"{labels[row.id]} (added {at.day} {at:%b %Y}, {at.strftime(clock)} UTC)"
+        return f"{labels[row.id]} (added {at.day} {at:%b %Y}, {at.strftime(clock)} UTC"
 
-    minute = {row.id: added(row, "%H:%M") for row in shared}
-    minute_counts = Counter(minute.values())
-    for row in shared:
-        label = minute[row.id]
-        labels[row.id] = added(row, "%H:%M:%S") if minute_counts[label] > 1 else label
-    return labels
+    for name, group in groups.items():
+        if len(group) < 2:
+            continue
+        folders = [row.folder_path for row in group]
+        if None not in folders and len(set(folders)) == len(folders):
+            for row in group:
+                labels[row.id] = f"{name} (in {folder_display_name(row.folder_path or '')})"
+            continue
+        minute = {row.id: added(row, "%H:%M") for row in group}
+        minute_counts = Counter(minute.values())
+        second = {row.id: added(row, "%H:%M:%S") for row in group}
+        same_second: dict[str, list[_LabelledMedia]] = {}
+        for row in group:
+            same_second.setdefault(second[row.id], []).append(row)
+        for row in group:
+            if minute_counts[minute[row.id]] == 1:
+                labels[row.id] = minute[row.id] + ")"
+                continue
+            tied = sorted(same_second[second[row.id]], key=lambda r: (r.added_at, r.id))
+            if len(tied) == 1:
+                labels[row.id] = second[row.id] + ")"
+            else:
+                place = [r.id for r in tied].index(row.id) + 1
+                labels[row.id] = f"{second[row.id]}, {place} of {len(tied)})"
+    if only is None:
+        return labels
+    wanted = set(only)
+    return {row_id: label for row_id, label in labels.items() if row_id in wanted}
 
 
 def format_duration(seconds: float | None) -> str:
