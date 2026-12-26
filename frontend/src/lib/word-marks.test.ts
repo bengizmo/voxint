@@ -13,6 +13,8 @@ describe("word mark toggles", () => {
     [{ ...unit, protected: true }, "f", "keep"],
     [{ ...unit, mark: "omit" as const }, "o", "clear"],
     [unit, "o", "omit"],
+    // #872: Keep on an omitted word switches it to kept (newest mark wins).
+    [{ ...unit, mark: "omit" as const, removed: "omit" as const }, "f", "keep"],
   ] as const)("toggles %o via %s", (target, key, action) => {
     expect(toggleWordMark(target, key, null)).toEqual({ action });
   });
@@ -22,6 +24,8 @@ describe("word mark toggles", () => {
     expect(toggleWordMark(unit, "f", "broken").error).toBe("Filler detection is unavailable, so no word can be kept right now.");
     expect(toggleWordMark({ ...unit, mark: "keep" }, "f", "broken").action).toBe("clear");
     expect(toggleWordMark(unit, "o", "broken").action).toBe("omit");
+    // Superseding an omit needs no filler detection.
+    expect(toggleWordMark({ ...unit, mark: "omit", removed: "omit" }, "f", "broken").action).toBe("keep");
   });
 });
 it("keys unsplit null separately from child token zero", () => {

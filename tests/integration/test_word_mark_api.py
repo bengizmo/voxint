@@ -531,3 +531,27 @@ def test_correction_clears_only_its_parent(
     assert response.status_code == 200 and response.json()["marksCleared"] == 1
     with session_factory() as session:
         assert effective_marks(session, run_id) == {(other_id, 0, 1): "keep"}
+
+
+def test_keep_switches_an_omitted_word_to_kept(
+    mark_client: TestClient, session_factory: sessionmaker[Session],
+    seeded: tuple[uuid.UUID, uuid.UUID],
+) -> None:
+    """#872: Keep on a word marked Omit keeps it in, as the clean-up help says.
+    The newest mark per word wins, so a keep supersedes the omit; before, the
+    write was refused because an omitted word no longer reads as a filler."""
+    run_id, segment_id = seeded
+    token = _claim(mark_client, run_id)
+    # Unit 0 is a filler, unit 2 an ordinary word.
+    for start, end in ((0, 1), (2, 3)):
+        assert post_mark(mark_client, seeded, token, "omit", start, end).status_code == 200
+        kept = post_mark(mark_client, seeded, token, "keep", start, end)
+        assert kept.status_code == 200, kept.text
+        assert units(kept.json())[start]["mark"] == "keep"
+        assert units(kept.json())[start]["removed"] is None
+    with session_factory() as session:
+        assert effective_marks(session, run_id) == {
+            (segment_id, 0, 1): "keep", (segment_id, 2, 3): "keep",
+        }
+    # An ordinary word with no mark still cannot be kept.
+    assert post_mark(mark_client, seeded, token, "keep", 1, 2).status_code == 409

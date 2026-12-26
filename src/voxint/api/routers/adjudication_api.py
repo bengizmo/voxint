@@ -1463,8 +1463,12 @@ def mark_segment_word(
             ), None)
             if unit is None:
                 raise HTTPException(status_code=422, detail="choose a whole word")
+            # A keep supersedes an omit on the same word (#872): an omitted word
+            # reads as removed by "omit", not by the filler list.
             if action == "keep" and not (
-                unit["removed"] in ("filler", "phrase") or unit["protected"]
+                unit["removed"] in ("filler", "phrase")
+                or unit["protected"]
+                or unit["mark"] == "omit"
             ):
                 raise HTTPException(
                     status_code=409, detail="Only a word the filler list removes can be kept.",

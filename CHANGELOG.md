@@ -112,6 +112,10 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   it), and when a new name renames an auto-saved voice, that voice's own lines
   are left out too. The preview reply gains a `linesMoved` field; `turnsMoved`
   is unchanged.
+- **Keep works on a word you left out** (#872). In clean-up mode, Keep on a
+  word marked Omit did nothing and said only a filler-list word can be kept,
+  although the help says Keep keeps the word in. It now switches the word to
+  kept, since the newest choice for a word wins.
 
 ### Changed
 - **The run page's restart warnings say what you lose, in plain words**

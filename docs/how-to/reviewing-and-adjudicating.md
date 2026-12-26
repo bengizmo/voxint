@@ -648,7 +648,8 @@ change: the saved transcript stays exactly as it is.
 2. Move between words with **Tab** or the **left and right arrow keys**, or click
    a word.
 3. Press `f` to **keep** a filler word that is underlined. Press `f` again to undo
-   the keep. Only a word the filler list removes can be kept.
+   the keep. Only a word the filler list removes can be kept, or a word you
+   left out: `f` on a struck-through word keeps it in instead.
 4. Press `o` to **leave out** any word. Press `o` again to bring it back.
 5. Press **Escape** (or **Done**) to leave clean-up mode.
 

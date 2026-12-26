@@ -80,6 +80,9 @@ export function toggleWordMark(unit: WordMarkUnit, key: "f" | "o", detectionErro
   { action: WordMarkAction; error?: never } | { action?: never; error: string } {
   if (key === "o") return { action: unit.mark === "omit" ? "clear" : "omit" };
   if (unit.mark === "keep") return { action: "clear" };
+  // Keep on an omitted word keeps it in (#872): the newest mark per word wins,
+  // so a keep supersedes the omit, with or without filler detection.
+  if (unit.mark === "omit") return { action: "keep" };
   if (detectionError) return { error: "Filler detection is unavailable, so no word can be kept right now." };
   if (unit.removed === "filler" || unit.removed === "phrase" || unit.protected) return { action: "keep" };
   return { error: "Only a word the filler list removes can be kept." };
