@@ -84,6 +84,13 @@ describe("UndoToast", () => {
       "Labels merged.",
     ],
     [
+      {
+        kind: "merge", mergeNonce: "merge-1", expiresAt: inMinutes(60),
+        speakerName: "Priya", oldName: "Voice 7", otherRecordings: 1,
+      },
+      "Merged into Priya. Renamed Voice 7 to Priya here and in 1 other recording.",
+    ],
+    [
       { kind: "relabel", decisionId: "dec-1", expiresAt: inMinutes(5) },
       "Segment speaker changed.",
     ],
@@ -273,6 +280,23 @@ describe("UndoToast", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(screen.getByRole("status").textContent).toContain(reason));
     expect(onConflict).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
+  it.each([
+    "Can't undo: Priya was renamed again since.",
+    "Can't undo: one of the merged voices was changed again in this recording since. To change the name back, rename Priya on the Speakers page.",
+    "Can't undo: the time to undo has passed. To change the name back, rename Priya on the Speakers page.",
+  ])("shows the server's reason when a merge that renamed a voice is refused: %s", async (reason) => {
+    vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(409, reason));
+    setup({
+      undo: {
+        kind: "merge", mergeNonce: "merge-1", expiresAt: inMinutes(60),
+        speakerName: "Priya", oldName: "Voice 7", otherRecordings: 0,
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain(reason));
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 

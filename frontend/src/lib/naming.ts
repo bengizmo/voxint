@@ -40,6 +40,18 @@ export interface NameUndo {
   otherRecordings: number;
 }
 
+// A merge's undo (#856). When the merge renamed an auto-saved voice, the
+// server says which name it replaced and how many other recordings it reached;
+// one undo puts all of it back.
+export interface MergeUndo {
+  kind: "merge";
+  mergeNonce: string;
+  expiresAt: string;
+  speakerName?: string | null;
+  oldName?: string | null;
+  otherRecordings?: number;
+}
+
 export interface NameTaken {
   speakerId: string;
   name: string;
@@ -57,6 +69,12 @@ export interface ConfirmCopy {
   recordings: OtherRecording[];
   more: number;
   confirmLabel: string;
+}
+
+function undoWindow(minutes: number): string {
+  return minutes >= 60 && minutes % 60 === 0
+    ? `${minutes / 60} hour${minutes === 60 ? "" : "s"}`
+    : `${minutes} minutes`;
 }
 
 /** The confirm step for a placeholder rename, in plain words. */
@@ -78,10 +96,9 @@ export function confirmCopy(plan: NamingPlan, undoMinutes: number): ConfirmCopy 
       `Summaries and topic lists already made for ${plan.assetRecordings} of these recordings will be marked out of date.`,
     );
   }
-  const window = undoMinutes >= 60 && undoMinutes % 60 === 0
-    ? `${undoMinutes / 60} hour${undoMinutes === 60 ? "" : "s"}`
-    : `${undoMinutes} minutes`;
-  lines.push(`You can undo this for ${window}, unless the name is changed or used before then.`);
+  lines.push(
+    `You can undo this for ${undoWindow(undoMinutes)}, unless the name is changed or used before then.`,
+  );
   return {
     title:
       others.length > 0
@@ -93,6 +110,58 @@ export function confirmCopy(plan: NamingPlan, undoMinutes: number): ConfirmCopy 
     confirmLabel:
       others.length > 0 ? `Name it ${plan.name} everywhere` : `Name it ${plan.name}`,
   };
+}
+
+export interface MergeRenameCopy {
+  title: string | null;
+  lines: string[];
+  recordings: OtherRecording[];
+  more: number;
+  confirmLabel: string;
+}
+
+/**
+ * The merge preview's words when merging into a new name renames an
+ * auto-saved voice instead of adding a second person (#856).
+ */
+export function mergeRenameCopy(plan: NamingPlan): MergeRenameCopy {
+  const old = plan.oldName ?? "This voice";
+  const others = plan.otherRecordings;
+  const lines: string[] = [];
+  if (others.length > 0) {
+    lines.push(
+      `Merging renames ${old} to ${plan.name} there too, in their transcripts and future exports.`,
+    );
+  } else {
+    lines.push(
+      `${old} is a voice Voxint saved automatically. Merging renames it to ${plan.name}, so there is one ${plan.name}, not two.`,
+    );
+  }
+  if (plan.assetRecordings > 0) {
+    lines.push(
+      `Summaries and topic lists already made for ${plan.assetRecordings} of these recordings will be marked out of date.`,
+    );
+  }
+  const minutes = Math.round((plan.undoSeconds ?? 300) / 60);
+  lines.push(
+    `You can undo the merge for ${undoWindow(minutes)}, unless the name is changed or used before then.`,
+  );
+  return {
+    title: others.length > 0 ? `${old} is also in ${recordings(others.length)}:` : null,
+    lines,
+    recordings: others.slice(0, SHOWN),
+    more: Math.max(0, others.length - SHOWN),
+    confirmLabel: others.length > 0 ? `Rename ${old} everywhere and merge` : "Confirm merge",
+  };
+}
+
+/** The undo toast's line after a merge. */
+export function mergeUndoText(undo: MergeUndo): string {
+  if (!undo.oldName) return "Labels merged.";
+  const name = undo.speakerName ?? "one speaker";
+  const others = undo.otherRecordings ?? 0;
+  const where = others > 0 ? ` here and in ${recordings(others)}` : "";
+  return `Merged into ${name}. Renamed ${undo.oldName} to ${name}${where}.`;
 }
 
 /** The undo toast's line after a rename. */

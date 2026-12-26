@@ -25,31 +25,59 @@ same speaker in this recording" action:
 
 Reset/undo is the same as any ruling: append a corrective decision. Nothing here
 is destructive.
+
+**Merging into a new name when one voice is a placeholder (#856).** If exactly
+one merged voice resolves to an unnamed auto-saved ``Voice N`` placeholder, the
+merge names that placeholder through the shared naming path (rename in place,
+with its confirmation and undo window) and merges the other voices into it,
+instead of creating a second identity next to it. The survivor keeps the
+placeholder's voiceprint and also gains the centroid of the merged voice with
+the most eligible turns, sourced from that voice's merge ruling so the merge
+undo removes it. Two or more placeholders are refused: the operator names one
+first. The merge undo (:func:`undo_inline_merge`) then voids the rename too,
+in the same transaction and within the rename's window.
 """
 
 import hashlib
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.enrollment import EnrollmentError, enroll_new_speaker
 from voxint.adjudication.ledger import record_decision
+from voxint.adjudication.naming import (
+    NamingConfirmRequired,
+    NamingError,
+    NamingPlan,
+    NamingPlanChanged,
+    UndoNamingOutcome,
+    UndoWindows,
+    name_label,
+    placeholder_speaker_ids,
+    plan_naming,
+    undo_naming,
+)
 from voxint.adjudication.resolver import (
     LabelState,
     Resolution,
     effective_decisions,
     label_states,
 )
+from voxint.adjudication.undo import UndoDriftError, UndoExpiredError, undo_merge
 from voxint.db.models import (
     AdjudicationDecision,
     Decision,
     Speaker,
+    SpeakerEmbedding,
+    SpeakerNameEvent,
+    SpeakerNameEventKind,
     TranscriptSegment,
 )
-from voxint.speakers.matching import MatchingGates, eligible_label_vectors
-from voxint.speakers.roster import is_active
+from voxint.speakers.matching import MatchingGates, centroid_for_label, eligible_label_vectors
+from voxint.speakers.roster import alias_ids, is_active, normalize_display_name
 
 
 class MergeError(Exception):
@@ -63,6 +91,19 @@ class MergeConflictError(Exception):
     would override a decision they never saw. The route maps this to 409 so the
     operator refreshes and re-previews rather than silently clobbering.
     """
+
+
+class MergeNamingChanged(MergeConflictError):
+    """The rename the preview showed is no longer what applying would do.
+
+    ``plan`` is the fresh naming plan, or None when the merge would rename no
+    voice now (the placeholder was renamed or stopped being one). The route
+    answers with the naming path's conflict envelope, so the island handles
+    it like any changed naming plan (#856)."""
+
+    def __init__(self, plan: NamingPlan | None) -> None:
+        self.plan = plan
+        super().__init__("This voice changed since you previewed. Preview again before merging.")
 
 
 @dataclass(frozen=True)
@@ -109,6 +150,12 @@ class MergeResult:
     # announces only a fresh merge, never a replay of one. Defaults False for the
     # roster-wide merge path, which does not feed the activity feed.
     is_replay: bool = False
+    # Set when the merge renamed a placeholder in place (#856): the name it
+    # replaced, how many other recordings the rename reached, and the undo
+    # deadline the rename stamped, which the merge undo also uses.
+    renamed_from: str | None = None
+    other_recordings: int = 0
+    undo_expires_at: datetime | None = None
 
 
 def _labels_digest(labels: list[str]) -> str:
@@ -200,6 +247,86 @@ def preview_merge(
     )
 
 
+def _placeholder_labels(
+    session: Session, states: dict[str, LabelState], labels: list[str]
+) -> dict[uuid.UUID, list[str]]:
+    """The merged labels grouped by the unnamed placeholder each resolves to.
+
+    Counted by speaker, not label: two labels on one placeholder are one."""
+    ids = {states[label].speaker_id for label in labels} - {None}
+    if not ids:
+        return {}
+    speakers = session.scalars(select(Speaker).where(Speaker.id.in_(ids))).all()
+    return {
+        speaker_id: sorted(label for label in labels if states[label].speaker_id == speaker_id)
+        for speaker_id in placeholder_speaker_ids(session, speakers)
+    }
+
+
+def _merge_naming_plan(
+    session: Session,
+    run_id: uuid.UUID,
+    states: dict[str, LabelState],
+    labels: list[str],
+    name: str,
+) -> NamingPlan | None:
+    """The naming plan for merging ``labels`` into the new name ``name``.
+
+    None when the merge creates a new speaker as before: no merged voice is a
+    placeholder, or the name already belongs to someone (that keeps the
+    existing new-name refusal and its wording). Refuses two or more
+    placeholders. Reads only."""
+    try:
+        normalized = normalize_display_name(name)
+    except ValueError as exc:
+        raise MergeError(str(exc)) from exc
+    if session.scalar(select(Speaker.id).where(Speaker.display_name == normalized)):
+        return None
+    found = _placeholder_labels(session, states, labels)
+    if not found:
+        return None
+    if len(found) > 1:
+        names = sorted(
+            {states[group[0]].speaker_name or group[0] for group in found.values()}
+        )
+        listed = ", ".join(names[:-1]) + f" and {names[-1]}"
+        raise MergeError(
+            f"{listed} are each a voice Voxint saved automatically. "
+            "Name one of these voices first, then merge."
+        )
+    (group,) = found.values()
+    try:
+        plan = plan_naming(session, run_id, group[0], normalized, existing="refuse")
+    except NamingError as exc:
+        raise MergeError(str(exc)) from exc
+    return plan if plan.action == "rename" else None
+
+
+def plan_merge_naming(
+    session: Session, run_id: uuid.UUID, labels: list[str], name: str
+) -> NamingPlan | None:
+    """What a merge into the new name ``name`` would rename, for the preview.
+
+    Reads only. See :func:`_merge_naming_plan`."""
+    states = {s.label: s for s in label_states(session, run_id)}
+    clean = _validate_labels(states, labels)
+    return _merge_naming_plan(session, run_id, states, clean, name)
+
+
+def _merge_name_event(
+    session: Session, nonce: str, labels: list[str]
+) -> SpeakerNameEvent | None:
+    """The rename an earlier apply of this exact merge made, if any."""
+    return session.scalar(
+        select(SpeakerNameEvent).where(
+            SpeakerNameEvent.kind == SpeakerNameEventKind.RENAME.value,
+            SpeakerNameEvent.idempotency_key.in_(
+                [_child_key(nonce, labels, label) for label in labels]
+            ),
+        )
+    )
+
+
 def _check_expected(
     session: Session, run_id: uuid.UUID, expected: dict[str, uuid.UUID | None]
 ) -> None:
@@ -225,6 +352,8 @@ def apply_merge(
     target_speaker_id: uuid.UUID | None = None,
     target_name: str | None = None,
     expected: dict[str, uuid.UUID | None],
+    windows: UndoWindows,
+    naming_expected: str | None = None,
     user_id: uuid.UUID | None = None,
 ) -> MergeResult:
     """Rule that ``labels`` are one speaker in this run, atomically.
@@ -235,6 +364,12 @@ def apply_merge(
     saw at preview — its keys MUST be exactly the merged label set. The caller
     owns the transaction and MUST already hold the run's claim lock; everything
     here commits or rolls back as one.
+
+    ``naming_expected`` is the fingerprint of the naming plan the preview
+    showed when a new name renames a placeholder (#856); the shared naming
+    path re-plans under its locks and refuses any difference
+    (:class:`NamingPlanChanged`) or a missing confirm
+    (:class:`NamingConfirmRequired`). ``windows`` are the rename's undo windows.
     """
     if (target_speaker_id is None) == (target_name is None):
         raise MergeError("choose exactly one target: an existing speaker or a new name")
@@ -276,6 +411,21 @@ def apply_merge(
 
     created_speaker = False
     decision_ids: dict[str, uuid.UUID] = {}
+    renamed: SpeakerNameEvent | None = None
+    rename_label: str | None = None
+
+    if target_name is not None:
+        # A replay of a merge that renamed a placeholder finds its own rename;
+        # the placeholder is no longer one, so it cannot be re-planned.
+        renamed = _merge_name_event(session, nonce, clean)
+        if renamed is not None:
+            rename_label = renamed.diarization_label
+        elif not is_replay:
+            naming = _merge_naming_plan(session, run_id, states, clean, target_name)
+            if naming is not None:
+                rename_label = naming.label
+            elif naming_expected is not None:
+                raise MergeNamingChanged(None)
 
     if target_speaker_id is not None:
         # FOR SHARE, exactly as the single-label assign route does: a concurrent
@@ -292,6 +442,38 @@ def apply_merge(
                 "identity — refresh and pick another"
             )
         assign_labels = clean
+    elif rename_label is not None:
+        assert target_name is not None
+        try:
+            outcome = name_label(
+                session,
+                run_id,
+                rename_label,
+                target_name,
+                operator=operator,
+                user_id=user_id,
+                idempotency_key=_child_key(nonce, clean, rename_label),
+                existing="refuse",
+                expected=naming_expected,
+                gates=gates,
+                windows=windows,
+                # The route announces the merge as one event; the naming step
+                # must not add a second.
+                activity_enabled=False,
+            )
+        except (NamingConfirmRequired, NamingPlanChanged):
+            raise
+        except NamingError as exc:
+            raise MergeError(str(exc)) from exc
+        if outcome.event_id is None or outcome.speaker_id is None:
+            # Under the locks the voice is no longer a placeholder to rename.
+            raise MergeNamingChanged(None)
+        if renamed is None:
+            renamed = session.get(SpeakerNameEvent, outcome.event_id)
+        survivor = session.get(Speaker, outcome.speaker_id)
+        assert survivor is not None and outcome.decision_id is not None
+        decision_ids[rename_label] = outcome.decision_id
+        assign_labels = [label for label in clean if label != rename_label]
     else:
         # Enroll a new speaker from a label that actually has embedded turns to
         # build a centroid from, preferring the one with the most turns. Choosing
@@ -338,6 +520,19 @@ def apply_merge(
         )
         decision_ids[label] = row.id
 
+    # A replay writes nothing, so a retry after the merge was undone cannot
+    # re-add a voiceprint sourced from a revoked ruling.
+    if renamed is not None and not is_replay:
+        _enroll_primary_centroid(
+            session,
+            run_id=run_id,
+            survivor=survivor,
+            labels=clean,
+            states=states,
+            decision_ids=decision_ids,
+            gates=gates,
+        )
+
     impacts, _ = _impacts(session, run_id, clean)
     return MergeResult(
         survivor_speaker_id=survivor.id,
@@ -348,4 +543,165 @@ def apply_merge(
         total_turns=sum(i.turn_count for i in impacts),
         total_segments=sum(i.segment_count for i in impacts),
         is_replay=is_replay,
+        renamed_from=renamed.old_name if renamed is not None else None,
+        other_recordings=len(renamed.affected_run_ids) if renamed is not None else 0,
+        undo_expires_at=renamed.undo_expires_at if renamed is not None else None,
+    )
+
+
+def _enroll_primary_centroid(
+    session: Session,
+    *,
+    run_id: uuid.UUID,
+    survivor: Speaker,
+    labels: list[str],
+    states: dict[str, LabelState],
+    decision_ids: dict[str, uuid.UUID],
+    gates: MatchingGates,
+) -> None:
+    """Add the primary voice's centroid to a renamed placeholder (#856).
+
+    The primary is the merged voice with the most turns among those with
+    eligible audio, as for a new speaker. Its centroid becomes one more
+    enrollment embedding on the survivor, sourced from the primary's merge
+    ruling, so matching (which averages a speaker's embeddings) covers this
+    person's audio across the merged voices, and the merge undo deletes it.
+    Nothing is added when the survivor already has a centroid from that voice
+    in this recording (the primary is the placeholder's own voice), when no
+    merged voice has eligible audio, or on a replay."""
+    eligible = eligible_label_vectors(session, run_id, gates)
+    enrollable = [label for label in labels if label in eligible]
+    if not enrollable:
+        return
+    primary = max(enrollable, key=lambda label: states[label].turn_count)
+    source = decision_ids[primary]
+    already = session.scalar(
+        select(SpeakerEmbedding.id).where(
+            (SpeakerEmbedding.source_adjudication_decision_id == source)
+            | (
+                SpeakerEmbedding.speaker_id.in_(alias_ids(session, survivor.id))
+                & (SpeakerEmbedding.source_pipeline_run_id == run_id)
+                & (SpeakerEmbedding.source_diarization_label == primary)
+            )
+        )
+    )
+    if already is not None:
+        return
+    derived = centroid_for_label(session, run_id, primary, gates)
+    if derived is None:  # pragma: no cover - eligible_label_vectors said it has audio
+        return
+    space, centroid = derived
+    session.add(
+        SpeakerEmbedding(
+            speaker_id=survivor.id,
+            embedding_space=space,
+            embedding=centroid,
+            source_pipeline_run_id=run_id,
+            source_diarization_label=primary,
+            source_adjudication_decision_id=source,
+        )
+    )
+    session.flush()
+
+
+@dataclass(frozen=True)
+class MergeUndo:
+    """What undoing an inline merge did."""
+
+    revoke_decision_ids: dict[str, uuid.UUID]
+    archived_speaker_ids: list[uuid.UUID]
+    is_replay: bool
+    # The rename the merge made, voided with it (#856), or None.
+    name_undo: UndoNamingOutcome | None = None
+
+
+def merge_rename_event(
+    session: Session, run_id: uuid.UUID, merge_nonce: str
+) -> SpeakerNameEvent | None:
+    """The placeholder rename an inline merge made, whose undo deadline the
+    merge undo shares."""
+    return session.scalar(
+        select(SpeakerNameEvent).where(
+            SpeakerNameEvent.pipeline_run_id == run_id,
+            SpeakerNameEvent.kind == SpeakerNameEventKind.RENAME.value,
+            SpeakerNameEvent.idempotency_key.startswith(
+                f"merge:{merge_nonce}:", autoescape=True
+            ),
+        )
+    )
+
+
+def _rename_hint(session: Session, event: SpeakerNameEvent) -> str:
+    # The speaker's name now, not the merge's: it may have been renamed since.
+    speaker = session.get(Speaker, event.speaker_id)
+    name = speaker.display_name if speaker is not None else event.new_name
+    return f"To change the name back, rename {name} on the Speakers page."
+
+
+def undo_inline_merge(
+    session: Session,
+    *,
+    run_id: uuid.UUID,
+    merge_nonce: str,
+    operator: str,
+    idempotency_key: str,
+    grace_seconds: float,
+    user_id: uuid.UUID | None = None,
+) -> MergeUndo:
+    """Undo an inline merge as one action; the caller owns the transaction.
+
+    Revokes every child ruling and deletes the embeddings sourced from them
+    (:func:`voxint.adjudication.undo.undo_merge`). When the merge renamed a
+    placeholder (#856), it also voids that rename through the naming path's
+    undo, and the whole undo uses the rename's stamped deadline. Any refusal
+    raises, and the caller rolls back, so nothing is half undone."""
+    event = merge_rename_event(session, run_id, merge_nonce)
+    try:
+        result = undo_merge(
+            session,
+            run_id=run_id,
+            merge_nonce=merge_nonce,
+            operator=operator,
+            idempotency_key=idempotency_key,
+            grace_seconds=grace_seconds,
+            user_id=user_id,
+            expires_at=event.undo_expires_at if event is not None else None,
+        )
+    except UndoExpiredError as exc:
+        if event is None:
+            raise
+        raise UndoExpiredError(
+            f"Can't undo: the time to undo has passed. {_rename_hint(session, event)}"
+        ) from exc
+    except UndoDriftError as exc:
+        if event is None:
+            raise
+        # Once a merged voice was re-ruled, the rename can only be changed by
+        # hand: the toast says so in the naming path's words, not label ids.
+        raise UndoDriftError(
+            "Can't undo: one of the merged voices was changed again in this "
+            f"recording since. {_rename_hint(session, event)}"
+        ) from exc
+    name_undo: UndoNamingOutcome | None = None
+    if event is not None:
+        children = result["child_decision_ids"]
+        assert isinstance(children, list)
+        name_undo = undo_naming(
+            session,
+            event.id,
+            operator=operator,
+            user_id=user_id,
+            idempotency_key=f"{idempotency_key}:name",
+            run_id=run_id,
+            allow_decision=True,
+            merge_children=frozenset(children),
+        )
+    revokes = result["revoke_decision_ids"]
+    archived = result["archived_speaker_ids"]
+    assert isinstance(revokes, dict) and isinstance(archived, list)
+    return MergeUndo(
+        revoke_decision_ids=revokes,
+        archived_speaker_ids=archived,
+        is_replay=bool(result["is_replay"]),
+        name_undo=name_undo,
     )

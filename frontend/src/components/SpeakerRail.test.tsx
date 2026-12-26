@@ -367,6 +367,89 @@ it("names voices in the merge tool by this recording's names, never raw labels",
   expect(document.body.textContent).not.toMatch(/SPEAKER_/);
 });
 
+describe("merging into a new name renames an auto-saved voice (#856)", () => {
+  const renamePlan = {
+    runId: "run", label: "SPEAKER_00", name: "Priya", action: "rename", speakerId: "v7",
+    oldName: "Voice 7", placeholder: true, needsConfirmation: true,
+    otherRecordings: [{ runId: "r2", title: "talk-2.wav", href: "/media/m2" }],
+    assetRecordings: 0, fingerprint: "fp-merge", undoSeconds: 3600,
+  };
+  async function previewNewName(naming: unknown) {
+    fireEvent.click(screen.getByText("Same speaker across labels?"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 1/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 2/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Merge target speaker" }));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Priya" } });
+    fireEvent.click(screen.getByRole("option", { name: 'Create "Priya"' }));
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({
+      labels: labels.map((s) => s.label), speakerId: null, speakerName: "Priya",
+      turnsMoved: 4, expected: { SPEAKER_00: "auto", SPEAKER_01: null }, naming,
+    }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Preview merge…" })).toHaveProperty("disabled", false));
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge…" }));
+  }
+
+  it("shows the rename and the other recordings, and sends the confirmed plan", async () => {
+    const { props } = setup();
+    await previewNewName(renamePlan);
+    const confirm = await screen.findByRole("button", { name: "Rename Voice 7 everywhere and merge" });
+    expect(screen.getByText("Voice 7 is also in 1 other recording:")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "talk-2.wav" }).getAttribute("href")).toBe("/media/m2");
+    expect(screen.getByText(/You can undo the merge for 1 hour/)).toBeTruthy();
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse(data));
+    fireEvent.click(confirm);
+    await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalledOnce());
+    const sent = new URLSearchParams(vi.mocked(apiFetch).mock.calls[1][1]?.body as string);
+    expect(sent.get("display_name")).toBe("Priya");
+    expect(sent.get("naming_expected")).toBe("fp-merge");
+  });
+
+  it("keeps the plain confirm, and no plan, when no voice is renamed", async () => {
+    const { props } = setup();
+    await previewNewName(null);
+    const confirm = await screen.findByRole("button", { name: "Confirm merge" });
+    expect(screen.queryByText(/saved automatically/)).toBeNull();
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse(data));
+    fireEvent.click(confirm);
+    await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalledOnce());
+    const sent = new URLSearchParams(vi.mocked(apiFetch).mock.calls[1][1]?.body as string);
+    expect(sent.has("naming_expected")).toBe(false);
+  });
+
+  it("asks for a fresh preview when no voice is renamed now (null plan)", async () => {
+    const { props } = setup();
+    await previewNewName(renamePlan);
+    const confirm = await screen.findByRole("button", { name: "Rename Voice 7 everywhere and merge" });
+    vi.mocked(apiFetch).mockRejectedValueOnce(
+      new ApiError(409, "This voice changed since you previewed.", "naming-plan", { plan: null }),
+    );
+    fireEvent.click(confirm);
+    expect(
+      await screen.findByText("This voice or name changed since the preview. Preview again before merging."),
+    ).toBeTruthy();
+    expect(props.onClaimLost).not.toHaveBeenCalled();
+    expect(props.onLabelsChanged).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Preview merge…" })).toBeTruthy();
+  });
+
+  it("asks for a fresh preview when the voice changed since", async () => {
+    const { props } = setup();
+    await previewNewName({ ...renamePlan, otherRecordings: [], undoSeconds: 300 });
+    const confirm = await screen.findByRole("button", { name: "Confirm merge" });
+    expect(screen.getByText(/Merging renames it to Priya, so there is one Priya, not two\./)).toBeTruthy();
+    vi.mocked(apiFetch).mockRejectedValueOnce(
+      new ApiError(409, "changed", "naming-plan", { plan: renamePlan }),
+    );
+    fireEvent.click(confirm);
+    expect(
+      await screen.findByText("This voice or name changed since the preview. Preview again before merging."),
+    ).toBeTruthy();
+    expect(props.onClaimLost).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Confirm merge" })).toBeNull();
+  });
+});
+
 describe("heard-name suggestion (#833)", () => {
   const heard = {
     label: "SPEAKER_00", name: "Priya", quote: { before: "Hi, I'm ", name: "Priya", after: ", I run the lab." },

@@ -566,7 +566,10 @@ class NamingConfirmRequired(NamingError):
 
     def __init__(self, plan: NamingPlan) -> None:
         self.plan = plan
-        super().__init__("confirm this rename first: it changes the name in every recording")
+        super().__init__(
+            "confirm this rename first"
+            + (": it changes the name in every recording" if plan.others else "")
+        )
 
 
 class NamingPlanChanged(NamingError):
@@ -1204,7 +1207,43 @@ def _voiding(session: Session, event_id: uuid.UUID) -> SpeakerNameEvent | None:
     )
 
 
-def _used_since(session: Session, speaker: Speaker, event: SpeakerNameEvent) -> bool:
+def merge_key_prefix(event: SpeakerNameEvent) -> str | None:
+    """The child-key prefix of the inline merge that wrote ``event``, or None.
+
+    A merge names its placeholder under the merge's child key for that voice,
+    ``merge:{nonce}:{digest}:{label}`` (see :mod:`voxint.adjudication.merge`),
+    so every child of the same merge shares the key up to the label."""
+    label = event.diarization_label
+    key = event.idempotency_key
+    if label is None or not key.startswith("merge:") or not key.endswith(f":{label}"):
+        return None
+    return key[: -len(label)]
+
+
+def _merge_children_live(session: Session, event: SpeakerNameEvent, prefix: str) -> bool:
+    revoke = aliased(AdjudicationDecision)
+    return bool(
+        session.scalar(
+            select(
+                select(AdjudicationDecision.id)
+                .where(
+                    AdjudicationDecision.pipeline_run_id == event.pipeline_run_id,
+                    AdjudicationDecision.idempotency_key.startswith(prefix, autoescape=True),
+                    ~select(revoke.id).where(revoke.voids_decision_id == AdjudicationDecision.id)
+                    .exists(),
+                )
+                .exists()
+            )
+        )
+    )
+
+
+def _used_since(
+    session: Session,
+    speaker: Speaker,
+    event: SpeakerNameEvent,
+    ignore: frozenset[uuid.UUID] = frozenset(),
+) -> bool:
     """Whether a person ruled for this speaker, or merged someone into it,
     after the rename. A snapshot, like every cross-recording check here.
 
@@ -1224,6 +1263,7 @@ def _used_since(session: Session, speaker: Speaker, event: SpeakerNameEvent) -> 
                 AdjudicationDecision.id != event.decision_id
                 if event.decision_id is not None
                 else true(),
+                AdjudicationDecision.id.not_in(ignore) if ignore else true(),
             )
             .exists()
         )
@@ -1247,6 +1287,7 @@ def undo_naming(
     idempotency_key: str,
     run_id: uuid.UUID | None,
     allow_decision: bool,
+    merge_children: frozenset[uuid.UUID] | None = None,
 ) -> UndoNamingOutcome:
     """Undo one rename: restore the old name and revoke its ASSIGN, or refuse.
 
@@ -1254,6 +1295,13 @@ def undo_naming(
     rename was made in) or None (the Speakers page or the CLI). A rename that
     wrote an ASSIGN is undone only where ``allow_decision`` holds, because the
     revoke writes that recording's ledger and the caller must hold its lock.
+
+    A rename an inline merge made (#856) is undone only with that merge:
+    ``merge_children`` is the merge's child rulings, which the merge undo has
+    already checked and revoked in this transaction, so this neither checks
+    nor revokes the rename's ASSIGN again and does not count the other
+    children as a later use of the name. Without it, the undo is refused
+    while any of the merge's rulings is live.
     """
     _check_operator(operator)
     event = name_event(session, event_id)
@@ -1284,6 +1332,18 @@ def undo_naming(
     if datetime.now(UTC) >= expires:
         raise UndoExpiredError(
             f"Can't undo: the time to undo has passed. To change the name back, "
+            f"rename {event.new_name} on the Speakers page."
+        )
+    # After the window the expiry above is the true reason; within it, the
+    # rename of a merge goes with that merge (#856).
+    prefix = merge_key_prefix(event)
+    if (
+        merge_children is None
+        and prefix is not None
+        and _merge_children_live(session, event, prefix)
+    ):
+        raise UndoError(
+            f"Can't undo: this name came from a merge. Undo the merge instead, or "
             f"rename {event.new_name} on the Speakers page."
         )
     speaker = _speaker(session, event.speaker_id, lock=True)
@@ -1322,7 +1382,8 @@ def undo_naming(
     if holder is not None and holder.id != speaker.id:
         raise UndoDriftError(f"Can't undo: another voice is now called {event.old_name}.")
     decision: AdjudicationDecision | None = None
-    if event.decision_id is not None:
+    composite = merge_children if merge_children is not None else frozenset()
+    if event.decision_id is not None and event.decision_id not in composite:
         decision = session.get(AdjudicationDecision, event.decision_id)
         if decision is None or event.pipeline_run_id is None:
             raise UndoDriftError(
@@ -1336,7 +1397,7 @@ def undo_naming(
             raise UndoDriftError(
                 "Can't undo: this voice was changed again in this recording since."
             )
-    if _used_since(session, speaker, event):
+    if _used_since(session, speaker, event, composite):
         raise UndoDriftError(f"Can't undo: this name has been used since. {hint}")
     # A recording linked to the speaker since the rename (a pipeline match or
     # an auto-enroll link) was never in the warning: undoing would silently
