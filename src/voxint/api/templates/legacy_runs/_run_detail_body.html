@@ -166,7 +166,7 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
   <input type="hidden" name="csrf_token" value="{{ csrf_restart }}">
   <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap">
     <label for="restart-stage">Restart from</label>
-    <select name="from_stage" id="restart-stage">
+    <select name="from_stage" id="restart-stage" class="restart-stage-select">
       {# #872: each option carries its warnings in plain words, written by the
          same helpers as the restart errors and the CLI. #}
       <option value=""

@@ -70,3 +70,14 @@ def test_terminal_hint_renders_as_a_wrapping_command() -> None:
     assert ".component-row .cr-hint { white-space: normal; overflow-wrap: anywhere;" in (
         _TEMPLATES / "base.html"
     ).read_text()
+
+
+def test_restart_menu_cannot_widen_the_run_page() -> None:
+    """Browser lane F1 (#872): the restart <select> sized to its longest
+    option and made the run page 498 px wide at 390. It is capped to its row,
+    and fills the row on phones."""
+    body = (_TEMPLATES / "legacy_runs/_run_detail_body.html").read_text()
+    assert 'id="restart-stage" class="restart-stage-select"' in body
+    whole = (_TEMPLATES / "base.html").read_text()
+    assert ".restart-stage-select { max-width: 100%; min-width: 0;" in whole
+    assert ".restart-stage-select { flex: 1 1 100%; width: 100%; }" in _phone_css()

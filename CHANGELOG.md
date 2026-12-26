@@ -177,7 +177,8 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   link, which used to be off the right edge with no sign the table scrolled.
   A **Select all** box sits above the Media cards, and values that would read
   as bare numbers are labelled: "Took" and "Created" on Runs, "Items" on a
-  folder, "Trashed" in the Trash.
+  folder, "Trashed" in the Trash. The run page's restart menu no longer
+  widens the page, and Explore's results table scrolls inside its own box.
   On **Settings > Status**, the `docker compose restart ...` commands and the
   settings tabs wrap instead of widening the page.
 

@@ -1159,6 +1159,10 @@
        small card: the name on its own line, then the rest wrapping under it,
        the action on the right. The header row is hidden; each cell reads on
        its own. */
+    /* The restart menu sizes to its longest option ("... (names may move,
+       reviewed lines may change)"); capped to its row so a phone does not
+       scroll sideways. The full note shows in the open menu and the warning. */
+    .restart-stage-select { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
     /* Shown only below 37.5rem, where it stands in for a hidden table header. */
     .gt-phone-only { display: none; }
     .lib-select-all { align-items: center; gap: var(--space-1); margin: var(--space-2) 0;
@@ -1181,6 +1185,7 @@
       .grid-table.gt-stack .gt-row > [data-label]::before { content: attr(data-label) ": ";
                   color: var(--ink-2); }
       .gt-phone-only { display: inline-flex; }
+      .restart-stage-select { flex: 1 1 100%; width: 100%; }
     }
 
     /* Runs page: collapsible filter and aux-jobs disclosures (#381). */

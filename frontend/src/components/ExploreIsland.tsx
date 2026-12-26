@@ -311,7 +311,7 @@ export function ExploreIsland({
   const terms = termStats ?? [];
   const tags = tagStats ?? [];
   const statTiles = [
-    [integerFormatter.format(stats.total_segments), "segments"],
+    [integerFormatter.format(stats.total_segments), "lines"],
     [integerFormatter.format(stats.total_runs), "recordings"],
     [integerFormatter.format(stats.total_speakers), "speakers"],
     audioTileParts(stats.total_hours * 3600),
@@ -375,7 +375,7 @@ export function ExploreIsland({
         </div>
       ) : (
         <>
-          <div className="max-w-full overflow-x-auto">
+          <div className="relative max-w-full overflow-x-auto">
             <table
               className="w-full border-collapse text-sm"
               role="grid"
