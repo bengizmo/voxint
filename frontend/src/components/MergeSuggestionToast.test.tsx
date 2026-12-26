@@ -32,6 +32,7 @@ afterEach(() => {
 
 const suggestion: MergeSuggestion = {
   candidateLabels: ["SPEAKER_01"],
+  candidateNames: ["Voice 2"],
   targetSpeakerId: "alice",
   targetSpeakerName: "Alice Chen",
   assignedLabel: "SPEAKER_00",
@@ -100,18 +101,18 @@ describe("MergeSuggestionToast", () => {
     expect(screen.getByRole("button", { name: "Merge" })).toHaveProperty("disabled", true);
   });
 
-  it("renders candidate label names and the target speaker name", () => {
+  it("names the candidate voices by this recording's names, never raw labels", () => {
     setup({
       suggestion: {
         ...suggestion,
         candidateLabels: ["SPEAKER_01", "SPEAKER_02"],
+        candidateNames: ["Voice 2", "Voice 3"],
       },
     });
     expect(
-      screen.getByText(
-        "SPEAKER_01, SPEAKER_02 also sound like Alice Chen. Merge?",
-      ),
+      screen.getByText("Voice 2, Voice 3 also sound like Alice Chen. Merge?"),
     ).toBeTruthy();
+    expect(screen.queryByText(/SPEAKER_/)).toBeNull();
   });
 
   it("previews then merges and passes the response to onMerged", async () => {
@@ -262,12 +263,16 @@ describe("MergeSuggestionToast", () => {
   });
 
   it.each([
-    { candidateLabels: ["SPEAKER_01"], buttonName: "Merge" },
-    { candidateLabels: ["SPEAKER_01", "SPEAKER_02"], buttonName: "Merge all" },
+    { candidateLabels: ["SPEAKER_01"], candidateNames: ["Voice 2"], buttonName: "Merge" },
+    {
+      candidateLabels: ["SPEAKER_01", "SPEAKER_02"],
+      candidateNames: ["Voice 2", "Voice 3"],
+      buttonName: "Merge all",
+    },
   ])(
     "shows $buttonName for $candidateLabels",
-    ({ candidateLabels, buttonName }) => {
-      setup({ suggestion: { ...suggestion, candidateLabels } });
+    ({ candidateLabels, candidateNames, buttonName }) => {
+      setup({ suggestion: { ...suggestion, candidateLabels, candidateNames } });
       expect(screen.getByRole("button", { name: buttonName })).toBeTruthy();
     },
   );

@@ -366,7 +366,8 @@ need the audio back, you can re-run from the original source.
 
 ### Add notes
 
-The editor page has a **Notes for this run** box. Use it for anything you want
+The line at the top of the editor has a **Notes** link that opens a **Notes
+for this run** box. Use it for anything you want
 to remember about the recording: who is speaking, the context, follow-ups to do
 later. Notes are yours; they are kept separate from any information Voxint
 scraped about the source, so the two are never confused.

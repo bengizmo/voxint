@@ -230,6 +230,20 @@ def auto_created_speaker_ids(
     return frozenset(sid for sid in rows if sid is not None)
 
 
+def _placeholder_name(display_name: str) -> bool:
+    return re.fullmatch(re.escape(NAME_PREFIX) + r"[0-9]+", display_name) is not None
+
+
+def placeholder_speaker_ids(session: Session, speakers: Iterable[Speaker]) -> set[uuid.UUID]:
+    """The speakers that are still unnamed auto-enrolled placeholders.
+
+    The module docstring's rule, in batch: auto-enrollment created the speaker
+    and its name still looks like ``Voice N``. One query for all of them.
+    """
+    candidates = [speaker.id for speaker in speakers if _placeholder_name(speaker.display_name)]
+    return set(auto_created_speaker_ids(session, candidates))
+
+
 def name_voice(
     session: Session,
     run_id: uuid.UUID,
@@ -277,7 +291,7 @@ def name_voice(
             )
             placeholder = (
                 speaker is not None
-                and re.fullmatch(re.escape(NAME_PREFIX) + r"[0-9]+", speaker.display_name)
+                and _placeholder_name(speaker.display_name)
                 and _auto_created(session, speaker.id)
             )
             if placeholder and speaker is not None:
