@@ -542,3 +542,22 @@ describe("whyExplanation", () => {
     expect(whyExplanation(make())).toBeNull();
   });
 });
+
+describe("the saved voice's mark on a suggestion card (#846)", () => {
+  it("names the saved voice with its mark when it clashes", () => {
+    const copy = headline(
+      make({
+        resolution: "auto_enroll",
+        speakerId: "spk-auto",
+        speakerName: "Voice 2",
+        displayQualifier: "saved voice",
+        candidatePromptAllowed: true,
+        candidateSpeakerId: "known-1",
+        candidateSpeakerName: "Ada",
+      }),
+    );
+    expect(copy.title).toBe("Possibly Ada");
+    expect(copy.detail).toBe("Saved as Voice 2 (saved voice) for now. Confirm if this is Ada.");
+  });
+});
+
