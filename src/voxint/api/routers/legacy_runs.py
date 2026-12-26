@@ -211,9 +211,12 @@ from voxint.ingest import (
     delete_run_derived_media,
     pause_run,
     requeue_failed_run,
+    restart_editorial_loss_text,
     restart_impact,
+    restart_label_risk_text,
     restart_run,
     restart_stage_profiles,
+    restart_void_text,
     resume_run,
     review_lines_rewritten_text,
     review_work_line_count,
@@ -1274,15 +1277,17 @@ def build_run_detail_context(
         "csrf_pause": mint_csrf_token(request.app.state.csrf_secret, CSRF_PAUSE),
         "csrf_resume": mint_csrf_token(request.app.state.csrf_secret, CSRF_RESUME),
         "csrf_restart": mint_csrf_token(request.app.state.csrf_secret, CSRF_RESTART),
+        # Plain restart warnings (#872), shared with the restart errors and the CLI.
+        "restart_void_text": restart_void_text,
+        "restart_label_risk_text": restart_label_risk_text,
+        "restart_editorial_text": restart_editorial_loss_text,
         # Soft-archive + derived-media deletion (issue #5, slice 2). The
         # buttons render only for a terminal run; un-archive replaces
         # archive once the run carries a stamp.
         "run_archived": run_archived,
         "run_terminal": run_terminal,
         "restart_impact": ri,
-        "restart_stages": (
-            restart_stage_profiles(ri, review_lines=review_lines) if ri else None
-        ),
+        "restart_stages": (restart_stage_profiles(ri, review_lines=review_lines) if ri else None),
         "review_lines_text": review_lines_rewritten_text,
         "csrf_run_archive": mint_csrf_token(request.app.state.csrf_secret, CSRF_RUN_ARCHIVE),
         "csrf_run_unarchive": mint_csrf_token(request.app.state.csrf_secret, CSRF_RUN_UNARCHIVE),

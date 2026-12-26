@@ -162,7 +162,7 @@ class TestRunDetailRestart:
         html = resp.text
         assert 'name="acknowledge_label_risk"' in html
         assert "required" in html
-        assert "speaker ruling" in html
+        assert "speaker choice made for this recording&#39;s voices" in html
 
     def test_segment_scope_shows_void_acknowledgement(
         self, client: TestClient, session_factory: sessionmaker[Session]
@@ -175,7 +175,8 @@ class TestRunDetailRestart:
         assert resp.status_code == 200
         html = resp.text
         assert "acknowledge_void" in html
-        assert "void required" in html.lower() or "will be voided" in html
+        assert "(clears your speaker choices)" in html
+        assert "clears every speaker choice made in this recording" in html
 
 
 class TestRestartPost:

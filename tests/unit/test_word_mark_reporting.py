@@ -91,7 +91,8 @@ for (const id of ['restart-stage', 'restart-submit', 'restart-void-warn',
 const sel = controls['restart-stage'];
 sel.selectedIndex = 0;
 sel.options = [
-  {dataset: {corrections: '0', verifications: '0', wordMarks: '2'}},
+  {dataset: {corrections: '0', verifications: '0', wordMarks: '2',
+             editorialMsg: 'Starting again from here deletes your 2 clean-up marks.'}},
   {dataset: {corrections: '0', verifications: '0', wordMarks: '0'}}
 ];
 global.document = {getElementById(id) { return controls[id]; }};

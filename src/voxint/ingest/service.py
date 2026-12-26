@@ -272,24 +272,7 @@ class RunRestartVoidRequiredError(IngestError):
     """Restart requires voiding decisions and detaching evidence."""
 
     def __init__(self, run_id: uuid.UUID, impact: RestartImpact) -> None:
-        parts: list[str] = []
-        if impact.segment_scope_decisions > 0:
-            parts.append(
-                f"{impact.segment_scope_decisions} segment/word-range adjudication decision(s)"
-            )
-        if impact.enrichment_evidence > 0:
-            parts.append(
-                f"{impact.enrichment_evidence} enrichment evidence row(s)"
-                " linked to transcript segments"
-            )
-        if impact.derived_embeddings > 0:
-            parts.append(f"{impact.derived_embeddings} derived speaker embedding(s)")
-        detail = ", ".join(parts)
-        super().__init__(
-            f"restart will void all adjudication decisions, detach {detail},"
-            " and delete derived speaker embeddings for this run."
-            " Acknowledge to proceed."
-        )
+        super().__init__(f"{restart_void_text(impact)} Acknowledge this to proceed.")
         self.run_id = run_id
         self.impact = impact
 
@@ -298,12 +281,7 @@ class RunRestartLabelRiskError(IngestError):
     """Restart has label-scope rulings that may be invalidated by re-diarization."""
 
     def __init__(self, run_id: uuid.UUID, count: int) -> None:
-        super().__init__(
-            f"this run has {count} label-scope adjudication decision(s)."
-            " Re-diarization may reassign speaker labels, causing existing"
-            " rulings to apply to different voices. Acknowledge this risk"
-            " to proceed."
-        )
+        super().__init__(f"{restart_label_risk_text(count)} Acknowledge this to proceed.")
         self.run_id = run_id
         self.count = count
 
@@ -332,18 +310,97 @@ class RunRestartEditorialLossError(IngestError):
                 " Acknowledge this to proceed."
             )
             return
-        parts: list[str] = []
-        if corrections > 0:
-            parts.append(f"{corrections} text correction(s)")
-        if verifications > 0:
-            parts.append(f"{verifications} verification(s)")
-        if word_marks > 0:
-            parts.append(f"{word_marks} clean-up mark(s)")
-        detail = " and ".join([", ".join(parts[:-1]), parts[-1]] if len(parts) > 2 else parts)
         super().__init__(
-            f"this run has {detail} that will be permanently lost."
+            f"{restart_editorial_loss_text(corrections, verifications, word_marks)}"
             " Acknowledge this to proceed."
         )
+
+
+def _count_of(count: int, singular: str, plural: str) -> str:
+    """``1 line`` / ``3 lines``: a count with the right noun form (#872)."""
+    return f"1 {singular}" if count == 1 else f"{count} {plural}"
+
+
+def _joined(parts: list[str]) -> str:
+    """``a``, ``a and b``, ``a, b and c``."""
+    if len(parts) <= 1:
+        return "".join(parts)
+    return f"{', '.join(parts[:-1])} and {parts[-1]}"
+
+
+def restart_void_text(impact: RestartImpact) -> str:
+    """Plain warning for a restart that must clear the run's speaker choices
+    (#872): Acquire, Prepare audio or Transcribe over a run with per-line
+    speaker choices or suggestions tied to lines.
+
+    Shared by the restart error, the CLI and the run page. Every decision in
+    the run is voided, the line-level ones included; suggestion evidence loses
+    its line; voice samples taken from the run are deleted.
+    """
+    text = (
+        "Starting again from here clears every speaker choice made in this recording,"
+        " including the names given to its voices."
+    )
+    if impact.segment_scope_decisions > 0:
+        lines = _count_of(impact.segment_scope_decisions, "line", "lines")
+        text += f" That includes the speaker you picked for {lines} on its own."
+    if impact.enrichment_evidence > 0:
+        if impact.enrichment_evidence == 1:
+            text += " 1 suggestion that points at a line loses that link."
+        else:
+            text += (
+                f" {impact.enrichment_evidence} suggestions that point at lines lose those links."
+            )
+    if impact.derived_embeddings > 0:
+        if impact.derived_embeddings == 1:
+            text += (
+                " 1 voice sample taken from this recording is deleted, so it no longer"
+                " helps Voxint recognise that voice in other recordings."
+            )
+        else:
+            text += (
+                f" {impact.derived_embeddings} voice samples taken from this recording"
+                " are deleted, so they no longer help Voxint recognise these voices"
+                " in other recordings."
+            )
+    return text + " The people in your Speakers list stay."
+
+
+def restart_label_risk_text(count: int) -> str:
+    """Plain warning for a restart that sorts the voices out again (#872):
+    Diarize + embed, or an earlier stage with no line-level choices. The
+    run's names and other choices for its voices are kept, but they are tied
+    to voice labels that the new pass can hand out differently.
+    """
+    if count == 1:
+        return (
+            "Voxint will work out again who speaks when, so the 1 speaker choice made"
+            " for this recording's voices may end up on a different voice. Check the"
+            " names afterwards."
+        )
+    return (
+        f"Voxint will work out again who speaks when, so the {count} speaker choices"
+        " made for this recording's voices may end up on different voices. Check the"
+        " names afterwards."
+    )
+
+
+def restart_editorial_loss_text(corrections: int, verifications: int, word_marks: int) -> str:
+    """Plain warning for a restart that deletes the run's lines and the review
+    work on them (#872): text edits, Verified marks and clean-up marks.
+    """
+    parts: list[str] = []
+    if corrections > 0:
+        parts.append(f"your {_count_of(corrections, 'text edit', 'text edits')}")
+    if verifications > 0:
+        parts.append(
+            "the Verified mark on 1 line"
+            if verifications == 1
+            else f"the Verified marks on {verifications} lines"
+        )
+    if word_marks > 0:
+        parts.append(f"your {_count_of(word_marks, 'clean-up mark', 'clean-up marks')}")
+    return f"Starting again from here deletes {_joined(parts)}. This can't be undone."
 
 
 def review_lines_rewritten_text(count: int) -> str:

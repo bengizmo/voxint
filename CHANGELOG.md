@@ -104,6 +104,18 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   does.** It said "such as 1:05", but each line of the `clock` layout starts
   with the time in brackets, such as `[1:05]`.
 
+### Changed
+- **The run page's restart warnings say what you lose, in plain words**
+  (#872). The stage menu used to read "(void required)", "(label risk)" and
+  "(editorial loss)", and the warnings talked about "adjudication decisions",
+  "segment rulings", "evidence rows" and "speaker embeddings". The menu now
+  reads "(clears your speaker choices)", "(names may move)" and "(deletes
+  your edits)", and each warning names what goes, with real singular and
+  plural forms: for example "Starting again from here deletes your 2 text
+  edits, the Verified marks on 3 lines and your 1 clean-up mark. This can't be
+  undone." `voxint restart` and the restart refusal print the same sentences.
+  Exit codes and flags are unchanged.
+
 ## [0.53.0] - 2026-12-26
 
 ### Added

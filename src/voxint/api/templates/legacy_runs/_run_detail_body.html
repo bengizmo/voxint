@@ -167,26 +167,33 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
   <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap">
     <label for="restart-stage">Restart from</label>
     <select name="from_stage" id="restart-stage">
+      {# #872: each option carries its warnings in plain words, written by the
+         same helpers as the restart errors and the CLI. #}
       <option value=""
         data-requires-void="{{ full_requires_void|tojson }}"
         data-label-risk="{{ full_label_risk|tojson }}"
-        data-label-count="{{ restart_impact.label_scope_decisions if restart_impact else 0 }}"
         data-corrections="{{ restart_impact.corrections if restart_impact else 0 }}"
         data-verifications="{{ restart_impact.verifications if restart_impact else 0 }}"
-        data-word-marks="{{ restart_impact.word_marks if restart_impact else 0 }}"
-        >The beginning (all stages){% if full_requires_void %} (void required){% elif full_label_risk %} (label risk){% elif full_editorial %} (editorial loss){% endif %}</option>
+        data-word-marks="{{ restart_impact.word_marks if restart_impact else 0 }}"{% if full_requires_void %}
+        data-void-msg="{{ restart_void_text(restart_impact) }}"{% endif %}{% if full_label_risk %}
+        data-label-msg="{{ restart_label_risk_text(restart_impact.label_scope_decisions) }}"{% endif %}{% if full_editorial %}
+        data-editorial-msg="{{ restart_editorial_text(restart_impact.corrections, restart_impact.verifications, restart_impact.word_marks) }}"{% endif %}
+        >The beginning (all stages){% if full_requires_void %} (clears your speaker choices){% elif full_label_risk %} (names may move){% elif full_editorial %} (deletes your edits){% endif %}</option>
       {% if restart_stages %}
       {% for sp in restart_stages %}
+      {% set sp_editorial = sp.corrections > 0 or sp.verifications > 0 or sp.word_marks > 0 %}
       <option value="{{ sp.stage }}"{% if enhancement and sp.stage == "enhance_match" %} selected{% endif %}
         data-requires-void="{{ sp.requires_void|tojson }}"
         data-label-risk="{{ sp.label_risk|tojson }}"
-        data-label-count="{{ sp.label_count }}"
         data-corrections="{{ sp.corrections }}"
         data-verifications="{{ sp.verifications }}"
         data-word-marks="{{ sp.word_marks }}"
-        data-review-lines="{{ sp.review_lines }}"{% if sp.review_lines > 0 %}
+        data-review-lines="{{ sp.review_lines }}"{% if sp.requires_void %}
+        data-void-msg="{{ restart_void_text(restart_impact) }}"{% endif %}{% if sp.label_risk %}
+        data-label-msg="{{ restart_label_risk_text(sp.label_count) }}"{% endif %}{% if sp_editorial %}
+        data-editorial-msg="{{ restart_editorial_text(sp.corrections, sp.verifications, sp.word_marks) }}"{% elif sp.review_lines > 0 %}
         data-review-msg="{{ review_lines_text(sp.review_lines) }}"{% endif %}>
-        {{ sp.label }}{% if sp.requires_void %} (void required){% elif sp.label_risk and sp.review_lines > 0 %} (label risk, reviewed lines may change){% elif sp.label_risk %} (label risk){% elif sp.corrections > 0 or sp.verifications > 0 or sp.word_marks > 0 %} (editorial loss){% elif sp.review_lines > 0 %} (reviewed lines may change){% endif %}
+        {{ sp.label }}{% if sp.requires_void %} (clears your speaker choices){% elif sp.label_risk and sp.review_lines > 0 %} (names may move, reviewed lines may change){% elif sp.label_risk %} (names may move){% elif sp_editorial %} (deletes your edits){% elif sp.review_lines > 0 %} (reviewed lines may change){% endif %}
       </option>
       {% endfor %}
       {% endif %}
@@ -198,10 +205,7 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
     <label>
       <input type="checkbox" name="acknowledge_void" value="true"
              id="restart-void-ack" required>
-      <span id="restart-void-msg">All adjudication decisions will be voided,
-        {{ restart_impact.segment_scope_decisions }} segment ruling(s) and
-        {{ restart_impact.enrichment_evidence }} evidence row(s) will be detached,
-        and {{ restart_impact.derived_embeddings }} speaker embedding(s) will be deleted.</span>
+      <span id="restart-void-msg">{{ restart_void_text(restart_impact) }}</span>
     </label>
   </div>
   {% else %}
@@ -217,8 +221,7 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
     <label>
       <input type="checkbox" name="acknowledge_label_risk" value="true"
              id="restart-ack" required>
-      <span id="restart-label-msg">{{ restart_impact.label_scope_decisions }}
-        speaker ruling(s) may apply to different voices after re-processing.</span>
+      <span id="restart-label-msg">{{ restart_label_risk_text(restart_impact.label_scope_decisions) }}</span>
     </label>
   </div>
   {% else %}
@@ -234,10 +237,7 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
     <label>
       <input type="checkbox" name="acknowledge_editorial" value="true"
              id="restart-editorial-ack" required>
-      <span id="restart-editorial-msg">{{ restart_impact.corrections }}
-        text correction(s) and {{ restart_impact.verifications }}
-        verification(s){% if restart_impact.word_marks %} and {{ restart_impact.word_marks }}
-        clean-up mark(s){% endif %} will be permanently lost.</span>
+      <span id="restart-editorial-msg">{{ restart_editorial_text(restart_impact.corrections, restart_impact.verifications, restart_impact.word_marks) }}</span>
     </label>
   </div>
   {% else %}
@@ -248,8 +248,8 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
     </label>
   </div>
   {% endif %}
-  <span class="oc-muted" id="restart-hint">Prior stage results are kept in the ledger
-    as earlier attempts.</span>
+  <span class="oc-muted" id="restart-hint">Earlier attempts stay listed in the Stage
+    ledger below.</span>
 </form>
 <script>
 (function() {
@@ -269,7 +269,6 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
     var opt = sel.options[sel.selectedIndex];
     var requiresVoid = opt.dataset.requiresVoid === 'true';
     var labelRisk = opt.dataset.labelRisk === 'true';
-    var labelCount = parseInt(opt.dataset.labelCount || '0', 10);
     var corrections = parseInt(opt.dataset.corrections || '0', 10);
     var verifications = parseInt(opt.dataset.verifications || '0', 10);
     var wordMarks = parseInt(opt.dataset.wordMarks || '0', 10);
@@ -279,6 +278,7 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
     if (requiresVoid) {
       voidDiv.style.display = '';
       voidBox.required = true;
+      voidMsg.textContent = opt.dataset.voidMsg || '';
       warnDiv.style.display = 'none';
       ackBox.required = false;
       ackBox.checked = false;
@@ -289,7 +289,7 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
       if (labelRisk) {
         warnDiv.style.display = '';
         ackBox.required = true;
-        labelMsg.textContent = labelCount + ' speaker ruling(s) may apply to different voices after re-processing.';
+        labelMsg.textContent = opt.dataset.labelMsg || '';
       } else {
         warnDiv.style.display = 'none';
         ackBox.required = false;
@@ -299,12 +299,11 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
     if (hasEditorial) {
       editDiv.style.display = '';
       editBox.required = true;
-      // #830: Diarize + embed and Enhance + match delete nothing but can
-      // change the text under reviewed lines; the server words that warning
-      // (data-review-msg).
+      // The server words both warnings (#872): what the restart deletes
+      // (data-editorial-msg), or, for Diarize + embed and Enhance + match,
+      // which reviewed lines can change (#830, data-review-msg).
       editMsg.textContent = (corrections > 0 || verifications > 0 || wordMarks > 0)
-        ? corrections + ' text correction(s) and ' + verifications + ' verification(s)' +
-          (wordMarks ? ' and ' + wordMarks + ' clean-up mark(s)' : '') + ' will be permanently lost.'
+        ? (opt.dataset.editorialMsg || '')
         : (opt.dataset.reviewMsg || '');
     } else {
       editDiv.style.display = 'none';
@@ -318,7 +317,7 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
   form.addEventListener('submit', function(e) {
     var opt = sel.options[sel.selectedIndex];
     var label = opt.value ? opt.textContent.trim().split(' (')[0] : 'the beginning';
-    if (!confirm('Restart from ' + label + '? Downstream results will be re-processed.')) {
+    if (!confirm('Restart from ' + label + '? Voxint redoes that step and every step after it.')) {
       e.preventDefault();
     }
   });

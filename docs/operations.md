@@ -1590,11 +1590,18 @@ The same API serves a browser console (HTTP Basic, `VOXINT_USER` /
   to the restart button; the editor has a **Run details** link to that page.
   Each option in the dropdown reflects the stage-aware
   impact: blocked stages are disabled with a "(blocked)" suffix, stages with
-  label-scope risk show "(label risk)" and require a checkbox acknowledgment,
-  DIARIZE_EMBED and ENHANCE_MATCH over reviewed lines show "(reviewed lines
-  may change)" (with label risk too: "(label risk, reviewed lines may
-  change)") and require the editorial checkbox, and ENHANCE_MATCH and FINALIZE
-  are always available. The default
+  label-scope risk show "(names may move)" and require a checkbox
+  acknowledgment, stages that must void decisions show "(clears your speaker
+  choices)", stages that delete corrections, verifications or clean-up marks
+  show "(deletes your edits)", DIARIZE_EMBED and ENHANCE_MATCH over reviewed
+  lines show "(reviewed lines may change)" (with label risk too: "(names may
+  move, reviewed lines may change)") and require the editorial checkbox, and
+  ENHANCE_MATCH and FINALIZE are always available. The warning sentences
+  beside each checkbox come from the same helpers in `voxint.ingest.service`
+  as the 409 detail and the `voxint restart` warnings
+  (`restart_void_text`, `restart_label_risk_text`,
+  `restart_editorial_loss_text`, `review_lines_rewritten_text`), so the three
+  surfaces say the same thing (#872). The default
   "The beginning (all stages)" option applies the full-restart blocker matrix.
   Selecting a later stage and clicking Restart posts the `from_stage` field to
   the existing endpoint.
