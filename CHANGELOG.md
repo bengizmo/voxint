@@ -7,6 +7,18 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 ## [Unreleased]
 
 ### Added
+- **The run API says whether the LLM clean-up finished** (#830).
+  `GET /api/v1/runs/{id}`, `GET /api/v1/runs` and the cancel, pause and
+  resume replies gain an `enhancement` field: whether every segment was
+  processed, why the pass stopped early (`circuit` or `budget`), segment
+  counts, and each stretch of the transcript the model skipped, as its start
+  and end time and how many segments it covers. It is `null` when there is
+  no outcome to report (the model was off, the run has not reached Enhance +
+  match, a retry is running or failed, or the stored record is unreadable).
+  It reads the same attempt as the console's notice, so the two always
+  agree. The field is new; existing fields are unchanged. Details in
+  `docs/operations.md`.
+
 - **A split line can be joined back** (#833). Right after a split, a note offers
   **Undo**, and either piece has **Join back into one line** under the edit box.
   Joining restores the original line's text and speaker, and resets any speaker

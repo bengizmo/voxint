@@ -24,6 +24,7 @@ from voxint.db.models import (
     Base,
     MediaItem,
     PipelineRun,
+    StageRun,
     User,
 )
 
@@ -74,6 +75,8 @@ def db_session() -> Iterator[Session]:
         ApiKey.__table__,
         PipelineRun.__table__,
         MediaItem.__table__,
+        # Run responses read the clean-up outcome from stage_runs (#830).
+        StageRun.__table__,
     ]
     stripped = _strip_pg_checks(*tables_needed)
     try:
@@ -347,6 +350,8 @@ class TestRunsApi:
         assert body["id"] == str(run_id)
         assert "revision" in body
         assert "current_stage" in body
+        # No Enhance + match attempt recorded: no outcome (#830).
+        assert body["enhancement"] is None
 
     def test_get_run_not_found(self, client: TestClient) -> None:
         resp = client.get(
