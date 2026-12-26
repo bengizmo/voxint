@@ -223,6 +223,7 @@ from voxint.export.service import (
     CleanedVariant,
     ExportOptionError,
     TranslationMismatchError,
+    TxtProfile,
     WordMarkPlacementError,
     parse_fillers,
     parse_repeats,
@@ -1587,11 +1588,17 @@ def _export_transcript(
         detail = _CLEANED_STALE_DETAIL if cleaned else _translation_stale_detail(lang or "")
         raise HTTPException(status_code=409, detail=detail) from exc
     # Named after the recording and the copy it is, so the menu's downloads
-    # never share a filename. Only txt and md honor the timestamps flag.
+    # never share a filename. Only txt and md honor the timestamps flag; a
+    # named txt profile fixes its own timing, and its name says which.
+    timed = timestamps
+    if selected_style is TxtProfile.READING:
+        timed = False
+    elif selected_style is TxtProfile.CLOCK:
+        timed = True
     disposition = export_disposition(
         source_path,
         fmt.value,
-        timestamps=timestamps,
+        timestamps=timed,
         variant=CLEANED_TEXT if cleaned else variant.value,
         lang=lang,
     )

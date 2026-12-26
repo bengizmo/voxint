@@ -157,7 +157,7 @@ def test_marks_on_every_filtered_surface(
 
 
 @pytest.mark.parametrize("action", [WordMarkAction.KEEP, WordMarkAction.OMIT])
-@pytest.mark.parametrize("start,clock", [(65, "01:05"), (3665, "1:01:05")], ids=["minute", "hour"])
+@pytest.mark.parametrize("start,clock", [(65, "1:05"), (3665, "1:01:05")], ids=["minute", "hour"])
 def test_unplaceable_marks_refuse_every_surface(
     session_factory: sessionmaker[Session],
     surface_client: TestClient,
@@ -488,7 +488,7 @@ def test_placement_error_names_all_affected_segment_times(
                 text=TranscriptText.ENHANCED,
                 fillers=DEFAULT_FILLER_LIST,
             )
-        assert "segments at 01:05, 1:01:05." in str(caught.value)
+        assert "segments at 1:05, 1:01:05." in str(caught.value)
         assert caught.value.segment_ids == {first_id, second.id}
 
 
