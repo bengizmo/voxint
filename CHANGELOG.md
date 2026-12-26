@@ -120,7 +120,9 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   "segment rulings", "evidence rows" and "speaker embeddings". The menu now
   reads "(clears your speaker choices)", "(names may move)" and "(deletes
   your edits)", and each warning names what goes, with real singular and
-  plural forms: for example "Starting again from here deletes your 2 text
+  plural forms. It counts lines, not choices, so three choices for parts of
+  one split line read "1 line", and a run with no speaker choices (only
+  suggestions tied to its lines) is not told it loses any. For example "Starting again from here deletes your 2 text
   edits, the Verified marks on 3 lines and your 1 clean-up mark. This can't be
   undone." `voxint restart` and the restart refusal print the same sentences.
   Exit codes and flags are unchanged.

@@ -1592,7 +1592,8 @@ The same API serves a browser console (HTTP Basic, `VOXINT_USER` /
   impact: blocked stages are disabled with a "(blocked)" suffix, stages with
   label-scope risk show "(names may move)" and require a checkbox
   acknowledgment, stages that must void decisions show "(clears your speaker
-  choices)", stages that delete corrections, verifications or clean-up marks
+  choices)", or "(suggestions lose their links)" when the run has no speaker
+  choice and only suggestion links force the void, stages that delete corrections, verifications or clean-up marks
   show "(deletes your edits)", DIARIZE_EMBED and ENHANCE_MATCH over reviewed
   lines show "(reviewed lines may change)" (with label risk too: "(names may
   move, reviewed lines may change)") and require the editorial checkbox, and

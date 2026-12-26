@@ -226,6 +226,14 @@ class RestartImpact:
     # stop matching the new text. Stages that delete segments report their
     # losses in the other counts instead, so the two warnings never overlap.
     review_lines_rewritten: int = 0
+    # The distinct lines those segment-scope choices sit on (#872): several
+    # word-range choices on one split line are one line in the warning.
+    segment_scope_lines: int = 0
+
+    @property
+    def has_speaker_choices(self) -> bool:
+        """The run carries a speaker choice a void would clear (#872)."""
+        return self.label_scope_decisions + self.segment_scope_decisions > 0
 
     @property
     def requires_void(self) -> bool:
@@ -337,13 +345,21 @@ def restart_void_text(impact: RestartImpact) -> str:
     the run is voided, the line-level ones included; suggestion evidence loses
     its line; voice samples taken from the run are deleted.
     """
-    text = (
-        "Starting again from here clears every speaker choice made in this recording,"
-        " including the names given to its voices."
-    )
-    if impact.segment_scope_decisions > 0:
-        lines = _count_of(impact.segment_scope_decisions, "line", "lines")
-        text += f" That includes the speaker you picked for {lines} on its own."
+    if impact.has_speaker_choices:
+        text = (
+            "Starting again from here clears every speaker choice made in this recording,"
+            " including the names given to its voices."
+        )
+    else:
+        # Only suggestions tie the run to its lines: no choice to clear.
+        text = "Starting again from here replaces this recording's lines."
+    if impact.segment_scope_lines == 1:
+        text += " That includes the speaker you picked for just 1 line."
+    elif impact.segment_scope_lines > 1:
+        text += (
+            f" That includes the speakers you picked for just {impact.segment_scope_lines}"
+            " lines."
+        )
     if impact.enrichment_evidence > 0:
         if impact.enrichment_evidence == 1:
             text += " 1 suggestion that points at a line loses that link."
@@ -364,6 +380,14 @@ def restart_void_text(impact: RestartImpact) -> str:
                 " in other recordings."
             )
     return text + " The people in your Speakers list stay."
+
+
+def restart_void_suffix(impact: RestartImpact) -> str:
+    """The restart menu's short note for a stage that needs the void
+    acknowledgement (#872), matching :func:`restart_void_text`'s lead."""
+    if impact.has_speaker_choices:
+        return "(clears your speaker choices)"
+    return "(suggestions lose their links)"
 
 
 def restart_label_risk_text(count: int) -> str:
@@ -1280,22 +1304,23 @@ def restart_impact(
     # A word range that no longer matches a current split child still counts,
     # as it would apply again if that boundary returned. The
     # superseded rows are still voided before the segments are deleted.
-    segment_scope = (
-        session.scalar(
-            select(func.count())
-            .select_from(AdjudicationDecision)
-            .where(
-                AdjudicationDecision.pipeline_run_id == run_id,
-                AdjudicationDecision.transcript_segment_id.is_not(None),
-                AdjudicationDecision.decision == Decision.ASSIGN.value,
-                AdjudicationDecision.speaker_id.is_not(None),
-                AdjudicationDecision.id.not_in(revoked_ids),
-                AdjudicationDecision.detached_at.is_(None),
-                newest_in_scope(AdjudicationDecision),
-            )
+    # One pass: the choices, and the distinct lines they sit on (#872).
+    segment_scope, segment_scope_lines = session.execute(
+        select(
+            func.count(),
+            func.count(func.distinct(AdjudicationDecision.transcript_segment_id)),
         )
-        or 0
-    )
+        .select_from(AdjudicationDecision)
+        .where(
+            AdjudicationDecision.pipeline_run_id == run_id,
+            AdjudicationDecision.transcript_segment_id.is_not(None),
+            AdjudicationDecision.decision == Decision.ASSIGN.value,
+            AdjudicationDecision.speaker_id.is_not(None),
+            AdjudicationDecision.id.not_in(revoked_ids),
+            AdjudicationDecision.detached_at.is_(None),
+            newest_in_scope(AdjudicationDecision),
+        )
+    ).one()
     evidence = (
         session.scalar(
             select(func.count())
@@ -1341,6 +1366,7 @@ def restart_impact(
     return RestartImpact(
         label_scope_decisions=label_scope,
         segment_scope_decisions=segment_scope,
+        segment_scope_lines=segment_scope_lines,
         enrichment_evidence=evidence,
         derived_embeddings=derived_embeddings,
         corrections=corrections,

@@ -45,11 +45,12 @@ class TestRestartImpactStageAware:
         verifications: int = 0,
     ) -> MagicMock:
         """Return a mock session whose scalar() returns the given counts in
-        the order restart_impact queries them."""
+        the order restart_impact queries them. The segment-scope count comes
+        from one execute() that also counts its distinct lines (#872)."""
         session = MagicMock()
+        session.execute.return_value.one.return_value = (segment_scope, segment_scope)
         session.scalar.side_effect = [
             label_scope,
-            segment_scope,
             evidence,
             derived_embeddings,
             corrections,
@@ -700,15 +701,17 @@ def test_post_segment_stages_have_no_blockers(from_stage: Stage) -> None:
 )
 def test_pre_diarize_stages_query_all_counts(from_stage: Stage) -> None:
     session = MagicMock()
-    session.scalar.side_effect = [1, 2, 3, 4, 5, 6]
+    session.scalar.side_effect = [1, 3, 4, 5, 6]
+    session.execute.return_value.one.return_value = (2, 7)
     impact = restart_impact(session, uuid.uuid4(), from_stage=from_stage)
     assert impact.label_scope_decisions == 1
     assert impact.segment_scope_decisions == 2
+    assert impact.segment_scope_lines == 7
     assert impact.enrichment_evidence == 3
     assert impact.derived_embeddings == 4
     assert impact.corrections == 5
     assert impact.verifications == 6
-    assert session.scalar.call_count == 6
+    assert session.scalar.call_count == 5
 
 
 # ---------------------------------------------------------------------------

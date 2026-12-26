@@ -216,6 +216,7 @@ from voxint.ingest import (
     restart_label_risk_text,
     restart_run,
     restart_stage_profiles,
+    restart_void_suffix,
     restart_void_text,
     resume_run,
     review_lines_rewritten_text,
@@ -1279,6 +1280,7 @@ def build_run_detail_context(
         "csrf_restart": mint_csrf_token(request.app.state.csrf_secret, CSRF_RESTART),
         # Plain restart warnings (#872), shared with the restart errors and the CLI.
         "restart_void_text": restart_void_text,
+        "restart_void_suffix": restart_void_suffix,
         "restart_label_risk_text": restart_label_risk_text,
         "restart_editorial_text": restart_editorial_loss_text,
         # Soft-archive + derived-media deletion (issue #5, slice 2). The
