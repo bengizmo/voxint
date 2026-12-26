@@ -7,6 +7,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.concurrency import run_in_threadpool
@@ -29,11 +30,13 @@ from app.schemas import (
     SERVICE_NAME,
     Batching,
     HealthResponse,
+    MissedSpeech,
     OomRetry,
     Segment,
     TranscribeRequest,
     TranscribeResponse,
     Word,
+    response_body,
 )
 from app.transcription import DecodeError
 from app.whisper_startup import apply_whisper_startup, should_advise_cpu_model
@@ -153,6 +156,7 @@ async def healthz() -> HealthResponse | JSONResponse:
         vad_params=identity.get("vad_params"),
         decode_config_hash=identity.get("decode_config_hash"),
         model_revision=identity.get("model_revision"),
+        missed_speech_detector=identity.get("missed_speech_detector"),
         resources=build_resources(sampler, admission),
     )
     if not loaded:
@@ -161,7 +165,7 @@ async def healthz() -> HealthResponse | JSONResponse:
 
 
 @app.post("/v1/transcribe", response_model=TranscribeResponse)
-async def transcribe(request: TranscribeRequest) -> TranscribeResponse:
+async def transcribe(request: TranscribeRequest) -> JSONResponse:
     if not transcriber.is_initialized:
         raise model_unavailable()
     try:
@@ -213,6 +217,14 @@ async def transcribe(request: TranscribeRequest) -> TranscribeResponse:
             result.batching.batch_size_used,
             result.batching.first_attempt_wall_seconds or 0.0,
         )
+    missed_speech = _missed_speech_body(result.missed_speech)
+    if missed_speech is not None:
+        logger.info(
+            "Missed-speech check for %s: %d of %d windows below the word rate",
+            request.path,
+            sum(1 for w in missed_speech.windows if "low_word_rate" in w.reasons),
+            len(missed_speech.windows),
+        )
     logger.info(
         "Transcribed %s: media=%.1fs wall=%.2fs (%.1fx real-time), %d segments (%d suspect)",
         request.path,
@@ -223,7 +235,7 @@ async def transcribe(request: TranscribeRequest) -> TranscribeResponse:
         result.suspect_segment_count,
     )
 
-    return TranscribeResponse(
+    response = TranscribeResponse(
         language=result.language,
         language_probability=result.language_probability,
         duration_seconds=result.duration_seconds,
@@ -235,7 +247,30 @@ async def transcribe(request: TranscribeRequest) -> TranscribeResponse:
         initial_prompt_used=result.initial_prompt_used,
         prompt_tokens=result.prompt_tokens,
         batching=_batching_body(result.batching),
+        missed_speech=missed_speech,
     )
+    # Rendered by the same JSONResponse class FastAPI uses for response_model,
+    # so the bytes match; only an unchecked missed_speech key is left out.
+    return JSONResponse(content=response_body(response))
+
+
+def _missed_speech_body(raw: dict[str, Any] | None) -> MissedSpeech | None:
+    """The #837 field for the response, or ``None`` to leave it out.
+
+    The engines already validate inside ``guarded_missed_speech``; this repeats
+    the rule at the response, so a result that slipped past an engine costs the
+    field and never turns a good decode into a 500.
+    """
+    if raw is None:
+        return None
+    try:
+        return MissedSpeech.model_validate(raw)
+    except Exception:
+        logger.error(
+            "Dropped an invalid possible-missed-speech result from the response",
+            exc_info=True,
+        )
+        return None
 
 
 def _batching_body(batching: DecodeBatching | None) -> Batching | None:
