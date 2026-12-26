@@ -34,6 +34,11 @@ from voxint.adjudication.resolver import (
     review_needed_label_exists,
     speaker_attributed_exists,
 )
+from voxint.adjudication.review_scope import (
+    BENCHMARK_SOURCE_PREFIX,
+    counts_toward_review,
+    is_superseded,
+)
 from voxint.api.languages import language_label
 from voxint.api.presentation import title_from_snapshot
 from voxint.db.models import (
@@ -55,8 +60,9 @@ from voxint.speakers.roster import alias_ids
 class ReviewFilter(enum.StrEnum):
     """Post-hoc adjudication classification, orthogonal to run status."""
 
-    NEEDED = "needed"  # COMPLETED with >=1 label still needing a human ruling
-    RESOLVED = "resolved"  # COMPLETED with nothing left to rule on
+    NEEDED = "needed"  # counts toward review with >=1 label still needing a ruling
+    RESOLVED = "resolved"  # COMPLETED with nothing left to rule on (not the
+    # complement of NEEDED: an older run with open labels is in neither)
     CLAIMED = "claimed"  # a reviewer currently holds a live claim
 
 
@@ -228,6 +234,13 @@ class RunListItem:
     # Latest running attempt start at current_stage; raw input for the chip
     # estimate, not a liveness flag. May be set on non-running or archived rows.
     stage_started_at: datetime | None = None
+    # Why a completed run's voices are left out of the review counts, or None
+    # when they count (the shared rule, adjudication.review_scope): "older"
+    # (a newer completed run of the same recording replaced it), "trash" (its
+    # recording is in the trash), "removed" (its recording was permanently
+    # removed from the trash) or "benchmark" (benchmark media). Archived
+    # runs keep None: the archived view is its own listing.
+    not_counted: str | None = None
 
 
 @dataclass(frozen=True)
@@ -566,6 +579,9 @@ def list_runs(
             review_needed_label_count(PipelineRun.id, gates).label("unresolved_count"),
             label_count(PipelineRun.id).label("label_count"),
             claim_live.label("claim_live"),
+            is_superseded(PipelineRun).label("superseded"),
+            MediaItem.trashed_at.label("media_trashed_at"),
+            MediaItem.purged_at.label("media_purged_at"),
             case(
                 (
                     PipelineRun.status.in_(("completed", "failed")),
@@ -596,11 +612,14 @@ def list_runs(
     # Lifecycle tabs are the broad first cut. The existing status/review
     # predicates below remain independent and narrow this set with AND.
     if lifecycle is LifecycleView.NEEDS_ATTENTION:
+        # Review work follows the shared rule (UX audit B1): a superseded
+        # re-run, or a run of trashed or benchmark media, is not counted here
+        # any more than on Home or Media.
         stmt = stmt.where(
             or_(
                 PipelineRun.status == RunStatus.AWAITING_ADJUDICATION.value,
                 and_(
-                    PipelineRun.status == RunStatus.COMPLETED.value,
+                    counts_toward_review(PipelineRun),
                     review_needed_label_exists(PipelineRun.id, gates),
                 ),
             )
@@ -621,13 +640,19 @@ def list_runs(
     if status is not None:
         stmt = stmt.where(PipelineRun.status == status.value)
 
-    # needed/resolved are the COMPLETED complement of each other; claimed is a
+    # needed = review work (the shared rule: the recording's current run, in
+    # the library) with labels left to rule on; resolved = a completed run
+    # with nothing left to rule on. They are NOT complements: an older run
+    # (or a trashed, removed or benchmark recording's run) that still has open
+    # labels is in neither, on purpose, because it is not review work. It
+    # stays reachable under status=completed and the All tab, labelled "Older
+    # run" / "In the trash" / "Removed" / "Benchmark". claimed is a
     # live-lease predicate independent of status. Combined with an incompatible
     # status= (e.g. status=failed&review=needed) they yield an empty page, by
     # design — the filters are composable, not status-independent.
     if review is ReviewFilter.NEEDED:
         stmt = stmt.where(
-            PipelineRun.status == RunStatus.COMPLETED.value,
+            counts_toward_review(PipelineRun),
             review_needed_label_exists(PipelineRun.id, gates),
         )
     elif review is ReviewFilter.RESOLVED:
@@ -734,6 +759,7 @@ def list_runs(
             revision=row.revision,
             current_stage=row.current_stage,
             stage_started_at=row.stage_started_at,
+            not_counted=_not_counted(row),
         )
         for row in rows
     ]
@@ -741,6 +767,26 @@ def list_runs(
         Cursor(created_at=rows[-1].created_at, run_id=rows[-1].id) if has_more and rows else None
     )
     return RunsPage(items=items, next_cursor=next_cursor)
+
+
+def _not_counted(row: Any) -> str | None:
+    """Why a completed, live run is outside the review counts (see RunListItem).
+
+    Mirrors :func:`~voxint.adjudication.review_scope.counts_toward_review` for
+    a row already fetched: superseded first (the case re-runs create), then the
+    library checks.
+    """
+    if row.status != RunStatus.COMPLETED.value or row.archived_at is not None:
+        return None
+    if row.superseded:
+        return "older"
+    if row.media_purged_at is not None:
+        return "removed"
+    if row.media_trashed_at is not None:
+        return "trash"
+    if row.source_path.startswith(BENCHMARK_SOURCE_PREFIX):
+        return "benchmark"
+    return None
 
 
 @dataclass(frozen=True)

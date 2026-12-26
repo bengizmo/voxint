@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select, Subquery
 
 from voxint.adjudication.resolver import review_needed_label_count
+from voxint.adjudication.review_scope import counts_toward_review, is_current_run
 from voxint.api.presentation import format_total_duration
 from voxint.db.models import (
     MediaFolder,
@@ -166,11 +167,19 @@ class MediaPage:
 
 def group_by_folder(
     rows: list[MediaLibraryRow],
+    *,
+    archived: bool = False,
 ) -> tuple[list[FolderGroup], list[MediaLibraryRow]]:
     """Group library rows by folder, computing per-folder aggregates.
 
     Returns ``(folder_groups, ungrouped)`` where ``ungrouped`` is media items
     with no settings folder. Folder groups are sorted by path (case-insensitive).
+
+    A file is counted once: a newest run that failed counts as failed, and one
+    queued or running counts as running, even when an earlier finished run
+    still has voices to review (the row shows both chips). In the
+    ``archived`` view the rows report archived runs, which never count toward
+    review, so only a run paused for a ruling counts there.
     """
     by_folder: dict[uuid.UUID, list[MediaLibraryRow]] = {}
     ungrouped: list[MediaLibraryRow] = []
@@ -198,9 +207,10 @@ def group_by_folder(
                 total_duration_seconds=total_dur,
                 failed_count=sum(1 for r in items if r.latest_run_status == "failed"),
                 running_count=sum(1 for r in items if r.latest_run_status in ("running", "queued")),
-                needs_review_count=sum(
-                    1 for r in items if r.latest_run_status == "awaiting_adjudication"
-                ),
+                # Same test as each row's chip: labels left on the current run
+                # (or a run paused for a ruling). Counting only the paused state
+                # left a folder of finished, unreviewed files "all reviewed".
+                needs_review_count=sum(1 for r in items if _row_needs_review(r, archived)),
                 completed_count=sum(1 for r in items if r.latest_run_status == "completed"),
                 latest_date=latest,
                 items=items,
@@ -208,6 +218,19 @@ def group_by_folder(
         )
     groups.sort(key=lambda g: g.folder_path.lower())
     return groups, ungrouped
+
+
+def _row_needs_review(row: MediaLibraryRow, archived: bool) -> bool:
+    if row.latest_run_status == "awaiting_adjudication":
+        return True
+    # Counted once: a newest run that failed, or one queued or running, puts
+    # the file under that badge (failed_count / running_count) even when an
+    # earlier finished run still has open voices (the row shows both chips).
+    # Paused and cancelled runs have no badge of their own, so those files
+    # still count as needing review.
+    if archived or row.latest_run_status in ("failed", "running", "queued"):
+        return False
+    return row.unresolved_count > 0
 
 
 def media_summary(
@@ -380,10 +403,9 @@ def _media_base_stmt(
         latest.c.run_id,
         latest.c.status,
         latest.c.run_created_at,
-        # Correlated via PipelineRun (joined below), NOT latest.c.run_id:
-        # _label_unresolved's .correlate(PipelineRun, DiarizationTurn) would
-        # re-add the entire latest subquery into each nested EXISTS if given a
-        # subquery column reference.
+        # Correlated via PipelineRun (joined below), NOT latest.c.run_id or an
+        # alias: _label_unresolved's .correlate(PipelineRun, DiarizationTurn)
+        # would re-add the subquery or alias into each nested EXISTS.
         func.coalesce(review_needed_label_count(PipelineRun.id, gates), 0).label(
             "unresolved_count"
         ),
@@ -401,7 +423,21 @@ def _media_base_stmt(
         stmt = stmt.join(latest, latest.c.media_item_id == MediaItem.id)
     else:
         stmt = stmt.outerjoin(latest, latest.c.media_item_id == MediaItem.id)
-    stmt = stmt.outerjoin(PipelineRun, PipelineRun.id == latest.c.run_id)
+    if archived:
+        # The archived view reports the archived run it lists.
+        stmt = stmt.outerjoin(PipelineRun, PipelineRun.id == latest.c.run_id)
+    else:
+        # Review counts come from the media item's CURRENT run (the shared rule,
+        # review_scope): its newest completed, non-archived run. That is usually
+        # the latest run shown, but a newer run still processing or one that
+        # failed leaves the previous transcript as the one to review.
+        stmt = stmt.outerjoin(
+            PipelineRun,
+            and_(
+                PipelineRun.media_item_id == MediaItem.id,
+                is_current_run(PipelineRun),
+            ),
+        )
     if trashed:
         item_view = (
             MediaItem.trashed_at.is_not(None),
@@ -427,12 +463,12 @@ def _media_base_stmt(
     if status and status in _STATUS_FILTER_KEYS:
         unresolved = func.coalesce(review_needed_label_count(PipelineRun.id, gates), 0)
         if status == "needs_review":
-            # awaiting_adjudication OR completed-with-unresolved-labels (the
-            # "needs you" state the chip shows).
+            # awaiting_adjudication OR a current run that counts toward review
+            # with labels left to rule on: the same rule as Home and Runs.
             stmt = stmt.where(
                 or_(
                     latest.c.status == "awaiting_adjudication",
-                    (latest.c.status == "completed") & (unresolved > 0),
+                    and_(unresolved > 0, counts_toward_review(PipelineRun)),
                 )
             )
         elif status == "failed":

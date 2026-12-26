@@ -33,8 +33,26 @@ Open **Speakers** in the sidebar (or go to
 [http://127.0.0.1:8080/speakers](http://127.0.0.1:8080/speakers)). The roster
 is a table showing each speaker's initials badge, name, status (verified,
 needs review, or unknown), file count, minutes of speech, voice match strength,
-and when they were last heard. An amber TO DO strip at the top calls out
-voices waiting for a name and pending name suggestions. If two or more
+and when they were last heard. Speakers you have not confirmed yet come first,
+in two groups: **Waiting for a name** holds voices still called **Voice 1**,
+**Voice 2** and so on, and **Named, not yet confirmed** holds voices that have a
+name but no ruling from you yet (the tutorial's speaker, for example). Speakers
+you have confirmed during review are under **Known speakers**. Each heading
+counts the cards under it. A "Voice N" heard only on recordings in the trash
+is hidden with the unused voices until you restore the recording. Moving a
+recording to the trash never undoes a confirmation: a person you confirmed
+stays under **Known speakers**, and their file count and minutes still include
+it.
+
+An amber TO DO strip at the top names up to five voices to check first: the
+unconfirmed voices that speak for 5 minutes or more, and the ones Voxint saved
+by itself. It also lists pending name suggestions. Every unconfirmed voice,
+including the quieter ones, is in the groups below.
+
+The heading's **verified by you** count only includes speakers you confirmed
+during review. When Voxint saves a new voice by itself, the **Home** page lists
+it as **Voice saved automatically**. A speaker someone added by name is listed
+as **Speaker added**. Neither counts as verified. If two or more
 speakers look like they might be the same person (high voice-match similarity),
 a **Possible duplicates** card appears below the TO DO strip, prompting you to
 review and merge them if appropriate.
@@ -47,7 +65,8 @@ from a recording you later ran again, for example, where the new run no longer
 uses it. The roster hides these **unused voices** (saved by Voxint itself, still
 on a temporary name, and in no current recording) so they don't crowd the page,
 and says how many it hid. A speaker you added yourself always shows, whatever
-its name. Click **Show unused voices** to see them. If a hidden voice sounds like
+its name, unless it is still called "Voice N" and every recording it is heard
+on is in the trash. Click **Show unused voices** to see them. If a hidden voice sounds like
 another speaker, the to-do strip still lists the pair and marks the hidden one. Nothing is deleted: a hidden voice still matches
 future recordings, and you can name, merge or archive it like any other.
 

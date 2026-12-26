@@ -2027,8 +2027,9 @@ agreement) are skipped and left for manual review.
 
 Auto-enrollment is on by default (`AUTO_ENROLL=true` in `.env`). Set
 `AUTO_ENROLL=false` to disable it and leave all labels for human adjudication.
-Auto-enrolled speakers appear in the roster's "Unnamed voices" section with
-sequential display names. They carry full embeddings and participate in
+Auto-enrolled speakers appear in the roster's "Waiting for a name" section with
+sequential display names (named but unverified speakers sit under "Named, not
+yet confirmed"). They carry full embeddings and participate in
 cross-run matching the same way manually enrolled speakers do.
 
 Adjudication decisions from auto-enrollment use `Decision.AUTO_ENROLL` and
@@ -2179,7 +2180,20 @@ finished, so the review flow below becomes reachable only after onboarding compl
 
 1. **Queue**: the Media library (`/media`) lists recordings; its **Needs review**
    filter (`/media?status=needs_review`, where the old `/review` queue URL now
-   redirects) shows the ones awaiting a human ruling.
+   redirects) shows the ones awaiting a human ruling. Home, Media, Runs and
+   Speakers share one rule for what counts
+   (`voxint.adjudication.review_scope`): a run counts only when it is its media
+   item's current run (newest completed, non-archived run by
+   `(created_at, id)`) and the media is not trashed, purged or under
+   `benchmark/`. A newer run still processing or failed supersedes nothing.
+   Superseded runs show as **Older run** on `/runs` and are left out of the
+   Needs attention tab, the `?review=needed` filter and every count; one with
+   open labels is in neither `needed` nor `resolved` (it is not review work).
+   The editor's default run uses the same rule. Speakers' review figures (the
+   TO DO strip, and the unused-voice filter for the waiting sections) use it
+   too. Verification, lifetime statistics and insights pick the current run
+   the same way but keep trashed and benchmark media; only purged media drops
+   out.
 2. **Claim**: claiming a run gives you an exclusive slot for
    `REVIEW_CLAIM_TTL_SECONDS` (default 30 min); a closed tab self-releases
    when the TTL lapses, so the queue never dams. With several operators,

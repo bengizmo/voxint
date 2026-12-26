@@ -24,16 +24,18 @@
     <div class="attention-card{% if review_backlog %} attention-warn{% endif %}">
       <span class="attention-count">{{ review_backlog }}</span>
       <div class="attention-body">
-        <strong class="attention-label">runs to review</strong>
+        {#- One per recording: only its newest finished run counts, so a file
+            processed twice asks for one review (UX audit B1). -#}
+        <strong class="attention-label">recording{{ "s" if review_backlog != 1 else "" }} to review</strong>
         <span class="attention-note">finished, waiting on speaker decisions</span>
       </div>
-      {% if review_backlog %}<a class="attention-arrow" href="/review" aria-label="Review runs">→</a>{% endif %}
+      {% if review_backlog %}<a class="attention-arrow" href="/review" aria-label="Review recordings">→</a>{% endif %}
     </div>
     <div class="attention-card{% if unresolved_voices %} attention-warn{% endif %}">
       <span class="attention-count">{{ unresolved_voices }}</span>
       <div class="attention-body">
         <strong class="attention-label">voice{{ "s" if unresolved_voices != 1 else "" }} without a name</strong>
-        <span class="attention-note">across recordings waiting for review</span>
+        <span class="attention-note">in the recordings waiting for review</span>
       </div>
       {# #315: link where these voices can actually be resolved — the review
          queue sorted by unresolved count — not /speakers, which only lists
@@ -128,7 +130,10 @@
         {% elif item.kind == "run_started" %}
         Processing started: <a href="{{ editor_url }}">{{ friendly_media_label(item.title, item.source_path) }}</a>
         {% elif item.kind == "speaker_enrolled" %}
-        Speaker verified: <a href="/speakers/{{ item.speaker_id }}">{{ item.title }}</a>
+        {#- Creating a speaker row verifies nobody (UX audit B1): auto-enrollment
+            saves "Voice N" rows by itself, and named rows come from a person or
+            the tutorial. Verification is a ruling, counted on Speakers. -#}
+        {% if item.auto_created %}Voice saved automatically{% else %}Speaker added{% endif %}: <a href="/speakers/{{ item.speaker_id }}">{{ item.title }}</a>
         {% elif item.kind == "watch_pickup" %}
         {{ item.pickup_count }} file{{ "s" if item.pickup_count != 1 else "" }} picked up from watched folder {{ item.title }}
         {% endif %}

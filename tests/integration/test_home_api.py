@@ -169,7 +169,7 @@ def test_home_renders_attention_cards_and_stats(
     assert cards_at < body.index("ACTIVITY")
     # Attention counts: the seed's one unresolved COMPLETED run (singular
     # label inflection, #318).
-    assert "runs to review" in body
+    assert "recording to review" in body
     assert "voice without a name" in body
     assert "failed runs" in body
     # Non-zero cards link to their queues.
@@ -193,7 +193,7 @@ def test_home_attention_counts_match_their_queues(
         voices = sum(e.unresolved_labels for e in queue)
     assert (eligible, voices) == (1, 1)
     body = client.get("/").text
-    assert "runs to review" in body
+    assert "recording to review" in body
     assert "voice without a name" in body
 
 
@@ -201,7 +201,7 @@ def test_home_empty_states_are_quiet_not_links(client: TestClient) -> None:
     """Zero attention cards show counts with neutral copy, no arrow links."""
     body = client.get("/").text
     # All three attention cards show zero with neutral notes.
-    assert "runs to review" in body
+    assert "recordings to review" in body
     assert "voices without a name" in body
     assert "nothing broke" in body
     # No arrow links on zero cards (the attention-arrow only renders when > 0).
@@ -268,7 +268,7 @@ def test_home_matches_metrics_snapshot(
     # review backlog: the backlog is the /review queue's eligibility count —
     # COMPLETED runs with unresolved labels (issue #117), one here.
     assert 'voxint_runs{status="awaiting_adjudication"} 2' in metrics
-    assert "runs to review" in home
+    assert "recording to review" in home
 
 
 def test_home_activity_feed_lists_runs_and_speakers(
@@ -280,11 +280,13 @@ def test_home_activity_feed_lists_runs_and_speakers(
     assert "Processing started" in body
     assert "Processing finished" in body
     assert "Processing failed" in body
-    assert "Speaker verified" in body
+    # Creating a speaker row verifies nobody (UX audit B1): these were added.
+    assert "Speaker verified" not in body
+    assert "Speaker added" in body
     assert re.search(r'href="/speakers/[^"]+?">(Alice|Bob)</a>', body)
     # Newest first: the seeded speakers (enrolled last) render before the
     # 3-day-old failed run's entry.
-    assert body.index("Speaker verified") < body.index("Processing failed")
+    assert body.index("Speaker added") < body.index("Processing failed")
 
 
 def test_home_feed_collapses_repeat_finishes_of_one_recording(
@@ -416,7 +418,7 @@ def test_home_unresolved_voices_card_links_to_review_queue(
     seed_snapshot(session_factory)
     body = client.get("/").text
     assert 'href="/review?sort=unresolved" aria-label="Review voices without a name"' in body
-    assert "across recordings waiting for review" in body
+    assert "in the recordings waiting for review" in body
     assert "across reviewed recordings" not in body
 
 

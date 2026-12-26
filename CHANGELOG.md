@@ -6,7 +6,52 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Fixed
+- **One rule for "needs review" on Home, Media, Runs and Speakers** (UX audit
+  B1). The pages used to count differently: Home counted every finished run,
+  including the older runs of a recording processed again, while the Media
+  folder badge counted only runs paused for a ruling and so read "all reviewed"
+  over a folder of unreviewed files. Now every page counts one run per
+  recording, the newest one that finished and is not archived, and leaves out
+  recordings in the trash and benchmark media. A newer run still processing or
+  one that failed replaces nothing. On **Runs**, a run that a newer run
+  replaced shows a muted **Older run** in place of "N voices need review", has
+  no **Review** link, and is left out of the **Needs attention** tab (runs of
+  trashed, removed or benchmark recordings say so too). Home's card now reads
+  **recordings to review**. When a re-run failed, Media shows **Latest run
+  failed** beside the earlier run's count, the folder badge counts the file
+  once, and opening the recording shows that earlier run: the editor now opens
+  the run the counts use, never a newer archived one. The rule lives in one
+  module (`voxint.adjudication.review_scope`). Speakers uses it two ways: the
+  review work (the TO DO strip and the voices waiting for a name) leaves out
+  trashed and benchmark recordings as Home does, so a placeholder voice heard
+  only on a trashed recording is hidden with the unused voices. Confirmation,
+  **Known speakers**, lifetime numbers and insights still count every
+  recording that has not been removed, so trashing the recording a person was
+  confirmed on does not unconfirm them. A recording permanently removed from
+  the trash no longer counts: its audio is gone, so a confirmation made only
+  on it no longer makes that person confirmed.
+- **Speakers sections match the TO DO strip** (UX audit B1). "Unnamed voices"
+  held named speakers such as the tutorial's "Jordan Rivera (Tutorial)" and
+  counted differently from "N voices waiting for a name". The page now has
+  **Waiting for a name** (voices still called "Voice N") and **Named, not yet
+  confirmed**, each heading counting its own cards. The TO DO strip keeps its
+  short nudge (5 minutes or more of speech, or saved automatically, up to
+  five) and now names those voices as "N voices to check first".
+- **Home no longer says "Speaker verified" for new speaker rows** (UX audit
+  B1). The feed listed every new speaker row that way, including the voices
+  Voxint saves by itself, so it contradicted Speakers' "0 verified by you". It
+  now reads **Voice saved automatically** or **Speaker added**.
+
 ### Changed
+- **"Why no match?" in plain words** (UX audit P10). The editor's explanation
+  is now a sentence built from the same evidence, about the time the
+  recording was processed, for example "When this recording was processed,
+  Voxint knew only one person, Ada, and this voice didn't sound like them." It
+  covers no known people yet, too little speech, a voice below the match
+  threshold, a close second candidate and low agreement across the voice's
+  speech. The raw scores sit under a **Details** disclosure. Matching numbers
+  and thresholds are unchanged.
 - **Calmer Runs, Settings, Explore, Home and Speakers pages** (UX audit, second
   batch). With AI clean-up switched off, the Runs page shows one quiet line
   linking to **Settings > AI** instead of two amber "paused" banners, and it now

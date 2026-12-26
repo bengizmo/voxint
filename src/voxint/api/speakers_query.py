@@ -77,8 +77,9 @@ class OverviewRow:
 NAME_SUGGESTION_CAP = 5
 UNVERIFIED_CAP = 5
 DUPLICATE_CAP = 3
-# A speaker below this much attributed speech is not "high-activity" — the
-# card nudges toward the biggest unconfirmed voices, not every stray minute.
+# A speaker below this much attributed speech is not "high-activity": the
+# strip nudges toward the biggest unconfirmed voices, not every stray minute
+# (#159). The sections below the strip list every unverified speaker.
 UNVERIFIED_FLOOR_SECONDS = 5 * 60.0
 
 
@@ -114,6 +115,17 @@ class SpeakersOverview:
     # say "and N more" honestly.
     name_suggestions: tuple[NameSuggestionReminder, ...] = ()
     name_suggestion_total: int = 0
+    # The two unverified groups the page lists (UX audit B1), in ``rows``
+    # order. ``unnamed``: still on a "Voice N" placeholder name, so they are
+    # waiting for a name. ``named_unconfirmed``: they have a real name (typed
+    # by a person, seeded by the tutorial, or heard) that no ruling has
+    # confirmed yet.
+    unnamed: tuple[OverviewRow, ...] = ()
+    named_unconfirmed: tuple[OverviewRow, ...] = ()
+    # The TO DO strip's nudge (#159): unverified voices with at least
+    # UNVERIFIED_FLOOR_SECONDS of speech, or that auto-enrollment saved,
+    # biggest first, capped, with the true total. A subset of the two groups
+    # above, and the strip says so.
     unverified_active: tuple[OverviewRow, ...] = ()
     unverified_active_total: int = 0
     possible_duplicates: tuple[DuplicateReminder, ...] = ()
@@ -250,9 +262,24 @@ def _sort_rows(rows: list[OverviewRow], sort: str) -> list[OverviewRow]:
 _PLACEHOLDER_NAME = re.compile(re.escape(NAME_PREFIX) + r"[0-9]+")
 
 
+def is_placeholder_name(name: str) -> bool:
+    """Whether ``name`` is an auto-enrollment placeholder such as "Voice 3"."""
+    return _PLACEHOLDER_NAME.fullmatch(name) is not None
+
+
+def _unverified_groups(
+    rows: tuple[OverviewRow, ...],
+) -> tuple[tuple[OverviewRow, ...], tuple[OverviewRow, ...]]:
+    """Split the unverified rows into (unnamed, named but unconfirmed)."""
+    unverified = [r for r in rows if not r.aggregate.verified]
+    unnamed = tuple(r for r in unverified if is_placeholder_name(r.entry.speaker.display_name))
+    named = tuple(r for r in unverified if not is_placeholder_name(r.entry.speaker.display_name))
+    return unnamed, named
+
+
 def is_unused_voice(row: OverviewRow) -> bool:
-    """An auto-enrolled, unverified voice still on its placeholder name that no
-    current recording attributes speech to.
+    """An unverified voice still on its placeholder name that no current
+    library recording attributes speech to.
 
     These are auto-enrolled voices whose only appearances were on runs that are
     no longer the canonical run for their recording (a re-run replaced them, or
@@ -260,37 +287,46 @@ def is_unused_voice(row: OverviewRow) -> bool:
     can still match future runs; the overview just keeps the card out of the
     default view because there is nothing to act on. A speaker the operator
     created (even one they named "Voice 2") has no auto-enroll provenance, so it
-    always shows.
+    always shows, unless every recording it is heard on is in the trash or
+    is a benchmark recording: those are out of review on Home too.
     """
     return (
-        row.auto_created
-        and row.aggregate.files == 0
-        and not row.aggregate.verified
-        and _PLACEHOLDER_NAME.fullmatch(row.entry.speaker.display_name) is not None
+        not row.aggregate.verified
+        and is_placeholder_name(row.entry.speaker.display_name)
+        # Review scope: no recording Home counts (in the library, not trashed
+        # or benchmark) attributes speech to it.
+        and row.aggregate.review_files == 0
+        # Auto-enrolled, or heard only on recordings now in the trash or
+        # benchmark ones (restoring the recording brings it back).
+        and (row.auto_created or row.aggregate.files > 0)
     )
 
 
 def hide_unused_voices(overview: SpeakersOverview) -> tuple[SpeakersOverview, int]:
     """The overview without unused voices, plus how many were held back.
 
-    The "waiting for a name" reminder never counted them: it counts voices
-    heard on a current run, and an unused voice has none, so its total is left
-    alone. A possible-duplicate pair that involves one
-    stays, since merging it may still be worth doing; the template marks the
-    hidden side through ``hidden_voice_ids``.
+    The unverified groups are recomputed from the kept rows, so their
+    headings count exactly the cards they show. The strip's nudge never
+    included an unused voice (it has no speech on a current run and is not
+    auto-enrolled on one), so its total is left alone. A possible-duplicate
+    pair that involves a hidden voice stays, since merging it may still be
+    worth doing; the template marks the hidden side through
+    ``hidden_voice_ids``.
     """
     hidden = frozenset(
         row.entry.speaker.id for row in overview.rows if is_unused_voice(row)
     )
     kept = tuple(row for row in overview.rows if row.entry.speaker.id not in hidden)
-    unverified = tuple(
-        row for row in overview.unverified_active if row.entry.speaker.id not in hidden
-    )
+    unnamed, named = _unverified_groups(kept)
     return (
         replace(
             overview,
             rows=kept,
-            unverified_active=unverified,
+            unnamed=unnamed,
+            named_unconfirmed=named,
+            unverified_active=tuple(
+                row for row in overview.unverified_active if row.entry.speaker.id not in hidden
+            ),
             hidden_voice_ids=hidden,
         ),
         len(hidden),
@@ -321,7 +357,7 @@ def speakers_overview(
         (
             e.speaker.id
             for e in overview.active
-            if _PLACEHOLDER_NAME.fullmatch(e.speaker.display_name) is not None
+            if is_placeholder_name(e.speaker.display_name)
         ),
     )
     rows: list[OverviewRow] = []
@@ -347,19 +383,24 @@ def speakers_overview(
             for r in rows
         ]
     name_suggestions, name_total = _pending_name_suggestions(session)
-    # Unverified high-activity (#159): much attributed speech, no confirming
-    # human ruling anywhere — the voices most worth an operator look.
+    sorted_rows = tuple(_sort_rows(rows, sort))
+    unnamed, named = _unverified_groups(sorted_rows)
+    # Unverified high-activity (#159): much attributed speech or saved by
+    # auto-enrollment, no confirming human ruling anywhere: the voices most
+    # worth an operator look.
     unverified = sorted(
         (
             r
             for r in rows
             if not r.aggregate.verified
+            # Review scope: speech on library recordings only, the ones Home
+            # counts, so a trashed recording never puts a voice here.
             and (
-                r.aggregate.seconds >= UNVERIFIED_FLOOR_SECONDS
-                or r.aggregate.auto_enrolled
+                r.aggregate.review_seconds >= UNVERIFIED_FLOOR_SECONDS
+                or r.aggregate.review_auto_enrolled
             )
         ),
-        key=lambda r: (-r.aggregate.seconds, r.entry.speaker.display_name.casefold()),
+        key=lambda r: (-r.aggregate.review_seconds, r.entry.speaker.display_name.casefold()),
     )
     # Possible duplicates (#181): pairs whose enrollment centroids clear the
     # grounded cosine threshold, suggesting the same physical voice.
@@ -368,13 +409,15 @@ def speakers_overview(
         session, gates, name_by_id
     )
     return SpeakersOverview(
-        rows=tuple(_sort_rows(rows, sort)),
+        rows=sorted_rows,
         inactive=overview.inactive,
         runs_scanned=result.runs_scanned,
         verified_count=sum(1 for r in rows if r.aggregate.verified),
         total_seconds=sum(r.aggregate.seconds for r in rows),
         name_suggestions=name_suggestions,
         name_suggestion_total=name_total,
+        unnamed=unnamed,
+        named_unconfirmed=named,
         unverified_active=tuple(unverified[:UNVERIFIED_CAP]),
         unverified_active_total=len(unverified),
         possible_duplicates=dup_reminders,

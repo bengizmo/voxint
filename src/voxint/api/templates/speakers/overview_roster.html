@@ -4,9 +4,12 @@
    mutating form's action carries the current ?sort/?view so its re-render
    preserves both. Operator refusals (RosterError) arrive as roster_error.
 
-   #245: the roster splits into two visual groups — verified ("Known speakers")
-   and unverified ("Unnamed voices", collapsed by default). Heard-name
-   annotation shows the machine-proposed name for unverified speakers. #}
+   #245, UX audit B1: the roster splits into three groups. "Waiting for a
+   name" (unverified, still on a "Voice N" placeholder), "Named, not yet
+   confirmed" (unverified, with a real name) and "Known speakers" (verified).
+   Section headings count their own cards; the TO DO strip is #159's short
+   nudge (5+ minutes or saved automatically, capped). Heard-name annotation
+   shows the machine-proposed name for unverified speakers. #}
 {% from "fragments/_chips.html" import chip %}
 {% set unused_qs = "&unused=1" if show_unused else "" %}
 {% set qs = "sort=" ~ sort ~ "&view=" ~ view ~ unused_qs %}
@@ -21,10 +24,19 @@
 {% if overview.unverified_active or overview.name_suggestions or overview.possible_duplicates %}
 <div class="spk-todo-strip" aria-label="Action reminders">
   <span class="spk-todo-label">TO DO</span>
+  {#- #159: a nudge toward the biggest unconfirmed voices (5 minutes or more
+      of speech, or saved automatically), capped. It names them so it reads as
+      a short list to start with, not a count of the sections below. -#}
   {% if overview.unverified_active %}
-  <span class="spk-todo-item">
-    {{ overview.unverified_active_total }} voice{{ "s" if overview.unverified_active_total != 1 }} waiting for a name
-    <a href="#unnamed-voices" class="spk-todo-action">Review them</a>
+  <span class="spk-todo-item" data-todo-unverified="{{ overview.unverified_active_total }}"
+        title="Voices nobody has confirmed that speak for 5 minutes or more, or that Voxint saved by itself. Every unconfirmed voice is listed below.">
+    {{ overview.unverified_active_total }} voice{{ "s" if overview.unverified_active_total != 1 }} to check first:
+    {% for row in overview.unverified_active -%}
+    <a href="/speakers/{{ row.entry.speaker.id }}">{{ row.entry.speaker.display_name }}</a>{% if not loop.last %}, {% endif %}
+    {%- endfor %}
+    {%- if overview.unverified_active_total > overview.unverified_active|length %}
+    and {{ overview.unverified_active_total - overview.unverified_active|length }} more
+    {%- endif %}
   </span>
   {% endif %}
   {% if overview.name_suggestions %}
@@ -50,9 +62,7 @@
 {% endif %}
 
 {% if overview.rows %}
-{# Partition into verified (known) and unverified (unnamed) groups. #}
 {% set verified_rows = overview.rows|selectattr("aggregate.verified")|list %}
-{% set unverified_rows = overview.rows|rejectattr("aggregate.verified")|list %}
 
 <div class="lib-toolbar">
   <nav class="view-toggle" aria-label="Sort by">
@@ -160,27 +170,31 @@
   </div>
 {% endmacro %}
 
-{# === Unnamed voices (unverified, listed first + expanded) === #}
-{% if unverified_rows %}
-<div class="spk-group spk-group-unnamed" id="unnamed-voices">
-  <div class="spk-group-header">Unnamed voices <span class="oc-muted">({{ unverified_rows|length }})</span></div>
+{# --- One unverified group: header, then table or cards --- #}
+{% macro unverified_group(group_rows, group_id, title) %}
+<div class="spk-group spk-group-unnamed" id="{{ group_id }}">
+  <div class="spk-group-header">{{ title }} <span class="oc-muted">({{ group_rows|length }})</span></div>
   {% if view == "table" %}
-  <div class="grid-table spk-roster-grid" role="region" aria-label="Unnamed voices" tabindex="0"
+  <div class="grid-table spk-roster-grid" role="region" aria-label="{{ title }}" tabindex="0"
        style="grid-template-columns: auto 1fr auto auto auto auto auto auto;">
     {{ table_header() }}
-    {% for row in unverified_rows %}
+    {% for row in group_rows %}
     {{ table_row(row) }}
     {% endfor %}
   </div>
   {% else %}
-  <ul class="lib-cards" aria-label="Unnamed voices">
-    {% for row in unverified_rows %}
+  <ul class="lib-cards" aria-label="{{ title }}">
+    {% for row in group_rows %}
     {{ card_item(row) }}
     {% endfor %}
   </ul>
   {% endif %}
 </div>
-{% endif %}
+{% endmacro %}
+
+{# === Unverified groups, listed first + expanded === #}
+{% if overview.unnamed %}{{ unverified_group(overview.unnamed, "unnamed-voices", "Waiting for a name") }}{% endif %}
+{% if overview.named_unconfirmed %}{{ unverified_group(overview.named_unconfirmed, "named-unconfirmed", "Named, not yet confirmed") }}{% endif %}
 
 {# === Known speakers (verified) === #}
 {% if verified_rows %}

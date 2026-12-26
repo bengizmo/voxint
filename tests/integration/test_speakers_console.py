@@ -672,7 +672,7 @@ def test_reminders_pending_names_and_unverified_high_activity(
         _seed_speaker_with_activity(
             session, "Loud stranger", minutes_rank=40, human=False
         )
-        # Below the floor: never a reminder.
+        # Below the floor: never in the strip (#159), but listed in its section.
         _seed_speaker_with_activity(session, "Quiet voice", minutes_rank=1, human=False)
         # Verified: never a reminder however active.
         _seed_speaker_with_activity(session, "Known voice", minutes_rank=40, human=True)
@@ -685,7 +685,13 @@ def test_reminders_pending_names_and_unverified_high_activity(
     page = client.get("/speakers")
     assert page.status_code == 200
     assert "2 name suggestions to review" in page.text
-    assert "1 voice waiting for a name" in page.text
+    start = page.text.index('aria-label="Action reminders"')
+    strip = page.text[start : page.text.index("</div>", start)]
+    assert "1 voice to check first:" in strip
+    assert "Loud stranger</a>" in strip
+    assert "Quiet voice" not in strip
+    # Both are unverified with real names, so the section lists both.
+    assert re.search(r"Named, not yet confirmed <span[^>]*>\(2\)", page.text)
     assert "TO DO" in page.text
 
 
@@ -901,9 +907,11 @@ def test_overview_groups_verified_and_unverified(
     page = client.get("/speakers?view=table")
     assert page.status_code == 200
     assert "Known speakers" in page.text
-    assert "Unnamed voices" in page.text
+    # A named but unverified voice is not "unnamed" (UX audit B1).
+    assert "Unnamed voices" not in page.text
+    assert "Named, not yet confirmed" in page.text
     known_pos = page.text.index("Known speakers")
-    unnamed_pos = page.text.index("Unnamed voices")
+    unnamed_pos = page.text.index("Named, not yet confirmed")
     assert unnamed_pos < known_pos
     assert "UnverifiedBob" in page.text[unnamed_pos:known_pos]
     assert "VerifiedAlice" in page.text[known_pos:]
