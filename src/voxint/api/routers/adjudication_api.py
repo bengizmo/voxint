@@ -1454,7 +1454,7 @@ def mark_segment_word(
             emissions = [e for e in before["emissions"] if e["segmentId"] == str(segment_id)]
             if not any(e["markable"] for e in emissions):
                 reason = emissions[0]["reason"] if emissions else (
-                    "This segment has no recorded word timings, so its words cannot be marked."
+                    "This line has no recorded word timings, so its words cannot be marked."
                 )
                 raise HTTPException(status_code=409, detail=reason)
             unit = next((

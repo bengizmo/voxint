@@ -596,11 +596,14 @@
             var box = lib.querySelector('input[name=media_id][value="' + CSS.escape(entry.mediaId) + '"]');
             return !box || box.closest('[hidden]');
           }).length;
+          var added = lastBatch.filter(function (entry) {
+            return entry.status === 'queued' && entry.mediaId;
+          }).length;
           summary.textContent = summaryBase + (unseen ?
             ' ' + unseen + (unseen === 1 ? ' new recording is' : ' new recordings are') +
               ' not in the list below because of the current sort, search or folder view. ' +
               (unseen === 1 ? 'Use its Open link above.' : 'Use their Open links above.') :
-            ' The library below now lists them.');
+            (added === 1 ? ' The library below now lists it.' : ' The library below now lists them.'));
         })
         .catch(function () {
           if (seq !== refreshSeq) return;
@@ -672,7 +675,7 @@
         entry.message.textContent = entry.status === 'uploading' ? 'Uploading (' + (entry.percent || 0) + '%)' :
           entry.status === 'finalizing' ? 'Saving to the library…' :
           entry.status === 'queued' ? (entry.deferred ?
-            'Saved. Voxint could not reach its job queue, so transcription will start on its own later' :
+            'Saved. Voxint could not reach its job queue, so transcription will start on its own later.' :
             'Sent for transcription') :
           entry.status === 'failed' ? entry.error : 'Pending';
         entry.link.hidden = !(entry.status === 'queued' && entry.mediaId);

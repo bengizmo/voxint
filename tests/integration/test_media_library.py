@@ -764,6 +764,9 @@ def test_upload_panel_copy_is_plain(client: TestClient) -> None:
     # A deferred upload is not counted as sent (review L3): the summary
     # reports it as waiting for the worker, as its row does.
     assert "' waiting for the worker'" in page.text
+    # One added file is "it", not "them"; the deferred row ends with a period.
+    assert "' The library below now lists it.'" in page.text
+    assert "so transcription will start on its own later.'" in page.text
     assert "(queued - waiting) + ' of ' + batch.length + ' sent for transcription'" in page.text
 
 

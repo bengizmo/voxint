@@ -726,9 +726,9 @@ def test_emission_anchor_refusal_reason(missing: bool) -> None:
     result = emission_anchors(e, text=TranscriptText.CORRECTED)
     assert result.anchors == ()
     assert result.reason == (
-        "This segment has no recorded word timings, so its words cannot be marked."
+        "This line has no recorded word timings, so its words cannot be marked."
         if missing else "Clean-up marks need the text to match the recorded words. "
-        "This segment's text was changed too much."
+        "This line's text was changed too much."
     )
 
 
