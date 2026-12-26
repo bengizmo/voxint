@@ -46,7 +46,7 @@ it.
 
 An amber TO DO strip at the top names up to five voices to check first: the
 unconfirmed voices that speak for 5 minutes or more, and the ones Voxint saved
-by itself. It also lists pending name suggestions. Every unconfirmed voice,
+by itself. Every unconfirmed voice,
 including the quieter ones, is in the groups below.
 
 The heading's **verified by you** count only includes speakers you confirmed
@@ -183,8 +183,8 @@ Click **Read on screen** in the Download transcript menu. This opens a clean
 reading view laid out like a conversation: each time the speaker changes, a new
 paragraph starts with that person's name in bold. A long turn is broken into
 paragraphs at pauses, and none of the per-line clutter of the review player
-shows. It is the quickest way to read a finished transcript or share your screen
-with someone.
+shows. The page is titled with the recording's name. It is the quickest way to
+read a finished transcript or share your screen with someone.
 
 Speakers are worked out word by word from the recording's timing, so two people
 trading short remarks are kept apart even when the transcriber put them in one
@@ -231,11 +231,44 @@ If you need the enhanced or raw wording instead, expand **Other text variants**
 at the bottom of the picker:
 
 - **Reviewed** is the text as you approved it, the everyday choice.
-- **Enhanced** is the cleaned-up wording from before you reviewed it.
+- **Enhanced** is the cleaned-up wording from before you reviewed it. It is
+  listed only when this recording has cleaned-up wording, from the language
+  model or your corrections list. Otherwise the menu says there is no enhanced
+  version, and the reading view has no **enhanced** tab.
 - **Raw** is the exact words the transcriber produced.
 
 Plain text and Markdown also offer a **reading copy** (no timestamps) alongside
-the **timed** version.
+the **timed** version. The plain-text reading copy starts with the recording's
+name, the same name the reading view shows at the top, and is then laid out like
+the Markdown one: a paragraph per speaker turn, with a blank line between them.
+
+```text
+Morning show, episode 12
+
+Maria Chen: Thanks for having me on the show.
+
+Interviewer: Glad you could make it.
+```
+
+The timed plain-text copy has one line per stretch of speech, each starting
+with the time it begins, written the way the console's player shows times:
+
+```text
+[0:00] Maria Chen: Thanks for having me on the show.
+[0:12] Interviewer: Glad you could make it.
+[1:02:05] Maria Chen: That was over an hour in.
+```
+
+The times are rounded down to the whole second, so they are for finding your
+place, not for precise timing. If you need exact times, use the subtitle files,
+the `.json` file, or the command line's plain `--format txt`, which gives each
+line's start and end in seconds to two decimals.
+
+If some voices in the recording have no name yet, the menu says so before you
+download, for example "One voice has no name yet, so the transcript and
+subtitle files call it Voice 2." Click **Name it in the editor** (or **Name
+them**) to give them names first. The note goes away once every voice is
+named.
 
 Each file is named after the recording and the copy it is, so two downloads
 never overwrite each other. For a recording called `interview.wav`, the reading
@@ -303,7 +336,8 @@ The easiest way to download a copy without fillers such as "um" and "uh", or
 without doubled words such as "the the", is to turn them off in the reading view
 first (see "Read it on screen" above) and then download a reading copy from
 that page. From the command line, add `--drop-fillers` or `--drop-repeats` to a
-Markdown export, or to a plain-text export together with `--style turns`. Your
+Markdown export, or to a plain-text export together with `--style reading` or
+`--style turns`. Your
 saved transcript stays unchanged; these options are not available for
 translations, subtitles or `--style blocks`.
 

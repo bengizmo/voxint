@@ -35,7 +35,7 @@ from voxint.adjudication.transcript import (
     attributed_transcript,
     parse_transcript_text,
 )
-from voxint.adjudication.turns import attributed_turns
+from voxint.adjudication.turns import load_turn_inputs, project_turns
 from voxint.adjudication.word_marks import effective_marks
 from voxint.api.clip_service import ClipServiceError, resolve_servable_clip
 from voxint.api.csrf import (
@@ -60,6 +60,7 @@ from voxint.api.csrf import (
     CSRF_TRANSLATION_GENERATE,
     mint_csrf_token,
 )
+from voxint.api.export_menu import export_menu_facts
 from voxint.api.languages import LANGUAGE_NAMES, language_label
 from voxint.api.missed_speech import run_missed_speech
 from voxint.api.model_provenance import select_run_model_identity
@@ -182,7 +183,7 @@ from voxint.export import MEDIA_TYPES, format_clock, transcript_payload
 from voxint.export.filler_lists import FillerListError
 from voxint.export.fillers import UnplaceableWordMarkError
 from voxint.export.reading import layout_turns
-from voxint.export.service import WordMarkPlacementError, parse_filter_value
+from voxint.export.service import WordMarkPlacementError, parse_filter_value, recording_name
 from voxint.export.turn_filters import apply_turn_filters
 from voxint.gpu_phase.dispatch import open_lanes, redispatch_queued_runs
 from voxint.gpu_phase.state import gpu_lane_demand, post_lane_queued, queued_llm_jobs
@@ -1409,8 +1410,16 @@ def run_transcript(
         except FillerListError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         try:
+            # One walk serves the page and the download menu: speaker
+            # attribution is read from the corrected turns the downloads print.
+            states, spans, emissions = load_turn_inputs(session, run_id)
+            turns = project_turns(emissions, spans, states, text=variant)
+            corrected_turns = (
+                turns if variant is TranscriptText.CORRECTED
+                else project_turns(emissions, spans, states, text=TranscriptText.CORRECTED)
+            )
             filtered = apply_turn_filters(
-                attributed_turns(session, run_id, text=variant),
+                turns,
                 fillers=filler_list, drop_repeats=drop_repeats,
                 marks=effective_marks(session, run_id) if filler_list is not None else None,
             )
@@ -1440,6 +1449,9 @@ def run_transcript(
             {
                 "request": request,
                 "run": run,
+                # The recording's name, as the Markdown export's title reads it.
+                "recording_title": recording_name(run),
+                "menu_facts": export_menu_facts(session, run, emissions, corrected_turns),
                 "lines": None,
                 "read": True,
                 "read_rows": read_rows,

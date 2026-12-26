@@ -354,3 +354,93 @@ it("names voices in the merge tool by this recording's names, never raw labels",
   expect(await screen.findByText(/Merge Priya, Voice 2 → Alice \(4 turns moved\)/)).toBeTruthy();
   expect(document.body.textContent).not.toMatch(/SPEAKER_/);
 });
+
+describe("heard-name suggestion (#833)", () => {
+  const heard = {
+    label: "SPEAKER_00", name: "Priya", quote: { before: "Hi, I'm ", name: "Priya", after: ", I run the lab." },
+    start: 42, segmentIndex: 3, blocked: null,
+  } as const;
+  function setupHeard(
+    view: Partial<typeof heard> | { blocked: "name_taken" } = {},
+    over: Partial<ComponentProps<typeof SpeakerRail>> = {},
+  ) {
+    const onPlayLine = vi.fn();
+    const props: ComponentProps<typeof SpeakerRail> = {
+      runId: "run", reviewToken: "token", writable: true, labelStates: labels,
+      speakers: [{ id: "alice", displayName: "Alice" }],
+      onClaimLost: vi.fn(), onLabelsChanged: vi.fn(),
+      heardNames: new Map([["SPEAKER_00", { ...heard, ...view }]]),
+      onPlayLine,
+      ...over,
+    };
+    return { ...render(<SpeakerRail {...props} />), props, onPlayLine };
+  }
+
+  it("quotes the line and names the voice through the ordinary enroll", async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse(data));
+    const { props } = setupHeard();
+    expect(screen.getByRole("note").textContent).toContain(
+      "At 0:42 this voice says: \u201cHi, I'm Priya, I run the lab.\u201d",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "It\u2019s Priya" }));
+    await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalled());
+    expect(apiFetch).toHaveBeenCalledExactlyOnceWith(
+      "/review/run/labels/SPEAKER_00/enroll",
+      expect.objectContaining({ method: "POST" }),
+    );
+    const body = new URLSearchParams(String(vi.mocked(apiFetch).mock.calls[0][1]?.body));
+    expect(body.get("display_name")).toBe("Priya");
+    expect(body.get("token")).toBe("token");
+    // The same body typing the name and choosing Create sends.
+    expect([...body.keys()].sort()).toEqual(["display_name", "nonce", "token"]);
+  });
+
+  it("plays the evidence line", () => {
+    const { onPlayLine } = setupHeard();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Play the line where Voice 1 says its name" }),
+    );
+    expect(onPlayLine).toHaveBeenCalledExactlyOnceWith(3);
+  });
+
+  it("hides on request without writing anything", async () => {
+    setupHeard();
+    const card = screen.getByRole("note").closest(".label-card");
+    fireEvent.click(screen.getByRole("button", { name: "Hide the name heard for Voice 1" }));
+    expect(screen.queryByText(/this voice says/)).toBeNull();
+    expect(apiFetch).not.toHaveBeenCalled();
+    // Focus stays on the voice's card, not lost to the page.
+    await waitFor(() => expect(document.activeElement).toBe(card));
+  });
+
+  it("marks the heard name in the quote", () => {
+    setupHeard();
+    expect(screen.getByRole("note").querySelector("strong")?.textContent).toBe("Priya");
+  });
+
+  it("says plainly when the name was taken meanwhile", async () => {
+    vi.mocked(apiFetch).mockRejectedValueOnce(
+      new ApiError(400, "a speaker named 'Priya' already exists \u2014 use assign-to-existing instead"),
+    );
+    setupHeard();
+    fireEvent.click(screen.getByRole("button", { name: "It\u2019s Priya" }));
+    expect(
+      await screen.findByText(
+        "Someone named Priya is already in your people. If this is them, choose them in the list instead.",
+      ),
+    ).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/assign-to-existing/);
+  });
+
+  it("shows the line with no button when the name is taken", () => {
+    setupHeard({ blocked: "name_taken" });
+    expect(screen.getByRole("note").textContent).toContain("already in your people");
+    expect(screen.queryByRole("button", { name: /It\u2019s Priya/ })).toBeNull();
+  });
+
+  it("offers no button to a read-only viewer", () => {
+    setupHeard({}, { reviewToken: null, writable: false });
+    expect(screen.getByText(/this voice says/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /It\u2019s Priya/ })).toBeNull();
+  });
+});

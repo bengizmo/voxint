@@ -186,6 +186,45 @@ the Enroll form but never submits it; the human act of enrollment, with its
 acoustic eligibility gates, remains the only path from a heard name to a
 roster identity.
 
+The editor's heard-name chip (#833) applies a stricter version of the same rule
+at render time and stores nothing (`adjudication/heard_names.py`, loaded by
+`api/heard_names_view.py`). Only `my name is X`, `I'm X` / `I am X`, and
+`this is X` after a greeting count, read from the voice's own lines (a line
+with a per-line or word-range override is not the voice's line). Evidence is
+the operator correction, else `raw_text`, never `enhanced_text`. The name's
+tokens must be capitalised in a mixed-case transcript (curly apostrophes are
+read as straight ones; titles such as "Dr." or "Officer" and "Junior" are
+stripped). The name's position comes from the trigger's own match, never a later
+repetition of the word. Refused: possessives ("I'm Priya's sister"); an
+introduction after a reporting verb or quotation mark earlier in the same
+sentence ("she goes, I'm X"); `I'm X` that neither opens its sentence (after at
+most a filler such as "so" or "yeah") nor follows a greeting ("and I'm Priya by
+the way"); and a refused-word list (predicates, states, nationalities, faiths,
+service words). When `I'm X` / `this is X` gives a one-word name, a state or
+identity word ("Married", "Black") or an ambiguous first name ("Frank") is
+refused, and so is an `-ing`/`-ed` word ("Calling") unless a greeting came
+first ("Hi, I'm Jared"); a surname ("I'm Jared Smith") lifts all three.
+Two names on one voice, or one name on two voices, give
+nothing. It runs only when `detected_language` is `en` with
+`detected_language_probability` at or above 0.8 (NULL means no chip), only on
+`unresolved` voices, and under `enrichment_names_enabled`. The chip reuses the
+attributed transcript the response already walked, and the roster is read once
+per response. The click posts the ordinary enroll. A name owned by any roster
+speaker (compared with `fold_name`: NFKC, straight apostrophes, single spaces,
+casefold; an active owner wins over an archived one), or a confirmable voice
+match, shows the quote without the button. Two things are deliberate
+non-goals: names said to someone else ("Thanks, Priya"), which would need a
+guess about who was addressed, and an LLM-assisted rule. The bundled model
+misattributes names (#66), and a BYO endpoint would send the transcript off the
+machine. The corpus in `tests/unit/test_heard_names.py` pins the rule; precision
+over recall, every listed negative must give nothing. Known limits: any stoplist leaks (an
+unlisted adjective after a greeting still gives a chip), and when the ASR text
+has no sentence punctuation the reported-speech check reads the whole line
+before the introduction, so a common word such as "like" or "say" earlier in it
+costs the suggestion. The quote reaches the console as three strings (before,
+name, after), and `fold_name` and the console's `foldName` are pinned to one
+shared corpus (`frontend/src/lib/name-fold-cases.json`).
+
 ## Adjudication precedence (P5)
 
 Attribution is resolved at read time, everywhere, by one rule

@@ -265,6 +265,12 @@ def test_current_generation_renders_diff_counts_and_downloads(
     assert "Out of date" not in page
     for fmt in DOWNLOAD_FORMATS:
         assert f"/review/{run_id}/export.{fmt}?text=cleaned" in page
+    # The plain-text copies use the named profiles, like the download menu (#833).
+    txt_links = re.findall(rf'href="(/review/{run_id}/export\.txt[^"]*)"', page)
+    assert txt_links == [
+        f"/review/{run_id}/export.txt?text=cleaned&amp;style=reading",
+        f"/review/{run_id}/export.txt?text=cleaned&amp;style=clock",
+    ]
     assert "Generate again" in page
     assert f"prompt version {CLEANUP_PROMPT_VERSION}" in page and "generation 1" in page
 
@@ -314,7 +320,11 @@ def _menu(
     )
     assert response.status_code == 200
     menu = _export_menu_html(response.text).replace(str(run_id), "RUN_ID")
-    return menu.replace(run_id.hex[:8], "RUN_STEM")
+    return menu.replace(run_id.hex[:8], "RUN_STEM").replace(str(media_id), "MEDIA_ID")
+
+
+def _without_unnamed_note(menu: str) -> str:
+    return re.sub(r'<p class="text-sm export-unnamed".*?</p>\n      ', "", menu, flags=re.S)
 
 
 @pytest.mark.parametrize("editor", [False, True])
@@ -326,13 +336,21 @@ def test_export_menu_row(
     expected = (
         FIXTURES / ("export_menu_editor.html" if editor else "export_menu_read.html")
     ).read_text()
+    # The unnamed-voice note depends on the seed's voices (tested in
+    # test_export_menu_polish.py); this test pins the clean-up row only.
+    expected = _without_unnamed_note(expected)
     anchor = "\n      </details>\n    </div>\n  </details>\n</div>"
     assert expected.endswith("</ul>" + anchor)
     with_row = expected[: -len(anchor)] + ROW + anchor
-    assert _menu(session_factory, run_id, editor=editor, gates_open=False) == expected
-    assert _menu(session_factory, run_id, editor=editor, gates_open=True) == with_row
+    def menu(gates_open: bool) -> str:
+        return _without_unnamed_note(
+            _menu(session_factory, run_id, editor=editor, gates_open=gates_open)
+        )
+
+    assert menu(gates_open=False) == expected
+    assert menu(gates_open=True) == with_row
     _generate(session_factory, run_id)
-    assert _menu(session_factory, run_id, editor=editor, gates_open=False) == with_row
+    assert menu(gates_open=False) == with_row
 
 
 def test_read_page_links_to_the_cleaned_page(

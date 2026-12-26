@@ -303,20 +303,23 @@ def test_fillers_refusal_matrix(
         ["--format", "md", "--style", "blocks"],
     ):
         assert main(["export", str(uuid.uuid4()), "--drop-fillers", *args]) == 2
-        assert capsys.readouterr().out == "error: fillers applies to md turns and txt turns only\n"
+        assert capsys.readouterr().out == (
+            "error: fillers applies to md turns,"
+            " txt turns and txt reading only\n"
+        )
     with session_factory() as session:
         run_id = seed_words(session)
         record_spanish(session, run_id)
         session.commit()
     client = _build_client(session_factory, voxint_api_key="synthetic-api-key")
     cases = [
-        (fmt, {"fillers": "drop"}, "fillers applies to md turns and txt turns only")
+        (fmt, {"fillers": "drop"}, "fillers applies to md turns, txt turns and txt reading only")
         for fmt in ("txt", "rttm", "srt", "vtt", "json")
     ] + [
         (
             "md",
             {"fillers": "drop", "style": "blocks"},
-            "fillers applies to md turns and txt turns only",
+            "fillers applies to md turns, txt turns and txt reading only",
         ),
         ("md", {"fillers": "bogus"}, "unknown fillers value 'bogus'; valid: keep, drop"),
     ]
@@ -441,17 +444,23 @@ def test_repeats_refusal_matrix(
         ["--format", "md", "--style", "blocks"],
     ):
         assert main(["export", str(uuid.uuid4()), "--drop-repeats", *args]) == 2
-        assert capsys.readouterr().out == "error: repeats applies to md turns and txt turns only\n"
+        assert capsys.readouterr().out == (
+            "error: repeats applies to md turns,"
+            " txt turns and txt reading only\n"
+        )
     assert main(
         ["export", str(uuid.uuid4()), "--drop-fillers", "--drop-repeats", "--format", "txt"]
     ) == 2
-    assert capsys.readouterr().out == "error: fillers applies to md turns and txt turns only\n"
+    assert capsys.readouterr().out == (
+        "error: fillers applies to md turns,"
+        " txt turns and txt reading only\n"
+    )
     with session_factory() as session:
         run_id = seed_words(session)
         record_spanish(session, run_id)
         session.commit()
     client = _build_client(session_factory, voxint_api_key="synthetic-api-key")
-    only = "repeats applies to md turns and txt turns only"
+    only = "repeats applies to md turns, txt turns and txt reading only"
     cases = [(fmt, {"repeats": value}, only) for fmt in ("txt", "rttm", "srt", "vtt", "json")
              for value in ("drop", "keep")] + [
         ("md", {"repeats": "drop", "style": "blocks"}, only),
@@ -460,7 +469,7 @@ def test_repeats_refusal_matrix(
         (
             "txt",
             {"fillers": "drop", "repeats": "drop"},
-            "fillers applies to md turns and txt turns only",
+            "fillers applies to md turns, txt turns and txt reading only",
         ),
     ]
     for lang_params, detail in (
@@ -862,7 +871,7 @@ def test_turn_filter_complete_refusal_matrix(
         pytest.fail("invalid CLI filter options must not touch the database")
 
     monkeypatch.setattr("voxint.cli._engine_or_report", no_db)
-    detail = f"{name} applies to md turns and txt turns only"
+    detail = f"{name} applies to md turns, txt turns and txt reading only"
     # CLI has only the drop flag; keep is an HTTP option.
     if value == "drop":
         args = ["export", str(uuid.uuid4()), "--format", fmt, f"--drop-{name}"]
@@ -890,8 +899,8 @@ def test_turn_filter_complete_refusal_matrix(
 
 
 @pytest.mark.parametrize("fmt, style, detail", [
-    ("txt", "blocks", "unknown style 'blocks' for txt; valid: turns"),
-    ("txt", "bogus", "unknown style 'bogus' for txt; valid: turns"),
+    ("txt", "blocks", "unknown style 'blocks' for txt; valid: turns, reading, clock"),
+    ("txt", "bogus", "unknown style 'bogus' for txt; valid: turns, reading, clock"),
     ("md", "bogus", "unknown style 'bogus'; valid: turns, blocks"),
     *[(fmt, style, "style applies to the md and txt formats only")
       for fmt in ("srt", "vtt", "json", "rttm") for style in ("turns", "blocks")],

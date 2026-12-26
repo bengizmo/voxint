@@ -13,17 +13,13 @@ import uuid
 from dataclasses import dataclass, replace
 from typing import TypeGuard
 
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.naming import auto_created_speaker_ids
 from voxint.db.models import (
-    ClaimField,
-    EnrichmentCandidate,
-    ProfileReviewDecision,
     SpeakerAssignment,
 )
-from voxint.enrichment.queries import CandidateState, effective_state_sql
 from voxint.speakers.aggregate import (
     AggregateResult,
     SpeakerAggregate,
@@ -74,22 +70,12 @@ class OverviewRow:
 
 
 # Reminders (#159, #181): flat caps + honest truncation (the lib-kit convention).
-NAME_SUGGESTION_CAP = 5
 UNVERIFIED_CAP = 5
 DUPLICATE_CAP = 3
 # A speaker below this much attributed speech is not "high-activity": the
 # strip nudges toward the biggest unconfirmed voices, not every stray minute
 # (#159). The sections below the strip list every unverified speaker.
 UNVERIFIED_FLOOR_SECONDS = 5 * 60.0
-
-
-@dataclass(frozen=True)
-class NameSuggestionReminder:
-    """Pending (proposed) speaker-name drafts on one recording — reviewed on
-    that recording's workbench, the only name-decision surface."""
-
-    run_id: uuid.UUID
-    count: int
 
 
 @dataclass(frozen=True)
@@ -113,8 +99,6 @@ class SpeakersOverview:
     total_seconds: float
     # Action reminders (#159): capped lists plus true totals so the strip can
     # say "and N more" honestly.
-    name_suggestions: tuple[NameSuggestionReminder, ...] = ()
-    name_suggestion_total: int = 0
     # The two unverified groups the page lists (UX audit B1), in ``rows``
     # order. ``unnamed``: still on a "Voice N" placeholder name, so they are
     # waiting for a name. ``named_unconfirmed``: they have a real name (typed
@@ -133,37 +117,6 @@ class SpeakersOverview:
     # Speakers left out of ``rows`` by :func:`hide_unused_voices`, so a reminder
     # that still names one can say it is hidden.
     hidden_voice_ids: frozenset[uuid.UUID] = frozenset()
-
-
-def _pending_name_suggestions(
-    session: Session,
-) -> tuple[tuple[NameSuggestionReminder, ...], int]:
-    """Proposed name drafts grouped by recording, busiest first.
-
-    Name candidates target a (run, label) — never a speaker row (DB shape
-    check) — so the reminder groups by run and links its workbench. The count
-    is raw proposed drafts (rerun duplicates the workbench would collapse are
-    still work waiting there, so the total stays honest about volume).
-    """
-    rows = session.execute(
-        select(EnrichmentCandidate.pipeline_run_id, func.count().label("n"))
-        .outerjoin(
-            ProfileReviewDecision,
-            ProfileReviewDecision.candidate_id == EnrichmentCandidate.id,
-        )
-        .where(
-            EnrichmentCandidate.field == ClaimField.NAME.value,
-            EnrichmentCandidate.pipeline_run_id.is_not(None),
-            effective_state_sql() == CandidateState.PROPOSED.value,
-        )
-        .group_by(EnrichmentCandidate.pipeline_run_id)
-        .order_by(func.count().desc(), EnrichmentCandidate.pipeline_run_id)
-    ).all()
-    reminders = tuple(
-        NameSuggestionReminder(run_id=row.pipeline_run_id, count=row.n)
-        for row in rows[:NAME_SUGGESTION_CAP]
-    )
-    return reminders, int(sum(row.n for row in rows))
 
 
 def _possible_duplicate_reminders(
@@ -382,7 +335,6 @@ def speakers_overview(
             else r
             for r in rows
         ]
-    name_suggestions, name_total = _pending_name_suggestions(session)
     sorted_rows = tuple(_sort_rows(rows, sort))
     unnamed, named = _unverified_groups(sorted_rows)
     # Unverified high-activity (#159): much attributed speech or saved by
@@ -414,8 +366,6 @@ def speakers_overview(
         runs_scanned=result.runs_scanned,
         verified_count=sum(1 for r in rows if r.aggregate.verified),
         total_seconds=sum(r.aggregate.seconds for r in rows),
-        name_suggestions=name_suggestions,
-        name_suggestion_total=name_total,
         unnamed=unnamed,
         named_unconfirmed=named,
         unverified_active=tuple(unverified[:UNVERIFIED_CAP]),

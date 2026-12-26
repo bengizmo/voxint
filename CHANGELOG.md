@@ -7,6 +7,42 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 ## [Unreleased]
 
 ### Added
+- **Two named plain-text layouts, `reading` and `clock`** (#833). `--style
+  reading` (`?style=reading`) puts the recording's name, as the reading view
+  shows it, on the first line, then the untimed speaker turns with a blank
+  line between them. `--style clock` (`?style=clock`) writes one line per
+  segment starting with its time as the console shows it, such as `[1:05]` or
+  `[1:02:05]`. The reading-copy `.txt` links in the download menu and on the
+  LLM clean-up page use `reading`, and their timed `.txt` links use `clock`.
+  Both work on the console export routes,
+  `voxint export --format txt --style ...` and
+  `/api/v1/runs/{id}/transcript?format=txt&style=...`. They are opt-in: a
+  `txt` export without a style keeps its bracketed start and end seconds byte
+  for byte, and `style=turns` is unchanged. A profile ignores `timestamps` and
+  combines with no other style. `reading` takes the filler and repeat filters;
+  `clock`, like the default, does not. The messages for an unknown `txt` style
+  and a misplaced filter now list the new values
+  (`valid: turns, reading, clock`; `... md turns, txt turns and txt reading
+  only`), and the "cannot place the clean-up marks" refusal writes its times
+  the same way (`1:05` instead of `01:05`).
+
+- **"It's Priya": naming a voice that introduced itself** (#833). When a voice
+  says its own name in one of its lines ("Hi, I'm Priya", "My name is Priya
+  Sharma", "Hello, this is Priya"), its card in the editor quotes the line and
+  offers an **It's Priya** button, with **Play that line** and **Hide**. The
+  button does exactly what typing the name and choosing **Create** does,
+  including **Undo**; nothing is named without the click. The suggestion is
+  worked out each time the cards load, from your corrections or the words as
+  first transcribed (never the LLM clean-up text), and only for voices that
+  still need you on recordings detected as English with a confident score.
+  Names said to someone else, introductions the speaker is repeating, and
+  ordinary words after "I'm" ("I'm Calling") are not suggested, and two names
+  on one voice or one name on two voices give no suggestion. When someone in
+  your people already has the name, or the voice sounds like someone else, the
+  card shows the quote without the button and says why. A suggestion goes away when its line is
+  edited, split or reassigned. The **Speaker name suggestions** setting turns
+  it off.
+
 - **"Possible missed speech" marks on vocabulary runs** (#837). With a
   vocabulary, the transcription model sometimes skips speech in a part of the
   recording. The whisper service now checks every part of a prompted decode and
@@ -50,6 +86,11 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   speech. The raw scores sit under a **Details** disclosure. Matching numbers
   and thresholds are unchanged.
 
+- **The Speakers page no longer shows "N name suggestions to review".** It
+  linked to the retired review workbench, which now opens the editor, where
+  those stored suggestions (from `voxint enrich names`) were not shown, so the
+  reminder pointed at nothing. The editor's voice cards now suggest heard names
+  themselves (above).
 - **The editor opens on the work, not on metadata.** The Media, Run and Notes
   cards at the top of the editor are now one line: the file name, length, size
   and run status, then **Notes**, **Other runs**, **Source** and **Run
@@ -80,6 +121,23 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   the line with the word nearest the boundary outlined, scrolled into view.
   The cut still waits for your click. Once the piece has a speaker, the card
   says who it went to and moves on to the voice's next turn.
+- **The download menu fits the recording** (#833). The enhanced downloads
+  show only when this recording has cleaned-up wording, from the language
+  model or your corrections list. A partly cleaned run still offers them. When
+  nothing changed the words, the enhanced copy would only repeat the raw one,
+  so the menu offers the reviewed and raw text and says there is no enhanced
+  version (or that there is none yet, while the run is still working). The
+  reading view's **enhanced** tab follows the same rule. When the transcript
+  and subtitle files would still call someone **Voice 2**, the menu says so
+  and, for anyone who can edit, links to the editor to name them. It says
+  nothing when every voice has a name.
+- **The plain-text reading copy in the download menu is laid out in speaker
+  turns** (#833), with a blank line between paragraphs, the same layout as the
+  Markdown reading copy. The menu link now asks for the `reading` profile
+  (see Added). A `txt` export without a style keeps one line per segment, on
+  every route and in the CLI.
+- **The reading view is titled with the recording's name** (#833), in the page
+  heading and the browser tab, instead of the run's short id.
 
 - **Calmer Runs, Settings, Explore, Home and Speakers pages** (UX audit, second
   batch). With AI clean-up switched off, the Runs page shows one quiet line

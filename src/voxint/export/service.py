@@ -21,10 +21,12 @@ from voxint.api.presentation import (
 from voxint.db.models import DiarizationTurn, PipelineRun, TranscriptSegment
 from voxint.export import (
     TranscriptFormat,
-    format_clock,
+    format_short_clock,
     render_transcript,
     to_markdown_turns,
     to_rttm,
+    to_txt_clock,
+    to_txt_reading,
     to_txt_turns,
 )
 from voxint.export.filler_lists import NO_FILLER_LIST, FillerList
@@ -40,8 +42,30 @@ class MarkdownStyle(enum.StrEnum):
     BLOCKS = "blocks"
 
 
+class TxtProfile(enum.StrEnum):
+    """Named, complete txt layouts (#833) that never combine with another style.
+
+    ``reading`` is a title line over the untimed speaker turns; ``clock`` is one
+    line per segment stamped with its ``m:ss`` start. Each fixes its own timing,
+    so the ``timestamps`` option does not change it.
+    """
+
+    READING = "reading"
+    CLOCK = "clock"
+
+
+ExportStyle = MarkdownStyle | TxtProfile
+
 # Transcript Markdown defaults to the shared reading layout.
 DEFAULT_MARKDOWN_STYLE = MarkdownStyle.TURNS
+
+# The accepted ``style`` values per format, in the order errors list them. txt
+# without a style keeps the original bracketed-seconds lines.
+MARKDOWN_STYLES: tuple[str, ...] = tuple(MarkdownStyle)
+TXT_STYLES: tuple[str, ...] = (MarkdownStyle.TURNS, *TxtProfile)
+
+# The txt styles that take the speaker-turn filters (fillers, repeats).
+_TXT_TURN_STYLES = (MarkdownStyle.TURNS, TxtProfile.READING)
 
 
 class ExportOptionError(ValueError):
@@ -72,11 +96,7 @@ class WordMarkPlacementError(Exception):
             TranscriptSegment.id.in_(self.segment_ids),
         ).order_by(TranscriptSegment.start_seconds)).all()
 
-        def clock(start: float) -> str:
-            hours, minutes, seconds = format_clock(start).strip("[]").split(":")
-            return f"{int(hours)}:{minutes}:{seconds}" if int(hours) else f"{minutes}:{seconds}"
-
-        clocks = ", ".join(dict.fromkeys(clock(start) for start in starts))
+        clocks = ", ".join(dict.fromkeys(format_short_clock(start) for start in starts))
         location = f"segments at {clocks}" if clocks else "some segments"
         super().__init__(
             f"The requested text cannot place the clean-up marks on {location}."
@@ -84,14 +104,20 @@ class WordMarkPlacementError(Exception):
         )
 
 
-def parse_style(raw: str | None, fmt: TranscriptFormat | None) -> MarkdownStyle | None:
-    """Resolve md/txt layouts and reject styles for other formats, including RTTM."""
+def parse_style(raw: str | None, fmt: TranscriptFormat | None) -> ExportStyle | None:
+    """Resolve md/txt layouts and reject styles for other formats, including RTTM.
+
+    txt takes ``turns`` or one named profile (:class:`TxtProfile`); md takes
+    ``turns`` or ``blocks``. One value per request: styles never compose.
+    """
     if raw in (None, ""):
         return DEFAULT_MARKDOWN_STYLE if fmt is TranscriptFormat.MARKDOWN else None
     if fmt is TranscriptFormat.TXT:
-        if raw == "turns":
+        if raw == MarkdownStyle.TURNS:
             return MarkdownStyle.TURNS
-        raise ExportOptionError(f"unknown style {raw!r} for txt; valid: turns")
+        if raw in tuple(TxtProfile):
+            return TxtProfile(raw)
+        raise ExportOptionError(f"unknown style {raw!r} for txt; valid: {', '.join(TXT_STYLES)}")
     if fmt is not TranscriptFormat.MARKDOWN:
         raise ExportOptionError("style applies to the md and txt formats only")
     try:
@@ -113,22 +139,22 @@ def _parse_turn_filter(
     name: str,
     raw: str | None,
     fmt: TranscriptFormat | None,
-    style: MarkdownStyle | None,
+    style: ExportStyle | None,
 ) -> bool:
     if raw in (None, ""):
         return False
-    if (
-        fmt not in (TranscriptFormat.MARKDOWN, TranscriptFormat.TXT)
-        or style is not MarkdownStyle.TURNS
+    if not (
+        (fmt is TranscriptFormat.MARKDOWN and style is MarkdownStyle.TURNS)
+        or (fmt is TranscriptFormat.TXT and style in _TXT_TURN_STYLES)
     ):
-        raise ExportOptionError(f"{name} applies to md turns and txt turns only")
+        raise ExportOptionError(f"{name} applies to md turns, txt turns and txt reading only")
     return parse_filter_value(name, raw)
 
 
 def parse_fillers(
     raw: str | None,
     fmt: TranscriptFormat | None,
-    style: MarkdownStyle | None,
+    style: ExportStyle | None,
 ) -> bool:
     """Validate the opt-in filler filter before loading any transcript data."""
     return _parse_turn_filter("fillers", raw, fmt, style)
@@ -137,14 +163,32 @@ def parse_fillers(
 def parse_repeats(
     raw: str | None,
     fmt: TranscriptFormat | None,
-    style: MarkdownStyle | None,
+    style: ExportStyle | None,
 ) -> bool:
     """Validate the opt-in repeated-word filter before loading any transcript data."""
     return _parse_turn_filter("repeats", raw, fmt, style)
 
 
+def recording_name(run: PipelineRun) -> str:
+    """The recording's display name: the frozen sidecar title, else the cleaned basename.
+
+    The reading view's heading and the txt ``reading`` profile's title line both
+    read it here, so they cannot disagree. Deterministic for a run: the
+    snapshot is frozen at submit, and whitespace runs (line breaks included)
+    collapse to one space.
+    """
+    return friendly_media_label(title_from_snapshot(run.sidecar), run.media_item.source_path)
+
+
+def _run_recording_name(session: Session, run_id: uuid.UUID) -> str:
+    run = session.get(PipelineRun, run_id)
+    if run is None:
+        raise ValueError(f"run {run_id} not found")
+    return recording_name(run)
+
+
 def export_title(session: Session, run_id: uuid.UUID) -> str:
-    """Use the frozen title or friendly source basename for the export header.
+    """Use :func:`recording_name` for the Markdown export header.
 
     A known recording date follows as ``<title> | <D Mon YYYY>``: the frozen
     sidecar ``recorded`` value first, else the source file's creation date. The
@@ -153,7 +197,7 @@ def export_title(session: Session, run_id: uuid.UUID) -> str:
     run = session.get(PipelineRun, run_id)
     if run is None:
         raise ValueError(f"run {run_id} not found")
-    title = friendly_media_label(title_from_snapshot(run.sidecar), run.media_item.source_path)
+    title = recording_name(run)
     recorded = recorded_from_snapshot(run.sidecar) or run.media_item.recorded_on
     return f"{title} | {format_recorded_date(recorded)}" if recorded is not None else title
 
@@ -198,7 +242,7 @@ def render_run_transcript(
     *,
     text: TranscriptText,
     timestamps: bool = True,
-    style: MarkdownStyle | None = None,
+    style: ExportStyle | None = None,
     translated_texts: Sequence[str] | None = None,
     fillers: FillerList | None = None,
     drop_repeats: bool = False,
@@ -219,7 +263,7 @@ def render_run_transcript_report(
     *,
     text: TranscriptText,
     timestamps: bool = True,
-    style: MarkdownStyle | None = None,
+    style: ExportStyle | None = None,
     translated_texts: Sequence[str] | None = None,
     fillers: FillerList | None = None,
     drop_repeats: bool = False,
@@ -230,6 +274,10 @@ def render_run_transcript_report(
     ``cleaned`` renders the #758 variant over the CORRECTED text: segment
     formats substitute its stored lines, and turns apply its deletions as omit
     marks so speaker attribution matches the reviewed turns export.
+
+    The txt ``reading`` profile takes the turns path (so the turn filters,
+    translations and the cleaned variant work as for ``turns``) and the
+    ``clock`` profile the segment path; both ignore ``timestamps``.
     """
     resolved = parse_style(style, fmt)
     if cleaned is not None and (
@@ -250,7 +298,9 @@ def render_run_transcript_report(
         if translated_texts is not None:
             raise ExportOptionError("repeats cannot be combined with a translation")
         parse_repeats("drop", fmt, resolved)
-    if fmt in (TranscriptFormat.MARKDOWN, TranscriptFormat.TXT) and resolved is MarkdownStyle.TURNS:
+    if fmt in (TranscriptFormat.MARKDOWN, TranscriptFormat.TXT) and resolved in (
+        MarkdownStyle.TURNS, TxtProfile.READING,
+    ):
         if cleaned is not None:
             turns = attributed_turns(session, run_id, text=text)
             try:
@@ -260,13 +310,14 @@ def render_run_transcript_report(
             except UnplaceableWordMarkError as exc:
                 raise TranslationMismatchError from exc
             paragraphs = layout_turns(filtered.turns)
-            content = (
-                to_txt_turns(paragraphs, timestamps=timestamps)
-                if fmt is TranscriptFormat.TXT
-                else to_markdown_turns(
+            if resolved is TxtProfile.READING:
+                content = to_txt_reading(_run_recording_name(session, run_id), paragraphs)
+            elif fmt is TranscriptFormat.TXT:
+                content = to_txt_turns(paragraphs, timestamps=timestamps)
+            else:
+                content = to_markdown_turns(
                     paragraphs, header=export_title(session, run_id), timestamps=timestamps,
                 )
-            )
             return RenderedTranscript(content, 0, 0, filtered.omitted)
         if translated_texts is None:
             turns = attributed_turns(session, run_id, text=text)
@@ -283,7 +334,9 @@ def render_run_transcript_report(
         except UnplaceableWordMarkError as exc:
             raise WordMarkPlacementError(session, exc) from exc
         paragraphs = layout_turns(filtered.turns)
-        if fmt is TranscriptFormat.TXT:
+        if resolved is TxtProfile.READING:
+            content = to_txt_reading(_run_recording_name(session, run_id), paragraphs)
+        elif fmt is TranscriptFormat.TXT:
             content = to_txt_turns(paragraphs, timestamps=timestamps)
         else:
             content = to_markdown_turns(
@@ -311,6 +364,8 @@ def render_run_transcript_report(
         lines = [
             replace(line, text=body) for line, body in zip(lines, translated_texts, strict=True)
         ]
+    if resolved is TxtProfile.CLOCK:
+        return RenderedTranscript(to_txt_clock(lines), 0, 0)
     return RenderedTranscript(render_transcript(lines, fmt, timestamps=timestamps), 0, 0)
 
 

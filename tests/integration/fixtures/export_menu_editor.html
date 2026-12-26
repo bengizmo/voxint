@@ -3,24 +3,28 @@
     <summary class="btn-download">Download transcript <kbd>d</kbd></summary>
     <div class="export-dropdown">
       <p class="muted text-sm">
-        Downloads the reviewed text. For enhanced or raw variants, expand
+        Downloads the reviewed text. For the transcriber's exact words, expand
         "Other text variants" below.
+      </p>
+      <p class="text-sm export-unnamed" role="note">
+        2 voices have no name yet, so the transcript and subtitle files call them S0 and S1.
+        <a href="#transcript-editor">Name them in the editor</a> to put real names in the download.
       </p>
       <p class="my-1">
         <a href="/runs/RUN_ID/transcript?read=1&amp;timestamps=false">Read on screen</a>
       </p>
       <ul class="export-format-list" aria-label="Export formats">
         <li>
-          <a href="/review/RUN_ID/export.txt?text=corrected&amp;timestamps=false" download>
+          <a href="/review/RUN_ID/export.txt?text=corrected&amp;style=reading" download>
             Reading copy <code>.txt</code>
           </a>
-          <span class="muted text-sm">Clean prose, no timestamps</span>
+          <span class="muted text-sm">The recording's name, then clean prose with no times</span>
         </li>
         <li>
-          <a href="/review/RUN_ID/export.txt?text=corrected" download>
+          <a href="/review/RUN_ID/export.txt?text=corrected&amp;style=clock" download>
             Timed transcript <code>.txt</code>
           </a>
-          <span class="muted text-sm">Every line stamped with start and end time</span>
+          <span class="muted text-sm">Each line starts with its time, such as 1:05</span>
         </li>
         <li>
           <a href="/review/RUN_ID/export.md?text=corrected&amp;timestamps=false" download>
@@ -64,50 +68,36 @@
         <summary class="text-sm">Other text variants</summary>
         <p class="muted text-sm">
           <strong>Reviewed</strong> is the text as you approved it.
-          <strong>Enhanced</strong> is the cleaned-up version before review.
           <strong>Raw</strong> is the exact words the transcriber produced.
+          There is no enhanced version: neither the language model nor your corrections list changed this run's words.
         </p>
         <ul class="export-format-list text-sm">
           <li>
             Reading copy <code>.txt</code>:
-            <a href="/review/RUN_ID/export.txt?text=enhanced&amp;timestamps=false" download>enhanced</a>
-            /
-            <a href="/review/RUN_ID/export.txt?text=raw&amp;timestamps=false" download>raw</a>
+            <a href="/review/RUN_ID/export.txt?text=raw&amp;style=reading" download>raw</a>
           </li>
           <li>
             Timed <code>.txt</code>:
-            <a href="/review/RUN_ID/export.txt?text=enhanced" download>enhanced</a>
-            /
-            <a href="/review/RUN_ID/export.txt?text=raw" download>raw</a>
+            <a href="/review/RUN_ID/export.txt?text=raw&amp;style=clock" download>raw</a>
           </li>
           <li>
             Markdown <code>.md</code> (reading copy):
-            <a href="/review/RUN_ID/export.md?text=enhanced&amp;timestamps=false" download>enhanced</a>
-            /
             <a href="/review/RUN_ID/export.md?text=raw&amp;timestamps=false" download>raw</a>
           </li>
           <li>
             Markdown <code>.md</code> (with times):
-            <a href="/review/RUN_ID/export.md?text=enhanced" download>enhanced</a>
-            /
             <a href="/review/RUN_ID/export.md?text=raw" download>raw</a>
           </li>
           <li>
             Subtitles <code>.srt</code>:
-            <a href="/review/RUN_ID/export.srt?text=enhanced" download>enhanced</a>
-            /
             <a href="/review/RUN_ID/export.srt?text=raw" download>raw</a>
           </li>
           <li>
             Subtitles <code>.vtt</code>:
-            <a href="/review/RUN_ID/export.vtt?text=enhanced" download>enhanced</a>
-            /
             <a href="/review/RUN_ID/export.vtt?text=raw" download>raw</a>
           </li>
           <li>
             Data <code>.json</code>:
-            <a href="/review/RUN_ID/export.json?text=enhanced" download>enhanced</a>
-            /
             <a href="/review/RUN_ID/export.json?text=raw" download>raw</a>
           </li>
         </ul>
