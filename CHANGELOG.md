@@ -16,6 +16,23 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   stamps the cut instead of deleting it, and a trigger keeps the cut's own
   columns unchangeable.
 
+- **"Possible missed speech" marks on vocabulary runs** (#837). With a
+  vocabulary, the transcription model sometimes skips speech in a part of the
+  recording. The whisper service now checks every part of a prompted decode and
+  reports it in an additive `missed_speech` response field, absent on
+  unprompted and sequential decodes so those responses stay byte-identical. The
+  editor marks lines that overlap a part with fewer than 1.5 words per second of
+  detected speech, with a **Listen from** button that plays the part from its
+  start; a flagged part that no line overlaps gets its own note. The run page
+  counts and lists the flagged parts. Measured through the shipped service on
+  one 12 GB GPU with one glossary, the shown rule caught 10 of 14 bad parts with
+  no false flag in 175 on the calibration clips, and 8 of 9 with no false flag
+  in 161 on 11 held-out clips. A second check (long gaps at a part's edges) is
+  recorded but not shown. The check never fails a transcription: if it breaks,
+  the service logs an error and leaves the field out. Nothing changes in the
+  text or exports. `/healthz` lists the check's version and thresholds;
+  `decode_config_hash` and contract `v1` are unchanged.
+
 - **The editor shows where the Markdown export will change speaker inside a
   line** (#742). The Markdown export and the reading view work out speakers
   word by word, so they can divide one transcribed line between two people.
@@ -76,6 +93,23 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   the line with the word nearest the boundary outlined, scrolled into view.
   The cut still waits for your click. Once the piece has a speaker, the card
   says who it went to and moves on to the voice's next turn.
+- **The download menu fits the recording** (#833). The enhanced downloads
+  show only when this recording has cleaned-up wording, from the language
+  model or your corrections list. A partly cleaned run still offers them. When
+  nothing changed the words, the enhanced copy would only repeat the raw one,
+  so the menu offers the reviewed and raw text and says there is no enhanced
+  version (or that there is none yet, while the run is still working). The
+  reading view's **enhanced** tab follows the same rule. When the transcript
+  and subtitle files would still call someone **Voice 2**, the menu says so
+  and, for anyone who can edit, links to the editor to name them. It says
+  nothing when every voice has a name.
+- **The plain-text reading copy in the download menu is laid out in speaker
+  turns** (#833), with a blank line between paragraphs, the same layout as the
+  Markdown reading copy. The menu link now asks for `style=turns`. No export
+  output changes: a `txt` export without a style keeps one line per segment,
+  on every route and in the CLI.
+- **The reading view is titled with the recording's name** (#833), in the page
+  heading and the browser tab, instead of the run's short id.
 
 - **Calmer Runs, Settings, Explore, Home and Speakers pages** (UX audit, second
   batch). With AI clean-up switched off, the Runs page shows one quiet line

@@ -217,6 +217,12 @@ def _existing_identity(emission: Emission) -> _Identity:
     return ("speaker", str(speaker_id)), segment_speaker(override, emission.seg)
 
 
+def emission_identity(emission: Emission) -> tuple[IdentityKey, str]:
+    """The identity and display name a segment-level export prints for one
+    emission: the same key a turn carries, so both layouts compare alike."""
+    return _existing_identity(emission)
+
+
 @dataclass(frozen=True)
 class _Unit:
     """Verbatim grouped tokens with a half-open range in the parent's words."""

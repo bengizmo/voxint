@@ -319,3 +319,115 @@ it("falls back to the piece's speaker when the line's name is missing", () => {
     screen.getByRole("button", { name: 'Speaker for "First part"' }).textContent,
   ).toContain("Same as the line: Alice");
 });
+
+// #837: "possible missed speech". A line overlapping a flagged window gets the
+// plain note, and its button plays the window from the WINDOW start, which is
+// before the line's own (restored) start. Lines elsewhere stay unmarked.
+const flaggedLines = [
+  { start: 0, end: 8, text: "Before" },
+  { start: 12.66, end: 18.5, text: "Inside" },
+  { start: 20, end: 28, text: "After" },
+].map((line, index) => ({
+  ...splitPart, ...line, segmentId: `seg-${index}`, sourceSegmentId: `seg-${index}`,
+  wordStart: null, wordEnd: null,
+})) satisfies Segment[];
+
+const NOTE_TEXT = /An automatic check found less transcript than the detected speech/;
+
+it("marks only the lines that overlap a flagged window", () => {
+  render(<TranscriptPlayer
+    runId="run" mediaUrl="/audio" segments={flaggedLines}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 30 }}
+    lowConfidenceThreshold={0.5}
+    missedSpeechWindows={[{ start: 10, end: 19 }]}
+  />);
+  const notes = screen.getAllByRole("note").filter((n) => NOTE_TEXT.test(n.textContent ?? ""));
+  expect(notes).toHaveLength(1);
+  expect(notes[0].closest("p.tp-line")?.textContent).toContain("Inside");
+  expect(notes[0].textContent).toContain("Possible missed speech.");
+  expect(notes[0].textContent).toContain("this may be a false alarm");
+});
+
+it("plays the flagged part from the window start, not the line start", () => {
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  const select = vi.fn();
+  const { container } = render(<TranscriptPlayer
+    runId="run" mediaUrl="/audio" segments={flaggedLines}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 30 }}
+    lowConfidenceThreshold={0.5}
+    onSegmentSelect={select}
+    missedSpeechWindows={[{ start: 10, end: 19 }]}
+  />);
+  const audio = container.querySelector("audio") as HTMLAudioElement;
+  const jump = screen.getByRole("button", { name: "Listen to the flagged part from 0:10 to 0:19" });
+  expect(jump.textContent).toBe("Listen from 0:10");
+  fireEvent.click(jump);
+  expect(play).toHaveBeenCalledTimes(1);
+  expect(audio.currentTime).toBe(10);
+  // The click stays off the line's own play-and-select handler.
+  expect(select).not.toHaveBeenCalled();
+  play.mockRestore();
+});
+
+it("disables the jump when playback is not trusted", () => {
+  render(<TranscriptPlayer
+    runId="run" mediaUrl="/audio" segments={flaggedLines}
+    capability={{
+      seekEnabled: false,
+      reasons: [{ code: "media_missing", message: "The audio file is missing." }],
+      mediaDuration: null,
+    }}
+    lowConfidenceThreshold={0.5}
+    missedSpeechWindows={[{ start: 10, end: 19 }]}
+  />);
+  const jump = screen.getByRole("button", { name: /Listen to the flagged part/ });
+  expect((jump as HTMLButtonElement).disabled).toBe(true);
+  expect(jump.getAttribute("title")).toBe("The audio file is missing.");
+});
+
+it("renders no note when nothing is flagged", () => {
+  render(<TranscriptPlayer
+    runId="run" mediaUrl="/audio" segments={flaggedLines}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 30 }}
+    lowConfidenceThreshold={0.5}
+  />);
+  expect(screen.queryByText(NOTE_TEXT)).toBeNull();
+});
+
+it("gives a window's later lines the short marker, not the sentence again", () => {
+  render(<TranscriptPlayer
+    runId="run" mediaUrl="/audio" segments={flaggedLines}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 30 }}
+    lowConfidenceThreshold={0.5}
+    missedSpeechWindows={[{ start: 10, end: 27 }]}
+  />);
+  const notes = [...document.querySelectorAll("p.tp-line .tp-missed-speech")];
+  expect(notes).toHaveLength(2);
+  expect(notes[0].closest("p.tp-line")?.textContent).toContain("Inside");
+  expect(notes[0].textContent).toMatch(NOTE_TEXT);
+  expect(notes[1].closest("p.tp-line")?.textContent).toContain("After");
+  expect(notes[1].textContent).not.toMatch(NOTE_TEXT);
+  expect(notes[1].textContent).toContain("Possible missed speech.");
+  // Both still carry the jump to the window start.
+  expect(screen.getAllByRole("button", { name: "Listen to the flagged part from 0:10 to 0:27" }))
+    .toHaveLength(2);
+});
+
+it("lists a flagged part no line overlaps on its own, with a working jump", () => {
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  const { container } = render(<TranscriptPlayer
+    runId="run" mediaUrl="/audio" segments={flaggedLines}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 30 }}
+    lowConfidenceThreshold={0.5}
+    missedSpeechWindows={[{ start: 8.5, end: 11.5 }]}
+  />);
+  expect(document.querySelectorAll("p.tp-line .tp-missed-speech")).toHaveLength(0);
+  const note = container.querySelector(".tp-missed-speech-unmatched");
+  expect(note?.getAttribute("role")).toBe("note");
+  expect(note?.textContent).toContain("Possible missed speech.");
+  expect(note?.textContent).toContain("that no transcript line covers");
+  fireEvent.click(screen.getByRole("button", { name: "Listen to the flagged part from 0:08 to 0:11" }));
+  expect(play).toHaveBeenCalledTimes(1);
+  expect((container.querySelector("audio") as HTMLAudioElement).currentTime).toBe(8.5);
+  play.mockRestore();
+});

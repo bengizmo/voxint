@@ -26,6 +26,15 @@
   <dt>Current stage</dt>
   <dd>{{ humanize_stage(run.current_stage) if run.current_stage else "Not started" }}</dd>
   {% endif %}
+  {# #837: the flagged count is the one part of the check an operator acts on,
+     so it shows here; the full card stays under Technical details. #}
+  {% if missed_speech and missed_speech.flagged %}
+  {% set n_flagged = missed_speech.flagged|length %}
+  <dt>Possible missed speech</dt>
+  <dd id="missed-speech-summary">{{ n_flagged }} {{ "part" if n_flagged == 1 else "parts" }}
+    flagged. The editor marks the lines {{ "it overlaps" if n_flagged == 1 else "they overlap" }};
+    listen to check.</dd>
+  {% endif %}
 </dl>
 
 {% if run.error %}
@@ -424,6 +433,42 @@ not that every term was spelled this way.</p>
 vocabulary, or it finished before Voxint began recording the applied glossary.</p>
 {% endif %}
 </section>
+
+{# Possible missed speech (issue #837): with a vocabulary, the transcription
+   model sometimes returns much less text than a part of the recording holds.
+   The whisper service checks each part it decoded; this card counts the parts
+   it flagged. Shown only when the check ran (vocabulary runs). The transcript
+   marks the lines themselves. #}
+{% if missed_speech %}
+<section class="card" id="missed-speech">
+<h2>Possible missed speech</h2>
+{% if missed_speech.status == "malformed" %}
+<p class="oc-muted">The transcription service sent a result for this check that
+Voxint could not read, so no part of this recording is flagged.</p>
+{% elif missed_speech.flagged %}
+{% set n = missed_speech.flagged|length %}
+<p>An automatic check found less transcript than the detected speech in
+<strong>{{ n }} {{ "part" if n == 1 else "parts" }}</strong> of this recording
+(out of {{ missed_speech.windows_checked }} checked). The editor marks the lines
+{{ "it overlaps" if n == 1 else "they overlap" }}, and lists on its own any
+flagged part that no line covers. Listen to check; some flags may be false
+alarms.</p>
+<p class="oc-muted">Flagged parts:</p>
+<ul id="missed-speech-parts">
+{% for part in missed_speech.flagged %}
+  <li>{{ part.label }}</li>
+{% endfor %}
+</ul>
+{% else %}
+{% set c = missed_speech.windows_checked %}
+<p>An automatic check found no part of this recording with less transcript than
+the detected speech ({{ c }} {{ "part" if c == 1 else "parts" }} checked).</p>
+{% endif %}
+<p class="oc-muted">The check runs only on recordings transcribed with a
+vocabulary, which can make the model skip speech. It changes nothing in the
+transcript or the exports, and it can miss some skipped speech.</p>
+</section>
+{% endif %}
 
 {# Detected language (issue #124): what whisper decided when it transcribed this
    run. The score is whisper's own detection probability, shown with honest
