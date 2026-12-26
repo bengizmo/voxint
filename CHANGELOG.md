@@ -291,6 +291,9 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   languages get built-in lists once native speakers have reviewed them.
 
 ### Fixed
+- **The download menu's timed .txt hint shows the time the way the file
+  does.** It said "such as 1:05", but each line of the `clock` layout starts
+  with the time in brackets, such as `[1:05]`.
 - **Undoing a new person's enrollment now honours the undo window.** The
   server accepted an enroll undo at any time after the toast closed; it now
   refuses one past `UNDO_GRACE_SECONDS`, as the other undos do.
