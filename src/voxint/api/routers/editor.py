@@ -16,7 +16,6 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from voxint.adjudication.naming import display_qualifiers
 from voxint.adjudication.resolver import label_states
 from voxint.adjudication.review_state import verified_progress
 from voxint.adjudication.slots import (
@@ -30,9 +29,9 @@ from voxint.adjudication.slots import (
 from voxint.adjudication.transcript import (
     TranscriptText,
     attributed_transcript,
-    label_display_name,
 )
 from voxint.adjudication.turns import load_turn_inputs, project_turns, segment_turn_slices
+from voxint.adjudication.voice_names import run_voice_names
 from voxint.api.annotation_view import annotation_limits, annotations_payload
 from voxint.api.csrf import (
     CSRF_ANNOTATION_TAGS,
@@ -224,12 +223,12 @@ def media_detail_page(
             island_props["annotationTags"] = ann_payload["tags"]
             island_props["annotationLimits"] = annotation_limits()
             states = label_states(session, run_id, gates=gates_from_settings(settings))
-            heard = heard_name_payloads(session, selected_run_obj, states, settings, lines)
-            qualifiers = display_qualifiers(session, states)
+            names = run_voice_names(session, run_id, states=states)
+            heard = heard_name_payloads(session, selected_run_obj, states, settings, lines, names)
             island_props["labelStates"] = [
                 {
                     "label": s.label,
-                    "displayName": label_display_name(s, s.label),
+                    "displayName": names.label(s, s.label),
                     "paletteIndex": palette.get(s.label),
                     "turnCount": s.turn_count,
                     "totalSeconds": s.total_seconds,
@@ -255,7 +254,7 @@ def media_detail_page(
                     "matchVoteAgreement": s.match_vote_agreement,
                     "matchEligibleSeconds": s.match_eligible_seconds,
                     "heardName": heard.get(s.label),
-                    "displayQualifier": qualifiers.get(s.label),
+                    "displayQualifier": names.label_qualifier(s),
                 }
                 for s in states
             ]

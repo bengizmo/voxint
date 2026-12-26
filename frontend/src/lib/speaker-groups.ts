@@ -29,6 +29,58 @@ export const NAMED_RESOLUTIONS: ReadonlySet<string> = new Set([
   "auto_enroll",
 ]);
 
+// The word the server adds to a roster voice's shown name while another voice
+// in the same recording reads the same (#846): "Voice 2 (saved voice)".
+const SAVED_VOICE_SUFFIX = " (saved voice)";
+
+/**
+ * The name a label's own lines show (no per-line override): the server's
+ * displayName for a voice that resolves to a named speaker, qualifier
+ * included, else the stored speaker name. A line showing anything else is a
+ * per-line override. Without a clash this is exactly the speaker's name.
+ */
+export function labelLineName(state: LabelStateShape): string | null {
+  return NAMED_RESOLUTIONS.has(state.resolution) && state.speakerName != null
+    ? state.displayName
+    : state.speakerName;
+}
+
+/**
+ * The roster id a line's shown name stands for, for payloads without line
+ * ids only, and never a guess. The name must match a roster speaker exactly,
+ * and when it ends in "(saved voice)" the name without that tail must not be
+ * a different speaker: either could be the one shown, since a clash adds the
+ * tail and a name stored before such names were refused can carry it (#846).
+ */
+export function rosterIdForShownName(
+  idByName: ReadonlyMap<string, string>,
+  shown: string,
+): string | null {
+  const exact = idByName.get(shown);
+  if (exact === undefined) return null;
+  if (shown.endsWith(SAVED_VOICE_SUFFIX)) {
+    const base = idByName.get(shown.slice(0, -SAVED_VOICE_SUFFIX.length));
+    if (base !== undefined && base !== exact) return null;
+  }
+  return exact;
+}
+
+export interface LineSpeakerIds {
+  wordRangeSpeakerId: string | null;
+  segmentSpeakerId?: string | null;
+}
+
+/**
+ * The speaker id a line's own override names: the piece's word-range
+ * override, else the whole-line override. null means the line follows its
+ * label; undefined means the payload predates segmentSpeakerId and only the
+ * shown name can tell.
+ */
+export function overrideSpeakerId(line: LineSpeakerIds): string | null | undefined {
+  if (line.wordRangeSpeakerId) return line.wordRangeSpeakerId;
+  return line.segmentSpeakerId;
+}
+
 export function groupSpeakers<S extends PickerSpeaker>(
   speakers: readonly S[],
   labelStates: readonly LabelStateShape[],
@@ -36,14 +88,17 @@ export function groupSpeakers<S extends PickerSpeaker>(
     speaker: string;
     label: string | null;
     wordRangeSpeakerId: string | null;
+    segmentSpeakerId?: string | null;
   }[],
 ): SpeakerGroup<S>[] {
   const present = new Set<string>();
   for (const state of labelStates) {
     if (state.speakerId && NAMED_RESOLUTIONS.has(state.resolution)) present.add(state.speakerId);
   }
-  // A line showing another name than its voice's is a per-line override; it
-  // maps to the roster by that name. Lines of unnamed voices never map by
+  // A line maps to its override's speaker by id. Only an older payload
+  // without segmentSpeakerId falls back to names: a line showing another name
+  // than its voice's is a per-line override and maps to the roster by that
+  // name. Lines of unnamed voices never map by
   // name, so this recording's "Voice 2" cannot claim a roster "Voice 2". A
   // name two roster speakers share, or a placeholder's name, is ambiguous and
   // maps to no one.
@@ -58,10 +113,12 @@ export function groupSpeakers<S extends PickerSpeaker>(
       .map((speaker) => [speaker.displayName, speaker.id]),
   );
   for (const segment of segments) {
-    if (segment.wordRangeSpeakerId) present.add(segment.wordRangeSpeakerId);
+    const byId = overrideSpeakerId(segment);
+    if (byId) present.add(byId);
+    if (byId !== undefined) continue;
     const voiceName = segment.label != null ? shown.get(segment.label) : undefined;
     if (voiceName !== undefined && segment.speaker !== voiceName) {
-      const id = idByName.get(segment.speaker);
+      const id = rosterIdForShownName(idByName, segment.speaker);
       if (id) present.add(id);
     }
   }

@@ -26,6 +26,7 @@ from voxint.adjudication.ledger import record_decision
 from voxint.adjudication.resolver import label_states
 from voxint.adjudication.review_state import set_correction
 from voxint.adjudication.transcript import TranscriptText, attributed_transcript
+from voxint.adjudication.voice_names import run_voice_names
 from voxint.api.app import create_app
 from voxint.api.csrf import CSRF_CLAIM, mint_csrf_token
 from voxint.api.heard_names_view import heard_name_payloads
@@ -333,11 +334,14 @@ def test_a_confirmable_match_blocks_the_button(
             ]
 
         lines = attributed_transcript(session, run_id, text=TranscriptText.CORRECTED)
-        other = heard_name_payloads(session, run, _with_candidate(sam, "Sam"), settings, lines)
+        names = run_voice_names(session, run_id)
+        other = heard_name_payloads(
+            session, run, _with_candidate(sam, "Sam"), settings, lines, names
+        )
         assert other["SPEAKER_00"]["blocked"] == "voice_match"
         # The match already is the heard name: Confirm names them, the line backs it.
         same = heard_name_payloads(
-            session, run, _with_candidate(priya, "priya"), settings, lines
+            session, run, _with_candidate(priya, "priya"), settings, lines, names
         )
         assert same["SPEAKER_00"]["blocked"] == "voice_agrees"
 

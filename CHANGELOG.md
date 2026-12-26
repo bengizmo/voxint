@@ -52,7 +52,24 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   takes its fingerprint as `naming_expected`; a stale or missing one is a 409
   marked `X-Voxint-Conflict: naming-plan` carrying the fresh plan, or a null
   plan when the merge would rename no voice now.
-
+- **Two voices in one recording no longer read the same name** (#846). A
+  voice this recording numbers "Voice 2" could sit next to a saved "Voice 2"
+  from another recording, and the transcript, the editor and every download
+  printed both as "Voice 2". The saved one now reads "Voice 2 (saved voice)"
+  everywhere: the voice cards, the transcript and editor lines, the txt, md,
+  srt, vtt and json downloads, `/api/v1` and `voxint speakers name`. The same
+  holds for a person someone named "Voice 2", and for two saved voices whose
+  names differ only in case (the automatic one is marked). The mark shows
+  only while the clash lasts. Stored names do not change and nothing is
+  migrated. Recordings without a clash export exactly as before; a clashing
+  recording's summaries and topic lists show as out of date once. RTTM keeps
+  raw labels. In `voxint speakers name`, the plain "Voice 2" is still refused
+  as ambiguous in a clash, and the refusal shows both voices as listed;
+  "Voice 2 (saved voice)" picks the saved one, and as a new name joins it. No
+  naming path, in the console or the CLI, accepts a new name ending in
+  "(saved voice)". A search index built before this keeps a clashing
+  recording's old speaker labels until it is rebuilt, and a quote saved
+  during a clash keeps the name it showed then, mark included.
 - **The Mac (metal tier) whisper install pins its speech-detection, decode
   and tokenizer libraries** (#860). Its environment now pins onnxruntime
   1.32.0, av 18.1.1 and tokenizers 0.23.3 beside ctranslate2, the versions the

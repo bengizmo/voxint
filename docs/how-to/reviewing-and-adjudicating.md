@@ -299,7 +299,13 @@ create a second person with that name. It offers a **Choose Priya** button
 instead, which assigns the voice to that person.
 
 When a saved voice and another voice in the same recording would both read
-**Voice 2**, the saved one is marked **(saved voice)** on its card.
+**Voice 2**, the saved one reads **Voice 2 (saved voice)**: on its card, on its
+lines in the transcript, and in every download. The voice that keeps the plain
+**Voice 2** is the one this recording numbered itself. The mark only appears
+while the two names match. Name either voice and it goes away. Your saved names
+never change, so nothing needs undoing. Because the mark is added on screen, a
+name you type can't end in **(saved voice)**: Voxint asks you to choose another,
+and **Rename** always starts from the saved name without the mark.
 
 Open **Your rulings** to see rows with a **your ruling** pill. They read the
 person's name with **Your ruling.**, **Left out** with **Your ruling: not a

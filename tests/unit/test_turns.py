@@ -24,6 +24,7 @@ from voxint.adjudication.turns import (
     project_turns,
     segment_turn_slices,
 )
+from voxint.adjudication.voice_names import VoiceNames
 from voxint.db.models import AdjudicationDecision, SegmentReviewState, TranscriptSegment
 from voxint.export import to_markdown_turns
 from voxint.export.reading import layout_turns
@@ -83,7 +84,7 @@ def emission(
         diarization_label=label,
         words=[{"word": t, "start": start + i, "end": start + i + 1} for i, t in enumerate(tokens)],
     )
-    return Emission(seg, None, None, STATES.get(label or ""), None, None, None)
+    return Emission(seg, None, None, STATES.get(label or ""), None, None, None, VoiceNames())
 
 
 def override(label: str) -> SegmentOverride:

@@ -22,9 +22,9 @@ from sqlalchemy import case, func
 from sqlalchemy import select as sa_select
 from sqlalchemy.orm import Session
 
-from voxint.adjudication.naming import auto_created_speaker_ids
 from voxint.adjudication.resolver import review_needed_label_count
 from voxint.adjudication.review_scope import counts_toward_review
+from voxint.adjudication.voice_names import auto_created_speaker_ids
 from voxint.api.presentation import title_from_snapshot
 from voxint.db.models import (
     MediaItem,

@@ -8,6 +8,10 @@ export interface SpeakerAssignPopoverProps {
   anchorRect: DOMRect;
   currentSpeaker: string;
   currentSpeakerId: string | null;
+  // The speaker's stored name, which Rename starts from and names. The line
+  // may show it with a "(saved voice)" qualifier (#846), which is never part
+  // of a name. Defaults to currentSpeaker.
+  renameFrom?: string;
   currentLabel: string | null;
   resolved: boolean;
   labelSegmentCount: number;
@@ -85,6 +89,7 @@ export function SpeakerAssignPopover({
   anchorRect,
   currentSpeaker,
   currentSpeakerId,
+  renameFrom = currentSpeaker,
   currentLabel,
   resolved,
   labelSegmentCount,
@@ -111,7 +116,7 @@ export function SpeakerAssignPopover({
     resolved ? "segment" : "label",
   );
   const [renaming, setRenaming] = useState(false);
-  const [name, setName] = useState(currentSpeaker);
+  const [name, setName] = useState(renameFrom);
   const [creating, setCreating] = useState(false);
   // The other-recordings group starts expanded when it is the only comparison
   // on offer, collapsed under the in-recording list otherwise. null = the
@@ -334,7 +339,7 @@ export function SpeakerAssignPopover({
                 onClose();
               }}
             >
-              <label htmlFor={`${uid}-name`}>Rename “{currentSpeaker}”</label>
+              <label htmlFor={`${uid}-name`}>Rename “{renameFrom}”</label>
               <input
                 ref={renameRef}
                 id={`${uid}-name`}
@@ -375,11 +380,11 @@ export function SpeakerAssignPopover({
               className="sp-action"
               disabled={busy}
               onClick={() => {
-                setName(currentSpeaker);
+                setName(renameFrom);
                 setRenaming(true);
               }}
             >
-              ✎ Rename “{currentSpeaker}”…
+              ✎ Rename “{renameFrom}”…
             </button>
           ))}
         <button

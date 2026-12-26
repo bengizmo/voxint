@@ -23,6 +23,7 @@ from tests.integration.test_review_api import _CSRF_KEY, claim_token
 from tests.integration.test_shared_naming import (
     WINDOWS,
     _seed_completed_run,
+    case_twins,
     client,  # noqa: F401
     confirmed,
     name,
@@ -426,6 +427,11 @@ def test_cli_json_errors_are_json(
     with session_factory() as s:
         run, _placeholder, _ = placeholder_in(s, name="Voice 2", linked_runs=0)
     assert main(["speakers", "name", str(run), "Voice 2", "Priya", "--json"]) == 2
+    body = json.loads(capsys.readouterr().out)
+    assert body["applied"] is False and "ambiguous" in body["error"]
+    with session_factory() as s:
+        twins = case_twins(s)
+    assert main(["speakers", "name", str(twins), "priya", "Sam", "--json"]) == 2
     body = json.loads(capsys.readouterr().out)
     assert body["applied"] is False and "ambiguous" in body["error"]
 

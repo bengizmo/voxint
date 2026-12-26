@@ -35,7 +35,7 @@ from voxint.speakers.matching import (
 from voxint.speakers.roster import (
     describe_name_owner,
     is_active,
-    normalize_display_name,
+    new_display_name,
 )
 
 
@@ -66,7 +66,7 @@ def enroll_new_speaker(
     Caller owns the transaction: everything here commits or rolls back as one.
     """
     try:
-        name = normalize_display_name(display_name)
+        name = new_display_name(display_name)
     except ValueError as exc:
         raise EnrollmentError(str(exc)) from exc
 

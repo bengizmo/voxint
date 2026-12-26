@@ -27,13 +27,11 @@ from tests.integration.test_speaker_enrollment import GATES, add_turn, make_comp
 from tests.integration.test_speakers_name_cli import cli_db, rule  # noqa: F401
 from voxint.adjudication.ledger import record_decision
 from voxint.adjudication.naming import (
-    SAVED_VOICE_QUALIFIER,
     NameTakenError,
     NamingConfirmRequired,
     NamingError,
     NamingPlanChanged,
     UndoWindows,
-    display_qualifiers,
     is_placeholder,
     name_label,
     plan_naming,
@@ -43,6 +41,7 @@ from voxint.adjudication.naming import (
 )
 from voxint.adjudication.resolver import Resolution, label_states
 from voxint.adjudication.undo import UndoDriftError, UndoError, UndoExpiredError, undo_enrollment
+from voxint.adjudication.voice_names import SAVED_VOICE_QUALIFIER, run_voice_names
 from voxint.api.app import create_app
 from voxint.api.csrf import CSRF_CLAIM, CSRF_ROSTER_RENAME, mint_csrf_token
 from voxint.cli import main
@@ -590,8 +589,9 @@ def test_search_index_labels_follow_rename_and_undo(
         _index_run(s, run)
         _index_run(s, other)
         s.commit()
-        # #846: SPEAKER_01 is unnamed, so it also reads "Voice 2".
-        assert _labels(s, run) == ["Voice 2", "Voice 3", "Voice 2"]
+        # #846: SPEAKER_01 is unnamed, so it also reads "Voice 2" and the
+        # saved voice carries the qualifier until the clash ends.
+        assert _labels(s, run) == ["Voice 2 (saved voice)", "Voice 3", "Voice 2"]
         outcome = confirmed(s, run, "Priya")
         s.commit()
         # Only the renamed voice's chunk changes; the namesake keeps its label.
@@ -599,8 +599,8 @@ def test_search_index_labels_follow_rename_and_undo(
         assert _labels(s, other) == ["Priya", "Voice 3", "Voice 2"]
         undo(s, outcome.event_id, run_id=run)
         s.commit()
-        assert _labels(s, run) == ["Voice 2", "Voice 3", "Voice 2"]
-        assert _labels(s, other) == ["Voice 2", "Voice 3", "Voice 2"]
+        assert _labels(s, run) == ["Voice 2 (saved voice)", "Voice 3", "Voice 2"]
+        assert _labels(s, other) == ["Voice 2 (saved voice)", "Voice 3", "Voice 2"]
 
 
 def test_regrouped_paragraphs_are_left_for_the_next_rebuild(
@@ -608,9 +608,25 @@ def test_regrouped_paragraphs_are_left_for_the_next_rebuild(
 ) -> None:
     with session_factory() as s:
         # SPEAKER_00 (placeholder "Voice 2") and SPEAKER_01 (unnamed, "Voice 2")
-        # are neighbours: one paragraph before the rename, two after.
+        # are neighbours. An index built before #846 merged them into one
+        # "Voice 2" paragraph; the transcript now reads two, so the chunk maps
+        # to no paragraph and the rename leaves it for the next rebuild.
         run, _placeholder, _ = placeholder_in(s, name="Voice 2", linked_runs=0)
-        _index_run(s, run)
+        s.add(
+            SegmentEmbedding(
+                pipeline_run_id=run,
+                embedding_space=EMBEDDING_SPACE,
+                generation=1,
+                chunk_index=0,
+                start_seconds=0.0,
+                end_seconds=2.0,
+                speaker_label="Voice 2",
+                text_rendering="raw",
+                chunk_text="hello hi",
+                content_hash=hashlib.sha256(b"hello hi").hexdigest(),
+                embedding=[1.0] + [0.0] * (TEXT_EMBEDDING_DIM - 1),
+            )
+        )
         s.commit()
         assert _labels(s, run) == ["Voice 2"]
         confirmed(s, run, "Priya")
@@ -638,12 +654,14 @@ def test_qualifier_marks_the_saved_voice_in_a_clash(
 ) -> None:
     with session_factory() as s:
         run, _placeholder, _ = placeholder_in(s, name="Voice 2", linked_runs=0)
-        assert display_qualifiers(s, label_states(s, run)) == {
-            "SPEAKER_00": SAVED_VOICE_QUALIFIER
+        names = run_voice_names(s, run)
+        assert {st.label: names.label_qualifier(st) for st in label_states(s, run)} == {
+            "SPEAKER_00": SAVED_VOICE_QUALIFIER,
+            "SPEAKER_01": None,
         }
         confirmed(s, run, "Priya")
         s.commit()
-        assert display_qualifiers(s, label_states(s, run)) == {}
+        assert run_voice_names(s, run).qualifiers == {}
 
 
 def test_name_events_are_append_only(session_factory: sessionmaker[Session]) -> None:
@@ -664,6 +682,19 @@ def test_name_events_are_append_only(session_factory: sessionmaker[Session]) -> 
 # ---- CLI --------------------------------------------------------------------
 
 
+def case_twins(s: Session) -> uuid.UUID:
+    """A run whose two voices are people named "Priya" and "priya": shown
+    names that differ only in case, which the qualifier leaves alone (#846)."""
+    run = _seed_completed_run(s)
+    upper, lower = Speaker(display_name="Priya"), Speaker(display_name="priya")
+    s.add_all([upper, lower])
+    s.flush()
+    rule(s, run, upper, Decision.ASSIGN)
+    rule(s, run, lower, Decision.ASSIGN, label="SPEAKER_01")
+    s.commit()
+    return run
+
+
 def test_cli_refuses_casefold_ambiguity_even_everywhere(
     session_factory: sessionmaker[Session], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -672,8 +703,23 @@ def test_cli_refuses_casefold_ambiguity_even_everywhere(
     for voice in ("Voice 2", "voice 2"):
         assert main(["speakers", "name", str(run), voice, "Priya", "--everywhere"]) == 2
         out = capsys.readouterr().out
-        assert "ambiguous" in out and 'SPEAKER_00 "Voice 2"' in out
+        # #846: the list shows each voice as the console does.
+        assert "ambiguous" in out and 'SPEAKER_00 "Voice 2 (saved voice)"' in out
         assert 'SPEAKER_01 "Voice 2"' in out
+
+
+def test_cli_refuses_case_twins_in_any_case(
+    session_factory: sessionmaker[Session], capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Two shown names that differ only in case get no qualifier and stay
+    # ambiguous, in any case typed.
+    with session_factory() as s:
+        run = case_twins(s)
+    for voice in ("Priya", "priya", "PRIYA"):
+        assert main(["speakers", "name", str(run), voice, "Sam", "--everywhere"]) == 2
+        out = capsys.readouterr().out
+        assert "ambiguous" in out and 'SPEAKER_00 "Priya"' in out
+        assert 'SPEAKER_01 "priya"' in out
 
 
 def test_cli_json_plan_then_everywhere_then_undo(

@@ -65,12 +65,8 @@ from voxint.adjudication.attribution import (
 )
 from voxint.adjudication.resolver import LabelState, Resolution, label_states
 from voxint.adjudication.splits import WordToken, reconcatenates, validated_words
-from voxint.adjudication.transcript import (
-    TranscriptText,
-    label_display_name,
-    resolve_body,
-    segment_speaker,
-)
+from voxint.adjudication.transcript import TranscriptText, resolve_body
+from voxint.adjudication.voice_names import VoiceNames
 from voxint.db.models import DiarizationTurn
 
 
@@ -190,7 +186,9 @@ def join_pieces(pieces: Iterable[TurnPiece]) -> str:
     return "".join(out)
 
 
-def _label_identity(state: LabelState | None, label: str | None) -> _Identity:
+def _label_identity(
+    names: VoiceNames, state: LabelState | None, label: str | None
+) -> _Identity:
     """Mirror the label branch of winning_attribution with display annotations."""
     key: IdentityKey
     resolution = state.resolution if state else Resolution.UNRESOLVED
@@ -203,18 +201,20 @@ def _label_identity(state: LabelState | None, label: str | None) -> _Identity:
         key = ("speaker", str(state.speaker_id))
     else:
         key = ("label", label or "", resolution.value)
-    return key, label_display_name(state, label)
+    return key, names.label(state, label)
 
 
 def _existing_identity(emission: Emission) -> _Identity:
     """Use range > segment > label precedence for an emission's fallback."""
     scope, _, speaker_id, _ = winning_attribution(emission)
     if scope is AttributionScope.LABEL:
-        return _label_identity(emission.label_state, emission.seg.diarization_label)
+        return _label_identity(
+            emission.names, emission.label_state, emission.seg.diarization_label
+        )
     override = emission.range_override or emission.seg_override
     if override is None:
         raise RuntimeError("an override scope won without an override on the emission")
-    return ("speaker", str(speaker_id)), segment_speaker(override, emission.seg)
+    return ("speaker", str(speaker_id)), emission.names.override(override, emission.seg)
 
 
 def emission_identity(emission: Emission) -> tuple[IdentityKey, str]:
@@ -462,7 +462,9 @@ def project_turns(
         for unit in units:
             label = lookup.label(unit)
             supported.append(
-                _label_identity(states.get(label), label) if label is not None else None
+                _label_identity(emission.names, states.get(label), label)
+                if label is not None
+                else None
             )
         prepared.append(
             _EmissionUnits(

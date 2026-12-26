@@ -941,6 +941,34 @@ Every run's speaker-attributed transcript exports in six formats, from the CLI
 or over HTTP. Both paths share the same formatters, so a downloaded file and a
 piped export are byte-identical.
 
+**Voice names that clash (#846).** Every reader of a run's speaker names (the
+transcript, the editor and its JSON, every export format except `rttm`, the run
+assets' source and hash, the search index, `/api/v1` and `voxint speakers
+name`) goes through one function, `voxint.adjudication.voice_names`. When two
+voices in one run would read the same, compared with `str.casefold`, it adds a
+qualifier to the roster side:
+
+| Voices that read the same | Shown |
+|---|---|
+| An unnamed label ("Voice 2" from `SPEAKER_01`) and a roster speaker named "Voice 2" (a placeholder or a person's chosen name) | the label keeps `Voice 2`; every such roster speaker shows `Voice 2 (saved voice)` |
+| Only roster speakers, an unnamed auto-saved placeholder among them (stored names are unique, so they differ in case) | the placeholder shows `(saved voice)`; a name a person chose stays plain |
+| Only roster speakers a person named, differing in case | no qualifier (the text already differs) |
+| A roster speaker whose stored name already ends in ` (saved voice)` (saved before such names were refused), beside another voice that reads the same once that ending is set aside | it gets the qualifier too: `Voice 2 (saved voice) (saved voice)` |
+| An excluded or unknown voice (`(excluded) Voice 2`, `Unknown (Voice 2)`) | not a clash |
+
+A run's voices are its label states, every label its lines carry that has no
+state (it still prints `Voice N`), and every speaker an active per-line or
+word-range override names where that override still shows: a word-range
+override whose range is no longer a piece of its line, or a whole-line
+override every piece hides, is not a voice. Labels resolving to one speaker are
+one voice. Qualified names carry one ` (saved voice)` and the stored-ending case
+carries two or more, so no two voices' shown names can match. The
+rule reads who the voices are, never their order. Stored names never change and
+there is no migration. A run with no clash renders byte for byte as before;
+a clashing run's text and its run-asset source hash change once, so its
+summaries and topic lists show as out of date until regenerated, and change
+again when the clash ends.
+
 ```bash
 docker compose exec -T api voxint export <run-id> --format srt   > out.srt
 docker compose exec -T api voxint export <run-id> --format vtt   > out.vtt
@@ -2445,12 +2473,25 @@ docker compose exec api voxint speakers name <run-id> "Voice 3" "Sam Ortiz"   # 
 
 With only a run id, the command prints each diarization label, its current
 name, how that name was decided (`human_assign`, `auto_enroll`,
-`grounded_cosine`, `unresolved`, and so on) and its talk time.
+`grounded_cosine`, `unresolved`, and so on) and its talk time. The name is the
+one the transcript shows, so a roster speaker that reads the same as another
+voice in the run, ignoring case, carries ` (saved voice)` (see "Voice names
+that clash" under [Exporting transcripts](#exporting-transcripts)).
 
-The voice is a diarization label or the voice's current name. A current name
-that matches more than one voice in the run, in any letter case, is refused as
-ambiguous: name one by its label instead. A label is refused the same way when
-another voice is shown under that label as its name; rename that voice first.
+The voice is a diarization label or the voice's current name, with or without
+the ` (saved voice)` the list adds. A name that matches more than one voice in
+the run, in any letter case, is refused as ambiguous and the refusal lists the
+voices as shown: type the label, or the name exactly as listed. So in a clash
+the plain `"Voice 2"` is refused, and `"Voice 2 (saved voice)"` picks the saved
+voice. A label is refused the same way when another voice is shown under that
+label as its name; rename that voice first.
+
+The new name may also be a saved voice's name as the list shows it, such as
+`"Voice 2 (saved voice)"`: the voice you are naming then joins that saved
+voice, and the stored name stays `Voice 2`. When two saved voices in the run
+are listed that way in different letter case (a saved `Voice 2` and a person
+`voice 2`), the name doesn't say which one to join, so it is refused with
+their labels; assign the voice in the review console instead.
 
 With a voice and a name it runs one transaction and reports each effect:
 
@@ -2484,6 +2525,11 @@ different voice (#846). That last one covers these cases:
   called that.
 - The voice already shows the name in a different letter case. Type it exactly
   as shown to keep it.
+- The name ends with `(saved voice)` (any letter case) and is not a saved
+  voice's name as listed. Voxint adds that to shown names to tell two voices
+  apart, so it is never part of a name. Every naming path refuses it with the
+  same message: the voice card and picker, the line menu, the merge panel's new
+  name, the Speakers page and this command.
 - A placeholder rename would make two voices read the same in another
   recording it reaches.
 

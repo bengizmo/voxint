@@ -15,9 +15,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.heard_names import HeardLine, fold_name, heard_names, language_allows
-from voxint.adjudication.naming import placeholder_name, unnamed_placeholder_ids
 from voxint.adjudication.resolver import LabelState, Resolution
-from voxint.adjudication.transcript import TranscriptLine, label_display_name
+from voxint.adjudication.transcript import TranscriptLine
+from voxint.adjudication.voice_names import (
+    VoiceNames,
+    placeholder_name,
+    unnamed_placeholder_ids,
+)
 from voxint.app_settings import get_app_settings, resolve_effective_enrichment_names_enabled
 from voxint.config import Settings
 from voxint.db.models import PipelineRun, Speaker, TranscriptSegment
@@ -35,6 +39,7 @@ def heard_lines(
     run_id: uuid.UUID,
     lines: Sequence[TranscriptLine],
     states: Sequence[LabelState],
+    names: VoiceNames,
 ) -> list[HeardLine]:
     """Every line still attributed to its own voice, with its evidence text.
 
@@ -43,6 +48,7 @@ def heard_lines(
     its voice's and is left out. Evidence is the operator's correction when
     one exists, else the raw ASR text (a split piece's text comes from the raw
     words), never the LLM-enhanced text. ``shown_text`` is the line as shown.
+    ``names`` is the run's shown-name rule, built once by the caller.
     """
     by_label = {state.label: state for state in states}
     raw = {
@@ -57,7 +63,7 @@ def heard_lines(
         label = line.diarization_label
         if label is None or line.segment_id is None or line.segment_id not in raw:
             continue
-        if line.speaker != label_display_name(by_label.get(label), label):
+        if line.speaker != names.label(by_label.get(label), label):
             continue
         raw_text, suspect = raw[line.segment_id]
         split_piece = line.word_start is not None
@@ -92,6 +98,7 @@ def heard_name_payloads(
     states: Sequence[LabelState],
     settings: Settings,
     lines: Sequence[TranscriptLine],
+    names: VoiceNames,
 ) -> dict[str, dict[str, Any]]:
     """The chip for each voice that may show one, keyed by diarization label.
 
@@ -121,7 +128,7 @@ def heard_name_payloads(
     if not resolve_effective_enrichment_names_enabled(get_app_settings(session), settings):
         return {}
     found = heard_names(
-        heard_lines(session, run.id, lines, states),
+        heard_lines(session, run.id, lines, states, names),
         language=run.detected_language,
         language_probability=run.detected_language_probability,
     )

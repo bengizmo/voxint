@@ -1,6 +1,6 @@
 """Pure read-time attribution helpers shared by the transcript view and exports.
 
-``parse_transcript_text`` (variant selection), ``display_name`` /
+``parse_transcript_text`` (variant selection), ``label_display_name`` /
 ``segment_speaker`` (the speaker string for a segment), and
 ``winning_attribution`` (most-specific-wins precedence over one walk step) are
 all pure functions of their arguments — no ``Session``, no I/O. The DB-coupled
@@ -20,12 +20,8 @@ import pytest
 
 from voxint.adjudication.attribution import AttributionScope, winning_attribution
 from voxint.adjudication.resolver import Resolution
-from voxint.adjudication.transcript import (
-    TranscriptText,
-    display_name,
-    parse_transcript_text,
-    segment_speaker,
-)
+from voxint.adjudication.transcript import TranscriptText, parse_transcript_text
+from voxint.adjudication.voice_names import label_display_name, segment_speaker
 
 
 # --------------------------------------------------------------------------- #
@@ -49,15 +45,15 @@ def test_parse_transcript_text_rejects_unknown() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# display_name
+# label_display_name
 # --------------------------------------------------------------------------- #
 def _seg(label: str | None) -> SimpleNamespace:
-    # display_name / segment_speaker read only .diarization_label.
+    # segment_speaker reads only .diarization_label.
     return SimpleNamespace(diarization_label=label)
 
 
 def _state(resolution: Resolution, speaker_name: str | None) -> SimpleNamespace:
-    # display_name reads only .resolution and .speaker_name off a LabelState.
+    # label_display_name reads only .resolution and .speaker_name off a LabelState.
     return SimpleNamespace(resolution=resolution, speaker_name=speaker_name)
 
 
@@ -74,21 +70,21 @@ def _state(resolution: Resolution, speaker_name: str | None) -> SimpleNamespace:
     ],
 )
 def test_display_name_no_state_humanizes_label(label: str, expected: str) -> None:
-    assert display_name(None, _seg(label)) == expected
+    assert label_display_name(None, label) == expected
 
 
 def test_display_name_no_state_no_label_is_placeholder() -> None:
-    assert display_name(None, _seg(None)) == "(no speaker)"
+    assert label_display_name(None, None) == "(no speaker)"
 
 
 def test_display_name_human_assign_shows_speaker_name() -> None:
     state = _state(Resolution.HUMAN_ASSIGN, "Alice")
-    assert display_name(state, _seg("SPEAKER_00")) == "Alice"
+    assert label_display_name(state, "SPEAKER_00") == "Alice"
 
 
 def test_display_name_grounded_cosine_shows_speaker_name() -> None:
     state = _state(Resolution.GROUNDED_COSINE, "Bob")
-    assert display_name(state, _seg("SPEAKER_01")) == "Bob"
+    assert label_display_name(state, "SPEAKER_01") == "Bob"
 
 
 @pytest.mark.parametrize(
@@ -97,25 +93,25 @@ def test_display_name_grounded_cosine_shows_speaker_name() -> None:
 )
 def test_display_name_assign_without_name_humanizes_label(resolution: Resolution) -> None:
     state = _state(resolution, None)
-    assert display_name(state, _seg("SPEAKER_00")) == "Voice 1"
+    assert label_display_name(state, "SPEAKER_00") == "Voice 1"
 
 
 def test_display_name_exclude_annotates_label() -> None:
     state = _state(Resolution.HUMAN_EXCLUDE, None)
-    assert display_name(state, _seg("SPEAKER_00")) == "(excluded) Voice 1"
-    assert display_name(state, _seg("Host")) == "(excluded) Host"
+    assert label_display_name(state, "SPEAKER_00") == "(excluded) Voice 1"
+    assert label_display_name(state, "Host") == "(excluded) Host"
 
 
 def test_display_name_unknown_annotates_label() -> None:
     state = _state(Resolution.HUMAN_UNKNOWN, None)
-    assert display_name(state, _seg("SPEAKER_00")) == "Unknown (Voice 1)"
-    assert display_name(state, _seg("Host")) == "Unknown (Host)"
+    assert label_display_name(state, "SPEAKER_00") == "Unknown (Voice 1)"
+    assert label_display_name(state, "Host") == "Unknown (Host)"
 
 
 def test_display_name_unresolved_falls_back_to_label() -> None:
     state = _state(Resolution.UNRESOLVED, None)
-    assert display_name(state, _seg("SPEAKER_00")) == "Voice 1"
-    assert display_name(state, _seg("Host")) == "Host"
+    assert label_display_name(state, "SPEAKER_00") == "Voice 1"
+    assert label_display_name(state, "Host") == "Host"
 
 
 # --------------------------------------------------------------------------- #

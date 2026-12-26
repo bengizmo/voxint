@@ -415,6 +415,12 @@ This distinction matters:
 If you want the timeline of who-spoke-when **with your assigned names**, use
 `.json` rather than `.rttm`.
 
+Two voices in one recording can end up with the same name, for example a voice
+this recording calls **Voice 2** and a saved **Voice 2** from another
+recording. The files then print the saved one as **Voice 2 (saved voice)**, the
+same way the editor shows it, so every line still says which voice spoke. Name
+either voice and the files go back to plain names.
+
 ## Where to go next
 
 - **[Reviewing and adjudicating](reviewing-and-adjudicating.md)**: assign,

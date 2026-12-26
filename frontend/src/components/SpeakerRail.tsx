@@ -348,7 +348,7 @@ function SpeakerCard({
         ) : (
           copy.title
         )}
-        <Qualifier state={state} />
+        <Qualifier state={state} namesVoice={copy.namesVoice === true} />
       </p>
       <p className="muted text-sm">{copy.detail}</p>
       <div className="flex items-center">
@@ -432,8 +432,11 @@ function SpeakerCard({
 }
 
 /** "(saved voice)" when another voice in this recording reads the same (#846). */
-function Qualifier({ state }: { state: LabelStateShape }) {
-  return state.displayQualifier ? (
+// The qualifier belongs to the voice's own name: a card titled with a
+// suggested match ("Possibly Blair Roster") must not read as if the match were
+// the saved voice (#846).
+function Qualifier({ state, namesVoice }: { state: LabelStateShape; namesVoice: boolean }) {
+  return state.displayQualifier && namesVoice ? (
     <span className="muted"> ({state.displayQualifier})</span>
   ) : null;
 }
@@ -487,7 +490,7 @@ function ResolvedRow({
         ) : (
           copy.title
         )}
-        <Qualifier state={state} />
+        <Qualifier state={state} namesVoice={copy.namesVoice === true} />
       </span>
       <span className="muted text-sm">
         {copy.detail}{" "}

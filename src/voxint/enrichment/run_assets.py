@@ -41,7 +41,8 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.resolver import label_states, review_states
-from voxint.adjudication.transcript import display_name, effective_text
+from voxint.adjudication.transcript import effective_text
+from voxint.adjudication.voice_names import run_voice_names
 from voxint.db.models import (
     MediaSourceMetadata,
     PipelineRun,
@@ -201,8 +202,11 @@ def load_source(session: Session, pipeline_run_id: uuid.UUID) -> RunAssetSource:
         )
     # Resolve every diarization label of the run once (bulk queries, not N+1),
     # keyed by label; a segment whose label has no resolver state (e.g. no
-    # diarization turn) falls back to the raw label inside ``display_name``.
+    # diarization turn) falls back to the humanized label. The names carry
+    # the run's clash qualifier (#846), so the prompt, the hash and the
+    # transcript all read the same.
     states = {state.label: state for state in label_states(session, pipeline_run_id)}
+    names = run_voice_names(session, pipeline_run_id, states=states)
     # Operator corrections overlay (issue #58, D2): assets render the same
     # effective text (corrected → enhanced → raw) the console and export show —
     # the invariant this builder exists to keep. source_content_hash then covers
@@ -237,7 +241,9 @@ def load_source(session: Session, pipeline_run_id: uuid.UUID) -> RunAssetSource:
                 # and the hash render the identical string. A name that
                 # sanitizes to empty (e.g. "::") falls back to the raw label so
                 # the segment is never anonymous-by-accident.
-                speaker=sanitize_speaker(display_name(states.get(row.diarization_label or ""), row))
+                speaker=sanitize_speaker(
+                    names.label(states.get(row.diarization_label or ""), row.diarization_label)
+                )
                 or row.diarization_label
                 or "(no speaker)",
                 text=effective_text(row, corrected.get(row.id)),
