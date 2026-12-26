@@ -42,7 +42,11 @@ class _FixedASR:
         self.result = result
 
     def transcribe(
-        self, audio_path: Path, initial_prompt: str | None = None
+        self,
+        audio_path: Path,
+        *,
+        prompt_terms: tuple[str, ...] = (),
+        reserved_terms: tuple[str, ...] = (),
     ) -> TranscriptionResult:
         return self.result
 

@@ -248,6 +248,7 @@ def test_returned_and_recorded_metrics_compose(
     assert attempts[1].metrics == {
         "returned": {"v": 1},
         "asr_batching": {"from": "return"},
+        "asr_word_partition": {"v": 1, "method": "service"},
     }
 
 
@@ -273,4 +274,5 @@ def test_recorded_metrics_land_beside_returned_ones(
             "batch_size_used": 16,
             "attempts": 1,
         },
+        "asr_word_partition": {"v": 1, "method": "service"},
     }
