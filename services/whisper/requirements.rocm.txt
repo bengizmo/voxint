@@ -14,3 +14,12 @@ faster-whisper==1.2.1
 # numpy 1.24.x has no cp312 wheels; 1.26.4 is the same-era pin for py3.12.
 numpy==1.26.4
 soundfile==0.12.1
+
+# The other libraries under faster-whisper that produce the numbers (see
+# requirements.txt): onnxruntime runs the Silero VAD, av decodes and resamples
+# the audio, tokenizers counts prompt tokens. Exact-pinned to what the published
+# 0.52.0-rocm image ships, which is also what this file resolved to unpinned
+# when they were added. Moving one is a numerics change: run Gate R first.
+onnxruntime==1.32.0
+av==19.1.0
+tokenizers==0.23.3
