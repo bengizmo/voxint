@@ -155,6 +155,22 @@ describe("suggestedCutIndex", () => {
     expect(suggestedCutIndex(words, 1.1)).toBe(1);
   });
 
+  it("keeps a short first word with the voice that says it (review M1)", () => {
+    // "Yeah" (1.08 to 1.3 s) opens the voice; a wider pause follows it.
+    const words = [{ start: 0, end: 1 }, { start: 1.08, end: 1.3 }, { start: 1.6, end: 2 }];
+    expect(suggestedCutIndex(words, 1.1)).toBe(1);
+    // The same when the voice ends just inside a short last word.
+    const tail = [{ start: 0, end: 0.4 }, { start: 0.7, end: 0.9 }, { start: 0.95, end: 2 }];
+    expect(suggestedCutIndex(tail, 0.88)).toBe(2);
+  });
+
+  it("handles a boundary outside the line and overlapping word timings", () => {
+    expect(suggestedCutIndex(pearl, 10)).toBe(1);
+    expect(suggestedCutIndex(pearl, 30)).toBe(3);
+    const overlapping = [{ start: 0, end: 1.2 }, { start: 1, end: 2 }, { start: 2.5, end: 3 }];
+    expect(suggestedCutIndex(overlapping, 1.1)).toBe(1);
+  });
+
   it("still follows a boundary well past the pause", () => {
     expect(suggestedCutIndex(pearl, 19.25)).toBe(3);
   });

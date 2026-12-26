@@ -622,9 +622,12 @@ speakers changed and need a fresh listen.
   give it this piece", then press **Name and give this piece**. Voxint names
   the voice the same way the voice card's name box does, then gives it the
   piece. These are two changes. The **Undo** note that stays on screen is the
-  piece's: it gives the piece back to the line's speaker, and the voice keeps
+  piece's: it puts back the speaker the piece had before, and the voice keeps
   its new name. To change the name, rename the voice from its card. A voice
-  with too little clear speech can't be named, and Voxint says so.
+  with too little clear speech to save as a person isn't listed. If naming
+  still fails for that reason, Voxint says so; choose someone already named
+  for the piece instead. If the name you type belongs to someone already, the
+  box closes so you can choose that person in the menu.
 - **Fixing the words of a split line.** A piece's words can't be edited. Join
   the line back into one line, edit it, then split it again.
 - **A line you edited can't be split.** Split cuts a line at the words as they

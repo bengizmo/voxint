@@ -165,14 +165,19 @@ export function findSilentVoices(
 // Diarization places a speaker change to within a few hundred milliseconds,
 // so a real pause this close to the edge beats a touching word pair nearer it.
 const PAUSE_SLACK = 0.25;
+// The shortest gap between words that counts as a pause (seconds). Words that
+// touch, or nearly, are one stretch of speech.
+const MIN_PAUSE = 0.05;
 
 /**
  * The word to cut before so a split lands nearest `boundary`. A cut before word
  * i sits in the gap from the end of word i-1 to the start of word i. A gap's
  * distance is how far the boundary is from that span (0 inside it). Voices
- * change at pauses: a pause the boundary falls inside wins, else the widest
- * gap within PAUSE_SLACK of the nearest wins. So a zero-length gap between two
- * words that touch never beats the pause right before the voice starts (#872).
+ * change at pauses: a pause the boundary falls inside wins, else the nearest
+ * pause (at least MIN_PAUSE wide) within PAUSE_SLACK of the nearest gap, else
+ * the nearest gap. So a zero-length gap between two words that touch never
+ * beats the pause right before the voice starts (#872), and a wider pause
+ * further on never takes a short first word such as "Yeah" from the voice.
  * Null when the line has fewer than two words.
  */
 export function suggestedCutIndex(
@@ -194,16 +199,11 @@ export function suggestedCutIndex(
   const inside = gaps.find((gap) => gap.distance === 0 && gap.width > 0);
   if (inside) return inside.index;
   const nearest = Math.min(...gaps.map((gap) => gap.distance));
-  let best: (typeof gaps)[number] | null = null;
-  for (const gap of gaps) {
-    if (gap.distance > nearest + PAUSE_SLACK) continue;
-    if (
-      best == null ||
-      gap.width > best.width ||
-      (gap.width === best.width && gap.distance < best.distance)
-    ) {
-      best = gap;
-    }
-  }
-  return best?.index ?? null;
+  // Nearest first; among equals, the earlier gap.
+  const closest = (list: typeof gaps) =>
+    list.reduce((best, gap) => (gap.distance < best.distance ? gap : best));
+  const pauses = gaps.filter(
+    (gap) => gap.width >= MIN_PAUSE - 1e-9 && gap.distance <= nearest + PAUSE_SLACK,
+  );
+  return closest(pauses.length > 0 ? pauses : gaps).index;
 }

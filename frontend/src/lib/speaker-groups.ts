@@ -160,14 +160,22 @@ export function unnamedVoiceLabel(id: string): string | null {
  * to a roster speaker, so picking one names the voice through the shared
  * naming path, then gives the piece to the new speaker (#872). Only voices
  * still waiting for a ruling are listed: one ruled "not a person" or "can't
- * tell" was decided already.
+ * tell" was decided already. A voice the matcher found ineligible is left out
+ * too, because naming needs the voice sample it lacks.
  */
 export function withUnnamedVoices<S extends PickerSpeaker>(
   groups: readonly SpeakerGroup<S>[],
   labelStates: readonly LabelStateShape[],
 ): readonly SpeakerGroup<S | PickerSpeaker>[] {
   const voices: PickerSpeaker[] = labelStates
-    .filter((state) => state.resolution === "unresolved" && state.speakerId == null)
+    // An "ineligible" voice had no usable speech to match, so it has none to
+    // save as a person either: naming it would only be refused (review M2).
+    .filter(
+      (state) =>
+        state.resolution === "unresolved" &&
+        state.speakerId == null &&
+        state.matchDecision !== "ineligible",
+    )
     .map((state) => ({
       id: `${UNNAMED_VOICE_PREFIX}${state.label}`,
       displayName: `${state.displayName} (no name yet)`,

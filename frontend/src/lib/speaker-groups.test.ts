@@ -186,6 +186,12 @@ describe("withUnnamedVoices (#872)", () => {
     expect(unnamedVoiceLabel("jordan")).toBeNull();
   });
 
+  it("leaves out a voice with too little speech to save as a person (review M2)", () => {
+    const short = state({ label: "SPEAKER_05", displayName: "Voice 6", matchDecision: "ineligible" });
+    const result = withUnnamedVoices(groups, [...states, short]);
+    expect(result[0].speakers.map((s) => s.id)).toEqual(["jordan", "voice:SPEAKER_01"]);
+  });
+
   it("adds the heading when the recording has no named people yet", () => {
     const result = withUnnamedVoices([groups[1]], [states[1]]);
     expect(result.map((group) => group.heading)).toEqual(["In this recording", "Named people"]);

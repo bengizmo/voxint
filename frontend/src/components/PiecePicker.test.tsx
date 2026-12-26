@@ -71,3 +71,41 @@ describe("PiecePicker (#872)", () => {
     expect(screen.getByRole("button", { name: 'Speaker for "Pearl saw"' })).toBeTruthy();
   });
 });
+
+describe("PiecePicker keyboard focus (review M3)", () => {
+  const trigger = () => screen.getByRole("button", { name: 'Speaker for "Pearl saw"' });
+  const box = () => screen.getByLabelText("Name Voice 2 to give it this piece");
+
+  it("keeps focus in the name box while naming, and after a failure", async () => {
+    let finish: (ok: boolean) => void = () => {};
+    renderPicker(vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; })));
+    fireEvent.click(screen.getByRole("option", { name: "Voice 2 (no name yet)" }));
+    expect(document.activeElement).toBe(box());
+    fireEvent.change(box(), { target: { value: "Bob" } });
+    fireEvent.click(screen.getByRole("button", { name: "Name and give this piece" }));
+    box().focus();
+    expect(document.activeElement).toBe(box());
+    expect((box() as HTMLInputElement).disabled).toBe(false);
+    finish(false);
+    await waitFor(() => expect(
+      (screen.getByRole("button", { name: "Name and give this piece" }) as HTMLButtonElement).disabled,
+    ).toBe(false));
+    expect(document.activeElement).toBe(box());
+  });
+
+  it("returns focus to the picker on Cancel, Escape and success", async () => {
+    renderPicker();
+    fireEvent.click(screen.getByRole("option", { name: "Voice 2 (no name yet)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(document.activeElement).toBe(trigger()));
+    fireEvent.click(trigger());
+    fireEvent.click(screen.getByRole("option", { name: "Voice 2 (no name yet)" }));
+    fireEvent.keyDown(box(), { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(trigger()));
+    fireEvent.click(trigger());
+    fireEvent.click(screen.getByRole("option", { name: "Voice 2 (no name yet)" }));
+    fireEvent.change(box(), { target: { value: "Bob" } });
+    fireEvent.click(screen.getByRole("button", { name: "Name and give this piece" }));
+    await waitFor(() => expect(document.activeElement).toBe(trigger()));
+  });
+});

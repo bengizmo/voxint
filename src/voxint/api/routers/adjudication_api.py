@@ -81,6 +81,7 @@ from voxint.adjudication.naming import (
     NamingOutcome,
     NamingPlan,
     NamingPlanChanged,
+    TooLittleSpeechError,
     UndoWindows,
     asset_report_text,
     name_label,
@@ -277,6 +278,13 @@ _CLAIM_CONFLICT_HEADERS = {"X-Voxint-Conflict": "claim"}
 # Why an edited line can't be split, in the console's words (#872). Split cuts
 # at the stored word timings, which match the words as first heard; an edit's
 # free-form text can't be divided across them.
+# Why a voice can't be named as a new person, in the console's words (#872):
+# naming needs a voice sample, and short or overlapped turns give none.
+TOO_LITTLE_SPEECH_REASON = (
+    "This voice has too little clear speech to save as a new person. "
+    "Choose someone already named instead."
+)
+
 EDITED_LINE_SPLIT_REASON = (
     "You changed the words in this line. Split cuts the line at the words as "
     "they were first heard, so undo your edit before you split it."
@@ -1662,7 +1670,9 @@ def _naming_error(exc: NamingError, settings: Settings) -> Response:
             status_code=409,
             headers=_NAMING_CONFLICT_HEADERS,
         )
-    body: dict[str, Any] = {"detail": str(exc)}
+    body: dict[str, Any] = {
+        "detail": TOO_LITTLE_SPEECH_REASON if isinstance(exc, TooLittleSpeechError) else str(exc)
+    }
     if isinstance(exc, NameTakenError):
         body["nameTaken"] = {"speakerId": str(exc.speaker_id), "name": exc.name}
     return JSONResponse(body, status_code=400)

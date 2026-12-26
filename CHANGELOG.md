@@ -36,12 +36,18 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   lists this recording's unnamed voices under "In this recording", for example
   "Voice 2 (no name yet)". Choosing one asks for its name in place, names the
   voice the same way its card does, then gives it the piece. The Undo note
-  that stays up gives the piece back to the line's speaker; the voice keeps
-  its name.
+  that stays up puts back the piece's earlier speaker; the voice keeps its
+  name. A voice with too little speech to save as a person is not listed, and
+  naming one, here or on its card, now says "This voice has too little clear
+  speech to save as a new person. Choose someone already named instead."
+  instead of "label 'SPEAKER_01' has no speaker audio to create an identity
+  from".
 - **"Split that line" outlines the right word** (#872). It picked the gap
   between words nearest the voice's start, so two words that touch could win
   over the pause right before the voice, and the cut landed one word late. It
-  now prefers the pause the voice starts or stops in.
+  now prefers the pause the voice starts or stops in, and the nearest pause
+  over a wider one further on, so a short first word such as "Yeah" stays
+  with the voice that says it.
 - **Restarting from Enhance + match or Diarize + embed now warns when
   reviewed lines may change** (#830). Both restarts keep the transcript lines
   but redo the language model's clean-up on every one, so a line you had

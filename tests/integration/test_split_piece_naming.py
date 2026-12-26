@@ -127,3 +127,29 @@ def test_name_an_unnamed_voice_then_give_it_the_piece(
     assert back["wordRangeSpeakerId"] is None
     kept = next(ls for ls in undone.json()["labels"] if ls["label"] == "SPEAKER_01")
     assert kept["speakerName"] == "Bob"
+
+
+def test_naming_a_voice_with_too_little_speech_says_what_to_do(
+    client: TestClient,  # noqa: F811
+    session_factory: sessionmaker[Session],
+) -> None:
+    # A voice inside another speaker's line often has only short turns, which
+    # give no usable voice sample. The console's refusal says so plainly and
+    # names the way out, never the raw label (review M2).
+    run, _seg = _seed(session_factory)
+    with session_factory() as s:
+        s.query(DiarizationTurn).filter_by(pipeline_run_id=run, label="SPEAKER_01").update(
+            {"embedding": None, "embedding_space": None, "skip_reason": "too_short"}
+        )
+        s.commit()
+    token = claim_token(client, run)
+    resp = client.post(
+        f"/review/{run}/labels/SPEAKER_01/name",
+        data=_form(token, display_name="Bob"),
+        headers=JSON,
+    )
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == (
+        "This voice has too little clear speech to save as a new person. "
+        "Choose someone already named instead."
+    )
