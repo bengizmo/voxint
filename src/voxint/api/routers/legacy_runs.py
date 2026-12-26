@@ -182,7 +182,7 @@ from voxint.export import MEDIA_TYPES, format_clock, transcript_payload
 from voxint.export.filler_lists import FillerListError
 from voxint.export.fillers import UnplaceableWordMarkError
 from voxint.export.reading import layout_turns
-from voxint.export.service import WordMarkPlacementError, parse_filter_value
+from voxint.export.service import WordMarkPlacementError, parse_filter_value, recording_name
 from voxint.export.turn_filters import apply_turn_filters
 from voxint.gpu_phase.dispatch import open_lanes, redispatch_queued_runs
 from voxint.gpu_phase.state import gpu_lane_demand, post_lane_queued, queued_llm_jobs
@@ -1446,9 +1446,7 @@ def run_transcript(
                 "request": request,
                 "run": run,
                 # The recording's name, as the Markdown export's title reads it.
-                "recording_title": friendly_media_label(
-                    title_from_snapshot(run.sidecar), run.media_item.source_path,
-                ),
+                "recording_title": recording_name(run),
                 "menu_facts": export_menu_facts(session, run, emissions, corrected_turns),
                 "lines": None,
                 "read": True,

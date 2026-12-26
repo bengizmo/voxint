@@ -7,6 +7,25 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 ## [Unreleased]
 
 ### Added
+- **Two named plain-text layouts, `reading` and `clock`** (#833). `--style
+  reading` (`?style=reading`) puts the recording's name, as the reading view
+  shows it, on the first line, then the untimed speaker turns with a blank
+  line between them. `--style clock` (`?style=clock`) writes one line per
+  segment starting with its time as the console shows it, such as `[1:05]` or
+  `[1:02:05]`. The reading-copy `.txt` links in the download menu and on the
+  LLM clean-up page use `reading`, and their timed `.txt` links use `clock`.
+  Both work on the console export routes,
+  `voxint export --format txt --style ...` and
+  `/api/v1/runs/{id}/transcript?format=txt&style=...`. They are opt-in: a
+  `txt` export without a style keeps its bracketed start and end seconds byte
+  for byte, and `style=turns` is unchanged. A profile ignores `timestamps` and
+  combines with no other style. `reading` takes the filler and repeat filters;
+  `clock`, like the default, does not. The messages for an unknown `txt` style
+  and a misplaced filter now list the new values
+  (`valid: turns, reading, clock`; `... md turns, txt turns and txt reading
+  only`), and the "cannot place the clean-up marks" refusal writes its times
+  the same way (`1:05` instead of `01:05`).
+
 - **The editor shows where the Markdown export will change speaker inside a
   line** (#742). The Markdown export and the reading view work out speakers
   word by word, so they can divide one transcribed line between two people.
@@ -66,9 +85,9 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   nothing when every voice has a name.
 - **The plain-text reading copy in the download menu is laid out in speaker
   turns** (#833), with a blank line between paragraphs, the same layout as the
-  Markdown reading copy. The menu link now asks for `style=turns`. No export
-  output changes: a `txt` export without a style keeps one line per segment,
-  on every route and in the CLI.
+  Markdown reading copy. The menu link now asks for the `reading` profile
+  (see Added). A `txt` export without a style keeps one line per segment, on
+  every route and in the CLI.
 - **The reading view is titled with the recording's name** (#833), in the page
   heading and the browser tab, instead of the run's short id.
 

@@ -219,8 +219,31 @@ at the bottom of the picker:
 - **Raw** is the exact words the transcriber produced.
 
 Plain text and Markdown also offer a **reading copy** (no timestamps) alongside
-the **timed** version. The plain-text reading copy is laid out like the
-Markdown one: a paragraph per speaker turn, with a blank line between them.
+the **timed** version. The plain-text reading copy starts with the recording's
+name, the same name the reading view shows at the top, and is then laid out like
+the Markdown one: a paragraph per speaker turn, with a blank line between them.
+
+```text
+Morning show, episode 12
+
+Maria Chen: Thanks for having me on the show.
+
+Interviewer: Glad you could make it.
+```
+
+The timed plain-text copy has one line per stretch of speech, each starting
+with the time it begins, written the way the console's player shows times:
+
+```text
+[0:00] Maria Chen: Thanks for having me on the show.
+[0:12] Interviewer: Glad you could make it.
+[1:02:05] Maria Chen: That was over an hour in.
+```
+
+The times are rounded down to the whole second, so they are for finding your
+place, not for precise timing. If you need exact times, use the subtitle files,
+the `.json` file, or the command line's plain `--format txt`, which gives each
+line's start and end in seconds to two decimals.
 
 If some voices in the recording have no name yet, the menu says so before you
 download, for example "One voice has no name yet, so the transcript and
@@ -294,7 +317,8 @@ The easiest way to download a copy without fillers such as "um" and "uh", or
 without doubled words such as "the the", is to turn them off in the reading view
 first (see "Read it on screen" above) and then download a reading copy from
 that page. From the command line, add `--drop-fillers` or `--drop-repeats` to a
-Markdown export, or to a plain-text export together with `--style turns`. Your
+Markdown export, or to a plain-text export together with `--style reading` or
+`--style turns`. Your
 saved transcript stays unchanged; these options are not available for
 translations, subtitles or `--style blocks`.
 
