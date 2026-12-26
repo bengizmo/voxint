@@ -105,6 +105,23 @@ def test_get_detection_focus_and_version(
     assert after == get_marks(mark_client, run_id)
 
 
+def test_detection_follows_the_detected_language(
+    mark_client: TestClient, seeded: tuple[uuid.UUID, uuid.UUID],
+    session_factory: sessionmaker[Session],
+) -> None:
+    """#756: a German run has no English preset, so the media editor detects
+    no filler to keep, the same as its export removes none."""
+    run_id, _ = seeded
+    with session_factory() as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        run.detected_language = "de"
+        session.commit()
+    payload = get_marks(mark_client, run_id)
+    assert payload["fillerListDefault"] is False and payload["detectionError"] is None
+    assert all(u["removed"] is None for u in units(payload).values())
+
+
 def test_missing_emission_means_nothing_detected(
     mark_client: TestClient, session_factory: sessionmaker[Session],
 ) -> None:

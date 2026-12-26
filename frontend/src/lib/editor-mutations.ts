@@ -100,6 +100,11 @@ export function useSegmentPatch(
             opts?.supersedeProvenance && result.corrected && !split
               ? null
               : seg.corrections,
+          // The projected-turns note (#742) quotes the text it was computed
+          // from; a save that changes the text drops it rather than quote
+          // words that are gone. The next load or reconcile recomputes it.
+          exportTurns:
+            !split && result.text !== seg.text ? null : seg.exportTurns,
         };
       });
       setSegments(patched);

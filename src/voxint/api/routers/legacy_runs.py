@@ -111,12 +111,12 @@ from voxint.api.stats_query import (
     run_status_counts,
 )
 from voxint.api.transcript_view import _transcript_island_props, _wants_island_json
-from voxint.api.tutorial_view import _tutorial_banner
+from voxint.api.tutorial_view import _tutorial_banner, legacy_start_redirect
 from voxint.app_settings import (
     get_app_settings,
     is_queue_paused,
-    resolve_effective_filler_list,
     resolve_effective_translation_target_language,
+    resolve_run_filler_list,
     set_queue_paused,
 )
 from voxint.config import Settings
@@ -224,6 +224,13 @@ from voxint.media.reclaim import run_intermediate_reclaimed_at
 from voxint.media.redaction import provenance_host
 from voxint.media.serving import RangeNotSatisfiableError, parse_range
 from voxint.media.source_metadata import RAW_URL_KEYS
+from voxint.pipeline.enhancement_outcome import (
+    METRICS_KEY as ENHANCEMENT_METRICS_KEY,
+)
+from voxint.pipeline.enhancement_outcome import (
+    EnhancementOutcome,
+    enhancement_summary,
+)
 from voxint.pipeline.stages.context import StageDataError, normalized_audio_path
 from voxint.pipeline.transitions import InvalidTransitionError, StaleRevisionError
 from voxint.plugins.registry import PluginRegistry
@@ -1210,6 +1217,9 @@ def build_run_detail_context(
         # latest completed attempt (A1 provenance). "Not recorded" for
         # legacy runs stamped before this existed.
         "model_provenance": select_run_model_identity(stage_runs),
+        # #769: the newest clean-up pass, when it left segments unprocessed.
+        "enhancement": _incomplete_enhancement(session, run_id),
+        "partial_enhance_attempts": _partial_enhance_attempts(stage_runs),
         # The frozen sidecar title (issue #104), shown as the run's
         # display name above the raw path. Tolerant read: None when the
         # run has no sidecar (or a tampered one).
@@ -1273,10 +1283,32 @@ def build_run_detail_context(
     return context
 
 
+def _incomplete_enhancement(session: Session, run_id: uuid.UUID) -> EnhancementOutcome | None:
+    outcome = enhancement_summary(session, run_id)
+    return outcome if outcome is not None and not outcome.complete else None
+
+
+def _partial_enhance_attempts(stage_runs: Sequence[StageRun]) -> frozenset[uuid.UUID]:
+    """Completed enhance_match attempts whose clean-up left segments unprocessed."""
+    partial: set[uuid.UUID] = set()
+    for attempt in stage_runs:
+        if attempt.stage != Stage.ENHANCE_MATCH.value or not isinstance(attempt.metrics, dict):
+            continue
+        outcome = EnhancementOutcome.from_metrics(attempt.metrics.get(ENHANCEMENT_METRICS_KEY))
+        if outcome is not None and not outcome.complete:
+            partial.add(attempt.id)
+    return frozenset(partial)
+
+
 @core_router.get("/runs/{run_id}", name="run_detail")
 def run_detail(
     run_id: uuid.UUID, request: Request, operator: OperatorDep, session: SessionDep
 ) -> Response:
+    # A pre-#833 tour link (`?tutorial=run`, the old first step) goes to the
+    # tour's start in the editor while the tour is live, never to its last step.
+    legacy = legacy_start_redirect(request, session, run_id)
+    if legacy is not None:
+        return RedirectResponse(legacy, status_code=303)
     return templates.TemplateResponse(
         request,
         "legacy_runs/run_detail.html",
@@ -1349,7 +1381,7 @@ def run_transcript(
         # lines are not loaded here.
         try:
             filler_list = (
-                resolve_effective_filler_list(get_app_settings(session), settings)
+                resolve_run_filler_list(session, run_id, settings)
                 if drop_fillers
                 else None
             )
@@ -1392,7 +1424,12 @@ def run_transcript(
                 "read_rows": read_rows,
                 "read_timestamps": timestamps,
                 "custom_fillers": (
-                    drop_fillers and filler_list is not None and not filler_list.is_default
+                    drop_fillers and filler_list is not None
+                    and filler_list.preset_version is not None and not filler_list.is_default
+                ),
+                # #756: a language with no preset says so in place of the list link.
+                "filler_language_note": (
+                    filler_list.no_preset_note if filler_list is not None else None
                 ),
                 "drop_fillers": drop_fillers,
                 "drop_repeats": drop_repeats,

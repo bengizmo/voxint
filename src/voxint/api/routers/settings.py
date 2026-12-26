@@ -37,8 +37,10 @@ from voxint.api.csrf import (
     CSRF_SERVICE_CONTROL,
     CSRF_SETTINGS,
     CSRF_SETUP,
+    CSRF_TUTORIAL,
     CSRF_USERS,
     mint_csrf_token,
+    verify_csrf_token,
 )
 from voxint.api.health_probe import _probe_one
 from voxint.api.host_metrics import HostMetricsSnapshot, collect_host_metrics_or_empty
@@ -86,6 +88,7 @@ from voxint.api.setup_wizard import (
     scan_media_folders,
     validate_llm_enable,
 )
+from voxint.api.tutorial_view import tutorial_start_path
 from voxint.app_settings import (
     EffectiveFlags,
     clear_tutorial_completion,
@@ -147,6 +150,7 @@ from voxint.embeddings.onnx_embedder import minilm_artifacts_available
 from voxint.enrichment.translation_jobs import translation_gates_open
 from voxint.enrichment.triage import validate_authority_domains
 from voxint.export.filler_lists import (
+    ENGLISH,
     PRESET_VERSION,
     TIER_1,
     TIER_2,
@@ -2071,13 +2075,15 @@ def setup_finish(
     # observe stale onboarding state (the gate re-reads per request).
     session.commit()
     # Launch the guided tutorial only when the operator asked for it and only
-    # AFTER onboarding commits: a pre-onboarding link to /runs/{id}?tutorial=run
+    # AFTER onboarding commits: a pre-onboarding link to the tour's first step
     # would hit the protected gate and bounce back to /setup. Redirect off the
     # seeder's own returned id (idempotent — the existing run when already
     # seeded) rather than a re-read, so a successful seed can never silently
     # fall through to /review.
     if wants_tutorial and seeded_run_id is not None:
-        return RedirectResponse(f"/runs/{seeded_run_id}?tutorial=run", status_code=303)
+        return RedirectResponse(
+            tutorial_start_path(request, session, seeded_run_id), status_code=303
+        )
     return RedirectResponse("/media", status_code=303)
 
 
@@ -2129,7 +2135,7 @@ def _fillers_context(row: AppSettings | None, settings: Settings) -> dict[str, A
     )
     context["fillers_keep_text"] = "\n".join(saved["keep"])
     try:
-        filler_list = resolve_effective_filler_list(row, settings)
+        filler_list = resolve_effective_filler_list(row, settings, language=ENGLISH)
     except FillerListError as exc:
         context["fillers_error"] = str(exc)
     else:
@@ -2261,6 +2267,10 @@ def _settings_context(
         "request": request,
         "tutorial_available": tutorial_run is not None,
         "tutorial_run_id": tutorial_run,
+        "csrf_tutorial": mint_csrf_token(request.app.state.csrf_secret, CSRF_TUTORIAL),
+        "tutorial_start_href": (
+            tutorial_start_path(request, session, tutorial_run) if tutorial_run else None
+        ),
         "tutorial_completed_at": row.tutorial_completed_at if row else None,
         "llm_enabled": bool(row.llm_enabled) if row is not None else settings.llm_enabled,
         # Endpoint OVERRIDE (blank when inheriting env), env default as
@@ -2525,6 +2535,7 @@ def _settings_page_template(request: Request) -> str:
         "/settings/tutorial/seed",
         "/settings/tutorial/complete",
         "/settings/tutorial/replay",
+        "/settings/tutorial/dismiss",
     }:
         return "settings/plugins.html"
     return "settings/hub.html"
@@ -3575,7 +3586,8 @@ def tutorial_seed(
             _settings_context(request, session, tutorial_error=error),
         )
     session.commit()
-    return RedirectResponse(f"/runs/{run_id}?tutorial=run", status_code=303)
+    assert run_id is not None  # _try_seed_tutorial returns an id when error is None
+    return RedirectResponse(tutorial_start_path(request, session, run_id), status_code=303)
 
 
 @router.post("/settings/tutorial/complete")
@@ -3585,7 +3597,7 @@ def tutorial_complete(
     session: SessionDep,
     csrf_token: Annotated[str | None, Form()] = None,
 ) -> RedirectResponse:
-    _require_csrf(request, CSRF_SETTINGS, csrf_token)
+    _require_csrf(request, CSRF_TUTORIAL, csrf_token)
     # Explicit, idempotent completion (mark_tutorial_complete stamps only when
     # currently NULL, so a refresh/repost preserves the original time); 409 when
     # there is no available tutorial run to complete.
@@ -3602,7 +3614,7 @@ def tutorial_replay(
     session: SessionDep,
     csrf_token: Annotated[str | None, Form()] = None,
 ) -> RedirectResponse:
-    _require_csrf(request, CSRF_SETTINGS, csrf_token)
+    _require_csrf(request, CSRF_TUTORIAL, csrf_token)
     run_id = ready_tutorial_run_id(session)
     if run_id is None:
         raise HTTPException(status_code=409, detail="no tutorial run to replay")
@@ -3611,7 +3623,35 @@ def tutorial_replay(
     # (see clear_tutorial_completion / settings.html copy).
     clear_tutorial_completion(session)
     session.commit()
-    return RedirectResponse(f"/runs/{run_id}?tutorial=run", status_code=303)
+    return RedirectResponse(tutorial_start_path(request, session, run_id), status_code=303)
+
+
+@router.post("/settings/tutorial/dismiss")
+def tutorial_dismiss(
+    request: Request,
+    operator: OperatorDep,
+    session: SessionDep,
+    csrf_token: Annotated[str | None, Form()] = None,
+) -> RedirectResponse:
+    """Close the Home page's "take the tour" card for good.
+
+    Reuses the completion stamp rather than a new column: the card, the claim
+    route's tour continuation, and the Settings state all key off
+    ``tutorial_completed_at``, and "the operator is done with the tour offer" is
+    what each of them needs to know. Settings words that state as "finished or
+    closed" and still offers Replay. Idempotent (an existing stamp is kept).
+
+    The only caller is the Home card's plain form, so a failure goes back to Home
+    with a bare outcome code (``?tour=expired`` / ``?tour=unavailable``) that Home
+    turns into a sentence, instead of a JSON or error page. The admin gate stays a
+    403 from the router.
+    """
+    if not verify_csrf_token(request.app.state.csrf_secret, CSRF_TUTORIAL, csrf_token):
+        return RedirectResponse("/?tour=expired", status_code=303)
+    if not mark_tutorial_complete(session):
+        return RedirectResponse("/?tour=unavailable", status_code=303)
+    session.commit()
+    return RedirectResponse("/", status_code=303)
 
 
 # ---- User management (issue #362) ----------------------------------------

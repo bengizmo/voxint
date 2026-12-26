@@ -292,7 +292,28 @@ Request (unknown fields rejected):
   recording as one language: a recording that switches languages mid-way still
   gets a single detected language, and short or mostly silent input can produce
   low-scoring or arbitrary detections.
-- `initial_prompt` (optional, ≤2000 chars): vocabulary/context prompt.
+- `initial_prompt` (optional, ≤2000 chars): a pre-rendered vocabulary/context
+  prompt, passed to the engine unchanged. faster-whisper decodes only its last
+  `max_length // 2 - 1` tokens (223 for large-v2), so the head of a longer
+  prompt is sent but never used.
+- `prompt_terms`, `reserved_terms` (optional lists of strings, additive v1
+  fields, #743): the vocabulary as terms. The service renders the prompt and
+  keeps it inside both the 2000-character cap and the loaded model's prompt
+  token window, counted with the engine's own tokenizer. Reserved terms get the
+  budget first, then `prompt_terms` in the given order. Selection takes whole
+  terms only and skips a term that does not fit, so a later, shorter term can
+  still fit. A term also listed in `reserved_terms` is dropped from
+  `prompt_terms`. The prompt is the selected terms joined with `", "`, other
+  terms first and reserved terms last. The token count is the larger of the two
+  decode-path encodings (the batched path encodes the prompt as is, the
+  `vad_filter: false` path encodes `" " + prompt.strip()`), so the same prompt
+  fits on both paths. When every term fits, the result is byte for byte the
+  prompt Voxint rendered before #743
+  (`tests/contracts/fixtures/whisper_prompt_golden.json`). Empty lists, or
+  nothing that fits, mean no prompt. Sending either list together with
+  `initial_prompt` is a 422. A service that predates these fields rejects them
+  as unknown, so a version mismatch fails the request instead of dropping the
+  vocabulary. Voxint's pipeline client sends terms since #743.
 - `vad_filter` (default `true`): Silero VAD via `BatchedInferencePipeline`.
   `false` bypasses the batched pipeline entirely and calls the raw
   `WhisperModel.transcribe` (for audio VAD misclassifies as silence).
@@ -321,6 +342,8 @@ Response:
     {"start_seconds": 0.0, "end_seconds": 0.4, "word": "Hello", "confidence": 0.99}
   ],
   "suspect_segment_count": 0,
+  "initial_prompt_used": null,
+  "prompt_tokens": null,
   "batching": {
     "batch_size_requested": 16,
     "batch_size_used": 16,
@@ -330,6 +353,12 @@ Response:
 }
 ```
 
+- `initial_prompt_used`, `prompt_tokens` (additive v1 fields, #743): the exact
+  prompt string the backend passed to faster-whisper, read back at the engine
+  call site, and its token count (the larger of the two decode-path
+  encodings). Both are `null` when no prompt was passed. An upgraded service
+  always emits both keys; an older one omits them. The pipeline stamps
+  `pipeline_runs.initial_prompt` from `initial_prompt_used`.
 - `language_probability` (additive v1 field, #124): faster-whisper's detection
   score for the emitted `language`, a finite number in [0, 1]. Non-null ONLY
   when detection actually ran — the request sent `language: null` on a

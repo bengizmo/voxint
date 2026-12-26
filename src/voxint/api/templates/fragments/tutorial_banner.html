@@ -5,7 +5,7 @@
    API layer put a `tutorial` dict in the context, which it does exclusively for
    the real tutorial run on the step's bound page. The banner is data-driven: the
    resolver sets whichever action fields this step needs (a next-link, a claim
-   form, or the export + finish controls). #}
+   form, the export link, or the finish control). #}
 <section class="tutorial-banner" role="note" aria-label="Guided tutorial">
   <p class="tutorial-step">
     {% if tutorial.n %}Guided tutorial · step {{ tutorial.n }} of {{ tutorial.total }}
@@ -28,14 +28,17 @@
     {% if tutorial.export_href %}
     {# EXPORT step: download the plaintext transcript (the export answers with an
        attachment, so it saves rather than opening; the claim token is never
-       placed in its URL), then finish the tutorial via an explicit POST. #}
+       placed in its URL). #}
     <a href="{{ tutorial.export_href }}" download>Export transcript</a>
-    {% if shell.can_write %}
+    {% endif %}
+    {% if tutorial.csrf_tutorial %}
+    {# RUN step (the last one): finish the tutorial via an explicit POST. The
+       resolver mints the token for an admin only (the route is admin-only); a
+       non-admin's banner body says an admin can finish it. #}
     <form method="post" action="/settings/tutorial/complete" class="inline">
-      <input type="hidden" name="csrf_token" value="{{ tutorial.csrf_settings }}">
+      <input type="hidden" name="csrf_token" value="{{ tutorial.csrf_tutorial }}">
       <button type="submit">Finish tutorial →</button>
     </form>
-    {% endif %}
     {% endif %}
     {% if tutorial.next_href %}
     <a href="{{ tutorial.next_href }}">{{ tutorial.next_label }}</a>

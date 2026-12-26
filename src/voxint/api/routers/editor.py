@@ -60,7 +60,7 @@ from voxint.api.routers.legacy_runs import (
 )
 from voxint.api.speaker_colors import run_label_universe, speaker_palette
 from voxint.api.speaker_timeline import build_speaker_timeline
-from voxint.api.transcript_view import _transcript_island_props
+from voxint.api.transcript_view import _transcript_island_props, export_turn_slices
 from voxint.api.tutorial_view import _tutorial_banner
 from voxint.app_settings import get_app_settings, resolve_effective_translation_target_language
 from voxint.config import Settings
@@ -84,6 +84,7 @@ from voxint.media.clips import (
     write_clip_wav,
 )
 from voxint.media.normalize import TARGET_SAMPLE_RATE
+from voxint.pipeline.enhancement_outcome import enhancement_summary
 from voxint.speakers.matching import gates_from_settings
 from voxint.speakers.roster import active_speakers
 from voxint.speakers.voice_sample import (
@@ -150,7 +151,8 @@ def media_detail_page(
             )
 
             island_props = _transcript_island_props(
-                session, run_id, lines, palette, capability, settings
+                session, run_id, lines, palette, capability, settings,
+                export_turns=export_turn_slices(session, run_id),
             )
             island_props["mediaId"] = str(media_id)
             island_props["reviewToken"] = str(token) if claim_valid else None
@@ -280,6 +282,12 @@ def media_detail_page(
             }
 
     run_id_for_tutorial = detail.selected_run.id if detail.selected_run else None
+    # #769: say so when the newest clean-up pass left segments unprocessed.
+    enhancement = (
+        enhancement_summary(session, detail.selected_run.id) if detail.selected_run else None
+    )
+    if enhancement is not None and enhancement.complete:
+        enhancement = None
     tutorial = _tutorial_banner(
         request,
         session,
@@ -294,6 +302,7 @@ def media_detail_page(
         {
             "request": request,
             "detail": detail,
+            "enhancement": enhancement,
             "media_label": media_label,
             "selected_run": selected_run_obj,
             "source_metadata": selected_run_obj.media_item.source_metadata
