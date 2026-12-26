@@ -1416,6 +1416,59 @@ That triggers the browser acceptance lane and not the pipeline lane.
   browser-verified at the landing commit `af60c45`, which is the release
   content minus version pins, changelog, docs, and screenshots.
 
+#### Verdict: v0.54.0, Gate E pipeline, LLM, and browser lanes run fresh (PASS), Gate M run fresh on the CI lane (PASS), Gates A, W, and R carry (2026-12-26)
+
+v0.54.0 adds the run API's `enhancement` field (#865), the CLI's refusal of
+ambiguous voice names (#868), a merge into a new name that renames the
+auto-saved "Voice N" placeholder in place with one undo (#869), the editorial
+acknowledgement on restarts from Enhance + match or Diarize + embed when
+reviewed lines may change (#870), the "(saved voice)" mark when two voices in a
+recording read the same (#871, #873), one unnamed-voice rule (#863), the
+browser lane's reconcile counting only active split cuts (#866), and pinned
+libraries for the Mac whisper install (#867). No migrations.
+
+`git diff v0.53.0..main --stat -- services/` holds one file,
+`services/whisper/requirements.metal.txt`, used only by the Mac (metal) tier.
+No CUDA or ROCm Dockerfile, CUDA or ROCm requirements, service code, model
+asset or parity fixture moved.
+
+- **Gate A (CUDA): carries.** The CUDA service images build from unchanged
+  inputs, so 0.53.0's measured result stands.
+- **Gate W (prompt window): carries.** The whisper code and
+  `WHISPER_HF_REVISION` are unchanged.
+- **Gate R (ROCm): carries, with its reason.** No AMD hardware is available,
+  and `Dockerfile.rocm` and `requirements.rocm.txt` are unchanged.
+- **Gate E (whole-pipeline E2E)**: `src/voxint/pipeline/`,
+  `src/voxint/enrichment/`, `src/voxint/api/`, `frontend/` and
+  `tools/e2e_browser_lifecycle.py` changed, so every lane ran again on the
+  release content (`cbd1b1a7`, then `e850b3c8` for the browser lane after
+  #873; between the two, only `frontend/`, the CHANGELOG and the version
+  strings moved).
+  - **Pipeline lane: PASS** on `VOXINT_E2E_LANE=cuda`, RTX 3060 12 GB, serial,
+    disposable database, against the published 0.53.0 service images (their
+    inputs are unchanged). **2 passed** in 42 s wall clock, zero restarts,
+    `device: cuda` on every `/healthz`. The gate's three services peaked at
+    3422 MiB on a card shared with another stack.
+  - **Real-LLM sub-lane: PASS** against the same 27B model on maintainer
+    hardware as 0.53.0: the summary chain, the three malformed-reply cases and
+    the clean-up chain, **5 passed** in 23.94 s.
+  - **Browser review lane: PASS**, Chromium 159 headless, disposable database.
+    On `cbd1b1a7`, 619 of 620 checks passed: the six standard passes (264,
+    every RECONCILE passing), 0.53.0's surfaces at 1280 and 390 px (210, the
+    split and join pass now reconciling against 0 active and 4 joined cuts),
+    and the #869 merge rename with a real auto-saved placeholder (93,
+    including the two-placeholder refusal). The one failure was a suggestion
+    card that named the saved voice without its "(saved voice)" mark; #873
+    fixed it. On `e850b3c8`, 158 of 158 passed: the #871 clash in full at
+    1280 px (55) and 390 px (57), and the #870 restart warning at 1280 px (21)
+    and 390 px (25), including the 409 refusal without the acknowledgement.
+- **Gate M (Metal)**: `requirements.metal.txt` changed (#867), so the lane ran
+  fresh on the release branch: **PASS**, `launcher-unit` and `metal-parity`
+  both green, whisper 3 of 3, titanet 7 of 7 and pyannote 7 of 7 ran with none
+  skipped, with the pinned onnxruntime 1.32.0, av 18.1.1 and tokenizers 0.23.3
+  in the whisper venv:
+  <https://github.com/bengizmo/voxint/actions/runs/52013223244>.
+
 #### Verdict: v0.53.0, Gates A and W run fresh (PASS), Gate E pipeline, LLM, and browser lanes run fresh (PASS), Gate M run fresh on the CI lane (PASS), Gate R carries with its reason (2026-12-26)
 
 v0.53.0 adds possible-missed-speech marks on vocabulary runs (#837), an

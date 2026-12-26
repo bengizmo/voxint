@@ -166,6 +166,13 @@ export function suggestionName(state: LabelStateShape): string {
     : voiceName(state.candidateSpeakerName);
 }
 
+/** The voice's own name as the transcript shows it, "(saved voice)" mark
+ *  included when two voices in the recording would read the same (#846). */
+function shownVoiceName(state: LabelStateShape): string {
+  const name = voiceName(state.speakerName);
+  return state.displayQualifier ? `${name} (${state.displayQualifier})` : name;
+}
+
 export function headline(state: LabelStateShape): Headline {
   if (isConfirmable(state) && state.resolution === "unresolved") {
     return {
@@ -177,7 +184,7 @@ export function headline(state: LabelStateShape): Headline {
   if (isConfirmable(state) && state.resolution === "auto_enroll") {
     return {
       title: `Possibly ${suggestionName(state)}`,
-      detail: `Saved as ${voiceName(state.speakerName)} for now. Confirm if this is ${suggestionName(state)}.`,
+      detail: `Saved as ${shownVoiceName(state)} for now. Confirm if this is ${suggestionName(state)}.`,
       linkSpeakerId: state.candidateSpeakerId,
     };
   }
