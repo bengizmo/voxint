@@ -5,8 +5,37 @@ import type { Segment } from "../components/TranscriptPlayer";
 
 // -- Pure helpers (no hooks) -------------------------------------------------
 
+// One unverified line still to review. A split line counts once (its first
+// piece is the review target), so "N left" and the counter never count a
+// piece on its own (issue #833).
 export function isTarget(seg: Segment): boolean {
   return seg.reviewTarget && !seg.verified;
+}
+
+// A piece of a split line: it covers a word range of its line.
+export function isSplitPiece(seg: Segment): boolean {
+  return seg.wordStart != null && seg.wordEnd != null;
+}
+
+// The last piece of its split line, where Verify for the whole line lives.
+// The pieces of a line are adjacent, so the next line tells.
+export function isLastPiece(segments: Segment[], index: number): boolean {
+  const seg = segments[index];
+  if (!seg || !isSplitPiece(seg)) return false;
+  const next = segments[index + 1];
+  return !next || next.sourceSegmentId !== seg.sourceSegmentId;
+}
+
+// Where the walk stops: each unverified line, and every piece of an
+// unverified split line, so each piece gets a listen before the line is
+// verified from its last piece.
+export function isWalkStop(seg: Segment): boolean {
+  return !seg.verified && (seg.reviewTarget || isSplitPiece(seg));
+}
+
+// The first line or piece of the line `sourceSegmentId`, or -1.
+export function lineIndex(segments: Segment[], sourceSegmentId: string): number {
+  return segments.findIndex((s) => s.sourceSegmentId === sourceSegmentId);
 }
 
 export function siblingCount(
@@ -19,10 +48,10 @@ export function siblingCount(
 
 export function nextTarget(segments: Segment[], from: number): number {
   for (let i = Math.max(from, 0); i < segments.length; i += 1) {
-    if (isTarget(segments[i])) return i;
+    if (isWalkStop(segments[i])) return i;
   }
   for (let i = 0; i < Math.min(from, segments.length); i += 1) {
-    if (isTarget(segments[i])) return i;
+    if (isWalkStop(segments[i])) return i;
   }
   return -1;
 }

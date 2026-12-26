@@ -79,8 +79,11 @@ from voxint.adjudication.slots import (
     release_run,
     verify_claim,
 )
+from voxint.adjudication.split_join import SplitDriftError, join_split, split_revision
 from voxint.adjudication.splits import (
+    SplitReplayConflictError,
     UnsplittableError,
+    active_cut_indices,
     record_split,
     splittable_words,
     trace_has_entries,
@@ -418,6 +421,7 @@ def _labels_response(
     *,
     undo: dict[str, str] | None = None,
     include_speakers: bool = False,
+    extra: dict[str, Any] | None = None,
 ) -> Response:
     """Return updated label states and segments for the editor island."""
     settings: Settings = request.app.state.settings
@@ -432,6 +436,8 @@ def _labels_response(
         payload["undo"] = undo
     if include_speakers:
         payload["speakers"] = speaker_choices(session)
+    if extra:
+        payload.update(extra)
     return JSONResponse(payload)
 
 
@@ -909,6 +915,23 @@ def relabel_segment(
         raise HTTPException(status_code=404, detail="no such segment in this run")
     if segment.diarization_label is None:
         raise HTTPException(status_code=400, detail="segment has no diarization label to override")
+    if (
+        start_word_index is None
+        and _segment_is_split(session, segment_id)
+        and not decision_exists(session, nonce)
+    ):
+        # The console offers a whole-line choice only on a whole line (issue
+        # #833); on a split line each piece has its own picker. Refuse a NEW
+        # whole-line ruling here too. A retry of one that succeeded before the
+        # split falls through to record_decision, which adopts an identical
+        # replay and refuses a key reused for anything else.
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This line is split. Choose a speaker for each piece with its own "
+                "picker, or join it back into one line first."
+            ),
+        )
     if start_word_index is not None and end_word_index is not None:
         # A ranged ruling may only target a child that exists right now, so it
         # can never write a row the read path silently drops.
@@ -1055,7 +1078,10 @@ def correct_segment(
     if _segment_is_split(session, segment_id):
         raise HTTPException(
             status_code=409,
-            detail="cannot correct a split segment; remove the split first",
+            detail=(
+                "This line is split, so its words can't be edited. Join it back "
+                "into one line, edit it, then split it again."
+            ),
         )
     old_row = session.get(SegmentReviewState, segment.id)
     old_corrected = old_row.corrected_text if old_row else None
@@ -1089,20 +1115,26 @@ def correct_segment(
 def split_segment(
     run_id: uuid.UUID,
     segment_id: uuid.UUID,
+    request: Request,
     operator: OperatorDep,
     session: SessionDep,
     token: Annotated[uuid.UUID, Form()],
     word_index: Annotated[int, Form()],
+    nonce: Annotated[str | None, Form(min_length=8, max_length=64)] = None,
 ) -> JSONResponse:
     """Split a segment at a word boundary (issue #59), inserting one cut
-    "before word ``word_index``". Claim-gated and structurally idempotent (the
-    boundary's UNIQUE key makes a replayed split a no-op — no nonce needed).
+    "before word ``word_index``". Claim-gated and idempotent: a known ``nonce``
+    adopts the split it made (even after a join, so a retry never re-cuts the
+    line), and without one the active cut's partial UNIQUE index makes a
+    replayed split a no-op.
 
     Refuses a corrected segment (mutually exclusive with correction) and an
     unsplittable one (no aligned word timings, or materially-enhanced text) with
-    the operator-facing reason. Returns the run's re-rendered island segments so
-    the console reconciles against server truth — the same shape as hydration,
-    with the parent now expanded into its derived children."""
+    the operator-facing reason. A new cut clears the line's verified mark: its
+    speakers now need a fresh listen (issue #833). Returns the run's re-rendered
+    island segments so the console reconciles against server truth (the same
+    shape as hydration, with the parent now expanded into its derived children),
+    plus an ``undo`` that joins the line back while nothing else changed."""
     try:
         verify_claim(session, run_id, token, for_update=True)
     except ClaimMismatchError as exc:
@@ -1115,35 +1147,48 @@ def split_segment(
     segment = session.get(TranscriptSegment, segment_id)
     if segment is None or segment.pipeline_run_id != run_id:
         raise HTTPException(status_code=404, detail="no such segment in this run")
+    if nonce is not None:
+        # A known key adopts the split it made, before every state guard below:
+        # a retry of a split that succeeded never cuts again or fails, even
+        # after the line was joined, corrected, or re-split elsewhere since.
+        prior = session.execute(
+            select(SegmentSplitBoundary).where(SegmentSplitBoundary.idempotency_key == nonce)
+        ).scalar_one_or_none()
+        if prior is not None:
+            if prior.parent_segment_id != segment_id or prior.word_index != word_index:
+                raise HTTPException(
+                    status_code=409, detail=f"split key {nonce!r} was used for another split"
+                )
+            response = _run_reconcile_response(session, run_id)
+            session.commit()
+            return response
     row = session.get(SegmentReviewState, segment_id)
     if row is not None and row.corrected_text is not None:
         raise HTTPException(
             status_code=409,
             detail="cannot split a corrected segment; clear the correction first",
         )
-    # This release supports a SINGLE cut per parent (two children). A second,
-    # DISTINCT cut would re-derive the children and orphan any word-range
+    # This release supports a SINGLE active cut per parent (two children). A
+    # second, DISTINCT cut would re-derive the children and orphan any word-range
     # reassignment keyed on the old child coordinates — a written ruling the
     # read path then silently ignores (issue #59 slice 3). The UI already
     # disables further splits, but a second tab sharing the claim could still
-    # POST one; refuse it server-side. A replay of the EXISTING cut still falls
-    # through to record_split's idempotent no-op (same word_index), so /split
-    # stays idempotent.
-    existing_cuts = {
-        wi
-        for (wi,) in session.execute(
-            select(SegmentSplitBoundary.word_index).where(
-                SegmentSplitBoundary.parent_segment_id == segment_id
-            )
+    # POST one; refuse it server-side.
+    existing_cuts = active_cut_indices(session, segment_id)
+    if nonce is not None and word_index in existing_cuts:
+        # A keyed request for a cut another request made: refuse rather than
+        # succeed without storing this key, which a retry after a join would
+        # then miss and cut the line again.
+        raise HTTPException(
+            status_code=409,
+            detail="This line is already split at that word. Reload to see it.",
         )
-    }
     if existing_cuts and word_index not in existing_cuts:
         raise HTTPException(
             status_code=409,
             detail=(
-                "this segment already has a split; only one split per segment "
-                "is supported — reassign the existing halves, or remove "
-                "their word-range rulings and try a different boundary"
+                "This line is already split. Join it back into one line first, "
+                "then split it at a different word."
             ),
         )
     try:
@@ -1155,10 +1200,86 @@ def split_segment(
                 status_code=409,
                 detail="This word has a clean-up mark. Clear it first, then split.",
             )
-        record_split(session, parent=segment, word_index=word_index, operator=operator)
+        inserted = record_split(
+            session,
+            parent=segment,
+            word_index=word_index,
+            operator=operator,
+            idempotency_key=nonce,
+        )
+    except SplitReplayConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except UnsplittableError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return _run_reconcile_response(session, run_id)
+    undo: dict[str, str] | None = None
+    if inserted:
+        if row is not None and row.verified_at is not None:
+            set_verified(session, segment=segment, verified=False)
+        revision = split_revision(session, segment)
+        assert revision is not None  # a cut was just written
+        settings: Settings = request.app.state.settings
+        undo = {
+            "kind": "split",
+            "segmentId": str(segment_id),
+            "revision": revision,
+            "expiresAt": (
+                datetime.now(UTC) + timedelta(seconds=settings.UNDO_GRACE_SECONDS)
+            ).isoformat(),
+        }
+    response = _run_reconcile_response(session, run_id, undo=undo)
+    session.commit()
+    return response
+
+
+@router.post("/review/{run_id}/undo/split")
+def join_split_line(
+    run_id: uuid.UUID,
+    request: Request,
+    identity: CurrentUserDep,
+    operator: OperatorDep,
+    session: SessionDep,
+    token: Annotated[uuid.UUID, Form()],
+    csrf_token: Annotated[str, Form()],
+    segment_id: Annotated[uuid.UUID, Form()],
+    revision: Annotated[str, Form(min_length=8, max_length=64)],
+    nonce: Annotated[str, Form(min_length=8, max_length=64)],
+) -> Response:
+    """Join a split line back into one line (issue #833): the split's undo, and
+    the line's own "Join back into one line" control.
+
+    Claim- and CSRF-gated like every undo. ``revision`` is the line's split
+    revision the console showed; a newer cut or speaker ruling on the line since
+    is a 409 (nothing written), the drift treatment every undo uses. ``nonce``
+    makes a retry adopt the first join. Returns the label-states shape every
+    undo returns, so the island adopts it the same way. No grace window: joining
+    is always available while the line is split; only the toast expires."""
+    try:
+        run = verify_claim(session, run_id, token, for_update=True)
+    except ClaimMismatchError as exc:
+        raise HTTPException(
+            status_code=409, detail=str(exc), headers=_CLAIM_CONFLICT_HEADERS
+        ) from exc
+    _require_csrf(request, CSRF_CLAIM, csrf_token)
+    segment = session.get(TranscriptSegment, segment_id)
+    if segment is None or segment.pipeline_run_id != run_id:
+        raise HTTPException(status_code=404, detail="no such segment in this run")
+    try:
+        join_split(
+            session,
+            segment=segment,
+            expected_revision=revision,
+            join_key=nonce,
+            operator=operator,
+            user_id=identity.user_id,
+        )
+    except (SplitDriftError, ConflictingReplayError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    # The line's true state: a replayed join after a re-split leaves it split,
+    # and the console announces a join only when this is true.
+    joined = not active_cut_indices(session, segment_id)
+    response = _labels_response(request, session, run, extra={"joined": joined})
+    session.commit()
+    return response
 
 
 def _word_marks_payload(

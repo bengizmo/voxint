@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import type { Segment } from "../components/TranscriptPlayer";
-import { isTarget, nextTarget, siblingCount } from "./editor-mutations";
+import {
+  isLastPiece,
+  isSplitPiece,
+  isTarget,
+  isWalkStop,
+  lineIndex,
+  nextTarget,
+  siblingCount,
+} from "./editor-mutations";
 
 function seg(overrides: Partial<Segment> = {}): Segment {
   return {
@@ -86,5 +94,49 @@ describe("nextTarget", () => {
 
   it("returns -1 for empty segments", () => {
     expect(nextTarget([], 0)).toBe(-1);
+  });
+});
+
+// #833: a split line's pieces, then a whole line.
+function splitLine(verified = false): Segment[] {
+  return [
+    seg({ segmentId: "p1", sourceSegmentId: "p1", wordStart: 0, wordEnd: 2, verified }),
+    seg({
+      segmentId: "p1", sourceSegmentId: "p1", wordStart: 2, wordEnd: 4,
+      reviewTarget: false, verified,
+    }),
+    seg({ segmentId: "s2", sourceSegmentId: "s2" }),
+  ];
+}
+
+describe("split pieces (#833)", () => {
+  it("knows a piece and its line's last piece", () => {
+    const segs = splitLine();
+    expect(segs.map(isSplitPiece)).toEqual([true, true, false]);
+    expect([0, 1, 2, 3].map((i) => isLastPiece(segs, i))).toEqual([false, true, false, false]);
+    expect(isLastPiece([segs[0]], 0)).toBe(true);
+  });
+
+  it("stops the walk on every piece of an unverified line", () => {
+    const segs = splitLine();
+    expect(segs.map(isWalkStop)).toEqual([true, true, true]);
+    expect(nextTarget(segs, 1)).toBe(1);
+  });
+
+  it("skips every piece once the line is verified", () => {
+    const segs = splitLine(true);
+    expect(segs.map(isWalkStop)).toEqual([false, false, true]);
+    expect(nextTarget(segs, 0)).toBe(2);
+  });
+
+  it("counts a split line once as a review target", () => {
+    expect(splitLine().filter(isTarget)).toHaveLength(2);
+    expect(splitLine(true).filter(isTarget)).toHaveLength(1);
+  });
+
+  it("finds a line's first index", () => {
+    expect(lineIndex(splitLine(), "p1")).toBe(0);
+    expect(lineIndex(splitLine(), "s2")).toBe(2);
+    expect(lineIndex(splitLine(), "nope")).toBe(-1);
   });
 });

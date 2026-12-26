@@ -37,7 +37,10 @@ export type UndoPayload =
   | { kind: "enroll"; decisionId: string; expiresAt: string; speakerName?: string }
   | { kind: "merge"; mergeNonce: string; expiresAt: string }
   | { kind: "decide"; decisionId: string; expiresAt: string }
-  | { kind: "relabel"; decisionId: string; expiresAt: string };
+  | { kind: "relabel"; decisionId: string; expiresAt: string }
+  // A fresh split (issue #833): undo joins the line back while its revision
+  // still matches.
+  | { kind: "split"; segmentId: string; revision: string; expiresAt: string };
 
 interface SpeakerRailProps {
   runId: string;

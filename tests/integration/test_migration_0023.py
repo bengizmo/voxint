@@ -96,6 +96,11 @@ def test_upgrade_roundtrips_and_enforces_constraints(
         "word_index",
         "operator",
         "created_at",
+        # Added by 0074 (issue #833): the split key and the join tombstone.
+        "idempotency_key",
+        "joined_at",
+        "joined_by",
+        "join_key",
     }
 
     _insert_boundary(engine, run_id, seg_id, 1)  # interior cut round-trips
@@ -109,7 +114,8 @@ def test_upgrade_roundtrips_and_enforces_constraints(
         ).one()
     assert stored == (1, "ben")
 
-    # UNIQUE(parent, word_index): the same cut cannot be recorded twice.
+    # UNIQUE(parent, word_index) over active cuts (a partial index since 0074):
+    # the same live cut cannot be recorded twice.
     with pytest.raises(IntegrityError):
         _insert_boundary(engine, run_id, seg_id, 1)
 

@@ -28,6 +28,8 @@ interface SpeakerComboboxProps {
   onSelect: (speakerId: string) => void;
   onCreate?: (name: string) => Promise<boolean>;
   onInherit?: () => void;
+  // The reset row's wording. Absent: "↺ Reset to detected speaker".
+  inheritLabel?: string;
   placeholder?: string;
   // Placeholder for the open text box, when it should say more than the
   // closed trigger (e.g. that typing a new name creates a person). Defaults
@@ -52,6 +54,7 @@ export function SpeakerCombobox({
   onSelect,
   onCreate,
   onInherit,
+  inheritLabel,
   placeholder = "Choose speaker…",
   hint,
   label,
@@ -263,7 +266,7 @@ export function SpeakerCombobox({
 
   // [M1] Digit prefixes use unfiltered roster index; hidden when filtering.
   const rowLabel = (row: Speaker | SpecialRow): string => {
-    if (row === "inherit") return "↺ Reset to detected speaker";
+    if (row === "inherit") return inheritLabel ?? "↺ Reset to detected speaker";
     if (row === "create") return `Create "${trimmed}"`;
     if (digitPrefixes && !trimmed) {
       const rosterIdx = speakerRosterIndex.get(row.id);

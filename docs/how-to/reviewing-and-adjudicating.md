@@ -445,12 +445,35 @@ diarizer drew the boundary in the wrong place. You can cut it at the right word:
 2. The current line's words become clickable. **Click the word where the new
    speaker starts**, and Voxint cuts the segment just before it.
 
-The two halves then stand on their own, and you can give each one the correct
-speaker (below). A few honest limits: a segment can only be split when its words
-line up cleanly with what was transcribed (Voxint tells you plainly when one
-can't be split), a split segment can't also be free-text edited (splitting and
-editing are mutually exclusive), and a segment can be split into two parts, not
-more, in this release.
+The two pieces then stand on their own, and you can give each one the correct
+speaker (below). Splitting clears the line's "verified" mark, because its
+speakers changed and need a fresh listen.
+
+- **Checking a split line.** The review loop stops on each piece. On an earlier
+  piece the main button reads **Next piece**; it moves on without marking
+  anything. On the last piece it reads **Verify this line (all pieces)**, which
+  marks the whole line verified. The counter still counts the line once.
+- **Undo a split.** Right after a split, a note with **Undo** appears in the
+  corner. Later, use **Join back into one line** under the edit box on either
+  piece. Joining puts the original line back with its text and speaker, and any
+  speaker you gave a piece goes back to following the line. If you change a
+  piece after the note appears, its **Undo** no longer works; join the line
+  from the edit box instead. If someone changed the line in another tab,
+  Voxint refuses the join and reloads the line so you can try again.
+- **Fixing the words of a split line.** A piece's words can't be edited. Join
+  the line back into one line, edit it, then split it again.
+- **A split line whose text changed later.** If Voxint rewrites a line's text
+  after you split it (for example when a recording is processed again), it can't
+  show the pieces any more and shows the whole line instead. The editor says so
+  and offers **Join back into one line**, after which you can edit the line.
+- **Clean-up marks and highlights** stay where they were through a split and a
+  join.
+
+A few honest limits: a segment can only be split when its words line up cleanly
+with what was transcribed (Voxint tells you plainly when one can't be split), and
+a segment can be split into two parts, not more, in this release. The guided
+tutorial's sample clip has no word timings, so Split and Clean up only work on
+your own recordings.
 
 ### Keep a filler word, or leave out a word (clean-up mode)
 
@@ -516,8 +539,9 @@ press Enter to select. If you need a new speaker, type their name and choose
   (undo your override). Clicking the speaker name on a line (or pressing `s`)
   opens the same choice as a menu next to the line.
 - **Half of a split segment:** after you split a segment, **each part gets its
-  own speaker picker** in the transcript. Choose the speaker for each half
-  independently, or pick **inherit** to send it back to following its label.
+  own speaker picker** in the transcript. Until you choose, it reads "Same as
+  the line:" and the line's speaker. Choose the speaker for each piece on its
+  own, or pick **Follow the line's speaker** to send it back.
 
 Reassigning changes *attribution only* (it never rewrites the words), and it
 flows through to your exports.
