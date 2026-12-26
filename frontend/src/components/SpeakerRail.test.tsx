@@ -660,3 +660,20 @@ it("keeps the qualifier off a suggested match's name (#846)", () => {
   expect(screen.getByText("Possibly Blair Roster")).toBeTruthy();
   expect(document.body.textContent).not.toContain("Blair Roster (saved voice)");
 });
+
+describe("a suggestion that is another recording's unnamed saved voice (#872)", () => {
+  it("names the recording, not a bare Voice N that reads as this recording's", () => {
+    const { props } = setup();
+    cleanup();
+    const suggested = {
+      ...labels[0], candidatePromptAllowed: true, candidateSpeakerId: "placeholder-3",
+      candidateSpeakerName: "Voice 3", candidateFromRecording: "e-5min.wav",
+      band: "review", matchDecision: "accepted", matchSimilarity: 0.7,
+    };
+    render(<SpeakerRail {...props} labelStates={[suggested, labels[1]]} />);
+    expect(screen.getByText("Possibly an unnamed voice from e-5min.wav")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Confirm this match" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Confirm Voice 3" })).toBeNull();
+    expect(screen.queryByText("Possibly Voice 3")).toBeNull();
+  });
+});

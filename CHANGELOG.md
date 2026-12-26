@@ -20,6 +20,12 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   `docs/operations.md`.
 
 ### Fixed
+- **A suggested match from another recording no longer reads as this
+  recording's voice** (#872). A card could say "Possibly Voice 3" in a
+  recording with its own Voice 3, when the match was an unnamed voice saved
+  from a different recording. It now says "Possibly an unnamed voice from
+  interview.wav", its button reads "Confirm this match", and "Why no match?"
+  names it the same way.
 - **Restarting from Enhance + match or Diarize + embed now warns when
   reviewed lines may change** (#830). Both restarts keep the transcript lines
   but redo the language model's clean-up on every one, so a line you had

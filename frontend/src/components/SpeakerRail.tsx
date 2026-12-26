@@ -25,6 +25,7 @@ import {
   isConfirmable,
   isHumanRuling,
   partition,
+  suggestionName,
   summary,
   whyExplanation,
   type LabelStateShape,
@@ -163,7 +164,9 @@ function RulingRow({
             onDecide(state.label, "assign", state.candidateSpeakerId!)
           }
         >
-          Confirm {state.candidateSpeakerName ?? "this voice"}
+          {state.candidateFromRecording
+            ? "Confirm this match"
+            : `Confirm ${state.candidateSpeakerName ?? "this voice"}`}
         </button>
       )}
       <div className="card-actions my-1">
@@ -229,7 +232,10 @@ function HeardNameNote({
   onPlayLine?: (index: number) => void;
   onDismiss: (heard: HeardNameView) => void;
 }) {
-  const blockedText = heardNameBlockedText(heard, state.candidateSpeakerName);
+  const blockedText = heardNameBlockedText(
+    heard,
+    state.candidateSpeakerName === null ? null : suggestionName(state),
+  );
   const noteRef = useRef<HTMLDivElement>(null);
   const voice = state.displayName;
   const hide = () => {

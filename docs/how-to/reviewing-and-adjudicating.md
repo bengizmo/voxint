@@ -154,6 +154,9 @@ automatically**. Its headline and reason explain what Voxint found:
 - A possible match can also say **Saved as Voice 4 for now. Confirm if this is
   Jordan.** Voxint already saved the voice under a temporary name, but the
   possible match still needs your ruling.
+- **Possibly an unnamed voice from interview.wav** means the closest match is a
+  voice Voxint saved from another recording that nobody has named yet. Its
+  button reads **Confirm this match**. **Why no match?** names it the same way.
 - **Similar voices found** means two known speakers sound close. No candidate
   name or **Confirm** button is shown. Open **Why no name?** for the explanation,
   then listen and choose.

@@ -31,6 +31,11 @@ export interface LabelStateShape {
   // A word the console adds to the voice's name when two voices in this
   // recording read the same (#846): "saved voice" on the auto-saved one.
   displayQualifier?: string | null;
+  // When the suggested match is another recording's unnamed auto-saved voice
+  // (#872), that recording's name: "Voice 3" alone would read as this
+  // recording's own Voice 3. Null for a named person or a voice saved from
+  // this recording.
+  candidateFromRecording?: string | null;
 }
 
 export interface HeardQuote {
@@ -153,18 +158,26 @@ function voiceName(name: string | null): string {
   return name ?? "this voice";
 }
 
+/** How a card names its suggested match: "an unnamed voice from <recording>"
+ *  for another recording's unnamed saved voice (#872), else its name. */
+export function suggestionName(state: LabelStateShape): string {
+  return state.candidateFromRecording
+    ? `an unnamed voice from ${state.candidateFromRecording}`
+    : voiceName(state.candidateSpeakerName);
+}
+
 export function headline(state: LabelStateShape): Headline {
   if (isConfirmable(state) && state.resolution === "unresolved") {
     return {
-      title: `Possibly ${voiceName(state.candidateSpeakerName)}`,
+      title: `Possibly ${suggestionName(state)}`,
       detail: state.bandReason ?? "Not strong enough to confirm without your check.",
       linkSpeakerId: state.candidateSpeakerId,
     };
   }
   if (isConfirmable(state) && state.resolution === "auto_enroll") {
     return {
-      title: `Possibly ${voiceName(state.candidateSpeakerName)}`,
-      detail: `Saved as ${voiceName(state.speakerName)} for now. Confirm if this is ${voiceName(state.candidateSpeakerName)}.`,
+      title: `Possibly ${suggestionName(state)}`,
+      detail: `Saved as ${voiceName(state.speakerName)} for now. Confirm if this is ${suggestionName(state)}.`,
       linkSpeakerId: state.candidateSpeakerId,
     };
   }
@@ -286,7 +299,7 @@ export function whyExplanation(state: LabelStateShape): WhyExplanation | null {
   const compared = state.matchDecision === "accepted" || state.matchDecision === "rejected";
   const oneKnown = compared && state.matchMargin === null;
   const details = evidenceDetails(state, oneKnown);
-  const name = state.candidateSpeakerName;
+  const name = state.candidateSpeakerName === null ? null : suggestionName(state);
   const explain = (summary: string): WhyExplanation => ({ summary, details });
 
   if (isAmbiguous(state)) {

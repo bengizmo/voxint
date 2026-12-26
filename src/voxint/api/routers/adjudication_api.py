@@ -177,6 +177,7 @@ from voxint.api.transcript_view import (
     _segment_is_split,
     speaker_choices,
 )
+from voxint.api.voice_suggestions import unnamed_suggestion_sources
 from voxint.api.word_marks_view import build_word_marks_payload
 from voxint.app_settings import (
     get_app_settings,
@@ -412,12 +413,17 @@ def _verify_annotation_claim(session: Session, run_id: uuid.UUID, token: uuid.UU
 
 
 def _label_state_shape(
-    s: LabelState, names: VoiceNames, heard_name: dict[str, Any] | None = None
+    s: LabelState,
+    names: VoiceNames,
+    heard_name: dict[str, Any] | None = None,
+    suggestion_from: str | None = None,
 ) -> dict[str, Any]:
     """One label's island/JSON shape (camelCase, matching the frontend SpeakerRail).
 
     ``displayName`` is the name the transcript shows, qualifier included;
     ``displayQualifier`` repeats the qualifier alone so a card can style it.
+    ``suggestion_from`` names the recording an unnamed suggested match was
+    saved from (#872, :func:`unnamed_suggestion_sources`).
     """
     return {
         "label": s.label,
@@ -437,6 +443,7 @@ def _label_state_shape(
         "candidatePromptAllowed": s.candidate_prompt_allowed,
         "candidateSpeakerId": str(s.candidate_speaker_id) if s.candidate_speaker_id else None,
         "candidateSpeakerName": s.candidate_speaker_name,
+        "candidateFromRecording": suggestion_from,
         "matchDecision": s.match_decision,
         "matchReason": s.match_reason,
         "matchSimilarity": s.match_similarity,
@@ -467,9 +474,14 @@ def _labels_response(
     lines = attributed_transcript(session, run.id, text=TranscriptText.CORRECTED)
     names = run_voice_names(session, run.id, states=states)
     heard = heard_name_payloads(session, run, states, settings, lines, names)
+    sources = unnamed_suggestion_sources(session, run, states)
     payload: dict[str, Any] = {
         "labels": [
-            _label_state_shape(s, names, heard.get(s.label)) for s in states
+            _label_state_shape(
+                s, names, heard.get(s.label),
+                sources.get(s.candidate_speaker_id) if s.candidate_speaker_id else None,
+            )
+            for s in states
         ],
         "segments": _run_island_segments(session, run.id, lines),
         "progress": {"verified": verified_n, "total": total},
