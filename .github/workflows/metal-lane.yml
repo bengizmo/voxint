@@ -48,7 +48,10 @@ jobs:
   launcher-unit:
     if: github.server_url == 'https://github.com'
     runs-on: macos-15
-    timeout-minutes: 15
+    # The suite itself takes about a minute. On the nightly schedule this job
+    # has waited the whole of a 15-minute budget for a macOS runner and been
+    # cancelled before its first step, so the budget leaves room for the wait.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
@@ -57,7 +60,10 @@ jobs:
       - name: Install (dev extra)
         run: uv sync --frozen --extra dev
       - name: Launcher unit tests (plutil lint active on macOS)
-        run: uv run pytest tests/unit/test_metal_launcher.py -q
+        run: >-
+          uv run pytest tests/unit/test_metal_launcher.py
+          tests/unit/test_native_launcher.py
+          tests/contracts/test_native_launcher_contract.py -q
 
   metal-parity:
     if: github.server_url == 'https://github.com'
