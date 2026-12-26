@@ -453,6 +453,23 @@
     .editor-meta { display: flex; flex-wrap: wrap; gap: var(--space-4);
                margin-bottom: var(--space-4); }
     .editor-meta > .card { flex: 1 1 12rem; }
+    /* Run progress stepper on the editor page (UX audit P2). The mark's shape,
+       not just its colour, tells done (filled) from current (ring) from waiting
+       (hollow), and the state word sits beside it as text. */
+    .run-steps { list-style: none; margin: var(--space-3) 0; padding: 0;
+               display: grid; gap: var(--space-2); }
+    .run-step { display: grid; grid-template-columns: 1rem minmax(0, 1fr) auto;
+               gap: var(--space-2); align-items: center; color: var(--ink-2); }
+    .run-step-mark { width: .75rem; height: .75rem; border-radius: 50%;
+               border: 2px solid var(--line); box-sizing: border-box; }
+    .run-step-state { font-size: var(--t-sm); }
+    .run-step-done .run-step-mark { background: var(--ok); border-color: var(--ok); }
+    .run-step-current { color: var(--ink); font-weight: 600; }
+    .run-step-current .run-step-mark { border-color: var(--accent);
+               box-shadow: 0 0 0 3px var(--accent-soft); }
+    .run-step-failed { color: var(--danger); }
+    .run-step-failed .run-step-mark { background: var(--danger); border-color: var(--danger); }
+    .run-step-stopped .run-step-mark { border-style: dashed; }
     .me-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(14rem, 18rem);
                gap: var(--space-4); align-items: start; }
     @media (max-width: 48rem) { .me-layout { grid-template-columns: 1fr; } }
@@ -1398,6 +1415,14 @@
     .dropzone { border: 1px dashed var(--line); border-radius: var(--r-md);
                 padding: .8rem 1rem; background: var(--surface-2); cursor: pointer; }
     .dropzone.is-drag { border-color: var(--accent); background: var(--surface); }
+    .dropzone-button { display: inline-block; margin-left: var(--space-2); padding: .3rem var(--space-3);
+                border: 1px solid var(--line); border-radius: var(--r-md);
+                background: var(--surface); color: var(--ink); }
+    .dropzone:hover .dropzone-button { border-color: var(--line-strong); }
+    .dropzone-button { font: inherit; cursor: pointer; }
+    .dropzone:has(input:disabled) { cursor: default; }
+    .dropzone-button:disabled { opacity: .5; cursor: default; }
+    .upload-open { color: var(--accent); text-decoration: none; font-weight: 600; }
     #upload-queue { flex-basis: 100%; min-width: 0; }
     .upload-queue { list-style: none; padding: 0; margin: 0; color: var(--ink); }
     .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3);

@@ -280,6 +280,14 @@
     true
   ],
   [
+    "/media/{media_id}/editor/progress",
+    [
+      "GET"
+    ],
+    "onboarding",
+    true
+  ],
+  [
     "/media/{media_id}/editor/refresh",
     [
       "POST"

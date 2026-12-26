@@ -41,21 +41,35 @@ one out of sight, free up disk space, and jot down notes.
 This is the most direct way, and it needs nothing but the files on your computer.
 You can upload one file or a whole batch at once.
 
-1. Open **Media** in the sidebar.
-2. Click **+ Add media**, then **Upload from this computer**.
-3. Pick one or more audio or video files. You can also drag files from your
-   file manager and drop them on the upload area.
-4. A list shows each file with its size. You can remove any file before
+1. On the **Home** page, click **+ Add media** or **Upload a recording**. The
+   **Media** page opens with the upload area ready. (From the **Media** page
+   itself, click **+ Add media**, then **Upload from this computer**.)
+2. Click **Choose files** and pick one or more audio or video files. You can
+   also drag files from your file manager and drop them on the upload area.
+3. A list shows each file with its size. You can remove any file before
    starting, or add more.
-5. Click **Upload N files** (or **Upload 1 file** for a single recording).
+4. Click **Upload N files** (or **Upload 1 file** for a single recording).
 
-Each file uploads one at a time with a progress bar. When a file finishes, it
-moves to **Queued** and Voxint starts processing it right away. If one file
-fails (too large, or a connection hiccup), the others keep going. Failed files
-show the reason and offer a **Retry** button.
+Each file uploads one at a time with a progress bar. Once every byte has
+arrived, the row says **Saving to the library…** while Voxint stores the file
+and adds it to your library. Then it says **Queued for transcription** and
+Voxint starts processing it right away. If Voxint cannot reach its job queue
+at that moment, the row says **Saved. Voxint could not reach its job queue, so
+transcription will start on its own later** instead. The file is safe, and
+Voxint retries the run by itself once the queue is back, which can take up to
+about an hour. If one file fails (too large, or a connection hiccup), the
+others keep going. Failed files show the reason and offer a **Retry** button.
 
-When the batch is done, you see a summary ("5 of 5 queued for transcription").
-Reload the page to see the new recordings in the library.
+Each finished file gets an **Open →** link to its page, where you can follow
+the run and review the result. When the batch is done, you see a summary
+("5 of 5 queued for transcription."), and the library below the upload area
+updates to list the new recordings. Two cases work differently:
+
+- If you were working in the library while the files uploaded (rows ticked, a
+  folder opened, or **Move to folder...** open), the library is left alone so
+  you don't lose your place. Click **Show new recordings** when you are ready.
+- If the current sort, search or folder view keeps a new recording out of the
+  list below, the summary says so. Use the file's **Open →** link to reach it.
 
 On the **Media** page, use the search box to find a recording by name or folder.
 The status filter offers **Needs review**, **Failed**, **Reviewed**, and **All**.
@@ -263,6 +277,29 @@ between attempts. Only after those retries are exhausted does the run land in
 the **transcribe** or **diarize & embed** stage, the most common cause is that
 the model services were not running; the run page says so and tells you how to
 start them.
+
+### While a recording is being processed
+
+If you open a recording from the **Media** page before its first run has
+finished, its page shows the same six stages in plain words: **Getting the
+recording**, **Preparing audio**, **Transcribing**, **Separating voices**,
+**Identifying voices** and **Finishing**. Each one is marked **Done**,
+**Working** or **Waiting**. The card says which stage is running, how long that
+stage has taken, and how long the whole run has taken so far. If no worker has
+picked the run up yet, it says the run is waiting for the worker.
+
+The page checks again every few seconds. When the run finishes, it opens the
+transcript by itself. If the run fails or is cancelled, the card says so and
+links to the run page, where you can see the error and try again. If a failed
+run is tried again, the page goes back to showing its progress. A paused run
+stays paused until you click **Resume run** on its run page.
+
+If a run waits in the queue for more than a few minutes, the card suggests
+checking that Voxint's services are running on the **Status** page in
+**Settings**.
+
+The first run after Voxint starts can take a few minutes while the models load
+into memory.
 
 ### Understand a failure
 
