@@ -3,6 +3,7 @@
 import dataclasses
 from pathlib import Path
 
+from tests.contracts.conftest import load_service_module
 from voxint.clients.base import (
     DiarizationResult,
     DiarizationTurn,
@@ -19,6 +20,24 @@ from voxint.clients.base import (
 from voxint.clients.llm import LLMError
 
 FAKE_EMBEDDING_SPACE = "fake-192-v1"
+
+# The whisper service's own prompt renderer (#743), so the fake reports the
+# prompt the real service would submit. The fake engine has no tokenizer: its
+# budget is the char cap only (every prompt counts as zero tokens).
+_whisper_prompt = load_service_module("whisper", "prompt")
+FAKE_PROMPT_BUDGET = _whisper_prompt.PromptBudget(
+    count_tokens=lambda prompt: 0, token_window=0
+)
+
+
+def render_fake_prompt(
+    prompt_terms: tuple[str, ...], reserved_terms: tuple[str, ...] = ()
+) -> str | None:
+    """The service renderer under the char-cap-only fake budget."""
+    rendered: str | None = _whisper_prompt.render_prompt(
+        prompt_terms, reserved_terms, FAKE_PROMPT_BUDGET
+    )
+    return rendered
 
 
 def _fake_words(text: str, start: float, end: float) -> tuple[TranscriptionWord, ...]:
@@ -48,8 +67,11 @@ class FakeASR:
         batching: TranscriptionBatching | None = None,
         word_counts: bool = True,
     ) -> None:
-        # Records the initial_prompt of the most recent transcribe call so tests
-        # can assert which vocabulary actually reached ASR.
+        # Records the terms of the most recent transcribe call and the prompt
+        # the fake reported using, so tests can assert which vocabulary actually
+        # reached ASR.
+        self.last_prompt_terms: tuple[str, ...] = ()
+        self.last_reserved_terms: tuple[str, ...] = ()
         self.last_initial_prompt: str | None = None
         # What the fake reports as the detected language + score (#124);
         # defaults mirror a pre-#124 service (en, no score).
@@ -63,9 +85,15 @@ class FakeASR:
         self.word_counts = word_counts
 
     def transcribe(
-        self, audio_path: Path, initial_prompt: str | None = None
+        self,
+        audio_path: Path,
+        *,
+        prompt_terms: tuple[str, ...] = (),
+        reserved_terms: tuple[str, ...] = (),
     ) -> TranscriptionResult:
-        self.last_initial_prompt = initial_prompt
+        self.last_prompt_terms = prompt_terms
+        self.last_reserved_terms = reserved_terms
+        self.last_initial_prompt = render_fake_prompt(prompt_terms, reserved_terms)
         segments: tuple[TranscriptionSegment, ...] = (
             TranscriptionSegment(0.0, 4.0, "hello and welcome to the show"),
             TranscriptionSegment(4.0, 8.0, "thanks for having me"),
@@ -85,6 +113,7 @@ class FakeASR:
             language=self.language,
             language_probability=self.language_probability,
             words=words,
+            initial_prompt_used=self.last_initial_prompt,
             batching=self.batching,
         )
 

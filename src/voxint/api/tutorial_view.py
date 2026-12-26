@@ -14,11 +14,14 @@ from typing import Any
 from fastapi import Request
 from sqlalchemy.orm import Session
 
-from voxint.api.csrf import CSRF_CLAIM, CSRF_SETTINGS, mint_csrf_token
-from voxint.app_settings import ready_tutorial_run_id
-from voxint.db.models import PipelineRun
+from voxint.api.csrf import CSRF_CLAIM, CSRF_TUTORIAL, mint_csrf_token
+from voxint.app_settings import get_app_settings, ready_tutorial_run_id
+from voxint.db.models import PipelineRun, UserRole
 from voxint.tutorial.steps import (
+    FIRST_STEP,
+    LEGACY_START_TOKEN,
     PAGE_ROUTE_NAME,
+    RUN_BODY_NON_ADMIN,
     STEP_COPY,
     STEP_PAGE,
     WALKTHROUGH_TOTAL,
@@ -71,6 +74,63 @@ def _step_path(
     return str(request.app.url_path_for(name, **params))
 
 
+def tutorial_start_path(
+    request: Request, session: Session, tutorial_run_id: uuid.UUID
+) -> str:
+    """The URL that launches the guided tour: its first step, in the editor.
+
+    Every entry point (the Home card, the Settings link, and the seed, replay and
+    setup-finish redirects) goes through here, so the tour's starting page is
+    defined once, by :data:`voxint.tutorial.steps.FIRST_STEP`.
+    """
+    path = _step_path(request, FIRST_STEP, session=session, tutorial_run_id=tutorial_run_id)
+    return f"{path}?run={tutorial_run_id}&tutorial={FIRST_STEP.value}"
+
+
+def _active_tutorial_run_id(session: Session) -> uuid.UUID | None:
+    """The tutorial run id while the tour is live: available and not finished.
+
+    Finishing the tour and closing its Home card both stamp
+    ``tutorial_completed_at``; after that no banner renders (so the run page's
+    Manage card is back even with a stale ``?tutorial=`` in the URL) until
+    Replay clears the stamp.
+    """
+    run_id = ready_tutorial_run_id(session)
+    if run_id is None:
+        return None
+    row = get_app_settings(session)
+    if row is not None and row.tutorial_completed_at is not None:
+        return None
+    return run_id
+
+
+def is_admin(request: Request) -> bool:
+    """Whether the request's identity may finish or close the tour (admin role).
+
+    The tour's lifecycle routes sit on the admin-only Settings router, so their
+    controls render only for an admin.
+    """
+    user = getattr(request.state, "current_user", None)
+    return user is not None and user.role == UserRole.ADMIN.value
+
+
+def legacy_start_redirect(
+    request: Request, session: Session, run_id: uuid.UUID
+) -> str | None:
+    """Where an old ``/runs/<tutorial run>?tutorial=run`` link should go, if anywhere.
+
+    Before #833 P4 that URL was the tour's first step. It now goes to the tour's
+    start while the tour is live, and is otherwise ignored (``None``: render the
+    run page as usual).
+    """
+    if request.query_params.get("tutorial") != LEGACY_START_TOKEN:
+        return None
+    tutorial_run_id = _active_tutorial_run_id(session)
+    if tutorial_run_id is None or tutorial_run_id != run_id:
+        return None
+    return tutorial_start_path(request, session, tutorial_run_id)
+
+
 def _tutorial_banner(
     request: Request,
     session: Session,
@@ -84,7 +144,8 @@ def _tutorial_banner(
     Renders nothing unless ALL hold: the ``?tutorial=`` value parses to a step
     (an absent/unknown value is a quiet no-banner, never a 422); that step's bound
     page (:data:`STEP_PAGE`) is THIS page; a tutorial run is configured AND still
-    present (``ready_tutorial_run_id``); and — for the run-scoped pages — the
+    present (``ready_tutorial_run_id``) and the tour is not finished or closed
+    (``tutorial_completed_at`` unset); and — for the run-scoped pages — the
     route's ``run_id`` is exactly that tutorial run. So a ``?tutorial=`` spoofed
     onto any other run, or onto the wrong page, shows nothing. Read-only: it never
     creates the ``app_settings`` row and never mutates.
@@ -96,7 +157,7 @@ def _tutorial_banner(
     step = parse_tutorial_step(request.query_params.get("tutorial"))
     if step is None or STEP_PAGE[step] is not page:
         return None
-    tutorial_run_id = ready_tutorial_run_id(session)
+    tutorial_run_id = _active_tutorial_run_id(session)
     if tutorial_run_id is None:
         return None
     if (
@@ -121,15 +182,18 @@ def _tutorial_banner(
         "claim_label": "Claim the tutorial run →",
         "csrf_claim": None,
         "export_href": None,
-        "csrf_settings": None,
+        "csrf_tutorial": None,
+        # Admin-only: the Finish control, and the run page hiding its Manage card
+        # on the last step. A non-admin gets plain words and keeps Manage.
+        "admin": is_admin(request),
     }
     if step is TutorialStep.RUN:
-        editor_path = _step_path(
-            request, TutorialStep.REVIEW,
-            session=session, tutorial_run_id=tutorial_run_id,
-        )
-        banner["next_href"] = f"{editor_path}?run={tutorial_run_id}&tutorial=review"
-        banner["next_label"] = "Open the editor →"
+        # The last numbered step: the run page, described in plain words, with
+        # the explicit Finish control for an admin.
+        if banner["admin"]:
+            banner["csrf_tutorial"] = mint_csrf_token(secret, CSRF_TUTORIAL)
+        else:
+            banner["body"] = RUN_BODY_NON_ADMIN
     elif step is TutorialStep.REVIEW:
         banner["next_href"] = (
             f"{request.url.path}?run={tutorial_run_id}"
@@ -165,5 +229,7 @@ def _tutorial_banner(
             banner["csrf_claim"] = mint_csrf_token(secret, CSRF_CLAIM)
     elif step is TutorialStep.EXPORT:
         banner["export_href"] = f"/review/{tutorial_run_id}/export.txt"
-        banner["csrf_settings"] = mint_csrf_token(secret, CSRF_SETTINGS)
+        run_path = _step_path(request, TutorialStep.RUN, run_id=tutorial_run_id)
+        banner["next_href"] = f"{run_path}?tutorial={TutorialStep.RUN.value}"
+        banner["next_label"] = "Continue to the last step →"
     return banner

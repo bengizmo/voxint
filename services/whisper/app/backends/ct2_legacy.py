@@ -8,9 +8,12 @@ post-processing is deduplicated only in Slice 2b, and only after fixture replay
 proves the anchor is stable.
 
 The only additions over the pre-seam code are the ``kind`` descriptor, the
-fail-closed ``verify_device`` hook — both no-ops for the shipped cpu/cuda/rocm
-paths — and the CUDA out-of-memory retry around the batched decode (#838),
-which a decode that succeeds first time never enters.
+fail-closed ``verify_device`` hook (both no-ops for the shipped cpu/cuda/rocm
+paths), the #743 prompt provenance (the load-time ``prompt_budget`` and
+``initial_prompt_used`` read back from the kwargs the decode receives; neither
+changes what is passed to faster-whisper), and the CUDA out-of-memory retry
+around the batched decode (#838), which a decode that succeeds first time never
+enters.
 """
 
 import logging
@@ -21,6 +24,7 @@ from typing import Any, Literal
 
 from app.backends import TranscribeOptions
 from app.oom import DecodeBatching, decode_with_oom_retry, drain_pending_cuda_error
+from app.prompt import PromptBudget, budget_from_model
 from app.transcription import (
     DecodeError,
     TranscriptionOutput,
@@ -69,6 +73,8 @@ class Ct2LegacyBackend:
         self.engine_version: str | None = None
         self.runtime: str | None = "ctranslate2"
         self.runtime_version: str | None = None
+        # Prompt token counter + window from the loaded model (#743).
+        self.prompt_budget: PromptBudget | None = None
 
     def verify_device(self) -> None:
         """Fail closed when the requested device has no CT2 backend.
@@ -119,6 +125,7 @@ class Ct2LegacyBackend:
                 revision=revision,
             )
             self.pipeline = BatchedInferencePipeline(model=self.model)
+            self.prompt_budget = budget_from_model(self.model)
             # CT2 got the raw device string above; only the reported name is
             # rewritten to the honest label.
             self.device = resolve_device_name(self.device)
@@ -225,6 +232,7 @@ class Ct2LegacyBackend:
             language_probability=language_probability,
             duration_seconds=info.duration,
             batching=batching,
+            initial_prompt_used=transcribe_kwargs.get("initial_prompt"),
         )
 
     def _recover_after_oom(self) -> None:

@@ -684,6 +684,11 @@ class TestCt2Engine:
             c["anchor"] for c in fresh_pipeline.calls
         ]
         assert retry_calls[0]["options"].kwargs == fresh_pipeline.calls[0]["options"].kwargs
+        # The retry decodes with the same rendered prompt (#743 x #838), and the
+        # reported prompt is the one both attempts were given.
+        assert {id(c["options"]) for c in failing.calls} == {id(first_attempt[0]["options"])}
+        assert retried.initial_prompt_used == "Ada Lovelace, Grace Hopper"
+        assert retried.initial_prompt_used == fresh.initial_prompt_used
 
         assert retried.segments == fresh.segments
         assert retried.language == fresh.language
@@ -939,6 +944,10 @@ class TestCt2LegacyEngine:
 
         assert [c["batch_size"] for c in failing.calls] == [16, 8]
         assert failing.calls[1] == fresh_pipeline.calls[0]
+        # Same rendered prompt on both attempts (#743 x #838), and reported.
+        assert failing.calls[0]["initial_prompt"] == failing.calls[1]["initial_prompt"]
+        assert retried.initial_prompt_used == "Ada Lovelace"
+        assert retried.initial_prompt_used == fresh.initial_prompt_used
         assert failing.cuda.encodes == [(1, 80, 3000)]
         assert fresh_pipeline.cuda.encodes == []
         assert retried.segments == fresh.segments

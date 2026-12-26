@@ -47,31 +47,77 @@ def test_relative_path_sent_posix() -> None:
     assert seen["path"] == "runs/abc/normalized.wav"
 
 
-def test_initial_prompt_sent_when_present() -> None:
-    seen: dict[str, Any] = {}
+def _asr_capture(
+    response: dict[str, Any] | None = None,
+) -> tuple[Any, list[dict[str, Any]]]:
+    seen: list[dict[str, Any]] = []
+    body = response if response is not None else {"language": "en", "segments": []}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen.update(json.loads(request.content))
-        return httpx.Response(200, json={"language": "en", "segments": []})
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json=body)
 
-    client = make_client(HttpASRClient, handler)
-    client.transcribe(AUDIO, initial_prompt="Foo, Bar")
-    assert seen["initial_prompt"] == "Foo, Bar"
+    return make_client(HttpASRClient, handler), seen
 
 
-def test_initial_prompt_omitted_when_empty() -> None:
-    seen: dict[str, Any] = {}
+def test_vocabulary_sent_as_terms() -> None:
+    client, seen = _asr_capture(
+        {"language": "en", "segments": [], "initial_prompt_used": "Foo, Bar",
+         "prompt_tokens": 4}
+    )
+    result = client.transcribe(AUDIO, prompt_terms=("Foo",), reserved_terms=("Bar",))
+    assert seen[0]["prompt_terms"] == ["Foo"]
+    assert seen[0]["reserved_terms"] == ["Bar"]
+    assert "initial_prompt" not in seen[0]
+    assert result.initial_prompt_used == "Foo, Bar"
+    assert result.prompt_tokens == 4
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.update(json.loads(request.content))
-        return httpx.Response(200, json={"language": "en", "segments": []})
 
-    client = make_client(HttpASRClient, handler)
-    client.transcribe(AUDIO, initial_prompt=None)
-    assert "initial_prompt" not in seen
-    # an empty string is treated the same as absent — no wasted field
-    client.transcribe(AUDIO, initial_prompt="")
-    assert "initial_prompt" not in seen
+def test_reserved_only_still_sends_both_lists() -> None:
+    client, seen = _asr_capture({"language": "en", "segments": [], "initial_prompt_used": "R"})
+    client.transcribe(AUDIO, reserved_terms=("R",))
+    assert seen[0]["prompt_terms"] == []
+    assert seen[0]["reserved_terms"] == ["R"]
+
+
+def test_no_vocabulary_sends_no_prompt_fields() -> None:
+    client, seen = _asr_capture()
+    result = client.transcribe(AUDIO)
+    assert set(seen[0]) == {"path", "language"}
+    # An older service omits the provenance keys: no prompt was used.
+    assert result.initial_prompt_used is None
+    assert result.prompt_tokens is None
+
+
+def test_terms_request_requires_reported_prompt() -> None:
+    client, _ = _asr_capture()
+    with pytest.raises(ProtocolError, match="initial_prompt_used"):
+        client.transcribe(AUDIO, prompt_terms=("Foo",))
+
+
+def test_terms_request_accepts_null_prompt_used() -> None:
+    # Every term was over the window: the service used no prompt at all.
+    client, _ = _asr_capture(
+        {"language": "en", "segments": [], "initial_prompt_used": None, "prompt_tokens": None}
+    )
+    result = client.transcribe(AUDIO, prompt_terms=("x" * 3000,))
+    assert result.initial_prompt_used is None
+
+
+@pytest.mark.parametrize("field, value", [
+    ("initial_prompt_used", 5),
+    ("initial_prompt_used", ["a"]),
+    ("prompt_tokens", "4"),
+    ("prompt_tokens", -1),
+    ("prompt_tokens", True),
+    ("prompt_tokens", 4.0),
+])
+def test_malformed_prompt_provenance_is_loud(field: str, value: Any) -> None:
+    body: dict[str, Any] = {"language": "en", "segments": [], "initial_prompt_used": "a"}
+    body[field] = value
+    client, _ = _asr_capture(body)
+    with pytest.raises(ProtocolError):
+        client.transcribe(AUDIO, prompt_terms=("a",))
 
 
 def test_path_outside_media_root_is_non_retryable() -> None:

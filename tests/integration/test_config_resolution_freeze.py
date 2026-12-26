@@ -576,7 +576,7 @@ def test_absent_sidecar_vocabulary_frozen_bytes(
     session_factory: sessionmaker[Session], tmp_path: Path, branch: str,
     sidecar_text: str | None,
 ) -> None:
-    from voxint.pipeline.stages.transcribe import _initial_prompt
+    from tests.fakes import render_fake_prompt
 
     settings = _make_settings(tmp_path)
     _seed_global(session_factory)
@@ -601,4 +601,6 @@ def test_absent_sidecar_vocabulary_frozen_bytes(
         "explicit": "explicit-term", "project": "project-term",
         "folder": "folder-term", "global": "base-term, glossary-term",
     }[branch]
-    assert _initial_prompt(vocabulary) == _initial_prompt(vocabulary, ()) == golden_prompt
+    # The service renderer (char cap only here) still turns the frozen vocabulary
+    # into the same prompt as before #743.
+    assert render_fake_prompt(vocabulary) == render_fake_prompt(vocabulary, ()) == golden_prompt

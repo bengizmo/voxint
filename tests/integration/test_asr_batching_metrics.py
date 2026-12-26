@@ -226,3 +226,51 @@ def test_recorded_metrics_never_replace_the_identity_stamp(
     assert attempts[1].metrics is not None
     assert attempts[1].metrics["model_identity"] == identity
     assert attempts[1].metrics["asr_batching"]["attempts"] == 1
+
+
+def test_returned_and_recorded_metrics_compose(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """The two stage-metrics channels compose (merge of #769 and #838): metrics a
+    stage returns are stored as on #769, metrics it records on the session are
+    stored beside them, and a recorded key never replaces a returned one."""
+    run_id = _make_run(session_factory)
+    good = _fns(tmp_path, FakeASR(batching=TranscriptionBatching(16, 16)))
+
+    def both(session: Session, rid: uuid.UUID) -> dict[str, object]:
+        good[Stage.TRANSCRIBE](session, rid)
+        return {"returned": {"v": 1}, "asr_batching": {"from": "return"}}
+
+    fns = dict(good)
+    fns[Stage.TRANSCRIBE] = both
+    assert execute_run(session_factory, run_id, fns).status is RunStatus.COMPLETED
+    attempts = _transcribe_attempts(session_factory, run_id)
+    assert attempts[1].metrics == {
+        "returned": {"v": 1},
+        "asr_batching": {"from": "return"},
+    }
+
+
+def test_recorded_metrics_land_beside_returned_ones(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    run_id = _make_run(session_factory)
+    good = _fns(tmp_path, FakeASR(batching=TranscriptionBatching(16, 16)))
+
+    def beside(session: Session, rid: uuid.UUID) -> dict[str, object]:
+        good[Stage.TRANSCRIBE](session, rid)
+        return {"returned": {"v": 1}}
+
+    fns = dict(good)
+    fns[Stage.TRANSCRIBE] = beside
+    assert execute_run(session_factory, run_id, fns).status is RunStatus.COMPLETED
+    attempts = _transcribe_attempts(session_factory, run_id)
+    assert attempts[1].metrics == {
+        "returned": {"v": 1},
+        "asr_batching": {
+            "v": 1,
+            "batch_size_requested": 16,
+            "batch_size_used": 16,
+            "attempts": 1,
+        },
+    }

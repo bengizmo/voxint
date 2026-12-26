@@ -55,7 +55,10 @@ from voxint.pipeline.transitions import (
 logger = logging.getLogger(__name__)
 
 # A stage body receives the session and the run id; whatever it persists is its own business.
-StageFn = Callable[[Session, uuid.UUID], None]
+# A stage body may return metrics for its own attempt (e.g. the #769
+# enhancement outcome); the engine stores them on the StageRun when it completes.
+StageMetrics = Mapping[str, Any]
+StageFn = Callable[[Session, uuid.UUID], StageMetrics | None]
 
 # Error prefix marking attempts killed by lease expiry rather than the stage
 # itself failing — the retry budget filters these out by prefix.
@@ -202,7 +205,8 @@ def _finish_claim(
     error: str | None = None,
     *,
     model_identity: dict[str, Any] | None = None,
-    stage_metrics: dict[str, Any] | None = None,
+    stage_metrics: StageMetrics | None = None,
+    recorded_metrics: dict[str, Any] | None = None,
 ) -> None:
     claim = session.get(StageRun, claim_id)
     assert claim is not None
@@ -216,21 +220,26 @@ def _finish_claim(
     # voxint.pipeline.model_identity). Only the successful completion path passes
     # it, so a failed/superseded attempt never records identity; it is stored in
     # the SAME transaction that completes the claim, keeping the stamp attempt-safe.
+    # Stage-owned metrics (only the successful completion path passes them)
+    # merge beside the stamp; neither may clobber the other.
+    if stage_metrics:
+        merged = dict(claim.metrics or {})
+        merged.update(stage_metrics)
+        claim.metrics = merged
     if model_identity is not None:
-        # Merge rather than replace: model_identity is the only writer today, but a
-        # future stage that records its own metrics on the claim row must not be
-        # silently clobbered by the stamp.
         merged = dict(claim.metrics or {})
         merged[METRICS_KEY] = model_identity
         claim.metrics = merged
-    # Metrics the stage body recorded about this attempt (see
-    # voxint.pipeline.stage_metrics). Same rule as the identity stamp: only the
+    # Metrics the stage body recorded on its session about this attempt (see
+    # voxint.pipeline.stage_metrics; a second channel beside the returned
+    # ``stage_metrics`` above). Same rule as the identity stamp: only the
     # successful completion passes them, in the completing transaction.
     # Additive only: a recorded key never replaces one already on the claim
-    # (the identity stamp above, or anything else the engine wrote).
-    if stage_metrics:
+    # (the identity stamp, a returned stage metric, or anything else the
+    # engine wrote).
+    if recorded_metrics:
         merged = dict(claim.metrics or {})
-        for key, value in stage_metrics.items():
+        for key, value in recorded_metrics.items():
             if key in merged:
                 logger.warning(
                     "stage %s recorded metrics key %r that is already set; "
@@ -422,7 +431,12 @@ def execute_run(
 
         with session_factory() as session:
             try:
-                stage_fns[stage](session, run_id)
+                stage_metrics = stage_fns[stage](session, run_id)
+                if stage_metrics and METRICS_KEY in stage_metrics:
+                    # Fails the attempt visibly instead of overwriting the stamp.
+                    raise ValueError(
+                        f"stage metrics may not use the reserved key {METRICS_KEY!r}"
+                    )
                 # Surface deferred constraint violations HERE, not during the
                 # claim/CAS bookkeeping below — an autoflush failure outside
                 # this block would leave a RUNNING claim with no failure record.
@@ -461,7 +475,8 @@ def execute_run(
                 claim_id,
                 StageStatus.COMPLETED,
                 model_identity=identity,
-                stage_metrics=take_stage_metrics(session),
+                stage_metrics=stage_metrics,
+                recorded_metrics=take_stage_metrics(session),
             )
             upcoming = next_stage(stage)
             try:

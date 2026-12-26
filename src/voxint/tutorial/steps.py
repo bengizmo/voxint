@@ -27,7 +27,11 @@ from enum import StrEnum
 class TutorialStep(StrEnum):
     """The guided-tutorial steps; the value is the ``?tutorial=`` query token."""
 
-    RUN = "run"
+    # "record", not "run": before #833 P4 the tour STARTED on the run page at
+    # ``?tutorial=run``. A bookmark or open tab with that old value must not land
+    # on the last step (and its Finish), so the old token is retired and the run
+    # page sends it to the tour's start instead (see LEGACY_START_TOKEN).
+    RUN = "record"
     REVIEW = "review"
     ADJUDICATE = "adjudicate"
     CHECK_WORDS = "check_words"
@@ -40,13 +44,27 @@ class TutorialStep(StrEnum):
 # so it is deliberately excluded from the count. CHECK_WORDS (issue #117 Phase B)
 # sits between attributing the voices and export, so the guided tour teaches the
 # two-step review sequence — who is speaking, then check the words — end to end.
+#
+# The tour starts in the editor (REVIEW), where the review loop lives, and visits
+# the run page (RUN) only last, as a plain-words "where the processing record
+# lives" stop that also carries the Finish control. A first-time operator is
+# never landed on the run page's management controls first; the run page also
+# hides its Manage card while the RUN step's banner is showing.
 WALKTHROUGH_STEPS: tuple[TutorialStep, ...] = (
-    TutorialStep.RUN,
     TutorialStep.REVIEW,
     TutorialStep.ADJUDICATE,
     TutorialStep.CHECK_WORDS,
     TutorialStep.EXPORT,
+    TutorialStep.RUN,
 )
+
+# The pre-#833 first-step token on the run page. The run page redirects it to the
+# tour's start while the tour is active, and otherwise ignores it.
+LEGACY_START_TOKEN = "run"
+
+# The step every entry point (Home card, Settings link, seed / replay / setup
+# redirects) launches the tour on.
+FIRST_STEP: TutorialStep = WALKTHROUGH_STEPS[0]
 
 
 class TutorialPage(StrEnum):
@@ -110,21 +128,14 @@ class StepCopy:
 # evidence the labels fragment already renders (the grounded-vs-heard contrast)
 # rather than re-explaining it here.
 STEP_COPY: dict[TutorialStep, StepCopy] = {
-    TutorialStep.RUN: StepCopy(
-        title="Your tutorial run",
-        body=(
-            "This three-speaker sample has already been transcribed and split by "
-            "voice, so you can see the whole result at once. Look over the stage "
-            "ledger, then continue to the editor to attribute each voice to a "
-            "speaker."
-        ),
-    ),
     TutorialStep.REVIEW: StepCopy(
-        title="Claim the tutorial run",
+        title="Start in the editor",
         body=(
-            "Editing a run “claims” it, so only you can rule on its "
-            "voices while you work. Use the Claim button in the editor to start "
-            "attributing its three speakers, then continue."
+            "This is the editor, where you review a recording. The sample is about "
+            "a minute long with three speakers, and Voxint has already written out "
+            "what they say and split it by voice. Claim it first: claiming saves "
+            "your changes and stops anyone else changing the recording while you "
+            "work."
         ),
     ),
     TutorialStep.ADJUDICATE: StepCopy(
@@ -150,10 +161,21 @@ STEP_COPY: dict[TutorialStep, StepCopy] = {
     TutorialStep.EXPORT: StepCopy(
         title="Export the transcript",
         body=(
-            "This is the last step of the tour. Use the export menu to save the "
-            "transcript in whichever format you need. That is the whole loop: "
-            "submit, attribute, check the words, export. Finish the tutorial when "
-            "you are ready."
+            "Use Export transcript to save a copy as a text file. The editor's "
+            "Download transcript menu has the other formats. That is the whole "
+            "review: attribute the voices, check the words, export. One short stop "
+            "is left."
+        ),
+    ),
+    TutorialStep.RUN: StepCopy(
+        title="Where the processing record lives",
+        body=(
+            "Every recording also has a page like this one. It records how Voxint "
+            "processed the recording: when each step ran and, under Technical "
+            "details, which models it used. You will rarely need it for everyday "
+            "review. Its controls for re-processing a recording or deleting its "
+            "working files are hidden during the tour. Finish the tutorial when you "
+            "are ready."
         ),
     ),
     TutorialStep.DONE: StepCopy(
@@ -164,6 +186,17 @@ STEP_COPY: dict[TutorialStep, StepCopy] = {
         ),
     ),
 }
+
+
+# The RUN step's body for a non-admin (a reviewer who reached the tour by claiming
+# the tutorial run). Finishing posts to an admin-only route, and such a user keeps
+# the run page's Manage card, so the admin body's claims would be untrue for them.
+RUN_BODY_NON_ADMIN = (
+    "Every recording also has a page like this one. It records how Voxint "
+    "processed the recording: when each step ran and, under Technical details, "
+    "which models it used. You will rarely need it for everyday review. That is "
+    "the end of the tour. An admin can finish the tour for everyone."
+)
 
 
 def parse_tutorial_step(raw: str | None) -> TutorialStep | None:

@@ -163,6 +163,14 @@ trading short remarks are kept apart even when the transcriber put them in one
 line. Any speaker you assigned or split yourself in the editor stays exactly as
 you set it.
 
+The editor still shows the transcriber's lines. When the reading view and the
+Markdown export will divide one of those lines between two people, the editor
+says so under the line, with each person's name, start time and words. The
+other downloads (plain text, subtitles, JSON) keep one speaker per line. To
+keep the line whole, assign a speaker to **Just this segment**; to move where
+it divides, split the line yourself. After you change a line's text, the note
+comes back the next time the page loads.
+
 A few links let you adjust the view:
 
 - **Show timestamps** / **Hide timestamps** turns the paragraph times and the
@@ -289,7 +297,12 @@ By default, removing filler words leaves out "um", "uh", "umm", "uhh", "uhm" and
 5. Click **Save filler words**. The line **Removed now** shows the full list in
    use.
 
-The list is English and applies to every recording. It changes what the reading
+The list is for recordings Voxint detected as English, and for older recordings
+that have no detected language. Voxint has no built-in filler list for other
+languages yet. For a recording detected as German, for example, it removes no
+filler words, and the reading view and the Markdown download say so: "No
+built-in filler list for German (de) yet, so no filler words were removed." Your
+English list does not apply to it either. The list changes what the reading
 view and the reading-copy downloads leave out. Your saved transcript never
 changes. When your own list is in use, the reading view says so and links back
 to this section.

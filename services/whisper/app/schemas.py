@@ -6,7 +6,7 @@ pydantic-only. See docs/gpu-contracts.md for the authoritative contract.
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # Torch-free by design: import ONLY the pydantic models, never the sampler
 # (app.resource_probe pulls in the lazy torch/NVML machinery). The contract
@@ -27,10 +27,32 @@ class TranscribeRequest(BaseModel):
     initial_prompt: str | None = Field(
         default=None, max_length=2000, description="Optional vocabulary/context prompt"
     )
+    # Additive v1 fields (#743): the vocabulary as terms, so the service can
+    # select whole terms that fit the loaded engine's prompt token window as
+    # well as the 2000-char cap (app.prompt). Reserved terms get budget first
+    # and render last. Mutually exclusive with ``initial_prompt``; a service
+    # that predates these fields rejects them (extra="forbid"), so version
+    # skew fails loudly instead of dropping the vocabulary.
+    prompt_terms: list[str] | None = Field(
+        default=None, description="Vocabulary terms in priority order"
+    )
+    reserved_terms: list[str] | None = Field(
+        default=None, description="Terms that get prompt budget first"
+    )
     vad_filter: bool = Field(
         default=True,
         description="Silero VAD via BatchedInferencePipeline; disable for audio VAD misreads",
     )
+
+    @model_validator(mode="after")
+    def _one_prompt_form(self) -> "TranscribeRequest":
+        if self.initial_prompt is not None and (
+            self.prompt_terms is not None or self.reserved_terms is not None
+        ):
+            raise ValueError(
+                "initial_prompt is mutually exclusive with prompt_terms/reserved_terms"
+            )
+        return self
 
 
 class Word(BaseModel):
@@ -101,6 +123,11 @@ class TranscribeResponse(BaseModel):
     segments: list[Segment]
     words: list[Word]
     suspect_segment_count: int = 0
+    # Additive v1 fields (#743): the exact prompt string passed to the engine
+    # (null when none was) and its token count, the larger of the batched and
+    # sequential path encodings. Always emitted by an upgraded service.
+    initial_prompt_used: str | None = None
+    prompt_tokens: int | None = Field(default=None, ge=0)
     # Additive v1 field (#838): batch sizes and the out-of-memory retry for the
     # batched (``vad_filter: true``) decode. ``null`` on the non-VAD sequential
     # path, which does not batch; absent on older services.

@@ -49,7 +49,7 @@ from voxint.app_settings import (
     resolve_effective_ytdlp_enabled,
 )
 from voxint.config import Settings
-from voxint.export.filler_lists import FillerListError
+from voxint.export.filler_lists import ENGLISH, FillerListError
 from voxint.gpu_phase.state import (
     NEVER_TICKED,
     GpuPhase,
@@ -104,7 +104,9 @@ def check_filler_list(settings: Settings, engine: Engine) -> CheckResult:
     """Advisory: report configured sources only when the saved row is readable."""
     try:
         with Session(engine) as session:
-            fillers = resolve_effective_filler_list(get_app_settings(session), settings)
+            fillers = resolve_effective_filler_list(
+                get_app_settings(session), settings, language=ENGLISH
+            )
         parts = [f"preset {fillers.preset_version}"]
         for name, label, entries, source in (
             ("add", "additions", fillers.added, fillers.add_source),

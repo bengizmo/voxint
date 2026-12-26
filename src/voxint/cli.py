@@ -2243,7 +2243,7 @@ def _export(args: argparse.Namespace) -> int:
     labels); every other format reads the attributed transcript.
     """
     from voxint.adjudication.transcript import parse_transcript_text
-    from voxint.app_settings import get_app_settings, resolve_effective_filler_list
+    from voxint.app_settings import resolve_run_filler_list
     from voxint.config import SettingsError, get_settings
     from voxint.db.models import PipelineRun
     from voxint.db.session import build_session_factory
@@ -2290,7 +2290,7 @@ def _export(args: argparse.Namespace) -> int:
                 output = render_run_rttm(session, args.run_id)
             else:
                 fillers = (
-                    resolve_effective_filler_list(get_app_settings(session), get_settings())
+                    resolve_run_filler_list(session, args.run_id, get_settings())
                     if drop_fillers else None
                 )
                 report = render_run_transcript_report(
@@ -2343,11 +2343,18 @@ def _export(args: argparse.Namespace) -> int:
         if kept:
             operator_counts += f"; fillers you kept: {kept}"
         count = fillers_removed
-        print(
-            f"Left out {count} filler word{'' if count == 1 else 's'} "
-            f"(preset {fillers.preset_version}{extras}){operator_counts}.",
-            file=sys.stderr,
-        )
+        words = f"Left out {count} filler word{'' if count == 1 else 's'}"
+        note = fillers.no_preset_note
+        if note is not None:
+            kept_entries = (
+                f" ({len(fillers.effective_keeps)} kept)" if fillers.effective_keeps else ""
+            )
+            print(f"{words}{kept_entries}{operator_counts}. {note}.", file=sys.stderr)
+        else:
+            print(
+                f"{words} (preset {fillers.preset_version}{extras}){operator_counts}.",
+                file=sys.stderr,
+            )
     return 0
 
 
@@ -2434,7 +2441,7 @@ def _fillers_show(args: argparse.Namespace) -> int:
     from voxint.app_settings import get_app_settings, resolve_effective_filler_list
     from voxint.config import SettingsError, get_settings
     from voxint.db.session import build_session_factory
-    from voxint.export.filler_lists import TIER_1, TIER_2, FillerListError
+    from voxint.export.filler_lists import ENGLISH, TIER_1, TIER_2, FillerListError
 
     try:
         settings = get_settings()
@@ -2447,7 +2454,9 @@ def _fillers_show(args: argparse.Namespace) -> int:
     try:
         factory = build_session_factory(engine)
         with factory() as session:
-            fillers = resolve_effective_filler_list(get_app_settings(session), settings)
+            fillers = resolve_effective_filler_list(
+                get_app_settings(session), settings, language=ENGLISH
+            )
     except FillerListError as exc:
         print(f"error: {exc}")
         return 2

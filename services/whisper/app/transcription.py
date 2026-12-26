@@ -15,11 +15,13 @@ weight tagged spans.
 import logging
 import os
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from app.backends import TranscribeOptions
 from app.oom import DecodeBatching
+from app.prompt import render_prompt
 
 if TYPE_CHECKING:
     from app.backends import LegacyFileBackend, SharedWindowsBackend
@@ -227,6 +229,12 @@ class TranscriptionOutput:
     # actually ran; None when the language was forced, the model is
     # English-only, or a fallback language was substituted.
     language_probability: float | None = None
+    # The exact prompt string the backend passed to faster-whisper (#743),
+    # captured at the engine call site; None when no prompt was passed.
+    initial_prompt_used: str | None = None
+    # Token count of ``initial_prompt_used`` (larger of the two decode-path
+    # encodings), set by the facade; None when no prompt was passed.
+    prompt_tokens: int | None = None
     # How the batched decode ran (#838): requested vs used batch size and the
     # out-of-memory retry, if any. None on the non-VAD sequential path, which
     # does not batch.
@@ -239,6 +247,7 @@ def assemble_transcription_output(
     language: str,
     duration_seconds: float,
     language_probability: float | None = None,
+    initial_prompt_used: str | None = None,
     batching: DecodeBatching | None = None,
 ) -> TranscriptionOutput:
     """Assemble a ``TranscriptionOutput`` from faster-whisper ``Segment``s.
@@ -321,6 +330,7 @@ def assemble_transcription_output(
         segments=seg_annotations,
         suspect_segment_count=suspect_count,
         language_probability=language_probability,
+        initial_prompt_used=initial_prompt_used,
         batching=batching,
     )
 
@@ -448,17 +458,41 @@ class WhisperTranscriber:
         language: str | None = "en",
         initial_prompt: str | None = None,
         vad_filter: bool = True,
+        *,
+        prompt_terms: Sequence[str] | None = None,
+        reserved_terms: Sequence[str] | None = None,
     ) -> TranscriptionOutput:
-        """Transcribe an audio file, dispatching to the selected backend."""
+        """Transcribe an audio file, dispatching to the selected backend.
+
+        ``initial_prompt`` (a pre-rendered string) is passed through unchanged.
+        ``prompt_terms``/``reserved_terms`` (#743) are rendered here into a
+        prompt that fits the loaded engine's token window and the char cap
+        (``app.prompt.render_prompt``); the two forms are mutually exclusive.
+        """
+        budget = self._backend.prompt_budget
+        if prompt_terms is not None or reserved_terms is not None:
+            if initial_prompt is not None:
+                raise ValueError(
+                    "initial_prompt is mutually exclusive with prompt_terms/reserved_terms"
+                )
+            if budget is None:
+                raise RuntimeError("prompt budget unavailable: model not loaded")
+            initial_prompt = render_prompt(
+                prompt_terms or (), reserved_terms or (), budget
+            )
         options = TranscribeOptions(
             language=language, initial_prompt=initial_prompt, vad_filter=vad_filter
         )
         # Discriminated on the backend's Literal ``kind`` descriptor.
         if self._backend.kind == "legacy_file":
-            return self._backend.transcribe_file(audio_path, options)
-        if self._backend.kind == "shared_windows":
-            return self._transcribe_shared_windows(audio_path, options)
-        raise ValueError(f"Unknown backend kind {self._backend.kind!r}")
+            output = self._backend.transcribe_file(audio_path, options)
+        elif self._backend.kind == "shared_windows":
+            output = self._transcribe_shared_windows(audio_path, options)
+        else:
+            raise ValueError(f"Unknown backend kind {self._backend.kind!r}")
+        if output.initial_prompt_used and budget is not None:
+            output.prompt_tokens = budget.count_tokens(output.initial_prompt_used)
+        return output
 
     def _transcribe_shared_windows(
         self, audio_path: str, options: TranscribeOptions
@@ -509,6 +543,7 @@ class WhisperTranscriber:
                 language_probability=(
                     raw.language_probability if raw.language else None
                 ),
+                initial_prompt_used=raw.initial_prompt_used,
             )
 
         audio = decode_audio(audio_path, sampling_rate=SAMPLING_RATE)
@@ -526,5 +561,6 @@ class WhisperTranscriber:
             language_probability=(
                 raw.language_probability if raw.language else None
             ),
+            initial_prompt_used=raw.initial_prompt_used,
             batching=raw.batching,
         )
