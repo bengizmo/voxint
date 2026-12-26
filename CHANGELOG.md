@@ -7,6 +7,23 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 ## [Unreleased]
 
 ### Added
+- **"Possible missed speech" marks on vocabulary runs** (#837). With a
+  vocabulary, the transcription model sometimes skips speech in a part of the
+  recording. The whisper service now checks every part of a prompted decode and
+  reports it in an additive `missed_speech` response field, absent on
+  unprompted and sequential decodes so those responses stay byte-identical. The
+  editor marks lines that overlap a part with fewer than 1.5 words per second of
+  detected speech, with a **Listen from** button that plays the part from its
+  start; a flagged part that no line overlaps gets its own note. The run page
+  counts and lists the flagged parts. Measured through the shipped service on
+  one 12 GB GPU with one glossary, the shown rule caught 10 of 14 bad parts with
+  no false flag in 175 on the calibration clips, and 8 of 9 with no false flag
+  in 161 on 11 held-out clips. A second check (long gaps at a part's edges) is
+  recorded but not shown. The check never fails a transcription: if it breaks,
+  the service logs an error and leaves the field out. Nothing changes in the
+  text or exports. `/healthz` lists the check's version and thresholds;
+  `decode_config_hash` and contract `v1` are unchanged.
+
 - **The editor shows where the Markdown export will change speaker inside a
   line** (#742). The Markdown export and the reading view work out speakers
   word by word, so they can divide one transcribed line between two people.
@@ -32,6 +49,38 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   threshold, a close second candidate and low agreement across the voice's
   speech. The raw scores sit under a **Details** disclosure. Matching numbers
   and thresholds are unchanged.
+
+- **The editor opens on the work, not on metadata.** The Media, Run and Notes
+  cards at the top of the editor are now one line: the file name, length, size
+  and run status, then **Notes**, **Other runs**, **Source** and **Run
+  details**. Notes, other runs and the source open in place, one at a time;
+  Escape or a click elsewhere closes them. On a phone the
+  review controls now show without scrolling, and the keyboard-shortcut hints
+  on the buttons are hidden on touch screens (`pointer: coarse`).
+- **"Walk mode" is now "Auto-advance: on/off"**, with a tooltip saying what it
+  does. Screen readers hear "Auto-advance" with its pressed state. The
+  behaviour and the `w` key are unchanged.
+- **One name per voice in the editor.** The speaker timeline, the **Same speaker
+  across labels?** panel, the merge suggestion and the current line's heading
+  use this recording's names (the person's name, or **Voice 2** while unnamed),
+  the same names the transcript shows. Raw labels such as `SPEAKER_01` stay in
+  the RTTM export. The pickers on voice cards, in the line's speaker menu, on
+  split pieces and in the merge panel group their choices as **In this
+  recording** and **Named people**, and leave out other recordings' unnamed
+  placeholder voices. The **Assign speaker** picker keeps the whole roster so
+  the **1**-**9** keys still match it. The island payload gains a
+  `displayName` per voice, a `placeholder` flag per roster speaker, a `label`
+  per diarization turn and a `display_name` per timeline lane. No stored data
+  or matching changes.
+- **A voice with no line of its own now says so.** When diarization finds a
+  voice that the transcript gave to someone else (common on short clips), its
+  card says where it talks, for example "This voice talks from 0:00 to 0:03,
+  inside Voice 1's line. Split the line to give it its own text." **Hear this
+  voice** now plays that stretch, and **Split that line** opens split mode on
+  the line with the word nearest the boundary outlined, scrolled into view.
+  The cut still waits for your click. Once the piece has a speaker, the card
+  says who it went to and moves on to the voice's next turn.
+
 - **Calmer Runs, Settings, Explore, Home and Speakers pages** (UX audit, second
   batch). With AI clean-up switched off, the Runs page shows one quiet line
   linking to **Settings > AI** instead of two amber "paused" banners, and it now

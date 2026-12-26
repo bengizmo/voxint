@@ -110,7 +110,7 @@ export function MergeSuggestionToast({
     }
   }, [suggestion, reviewToken, runId, onMerged, onClaimLost, onDismiss, busyRef, writeGuard]);
 
-  const candidateNames = suggestion.candidateLabels.join(", ");
+  const candidateNames = suggestion.candidateNames.join(", ");
 
   return (
     <div

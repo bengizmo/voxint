@@ -18,6 +18,7 @@ import {
 function make(overrides: Partial<LabelStateShape> = {}): LabelStateShape {
   return {
     label: "Speaker 1",
+    displayName: "Speaker 1",
     paletteIndex: null,
     turnCount: 3,
     totalSeconds: 20,

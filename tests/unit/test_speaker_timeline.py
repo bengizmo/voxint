@@ -121,6 +121,7 @@ def test_single_speaker_multiple_turns_builds_one_lane(
     assert timeline["lanes"] == [
         {
             "label": "SPEAKER_00",
+            "display_name": "Alice",
             "speaker_name": "Alice",
             "speaker_id": str(speaker_id),
             "resolution": "human_assign",
@@ -264,3 +265,33 @@ def test_missing_resolver_label_fails_explicitly(monkeypatch: pytest.MonkeyPatch
 
     with pytest.raises(RuntimeError, match="omitted diarization label"):
         build_speaker_timeline(_session([_turn(0, 0.0, 1.0)]), uuid.uuid4())
+
+
+def test_lane_display_name_follows_the_transcript_rule(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Audit P3: lanes carry this recording's name, never the raw label."""
+    turns = [
+        _turn(0, 0.0, 1.0, "SPEAKER_00"),
+        _turn(1, 1.0, 2.0, "SPEAKER_01"),
+        _turn(2, 2.0, 3.0, "SPEAKER_02"),
+    ]
+    _patch_states(
+        monkeypatch,
+        [
+            _state("SPEAKER_00", name="Priya", speaker_id=uuid.uuid4(),
+                   resolution=Resolution.HUMAN_ASSIGN),
+            _state("SPEAKER_01"),
+            _state("SPEAKER_02", resolution=Resolution.HUMAN_EXCLUDE),
+        ],
+    )
+
+    timeline = build_speaker_timeline(_session(turns), uuid.uuid4())
+
+    assert timeline is not None
+    names = {lane["label"]: lane["display_name"] for lane in timeline["lanes"]}
+    assert names == {
+        "SPEAKER_00": "Priya",
+        "SPEAKER_01": "Voice 2",
+        "SPEAKER_02": "(excluded) Voice 3",
+    }

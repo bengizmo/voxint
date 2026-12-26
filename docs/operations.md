@@ -335,6 +335,38 @@ not rewritten. If the counts in a response do not add up, the run fails with
 that attempt is stored. Retrying sends the same request to the same service,
 so check the whisper image's version first.
 
+#### The "possible missed speech" check (issue #837)
+
+On a run transcribed with a vocabulary, the whisper service checks each VAD
+window of the batched decode and the transcribe attempt stores the result under
+`asr_missed_speech` in its stage metrics: every window with its span, speech
+seconds, word count, rate, edge gaps and `reasons`
+(`{"v": 1, "status": "checked", ...}`), or
+`{"v": 1, "status": "malformed", "error": ...}` when the service sent a result
+the client could not read. Runs without a vocabulary, on a service older than
+#837, or with `vad_filter` off have no entry. The editor shows only
+`low_word_rate` windows; `long_edge_gap` is stored for later scoring. Contract
+details are in [gpu-contracts.md](gpu-contracts.md). To list runs with flagged
+windows:
+
+```bash
+docker compose exec postgres psql -U voxint -d voxint -c \
+  "SELECT pipeline_run_id, finished_at,
+          (SELECT count(*) FROM jsonb_array_elements(metrics->'asr_missed_speech'->'windows') w
+           WHERE w->'reasons' ? 'low_word_rate') AS flagged
+   FROM stage_runs
+   WHERE stage = 'transcribe' AND metrics->'asr_missed_speech'->>'status' = 'checked'
+   ORDER BY finished_at DESC"
+```
+
+On the `ct2-legacy` engine (the default) the check decodes the audio and runs
+VAD a second time after the decode, on prompted requests only. That extra pass
+has not been timed separately: the #837 GPU runs recorded only the total wall
+time of prompted and unprompted requests, which also includes the prompt's own
+cost. If the check fails for any reason (that pass included), the service logs
+an error and the response carries no `missed_speech` field; the transcription
+is unaffected and the run shows no card.
+
 #### What the installer applies automatically
 
 On the GPU or ROCm tier, `scripts/install.sh` inventories every GPU on the host,

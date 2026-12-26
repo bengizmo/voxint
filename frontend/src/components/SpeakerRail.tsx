@@ -4,7 +4,9 @@ import { ApiError, apiFetch } from "../lib/api-client";
 import type { WordMarkUndo } from "../lib/word-marks";
 import type { WriteGuard } from "../lib/editor-mutations";
 import { withEnrolledName } from "../lib/enroll-undo";
-import { countNoun } from "../lib/format";
+import { countNoun, formatTime } from "../lib/format";
+import type { SilentVoice } from "../lib/silent-voices";
+import type { SpeakerGroup } from "../lib/speaker-groups";
 import { makeNonce } from "../lib/nonce";
 import { SpeakerCombobox } from "./SpeakerCombobox";
 import {
@@ -25,7 +27,7 @@ export interface LabelsResult {
   segments: Segment[];
   progress: { verified: number; total: number };
   undo?: UndoPayload;
-  speakers?: { id: string; displayName: string }[];
+  speakers?: { id: string; displayName: string; placeholder?: boolean }[];
 }
 
 export type UndoPayload =
@@ -42,16 +44,23 @@ interface SpeakerRailProps {
   reviewToken: string | null;
   writable: boolean;
   labelStates: LabelStateShape[];
-  speakers: { id: string; displayName: string }[];
+  speakers: Speaker[];
   onClaimLost: () => void;
   onLabelsChanged: (result: LabelsResult) => void;
   onAssignment?: (label: string, speakerId: string, freshLabels: LabelStateShape[]) => void;
   onHearVoice?: (label: string) => void;
   hearableLabels?: ReadonlySet<string>;
+  // The pickers' choices under headings (audit P3); absent lists `speakers`.
+  speakerGroups?: readonly SpeakerGroup<Speaker>[];
+  // Voices that speak but have no line of their own (audit B3), by label.
+  silentVoices?: ReadonlyMap<string, SilentVoice>;
+  // Open split mode on the line a silent voice sits in.
+  onSplitVoiceLine?: (label: string) => void;
   writeGuard?: WriteGuard;
 }
 
-type Speaker = { id: string; displayName: string };
+type Speaker = { id: string; displayName: string; placeholder?: boolean };
+type Groups = readonly SpeakerGroup<Speaker>[] | undefined;
 type Decide = (label: string, action: string, speakerId?: string) => void;
 type Enroll = (label: string, name: string) => Promise<boolean>;
 
@@ -61,9 +70,46 @@ function humanizeLabel(label: string): string {
   return m ? `Voice ${Number(m[1]) + 1}` : label;
 }
 
+function clock(seconds: number): string {
+  return formatTime(Math.round(seconds));
+}
+
+/** The plain-words card note for a voice with no line of its own (audit B3). */
+export function silentVoiceText(silent: SilentVoice): string {
+  const when = `from ${clock(silent.start)} to ${clock(silent.end)}`;
+  const which =
+    silent.turnCount > 1
+      ? silent.turnNumber === 1
+        ? ` That is the first of its ${silent.turnCount} turns.`
+        : ` That is turn ${silent.turnNumber} of ${silent.turnCount}.`
+      : "";
+  if (silent.status === "gap" || silent.hostSpeaker == null) {
+    return `This voice talks ${when}, where the transcript has no line.${which}`;
+  }
+  const inside = `This voice talks ${when}, inside ${silent.hostSpeaker}'s line.`;
+  switch (silent.status) {
+    case "assigned":
+      // Ranked last, so every turn's piece has its own speaker by now.
+      return silent.turnCount > 1
+        ? `Each line this voice talks in is split, and its piece has a speaker. The first piece went to ${silent.assignedTo ?? silent.hostSpeaker}.`
+        : `This voice talks ${when}. That piece of the line went to ${silent.assignedTo ?? silent.hostSpeaker}.`;
+    case "unassigned":
+      return `${inside} That line is already split: choose a speaker for the piece where this voice talks.${which}`;
+    case "unrecorded":
+      return `${inside} That line cannot be split here.${which}`;
+    default: {
+      const rest = silent.midLine
+        ? " A line splits once, so the piece after the cut also keeps the words after this voice stops."
+        : "";
+      return `${inside} Split the line to give it its own text.${rest}${which}`;
+    }
+  }
+}
+
 function RulingRow({
   state,
   speakers,
+  groups,
   busy,
   onDecide,
   onEnroll,
@@ -71,6 +117,7 @@ function RulingRow({
 }: {
   state: LabelStateShape;
   speakers: Speaker[];
+  groups: Groups;
   busy: boolean;
   onDecide: Decide;
   onEnroll: Enroll;
@@ -101,8 +148,9 @@ function RulingRow({
       <div className="card-actions my-1">
         <SpeakerCombobox
           speakers={speakers}
+          groups={groups}
           mode="command"
-          label={`Name this voice (${state.label})`}
+          label={`Name this voice (${humanizeLabel(state.label)})`}
           placeholder={placeholder}
           hint="Pick someone or type a new name"
           disabled={busy}
@@ -137,19 +185,25 @@ function SpeakerCard({
   reviewToken,
   writable,
   speakers,
+  groups,
   busy,
   onDecide,
   onEnroll,
   onHearVoice,
+  silent,
+  onSplitLine,
 }: {
   state: LabelStateShape;
   reviewToken: string | null;
   writable: boolean;
   speakers: Speaker[];
+  groups: Groups;
   busy: boolean;
   onDecide: Decide;
   onEnroll: Enroll;
   onHearVoice?: (label: string) => void;
+  silent?: SilentVoice;
+  onSplitLine?: (label: string) => void;
 }) {
   const copy = headline(state);
   const explanation = whyExplanation(state);
@@ -193,6 +247,21 @@ function SpeakerCard({
           </button>
         )}
       </div>
+      {silent && (
+        <div className="rail-silent text-sm" role="note">
+          <p>{silentVoiceText(silent)}</p>
+          {onSplitLine && silent.hostSplittable && writable && reviewToken && (
+            <button
+              type="button"
+              className="text-sm secondary"
+              disabled={busy}
+              onClick={() => onSplitLine(state.label)}
+            >
+              Split that line
+            </button>
+          )}
+        </div>
+      )}
       {explanation && (
         <details className="match-why">
           <summary className="text-sm">
@@ -219,6 +288,7 @@ function SpeakerCard({
         <RulingRow
           state={state}
           speakers={speakers}
+          groups={groups}
           busy={busy}
           onDecide={onDecide}
           onEnroll={onEnroll}
@@ -234,6 +304,7 @@ function ResolvedRow({
   reviewToken,
   writable,
   speakers,
+  groups,
   busy,
   onDecide,
   onEnroll,
@@ -242,6 +313,7 @@ function ResolvedRow({
   reviewToken: string | null;
   writable: boolean;
   speakers: Speaker[];
+  groups: Groups;
   busy: boolean;
   onDecide: Decide;
   onEnroll: Enroll;
@@ -294,6 +366,7 @@ function ResolvedRow({
         <RulingRow
           state={state}
           speakers={speakers}
+          groups={groups}
           busy={busy}
           onDecide={onDecide}
           onEnroll={onEnroll}
@@ -317,6 +390,7 @@ function MergePanel({
   reviewToken,
   labelStates,
   speakers,
+  groups,
   busy,
   onMerge,
   onClaimLost,
@@ -325,7 +399,8 @@ function MergePanel({
   runId: string;
   reviewToken: string | null;
   labelStates: LabelStateShape[];
-  speakers: { id: string; displayName: string }[];
+  speakers: Speaker[];
+  groups: Groups;
   busy: boolean;
   writeGuard: WriteGuard;
   onMerge: (data: LabelsResult) => void;
@@ -432,6 +507,8 @@ function MergePanel({
   };
 
   if (labelStates.length < 2) return null;
+  const nameOf = (label: string) =>
+    labelStates.find((state) => state.label === label)?.displayName ?? humanizeLabel(label);
 
   return (
     <div className="card my-2">
@@ -456,11 +533,13 @@ function MergePanel({
                 disabled={busy || mergeBusy}
                 onChange={() => toggleLabel(s.label)}
               />{" "}
-              {s.label}
+              {s.displayName}
               <span className="muted">
                 {" "}
-                ({countNoun(s.turnCount, "turn")}
-                {s.speakerName ? `, ${s.speakerName}` : ""})
+                ({s.displayName !== humanizeLabel(s.label)
+                  ? `${humanizeLabel(s.label)}, `
+                  : ""}
+                {countNoun(s.turnCount, "turn")})
               </span>
             </label>
           ))}
@@ -469,6 +548,7 @@ function MergePanel({
           <span className="text-sm mr-2">Who are they?</span>
           <SpeakerCombobox
             speakers={speakers}
+            groups={groups}
             mode="controlled"
             value={target === "new" ? "" : target}
             label="Merge target speaker"
@@ -506,7 +586,8 @@ function MergePanel({
         {preview && (
           <div className="my-1" aria-live="polite">
             <p className="text-sm">
-              Merge {preview.labels.join(", ")} → {preview.speakerName} (
+              Merge {preview.labels.map((label) => nameOf(label)).join(", ")} →{" "}
+              {preview.speakerName} (
               {countNoun(preview.turnsMoved, "turn")} moved).
             </p>
             <button
@@ -548,6 +629,9 @@ export function SpeakerRail({
   onAssignment,
   onHearVoice,
   hearableLabels,
+  speakerGroups,
+  silentVoices,
+  onSplitVoiceLine,
   writeGuard,
 }: SpeakerRailProps) {
   const [labelStates, setLabelStates] =
@@ -786,6 +870,7 @@ export function SpeakerRail({
                 reviewToken={reviewToken}
                 writable={writable}
                 speakers={speakers}
+                groups={speakerGroups}
                 busy={busy}
                 onDecide={decideFromRow}
                 onEnroll={enrollFromRow}
@@ -794,6 +879,8 @@ export function SpeakerRail({
                     ? onHearVoice
                     : undefined
                 }
+                silent={silentVoices?.get(state.label)}
+                onSplitLine={onSplitVoiceLine}
               />
             </div>
           ))}
@@ -812,6 +899,7 @@ export function SpeakerRail({
               reviewToken={reviewToken}
               writable={writable}
               speakers={speakers}
+              groups={speakerGroups}
               busy={busy}
               onDecide={decideFromRow}
               onEnroll={enrollFromRow}
@@ -820,6 +908,8 @@ export function SpeakerRail({
                   ? onHearVoice
                   : undefined
               }
+              silent={silentVoices?.get(state.label)}
+              onSplitLine={onSplitVoiceLine}
             />
           ))}
         </details>
@@ -839,6 +929,7 @@ export function SpeakerRail({
               reviewToken={reviewToken}
               writable={writable}
               speakers={speakers}
+              groups={speakerGroups}
               busy={busy}
               onDecide={decideFromRow}
               onEnroll={enrollFromRow}
@@ -859,6 +950,7 @@ export function SpeakerRail({
               reviewToken={reviewToken}
               writable={writable}
               speakers={speakers}
+              groups={speakerGroups}
               busy={busy}
               onDecide={decideFromRow}
               onEnroll={enrollFromRow}
@@ -872,6 +964,7 @@ export function SpeakerRail({
           reviewToken={reviewToken}
           labelStates={labelStates}
           speakers={speakers}
+          groups={speakerGroups}
           busy={busy}
           writeGuard={writeGuard ?? { busy, busyRef, setBusy }}
           onMerge={adoptResult}

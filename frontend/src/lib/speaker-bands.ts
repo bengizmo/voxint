@@ -1,5 +1,8 @@
 export interface LabelStateShape {
   label: string;
+  // This recording's name for the voice, by the server's transcript rule
+  // (label_display_name): the person's name, or "Voice N" while unnamed.
+  displayName: string;
   paletteIndex: number | null;
   turnCount: number;
   totalSeconds: number;

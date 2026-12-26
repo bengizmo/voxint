@@ -1,0 +1,14 @@
+{# The editor's run chooser: every run of this media file except the one shown. #}
+<ul class="run-chooser" aria-label="Available runs">
+  {% for entry in detail.chooser %}
+  {% if not selected_run or entry.id != selected_run.id %}
+  <li>
+    <a href="/media/{{ detail.media.id }}/editor?run={{ entry.id }}{% if token %}&amp;token={{ token }}{% endif %}">
+      {{ entry.created_at.strftime("%Y-%m-%d %H:%M") }}
+      <span class="chip {{ entry.status }}">{{ entry.status }}</span>
+      {% if entry.archived %}<span class="chip">archived</span>{% endif %}
+    </a>
+  </li>
+  {% endif %}
+  {% endfor %}
+</ul>

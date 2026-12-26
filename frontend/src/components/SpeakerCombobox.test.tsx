@@ -181,3 +181,92 @@ describe("SpeakerCombobox focus after a failed create", () => {
     );
   });
 });
+
+describe("SpeakerCombobox groups (audit P3)", () => {
+  const roster = [
+    { id: "priya", displayName: "Priya" },
+    { id: "sam", displayName: "Sam" },
+    { id: "v4", displayName: "Voice 4", placeholder: true },
+  ];
+  const groups = [
+    { heading: "In this recording", speakers: [roster[0]] },
+    { heading: "Named people", speakers: [roster[1]] },
+  ];
+
+  it("lists the choices under their headings and nothing else", () => {
+    render(
+      <SpeakerCombobox
+        speakers={roster} groups={groups} mode="command" label="Name this voice"
+        onSelect={vi.fn()} autoFocus
+      />,
+    );
+    const here = screen.getByRole("group", { name: "In this recording" });
+    const named = screen.getByRole("group", { name: "Named people" });
+    expect(here.textContent).toContain("Priya");
+    expect(named.textContent).toContain("Sam");
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Priya", "Sam"]);
+    expect(screen.queryByText("Voice 4")).toBeNull();
+  });
+
+  it("filters inside each group and keeps keyboard order across them", () => {
+    const onSelect = vi.fn();
+    render(
+      <SpeakerCombobox
+        speakers={roster} groups={groups} mode="command" label="Name this voice"
+        onSelect={onSelect} autoFocus
+      />,
+    );
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "sa" } });
+    expect(screen.queryByRole("group", { name: "In this recording" })).toBeNull();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledWith("sam");
+  });
+
+  it("finds a hidden placeholder by its exact name instead of offering to create it", () => {
+    const onSelect = vi.fn();
+    render(
+      <SpeakerCombobox
+        speakers={roster} groups={groups} mode="command" label="Name this voice"
+        onSelect={onSelect} onCreate={vi.fn(async () => true)} autoFocus
+      />,
+    );
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "voice 4" } });
+    expect(screen.queryByRole("option", { name: 'Create "voice 4"' })).toBeNull();
+    expect(screen.getByRole("group", { name: "Other recordings" }).textContent).toContain("Voice 4");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledWith("v4");
+  });
+
+  it("keeps a placeholder hidden while the query only partly matches it", () => {
+    render(
+      <SpeakerCombobox
+        speakers={roster} groups={groups} mode="command" label="Name this voice"
+        onSelect={vi.fn()} autoFocus
+      />,
+    );
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Voice" } });
+    expect(screen.queryByText("Voice 4")).toBeNull();
+  });
+
+  it("asks for a name when a roster of only placeholders lists nothing", () => {
+    render(
+      <SpeakerCombobox
+        speakers={[roster[2]]} groups={[]} mode="command" label="Name this voice"
+        onSelect={vi.fn()} onCreate={vi.fn(async () => true)} autoFocus
+      />,
+    );
+    expect(screen.getByText("Type a name to add someone")).toBeTruthy();
+  });
+
+  it("does not invite typing into a disabled picker", () => {
+    render(
+      <SpeakerCombobox
+        speakers={[roster[2]]} groups={[]} mode="command" label="Name this voice"
+        onSelect={vi.fn()} onCreate={vi.fn(async () => true)} autoFocus disabled
+      />,
+    );
+    expect(screen.queryByText("Type a name to add someone")).toBeNull();
+  });
+});

@@ -26,7 +26,11 @@ from voxint.adjudication.slots import (
     release_run,
     verify_claim,
 )
-from voxint.adjudication.transcript import TranscriptText, attributed_transcript
+from voxint.adjudication.transcript import (
+    TranscriptText,
+    attributed_transcript,
+    label_display_name,
+)
 from voxint.api.annotation_view import annotation_limits, annotations_payload
 from voxint.api.csrf import (
     CSRF_ANNOTATION_TAGS,
@@ -62,7 +66,11 @@ from voxint.api.routers.legacy_runs import (
 from voxint.api.run_progress import LIVE_STATUSES, RunProgress, load_run_progress
 from voxint.api.speaker_colors import run_label_universe, speaker_palette
 from voxint.api.speaker_timeline import build_speaker_timeline
-from voxint.api.transcript_view import _transcript_island_props, export_turn_slices
+from voxint.api.transcript_view import (
+    _transcript_island_props,
+    export_turn_slices,
+    speaker_choices,
+)
 from voxint.api.tutorial_view import _tutorial_banner
 from voxint.app_settings import get_app_settings, resolve_effective_translation_target_language
 from voxint.config import Settings
@@ -88,7 +96,6 @@ from voxint.media.clips import (
 from voxint.media.normalize import TARGET_SAMPLE_RATE
 from voxint.pipeline.enhancement_outcome import enhancement_summary
 from voxint.speakers.matching import gates_from_settings
-from voxint.speakers.roster import active_speakers
 from voxint.speakers.voice_sample import (
     VOICE_SAMPLE_MAX_SECONDS,
     voice_sample_availability,
@@ -202,10 +209,7 @@ def media_detail_page(
                 "verified": verified_n,
                 "total": total,
             }
-            island_props["speakers"] = [
-                {"id": str(sp.id), "displayName": sp.display_name}
-                for sp in active_speakers(session)
-            ]
+            island_props["speakers"] = speaker_choices(session)
 
             ann_payload = annotations_payload(session, run_id, [])
             island_props["annotations"] = ann_payload["annotations"]
@@ -215,6 +219,7 @@ def media_detail_page(
             island_props["labelStates"] = [
                 {
                     "label": s.label,
+                    "displayName": label_display_name(s, s.label),
                     "paletteIndex": palette.get(s.label),
                     "turnCount": s.turn_count,
                     "totalSeconds": s.total_seconds,

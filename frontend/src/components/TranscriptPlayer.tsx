@@ -7,6 +7,7 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -21,9 +22,15 @@ import {
 } from "../lib/playback";
 import { fetchPeaks, type PeaksPayload, type TimeRange, type Turn } from "../lib/peaks";
 import { type AnnotationLineSpan } from "../lib/annotations";
-import { SpeakerCombobox } from "./SpeakerCombobox";
+import { SpeakerCombobox, type Speaker } from "./SpeakerCombobox";
+import type { SpeakerGroup } from "../lib/speaker-groups";
 import { ExportTurnsNote } from "./ExportTurnsNote";
 import { resolveJumpIndex } from "../lib/jump";
+import {
+  missedSpeechMarks,
+  type MissedSpeechMark,
+  type MissedSpeechWindow,
+} from "../lib/missed-speech";
 import { AudioTransport, CapabilityBanner, SpeedControl } from "./PlaybackControls";
 import { WaveformStrip } from "./WaveformStrip";
 import { useProgressiveRender } from "../lib/progressive-render";
@@ -210,6 +217,9 @@ export interface SplitFocus {
   segmentIndex: number;
   sourceSegmentId: string;
   words: SplitWord[];
+  // The word to cut before so another voice gets its own line (audit B3): the
+  // rail's "Split this line" marks it. Absent or null: no suggestion.
+  suggestedIndex?: number | null;
 }
 
 export interface TranscriptPlayerProps {
@@ -264,7 +274,9 @@ export interface TranscriptPlayerProps {
   // choice; ReviewStepper POSTs /relabel — the player never touches the DB.
   // reassignSpeakers is the ACTIVE roster; reassignBusy disables the picker while a
   // write is in flight. Absent on the read-only surface (no picker rendered).
-  reassignSpeakers?: { id: string; displayName: string }[];
+  reassignSpeakers?: { id: string; displayName: string; placeholder?: boolean }[];
+  // The picker's choices under headings (audit P3); absent lists the roster.
+  reassignGroups?: readonly SpeakerGroup<Speaker>[];
   onReassign?: (seg: Segment, speakerId: string | null) => void;
   reassignBusy?: boolean;
   // Operator annotation layer (issue #86). annotationSpans maps a line index to the
@@ -304,6 +316,13 @@ export interface TranscriptPlayerProps {
   // island entry resolves it from location.search; the resolution + parse are
   // pure (lib/jump.ts) and unit-tested there.
   jumpToSeconds?: number | null;
+  // "Possible missed speech" (issue #837): the parts of the recording the
+  // whisper service flagged on a vocabulary run (original timeline). A line
+  // that overlaps one gets a note with a "Listen from" button that plays the
+  // flagged part from ITS start, which can be well before the line's own start
+  // (the skipped speech is usually what precedes it). Absent or empty: nothing
+  // is marked, so runs without the check render unchanged.
+  missedSpeechWindows?: MissedSpeechWindow[];
 }
 
 // Imperative handle (issue #53): the ONLY navigation affordance the pure player
@@ -317,9 +336,49 @@ export interface TranscriptPlayerHandle {
   // Pause the media element and drop any turn guard (issue #714): a voice
   // sample on another element is about to play.
   pausePlayback: () => void;
+  // Play one stretch of the recording, such as a diarization turn that no
+  // line covers (audit B3). A no-op while seeking is not trusted.
+  playRange: (start: number, end: number) => void;
   playSegment: (index: number) => void;
   previewSegment: (index: number) => void;
+  // Render and scroll one line into view without playing it or moving the
+  // cursor (the silent-voice "Split that line" flow, audit B3).
+  revealSegment: (index: number) => void;
   focusCursorRow: () => HTMLElement | null;
+}
+
+// #837 note copy (maintainer-approved wording).
+const MISSED_SPEECH_SENTENCE =
+  "An automatic check found less transcript than the detected speech in this " +
+  "part of the recording. Listen to check; this may be a false alarm.";
+
+function MissedSpeechJump({
+  window: w,
+  seek,
+  seekDisabledReason,
+  onPlayRange,
+}: {
+  window: MissedSpeechWindow;
+  seek: boolean;
+  seekDisabledReason: string | undefined;
+  onPlayRange: (start: number, end: number) => void;
+}) {
+  // stopPropagation keeps the click off the line's play-this-line handler.
+  return (
+    <button
+      type="button"
+      className="tp-missed-speech-jump"
+      disabled={!seek}
+      title={seek ? undefined : seekDisabledReason}
+      aria-label={`Listen to the flagged part from ${formatTime(w.start)} to ${formatTime(w.end)}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        onPlayRange(w.start, w.end);
+      }}
+    >
+      Listen from {formatTime(w.start)}
+    </button>
+  );
 }
 
 interface TranscriptRowProps {
@@ -335,6 +394,8 @@ interface TranscriptRowProps {
   seek: boolean;
   seekDisabledReason: string | undefined;
   lowConfidenceThreshold: number;
+  missedSpeech: readonly MissedSpeechMark[];
+  onPlayRange: (start: number, end: number) => void;
   splitting: SplitFocus | null;
   marks?: WordMarkEmission;
   cleaning: boolean;
@@ -346,7 +407,8 @@ interface TranscriptRowProps {
   isStaleLocator: boolean;
   translationLine: string | undefined;
   translationLang: string | undefined;
-  reassignSpeakers?: { id: string; displayName: string }[];
+  reassignSpeakers?: { id: string; displayName: string; placeholder?: boolean }[];
+  reassignGroups?: readonly SpeakerGroup<Speaker>[];
   reassignBusy?: boolean;
   activeLineRef: React.RefObject<HTMLParagraphElement | null>;
   cursorLineRef: React.RefObject<HTMLParagraphElement | null>;
@@ -368,6 +430,8 @@ const TranscriptRow = memo(function TranscriptRow({
   seek,
   seekDisabledReason,
   lowConfidenceThreshold,
+  missedSpeech,
+  onPlayRange,
   splitting,
   marks,
   cleaning,
@@ -380,6 +444,7 @@ const TranscriptRow = memo(function TranscriptRow({
   translationLine,
   translationLang,
   reassignSpeakers,
+  reassignGroups,
   reassignBusy,
   activeLineRef,
   cursorLineRef,
@@ -498,9 +563,12 @@ const TranscriptRow = memo(function TranscriptRow({
               title={
                 wi === 0
                   ? "Cannot split before the first word"
-                  : `Split before "${w.word.trim()}"`
+                  : wi === splitting.suggestedIndex
+                    ? `Suggested cut: split before "${w.word.trim()}", where the other voice starts or stops`
+                    : `Split before "${w.word.trim()}"`
               }
-              className="tp-split-word px-0.5 rounded hover:bg-splitword/30 disabled:opacity-60 disabled:cursor-default"
+              data-suggested-cut={wi === splitting.suggestedIndex ? "" : undefined}
+              className={`tp-split-word px-0.5 rounded hover:bg-splitword/30 disabled:opacity-60 disabled:cursor-default${wi === splitting.suggestedIndex ? " tp-split-suggested" : ""}`}
             >
               {w.word}
             </button>
@@ -515,6 +583,25 @@ const TranscriptRow = memo(function TranscriptRow({
             ? <CleanupText key={`${seg.sourceSegmentId}:${seg.wordStart}`} text={seg.text}
                 spans={lineSpans ?? []} units={marks.units} onFocusUnit={onFocusUnit} />
             : renderAnnotatedText(seg.text, lineSpans ?? [], marks?.units.filter((unit) => wordMarkStyle(unit) !== null))}
+        </span>
+      )}
+      {missedSpeech.length > 0 && (
+        // Possible missed speech (issue #837): plain copy, no alarm styling. The
+        // full sentence shows on a window's first line only; later lines in the
+        // same window get the short marker. Each button plays its flagged part
+        // from the part's own start.
+        <span className="tp-missed-speech" role="note">
+          <span className="tp-missed-speech-chip">Possible missed speech.</span>
+          {missedSpeech.some((mark) => mark.first) && <> {MISSED_SPEECH_SENTENCE}</>}
+          {missedSpeech.map(({ window: w }) => (
+            <MissedSpeechJump
+              key={`${w.start}-${w.end}`}
+              window={w}
+              seek={seek}
+              seekDisabledReason={seekDisabledReason}
+              onPlayRange={onPlayRange}
+            />
+          ))}
         </span>
       )}
       {staleMarks?.map((mark) => <span key={`${mark.start}:${mark.end}`} className="wm-stale text-xs" role="note">
@@ -552,6 +639,7 @@ const TranscriptRow = memo(function TranscriptRow({
             {" · "}speaker:{" "}
             <SpeakerCombobox
               speakers={reassignSpeakers}
+              groups={reassignGroups}
               mode="controlled"
               value={seg.wordRangeSpeakerId ?? ""}
               label={`Reassign speaker for "${seg.text}"`}
@@ -615,6 +703,7 @@ export const TranscriptPlayer = forwardRef<
     splitFocus,
     onSplitAt,
     reassignSpeakers,
+    reassignGroups,
     onReassign,
     reassignBusy,
     wordMarks,
@@ -630,6 +719,7 @@ export const TranscriptPlayer = forwardRef<
     translation,
     jumpToSeconds,
     onMainPlay,
+    missedSpeechWindows,
   },
   ref,
 ) {
@@ -694,6 +784,9 @@ export const TranscriptPlayer = forwardRef<
   // jump. The useLayoutEffect fires after React commits the new rows, so the
   // target element exists in the DOM when we query it.
   const [pendingScrollTarget, setPendingScrollTarget] = useState<number | null>(null);
+  // revealSegment centres its line: "nearest" can leave it under the sticky
+  // segment-actions bar, which grows while split mode is on.
+  const pendingScrollCenterRef = useRef(false);
   useLayoutEffect(() => {
     if (pendingScrollTarget == null) return;
     const el = listRef.current?.querySelector<HTMLElement>(
@@ -701,8 +794,9 @@ export const TranscriptPlayer = forwardRef<
     );
     if (el) {
       scrollGuardUntil.current = performance.now() + SCROLL_GUARD_MS;
-      el.scrollIntoView({ block: "nearest" });
+      el.scrollIntoView({ block: pendingScrollCenterRef.current ? "center" : "nearest" });
     }
+    pendingScrollCenterRef.current = false;
     setPendingScrollTarget(null);
   }, [pendingScrollTarget]);
 
@@ -895,6 +989,13 @@ export const TranscriptPlayer = forwardRef<
     },
     [seek],
   );
+  // Time-overlap projection of the flagged windows onto the current lines
+  // (issue #837), recomputed only when either changes (a split/merge
+  // reconcile hands a new segments array).
+  const missedSpeech = useMemo(
+    () => missedSpeechMarks(segments, missedSpeechWindows),
+    [segments, missedSpeechWindows],
+  );
   const onRegionActivate = (index: number) => {
     const seg = segments[index];
     if (!seg) return;
@@ -928,6 +1029,18 @@ export const TranscriptPlayer = forwardRef<
         cancelActiveTurn();
         audioRef.current?.pause();
       },
+      playRange: (start: number, end: number) => {
+        const audio = audioRef.current;
+        if (audio && seek) {
+          // Follow-along would jump to whichever line the range starts in. Skip
+          // that one follow, but only when it would happen: a range in a gap or
+          // in the line already active changes nothing, and an unspent flag
+          // would skip a later, real follow.
+          const under = segments.findIndex((seg) => start >= seg.start && start < seg.end);
+          if (under >= 0 && under !== activeIndex) suppressFollowOnceRef.current = true;
+          playTurn(audio, start, end);
+        }
+      },
       playSegment: (index: number) => {
         const seg = segments[index];
         if (!seg) return;
@@ -941,13 +1054,19 @@ export const TranscriptPlayer = forwardRef<
         suppressFollowOnceRef.current = true;
         play(seg);
       },
+      revealSegment: (index: number) => {
+        if (!segments[index]) return;
+        ensureRendered(index);
+        pendingScrollCenterRef.current = true;
+        setPendingScrollTarget(index);
+      },
       focusCursorRow: () => {
         cursorLineRef.current?.focus({ preventScroll: true });
         return cursorLineRef.current;
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [segments, seek, ensureRendered],
+    [segments, seek, ensureRendered, activeIndex],
   );
 
   return (
@@ -993,6 +1112,26 @@ export const TranscriptPlayer = forwardRef<
         )}
         <CapabilityBanner capability={capability} />
       </div>
+      {missedSpeech.unmatched.length > 0 && (
+        // #837: a flagged part that no transcript line overlaps (an empty
+        // decode, or a line deleted or merged away) still gets its note, so the
+        // worst misses are never silently unmarked.
+        <p className="tp-missed-speech tp-missed-speech-unmatched" role="note">
+          <span className="tp-missed-speech-chip">Possible missed speech.</span>{" "}
+          An automatic check found less transcript than the detected speech in{" "}
+          {missedSpeech.unmatched.length === 1 ? "a part" : "parts"} of the recording
+          that no transcript line covers. Listen to check; this may be a false alarm.
+          {missedSpeech.unmatched.map((w) => (
+            <MissedSpeechJump
+              key={`${w.start}-${w.end}`}
+              window={w}
+              seek={seek}
+              seekDisabledReason={capability.reasons[0]?.message}
+              onPlayRange={handlePlaySelection}
+            />
+          ))}
+        </p>
+      )}
       <div ref={listRef}>
         {segments.slice(0, renderedEnd).map((seg, i) => {
           // Split mode (issue #59): this focused, unsplit, splittable line shows
@@ -1026,6 +1165,8 @@ export const TranscriptPlayer = forwardRef<
               seek={seek}
               seekDisabledReason={capability.reasons[0]?.message}
               lowConfidenceThreshold={lowConfidenceThreshold}
+              missedSpeech={missedSpeech.byLine[i]}
+              onPlayRange={handlePlaySelection}
               splitting={splitting}
               marks={wordMarks?.get(i)}
               cleaning={cleanupIndex === i}
@@ -1038,6 +1179,7 @@ export const TranscriptPlayer = forwardRef<
               translationLine={translation?.lines[i] || undefined}
               translationLang={translation?.language}
               reassignSpeakers={reassignSpeakers}
+              reassignGroups={reassignGroups}
               reassignBusy={reassignBusy}
               activeLineRef={activeLineRef}
               cursorLineRef={cursorLineRef}

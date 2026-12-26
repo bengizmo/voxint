@@ -3,10 +3,12 @@
 // keeping this file tiny and letting future issues add islands without touching
 // base.html.
 
+import { armHeaderPopovers } from "./lib/header-popovers";
 import { isPaletteChord } from "./lib/palette";
 import { recordPage } from "./lib/recent-pages";
 
 recordPage(document.title, window.location.pathname);
+if (document.querySelector("details.editor-pop")) armHeaderPopovers(document);
 
 type MountFn = (el: HTMLElement, opts?: { open?: boolean }) => void;
 type Loader = () => Promise<{ mount: MountFn }>;

@@ -355,6 +355,9 @@
     .speaker-combobox-option[aria-selected="true"] { background: var(--surface-2); }
     .speaker-combobox-option.selected { font-weight: 600; }
     .speaker-combobox-option.create-option { color: var(--accent); font-style: italic; }
+    .tp-split-suggested { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .speaker-combobox-group { padding: .35rem .625rem .1rem; font-weight: 600;
+              text-transform: none; }
     .speaker-combobox-empty { padding: .5rem .625rem; font-size: var(--t-sm);
               color: var(--ink-3); text-align: center; }
 
@@ -470,6 +473,21 @@
     .run-step-failed { color: var(--danger); }
     .run-step-failed .run-step-mark { background: var(--danger); border-color: var(--danger); }
     .run-step-stopped .run-step-mark { border-style: dashed; }
+    /* One-line editor header (audit P5): file, length, status, then disclosures
+       whose panels drop over the page instead of pushing the editor down. */
+    .editor-headline { position: relative; flex: 1 1 100%; display: flex; flex-wrap: wrap;
+               align-items: center; gap: var(--space-1) var(--space-3); min-width: 0; }
+    .editor-headline-file { overflow-wrap: anywhere; }
+    .editor-headline > :not(:first-child):not(details)::before,
+    .editor-headline > details > summary::before { content: "·"; content: "·" / ""; color: var(--ink-3);
+               margin-right: var(--space-3); display: inline-block; }
+    .editor-pop > summary { cursor: pointer; color: var(--accent); list-style: none; }
+    .editor-pop > summary::-webkit-details-marker { display: none; }
+    .editor-pop > summary::after { content: " ▸"; content: " ▸" / ""; }
+    .editor-pop[open] > summary::after { content: " ▾"; content: " ▾" / ""; }
+    .editor-pop-panel { position: absolute; top: 100%; left: 0; z-index: 5;
+               width: min(32rem, 100%); margin-top: var(--space-1); }
+    @media (pointer: coarse) { .export-menu summary kbd { display: none; } }
     .me-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(14rem, 18rem);
                gap: var(--space-4); align-items: start; }
     @media (max-width: 48rem) { .me-layout { grid-template-columns: 1fr; } }
@@ -867,6 +885,17 @@
        than the line itself, in the same indent as the translation line. */
     .tp-export-turns { display: block; margin: .1rem 0 0 2rem; font-size: .8rem; color: var(--ink-2); }
     .tp-uncertain { border-bottom: 1px dashed var(--uncertain); }
+    /* Possible missed speech (issue #837): a quiet note beneath a line that
+       overlaps a part the service flagged on a vocabulary run. Info-blue rule,
+       not the amber "uncertain" cue: it is about speech that may be MISSING,
+       not about words that are there. Tokens only; both themes come free. */
+    .tp-missed-speech { display: block; margin: .15rem 0 0 2rem; padding-left: .5rem;
+                 border-left: 2px solid var(--info); color: var(--ink-2); font-size: var(--t-sm); }
+    .tp-missed-speech-chip { color: var(--ink); font-weight: 600; }
+    .tp-missed-speech-jump { margin-left: .35rem; color: var(--accent-ink); text-decoration: underline;
+                 background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+    .tp-missed-speech-unmatched { margin: 0 0 .75rem; }
+    .tp-missed-speech-jump:disabled { color: var(--ink-3); text-decoration: none; cursor: default; }
     /* LLM clean-up diff (issue #758): a removed word stays readable, struck
        through on a soft danger wash so it reads as removed in both themes. */
     .cleanup-removed { text-decoration: line-through; color: var(--ink-3);
