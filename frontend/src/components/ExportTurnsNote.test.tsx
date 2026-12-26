@@ -20,7 +20,7 @@ it("names each speaker's share of a split line in order", () => {
   expect(note.textContent).toBe(
     "The Markdown export and the reading view split this line by speaker: Alex (0:00.0) " +
       "“Good morning,”, then Sam (0:01.8) “thanks for joining.” To keep it whole, assign a " +
-      "speaker to just this segment; to move the change, split the line.",
+      "speaker to just this line; to move the change, split the line.",
   );
   expect([...note.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["Alex", "Sam"]);
 });

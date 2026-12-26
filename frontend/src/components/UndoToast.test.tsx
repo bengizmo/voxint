@@ -81,7 +81,7 @@ describe("UndoToast", () => {
     ],
     [
       { kind: "merge", mergeNonce: "merge-1", expiresAt: inMinutes(5) },
-      "Labels merged.",
+      "Voices merged.",
     ],
     [
       {
@@ -92,7 +92,7 @@ describe("UndoToast", () => {
     ],
     [
       { kind: "relabel", decisionId: "dec-1", expiresAt: inMinutes(5) },
-      "Segment speaker changed.",
+      "Line speaker changed.",
     ],
     [
       { kind: "split", segmentId: "seg-1", revision: "rev-1", expiresAt: inMinutes(5) },

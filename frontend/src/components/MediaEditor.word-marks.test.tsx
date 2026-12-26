@@ -315,10 +315,10 @@ it.each(["mark", "undo"])("preserves an adopted %s when a pre-write focused GET 
 it("leaves split mode on entry, and split entry leaves cleanup; textarea suppresses keys", async () => {
   setup();
   fireEvent.click(screen.getByRole("button", { name: "Split" }));
-  await screen.findByText("Split mode on — click a word to cut the segment before it.");
+  await screen.findByText("Split mode is on. Click a word to cut the line before it.");
   await enter();
   expect(screen.getByRole("button", { name: "Split" }).getAttribute("aria-pressed")).toBe("false");
-  const textarea = screen.getByRole("textbox", { name: "Corrected transcript text for this segment" });
+  const textarea = screen.getByRole("textbox", { name: "Corrected transcript text for this line" });
   textarea.focus();
   for (const k of ["c", "f", "o", "v", "j", "k", "Escape"]) key(k, textarea);
   expect(screen.getByRole("region", { name: "Clean-up mode" })).toBeTruthy();
@@ -559,4 +559,27 @@ it.each(["mark", "undo"].flatMap((action) => [false, true].flatMap((pending) =>
   expect(screen.queryByText("Loading words…")).toBeNull();
   if (pending) await act(async () => { olderRead.resolve(await olderPayload); });
   expect(focusedGets()).toHaveLength(before + 1);
+});
+
+it("says what Keep and Omit do, with keys for a keyboard (#872)", async () => {
+  setup(); await enter();
+  const help = screen.getByRole("region", { name: "Clean-up mode" }).querySelector("[data-cleanup-help]");
+  expect(help?.textContent).toMatch(/Keep keeps\s+an underlined filler word in, and Omit leaves the word out/);
+  expect(help?.textContent).toContain("the saved transcript does not change");
+  expect(help?.textContent).toMatch(/Keys: f keep, o omit/);
+});
+
+it("explains clean-up mode by touch, without keys (#872)", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(pointer: coarse)", media: query,
+    addEventListener: () => {}, removeEventListener: () => {},
+  }));
+  setup();
+  fireEvent.click(screen.getByRole("button", { name: /Clean up/ }));
+  const region = await screen.findByRole("region", { name: "Clean-up mode" });
+  const help = region.querySelector("[data-cleanup-help]");
+  expect(help?.textContent).toContain("Tap a word");
+  expect(help?.textContent).toContain("Tap Done when you are finished.");
+  expect(help?.textContent).not.toContain("Keys:");
+  vi.unstubAllGlobals();
 });

@@ -88,7 +88,7 @@ const SIMILAR_STATE_COPY: Record<string, string> = {
   off: "The semantic index is disabled, so similar passages are unavailable.",
   unavailable: "The semantic model is not installed, so similar passages are unavailable.",
   indexing: "Passages are still being indexed. Try again once processing finishes.",
-  not_found: "This row's segment no longer exists.",
+  not_found: "This line no longer exists.",
   empty_text: "This row has no text to match against.",
 };
 

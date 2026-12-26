@@ -104,8 +104,8 @@ describe("mergeUndoText", () => {
       .toBe("Merged into Alice. Renamed Voice 7 to Alice here and in 2 other recordings.");
     expect(mergeUndoText({ ...base, speakerName: "Alice", oldName: "Voice 7", otherRecordings: 0 }))
       .toBe("Merged into Alice. Renamed Voice 7 to Alice.");
-    expect(mergeUndoText({ ...base, speakerName: "Alice", oldName: null })).toBe("Labels merged.");
-    expect(mergeUndoText(base)).toBe("Labels merged.");
+    expect(mergeUndoText({ ...base, speakerName: "Alice", oldName: null })).toBe("Voices merged.");
+    expect(mergeUndoText(base)).toBe("Voices merged.");
   });
 });
 

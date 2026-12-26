@@ -39,8 +39,8 @@ const UNDO_COPY: Record<UndoPayload["kind"], string> = {
   enroll: "Named this voice.",
   name: "Renamed this voice.",
   decide: "Decision applied.",
-  merge: "Labels merged.",
-  relabel: "Segment speaker changed.",
+  merge: "Voices merged.",
+  relabel: "Line speaker changed.",
   split: "Line split.",
 };
 

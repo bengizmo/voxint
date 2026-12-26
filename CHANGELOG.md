@@ -103,6 +103,11 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 - **The download menu's timed .txt hint shows the time the way the file
   does.** It said "such as 1:05", but each line of the `clock` layout starts
   with the time in brackets, such as `[1:05]`.
+- **The merge preview counts the lines that change speaker** (#872). It said
+  "4 turns moved" when only 2 lines moved: it counted every speaking turn of
+  the ticked voices, including a voice already matched to the person you
+  chose. It now reads, for example, "1 line changes speaker". The preview reply
+  gains a `linesMoved` field; `turnsMoved` is unchanged.
 
 ### Changed
 - **The run page's restart warnings say what you lose, in plain words**
@@ -125,8 +130,8 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   ask for HTML still get `{"detail": "invalid credentials"}`.
 - **The upload panel speaks plainly and tells same-name recordings apart**
   (#872). "Settings folder (optional)" is now **Use a folder's settings
-  (optional)**, and "No folder — use global settings" is **No folder: use
-  your main settings**; the hint says the recording is transcribed with that
+  (optional)**, and the choice that said "use global settings" is **No
+  folder: use your main settings**; the hint says the recording is transcribed with that
   folder's vocabulary and corrections and the file stays where it is. A
   finished upload row said "Queued for transcription" and never changed, so it
   disagreed with the library once the run started; it now says **Sent for
@@ -134,6 +139,23 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   summary reads "5 of 5 sent for transcription."). When two recordings in the
   library have the same name, each also shows when it was added, such as
   "talk.wav (added 26 Dec 2026, 14:05 UTC)".
+- **The review loop says "lines", not "segments", and its leftover jargon is
+  gone** (#872). The counter reads "7 of 32 lines verified", the speaker menu
+  offers **All lines with this voice** and **Just this line**, and the
+  shortcut list, status messages and line heading follow. The merge panel is
+  now **Are two of these voices the same person?**, with plain instructions,
+  and the undo toasts read "Voices merged." and "Line speaker changed.". The
+  **Your rulings** group is **Voices you settled**. The clean-up bar says what
+  **Keep** and **Omit** do, and on a phone or tablet it says to tap a word
+  instead of listing keys. A split line's pieces no longer show a **Save edit**
+  button they could not use.
+- **Accessibility fixes in the review loop and Explore** (#872). After
+  `Ctrl+Enter` saves an edit, or a verify finishes, focus returns to the
+  current line (the next one after an advance) instead of falling to the page,
+  unless you have moved it elsewhere. The box beside **Confirm Priya** is
+  announced as "Someone else for Voice 1, not Priya" instead of "Name this
+  voice". The Explore search box and its project and speaker filters have
+  labels.
 
 ## [0.53.0] - 2026-12-26
 

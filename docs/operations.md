@@ -2557,7 +2557,7 @@ since (another voice assigned to it, or a speaker merged into it), if the
 speaker has reached a recording since that the rename did not list (a pipeline
 match or auto-enroll link), if the recording's ruling changed, or if the
 recording or its ruling has been deleted. A rename that the console's
-**Same speaker across labels?** merge made (merging voices into a new name
+**Are two of these voices the same person?** merge made (merging voices into a new name
 renames the one automatically saved placeholder among them) is undone with
 that merge: `undo-name` refuses it while the merge's rulings stand. The event keeps the recording's and
 the ruling's ids with no foreign key, so a name event never blocks deleting a

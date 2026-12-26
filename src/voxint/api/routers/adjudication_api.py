@@ -819,6 +819,14 @@ def merge_preview(
             "speakerId": str(target_speaker.id) if target_speaker else None,
             "speakerName": target_speaker.display_name if target_speaker else display_name,
             "turnsMoved": preview.total_turns,
+            # The lines whose speaker the merge changes (#872): every line of a
+            # merged voice that does not already resolve to the target. A new
+            # speaker changes them all.
+            "linesMoved": sum(
+                impact.segment_count
+                for impact in preview.labels
+                if target_speaker is None or impact.current_speaker_id != target_speaker.id
+            ),
             "expected": json.loads(expected),
             "naming": _plan_json(naming, settings) if naming is not None else None,
         }

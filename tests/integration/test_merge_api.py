@@ -106,6 +106,9 @@ def test_merge_preview_reports_server_computed_impact(
     data = resp.json()
     # Seed: S0 has 2 turns / 2 segments, S1 has 2 turns / 1 segment.
     assert data["turnsMoved"] == 4
+    # #872: S0 already resolves to Known Voice (a grounded match), so only
+    # S1's one line changes speaker.
+    assert data["linesMoved"] == 1
     assert data["speakerName"] == "Known Voice"
     assert data["labels"] == ["S0", "S1"]
     assert data["speakerId"] == str(known_id)
@@ -685,3 +688,21 @@ def test_decision_conflicting_replay_409_is_not_a_claim_loss(
     )
     assert replay.status_code == 409, replay.text
     assert "x-voxint-conflict" not in replay.headers
+
+
+def test_merge_preview_into_a_new_name_moves_every_line(
+    client: TestClient, session_factory: sessionmaker[Session], media_root: Path
+) -> None:
+    with session_factory() as session:
+        run_id = seed_run(session, media_root)
+
+    token = claim_token(client, run_id)
+    resp = client.post(
+        f"/review/{run_id}/merge/preview",
+        data={"token": token, "labels": ["S0", "S1"], "target": "new", "new_name": "Ada"},
+        headers=HX,
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["turnsMoved"] == 4
+    assert data["linesMoved"] == 3

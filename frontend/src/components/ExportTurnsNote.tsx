@@ -16,7 +16,7 @@ export function ExportTurnsNote({ turns }: { turns: ExportTurn[] | null | undefi
         </span>
       ))}
       {/* The quoted words carry their own end punctuation. */}
-      {" To keep it whole, assign a speaker to just this segment; to move the change, split the line."}
+      {" To keep it whole, assign a speaker to just this line; to move the change, split the line."}
     </span>
   );
 }
