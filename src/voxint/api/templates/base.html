@@ -479,7 +479,7 @@
     .editor-headline-file { overflow-wrap: anywhere; }
     .editor-headline > :not(:first-child):not(details)::before,
     .editor-headline > details > summary::before { content: "·"; content: "·" / ""; color: var(--ink-3);
-               margin-right: var(--space-3); }
+               margin-right: var(--space-3); display: inline-block; }
     .editor-pop > summary { cursor: pointer; color: var(--accent); list-style: none; }
     .editor-pop > summary::-webkit-details-marker { display: none; }
     .editor-pop > summary::after { content: " ▸"; content: " ▸" / ""; }
