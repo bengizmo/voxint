@@ -75,6 +75,8 @@ def _body(check: object = None, *, present: bool = True) -> dict[str, Any]:
     body: dict[str, Any] = {
         "language": "en",
         "segments": [{"start_seconds": 0.0, "end_seconds": 1.0, "text": "hi"}],
+        # A terms request must report the prompt it decoded with (#743).
+        "initial_prompt_used": "Ada",
     }
     if present:
         body["missed_speech"] = check
@@ -91,7 +93,7 @@ def test_absent_field_means_the_check_did_not_run() -> None:
 
 
 def test_well_formed_check_is_parsed_and_stored_whole() -> None:
-    result = _client(_body(CHECK)).transcribe(AUDIO, initial_prompt="Ada")
+    result = _client(_body(CHECK)).transcribe(AUDIO, prompt_terms=("Ada",))
     check = result.missed_speech
     assert isinstance(check, MissedSpeechCheck)
     assert result.missed_speech_error is None
@@ -154,7 +156,7 @@ def test_malformed_check_is_reported_not_fatal(
     bad: object, caplog: pytest.LogCaptureFixture
 ) -> None:
     with caplog.at_level("WARNING", logger="voxint.clients.asr"):
-        result = _client(_body(bad)).transcribe(AUDIO, initial_prompt="Ada")
+        result = _client(_body(bad)).transcribe(AUDIO, prompt_terms=("Ada",))
     assert result.missed_speech is None
     assert result.missed_speech_error
     # The transcription itself is untouched.
@@ -169,7 +171,7 @@ def test_unknown_reasons_and_edges_are_dropped_keeping_the_known_ones() -> None:
     check["windows"][1]["reasons"] = ["prompt_echo", "low_word_rate", "low_word_rate"]
     check["windows"][1]["gap_edges"] = ["lead"]  # used by the unknown reason
     check["windows"][2]["gap_edges"] = ["middle", "tail"]
-    result = _client(_body(check)).transcribe(AUDIO, initial_prompt="Ada")
+    result = _client(_body(check)).transcribe(AUDIO, prompt_terms=("Ada",))
     assert result.missed_speech_error is None
     assert result.missed_speech is not None
     windows = result.missed_speech.windows

@@ -642,6 +642,8 @@ PRE_837_KEYS = [
     "segments",
     "words",
     "suspect_segment_count",
+    "initial_prompt_used",
+    "prompt_tokens",
     "batching",
 ]
 
@@ -749,14 +751,21 @@ def test_an_injected_detector_exception_still_returns_the_full_transcription(
 ) -> None:
     """End to end through /v1/transcribe: a prompted request whose check
     raises gets a 200 with the full transcription and no missed_speech key,
-    the same bytes as the unprompted response for the same decode."""
+    the same body as the unprompted response for the same decode, apart
+    from #743's prompt provenance, which a prompted response reports."""
     failed = _output(engine, monkeypatch, prompt="Ada", detector=_raising)
     body = _serve(whisper_main, monkeypatch, failed)
     parsed = json.loads(body)
     assert list(parsed) == PRE_837_KEYS
     assert [s["text"] for s in parsed["segments"]] == [" fine", " short", " end"]
-    unprompted = _serve(whisper_main, monkeypatch, _output(engine, monkeypatch, prompt=None))
-    assert body == unprompted
+    unprompted = json.loads(
+        _serve(whisper_main, monkeypatch, _output(engine, monkeypatch, prompt=None))
+    )
+    provenance = ("initial_prompt_used", "prompt_tokens")
+    assert {k: v for k, v in parsed.items() if k not in provenance} == {
+        k: v for k, v in unprompted.items() if k not in provenance
+    }
+    assert list(parsed) == list(unprompted)
 
 
 def test_the_response_drops_a_field_that_slipped_past_an_engine(
