@@ -1,6 +1,10 @@
 {% from "fragments/_chips.html" import chip, needs_review_chip %}
 {% macro run_row(it, progress, now, csrf_requeue, oob=false, just_finished=false) %}
-  <div class="gt-row{% if it.status == 'running' %} is-machine-active{% elif it.unresolved_count > 0 and it.status == 'completed' %} is-needs-human{% endif %}{% if just_finished %} is-just-finished{% endif %}" id="run-row-{{ it.run_id }}"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {#- not_counted (UX audit B1): a completed run outside the review counts
+      (a newer run replaced it, or its recording is in the trash or is
+      benchmark media) shows a muted note instead of "N voices need review". -#}
+  {% set counted_review = it.status == "completed" and not it.not_counted and it.unresolved_count > 0 %}
+  <div class="gt-row{% if it.status == 'running' %} is-machine-active{% elif counted_review %} is-needs-human{% endif %}{% if just_finished %} is-just-finished{% endif %}" id="run-row-{{ it.run_id }}"{% if oob %} hx-swap-oob="true"{% endif %}>
     <span>
       {#- The short run id lives in the tooltip and data attribute, not the row
           text: it is only needed to tell runs apart, which the run page shows. -#}
@@ -19,7 +23,11 @@
     </span>
     <span>
       {% if it.status == "completed" %}
-        {% if it.label_count == 0 %}{{ chip("no speakers") }}
+        {% if it.not_counted == "older" %}<span class="oc-muted" data-run-older title="A newer run of this recording replaced this one. Its voices are not counted as waiting for review.">Older run</span>
+        {% elif it.not_counted == "removed" %}<span class="oc-muted" title="This recording was permanently removed, so its voices are not counted as waiting for review.">Removed</span>
+        {% elif it.not_counted == "trash" %}<span class="oc-muted" title="This recording is in the trash, so its voices are not counted as waiting for review.">In the trash</span>
+        {% elif it.not_counted == "benchmark" %}<span class="oc-muted" title="Benchmark recordings are not counted as waiting for review.">Benchmark</span>
+        {% elif it.label_count == 0 %}{{ chip("no speakers") }}
         {% elif it.unresolved_count > 0 %}{{ needs_review_chip(it.unresolved_count) }}
         {% else %}{{ chip("reviewed") }}{% endif %}
       {% elif it.status == "failed" and it.error %}
@@ -37,7 +45,7 @@
     </span>
     <span><span title="{{ it.created_at.strftime("%Y-%m-%d %H:%M UTC") }}">{{ format_age(it.created_at, now=now) }}</span></span>
     <span class="gt-action">
-      {% if it.status == "completed" and it.unresolved_count > 0 and not it.archived %}
+      {% if counted_review and not it.archived %}
       <a href="/review/{{ it.run_id }}">Review →</a>
       {% elif it.status == "failed" and not it.archived %}
       <form method="post" action="/runs/{{ it.run_id }}/requeue" style="display:inline">

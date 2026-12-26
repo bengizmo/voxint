@@ -25,13 +25,12 @@ from voxint.db.models import (
     AdjudicationDecision,
     CorpusAnalysisArtifact,
     CorpusAnalysisArtifactKind,
-    MediaItem,
     PipelineRun,
-    RunStatus,
     SegmentReviewState,
     Speaker,
     TranscriptSegment,
 )
+from voxint.speakers.aggregate import canonical_runs
 
 logger = logging.getLogger(__name__)
 
@@ -44,31 +43,10 @@ def _advisory_lock_key() -> int:
 
 
 def _canonical_runs(session: Session) -> list[tuple[uuid.UUID, uuid.UUID, datetime]]:
-    """Return the newest completed, non-archived run for every media item."""
-    ranked = (
-        select(
-            PipelineRun.id.label("run_id"),
-            PipelineRun.media_item_id.label("media_id"),
-            func.row_number()
-            .over(
-                partition_by=PipelineRun.media_item_id,
-                order_by=(PipelineRun.created_at.desc(), PipelineRun.id.desc()),
-            )
-            .label("rank"),
-        )
-        .where(
-            PipelineRun.status == RunStatus.COMPLETED.value,
-            PipelineRun.archived_at.is_(None),
-        )
-        .subquery()
-    )
-    rows = session.execute(
-        select(ranked.c.run_id, ranked.c.media_id, MediaItem.created_at)
-        .join(MediaItem, MediaItem.id == ranked.c.media_id)
-        .where(ranked.c.rank == 1)
-        .order_by(MediaItem.created_at.desc(), MediaItem.id.desc())
-    ).all()
-    return [(row.run_id, row.media_id, row.created_at) for row in rows]
+    """The runs behind the profile numbers: every live recording's current run
+    (:func:`voxint.speakers.aggregate.canonical_runs`), so insights and the
+    profile's file count never read different recordings."""
+    return canonical_runs(session)
 
 
 def _insights_fingerprint(

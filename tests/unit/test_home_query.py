@@ -148,3 +148,19 @@ def test_group_activity_keeps_the_start_of_a_single_completion() -> None:
     only = _finished(media)
     rows = [only, _started_for(only), _finished(uuid.uuid4())]
     assert group_activity(rows) == rows
+
+
+def test_a_grouped_finish_shows_the_run_that_counts_toward_review() -> None:
+    """UX audit B1: only the recording's current run carries a review count. If
+    a superseded run finished last, the group still shows the counted run, so
+    its chip and link agree with Home's cards."""
+    from dataclasses import replace
+
+    from voxint.api.home_query import GroupedActivityItem
+
+    media = uuid.uuid4()
+    late_old, current = _finished(media), replace(_finished(media), unresolved_count=2)
+    (grouped,) = group_activity([late_old, current])
+    assert isinstance(grouped, GroupedActivityItem)
+    assert grouped.item is current
+    assert grouped.count == 2

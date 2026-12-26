@@ -9,7 +9,9 @@ and ledger rows keep pre-merge ids).
 Semantics:
 
 - **Canonical run per media**: the newest completed, non-archived run per
-  media item (``created_at DESC, id DESC``). Reprocessing a file never
+  live (non-purged) media item (``created_at DESC, id DESC``), the shared pick
+  in ``adjudication.review_scope``. Trashed and benchmark recordings still
+  count here; the ``review_*`` figures leave them out. Reprocessing a file never
   inflates its minutes; every aggregate counts a media item exactly once.
 - **Coverage**: ALL canonical runs, exact lifetime stats — no sampling cap.
   Measured on maintainer hardware (commit-1 spike): ~12 statements and ~4.4 ms
@@ -36,6 +38,7 @@ from sqlalchemy.orm import Session
 
 from voxint.adjudication.attribution import attributed_intervals
 from voxint.adjudication.resolver import Resolution
+from voxint.adjudication.review_scope import RunKey, media_in_library, pick_current_runs
 from voxint.db.models import MediaItem, PipelineRun, RunStatus
 from voxint.speakers.roster import alias_ids, canonicalize, merge_map
 
@@ -52,6 +55,9 @@ class SpeakerAppearance:
     segments: int
     human_assigned: bool  # ≥1 surviving human-assign interval in this media
     auto_enrolled: bool = False
+    # The media is in the library (not trashed or benchmark), so this
+    # appearance counts toward review.
+    in_library: bool = True
 
 
 @dataclass(frozen=True)
@@ -72,6 +78,26 @@ class SpeakerAggregate:
     grounded_keys: tuple[tuple[uuid.UUID, str], ...] = ()
     auto_enrolled: bool = False
 
+    # Review scope (UX audit B1): the same figures over library media only, so
+    # the "waiting for a name" groups and strip agree with Home, which never
+    # counts trashed or benchmark recordings. Verification and the lifetime
+    # numbers above keep every live recording.
+    @property
+    def review_appearances(self) -> tuple[SpeakerAppearance, ...]:
+        return tuple(a for a in self.appearances if a.in_library)
+
+    @property
+    def review_files(self) -> int:
+        return len(self.review_appearances)
+
+    @property
+    def review_seconds(self) -> float:
+        return sum(a.seconds for a in self.review_appearances)
+
+    @property
+    def review_auto_enrolled(self) -> bool:
+        return any(a.auto_enrolled for a in self.review_appearances)
+
 
 @dataclass(frozen=True)
 class AggregateResult:
@@ -81,34 +107,72 @@ class AggregateResult:
     runs_scanned: int
 
 
-def canonical_runs(session: Session) -> list[tuple[uuid.UUID, uuid.UUID, datetime]]:
-    """(run_id, media_id, media_created_at) for the newest completed,
-    non-archived run of every media item — one bounded window-function SELECT
-    (the ``media_query`` idiom), newest media first."""
-    ranked = (
+def _current_runs(
+    session: Session, *, library_only: bool
+) -> list[tuple[uuid.UUID, uuid.UUID, datetime, bool]]:
+    """(run_id, media_id, media_created_at, in_library) for each media item's
+    current run (:mod:`voxint.adjudication.review_scope`), newest media first.
+    Purged media is always out; ``library_only`` also drops trashed and
+    benchmark media."""
+    stmt = (
         select(
-            PipelineRun.id.label("run_id"),
-            PipelineRun.media_item_id.label("media_id"),
-            func.row_number()
-            .over(
-                partition_by=PipelineRun.media_item_id,
-                order_by=(PipelineRun.created_at.desc(), PipelineRun.id.desc()),
-            )
-            .label("rank"),
+            PipelineRun.id,
+            PipelineRun.media_item_id,
+            PipelineRun.status,
+            PipelineRun.created_at,
+            MediaItem.created_at.label("media_created_at"),
+            media_in_library(MediaItem).label("in_library"),
         )
+        .join(MediaItem, MediaItem.id == PipelineRun.media_item_id)
         .where(
             PipelineRun.status == RunStatus.COMPLETED.value,
             PipelineRun.archived_at.is_(None),
+            MediaItem.purged_at.is_(None),
         )
-        .subquery()
     )
-    rows = session.execute(
-        select(ranked.c.run_id, ranked.c.media_id, MediaItem.created_at)
-        .join(MediaItem, MediaItem.id == ranked.c.media_id)
-        .where(ranked.c.rank == 1)
-        .order_by(MediaItem.created_at.desc(), MediaItem.id.desc())
-    ).all()
-    return [(r.run_id, r.media_id, r.created_at) for r in rows]
+    if library_only:
+        stmt = stmt.where(media_in_library(MediaItem))
+    rows = session.execute(stmt).all()
+    current = pick_current_runs(
+        RunKey(
+            run_id=r.id,
+            media_item_id=r.media_item_id,
+            status=r.status,
+            archived=False,
+            created_at=r.created_at,
+        )
+        for r in rows
+    )
+    media = {r.media_item_id: (r.media_created_at, bool(r.in_library)) for r in rows}
+    ordered = sorted(
+        current.items(),
+        key=lambda item: (media[item[0]][0], item[0]),
+        reverse=True,
+    )
+    return [
+        (run_id, media_id, media[media_id][0], media[media_id][1])
+        for media_id, run_id in ordered
+    ]
+
+
+def canonical_runs(session: Session) -> list[tuple[uuid.UUID, uuid.UUID, datetime]]:
+    """(run_id, media_id, media_created_at) for every live recording's current
+    run (newest completed, non-archived; the shared pick in
+    :mod:`voxint.adjudication.review_scope`), newest media first.
+
+    "Live" means not purged. Trashed and benchmark recordings stay in: a
+    person's verification, lifetime numbers and insights do not change
+    because a recording sits in the trash. Review counts use
+    :func:`review_runs` instead.
+    """
+    return [(r, m, at) for r, m, at, _ in _current_runs(session, library_only=False)]
+
+
+def review_runs(session: Session) -> list[tuple[uuid.UUID, uuid.UUID, datetime]]:
+    """The runs that count toward review: :func:`canonical_runs` restricted to
+    library media (not trashed, purged or benchmark), exactly the set
+    :func:`~voxint.adjudication.review_scope.counts_toward_review` selects."""
+    return [(r, m, at) for r, m, at, _ in _current_runs(session, library_only=True)]
 
 
 @dataclass
@@ -128,8 +192,8 @@ def aggregate_speakers(session: Session) -> AggregateResult:
     """
     per_speaker: dict[uuid.UUID, list[SpeakerAppearance]] = {}
     grounded: dict[uuid.UUID, set[tuple[uuid.UUID, str]]] = {}
-    runs = canonical_runs(session)
-    for run_id, media_id, media_created_at in runs:
+    runs = _current_runs(session, library_only=False)
+    for run_id, media_id, media_created_at, in_library in runs:
         tallies: dict[uuid.UUID, _Tally] = {}
         for interval in attributed_intervals(session, run_id):
             if interval.speaker_id is None:
@@ -164,6 +228,7 @@ def aggregate_speakers(session: Session) -> AggregateResult:
                     segments=tally.segments,
                     human_assigned=tally.human,
                     auto_enrolled=tally.auto_enrolled,
+                    in_library=in_library,
                 )
             )
     by_speaker = {

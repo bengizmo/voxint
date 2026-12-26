@@ -18,11 +18,13 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import func
+from sqlalchemy import case, func
 from sqlalchemy import select as sa_select
 from sqlalchemy.orm import Session
 
+from voxint.adjudication.naming import auto_created_speaker_ids
 from voxint.adjudication.resolver import review_needed_label_count
+from voxint.adjudication.review_scope import counts_toward_review
 from voxint.api.presentation import title_from_snapshot
 from voxint.db.models import (
     MediaItem,
@@ -57,6 +59,9 @@ class ActivityItem:
     unresolved_count: int = 0
     error: str | None = None
     pickup_count: int = 0
+    # A speaker row auto-enrollment created ("Voice 3"), as opposed to one a
+    # person added or named. Neither is a verification: the feed says "added".
+    auto_created: bool = False
 
 
 @dataclass(frozen=True)
@@ -109,10 +114,16 @@ def _run_rows(
         at.label("at"),
     ]
     if terminal:
+        # Only a run that counts toward review carries a "needs review" chip:
+        # a superseded re-run's voices are not work (the shared rule, UX B1).
         columns.append(
-            func.coalesce(review_needed_label_count(PipelineRun.id, gates), 0).label(
-                "unresolved_count"
-            )
+            case(
+                (
+                    counts_toward_review(PipelineRun),
+                    func.coalesce(review_needed_label_count(PipelineRun.id, gates), 0),
+                ),
+                else_=0,
+            ).label("unresolved_count")
         )
     stmt = (
         sa_select(*columns)
@@ -152,11 +163,18 @@ def _run_rows(
 
 
 def _speaker_rows(session: Session, *, limit: int) -> list[ActivityItem]:
+    """Newest speaker rows by creation.
+
+    Creating a speaker row is not verifying anyone: auto-enrollment creates
+    "Voice N" rows by itself, and a tutorial or a person adds named ones.
+    ``auto_created`` lets the feed say which (one extra query for the page).
+    """
     rows = session.execute(
         sa_select(Speaker.id, Speaker.display_name, Speaker.created_at)
         .order_by(Speaker.created_at.desc(), Speaker.id.desc())
         .limit(limit)
-    )
+    ).all()
+    auto = auto_created_speaker_ids(session, (row.id for row in rows))
     return [
         ActivityItem(
             at=row.created_at.astimezone(UTC),
@@ -164,6 +182,7 @@ def _speaker_rows(session: Session, *, limit: int) -> list[ActivityItem]:
             title=row.display_name,
             source_path="",
             speaker_id=row.id,
+            auto_created=row.id in auto,
         )
         for row in rows
     ]
@@ -275,6 +294,7 @@ def group_activity(
             continue
         run_ids = [item.run_id]
         grouped_runs = {item.run_id}
+        members = [item]
         j = i + 1
         end = j  # one past the last row the group covers
         while j < len(items):
@@ -282,6 +302,7 @@ def group_activity(
             if _group_key(nxt) == key:
                 run_ids.append(nxt.run_id)
                 grouped_runs.add(nxt.run_id)
+                members.append(nxt)
             elif not (
                 key[0] == "run_completed"
                 and nxt.kind == "run_started"
@@ -295,9 +316,13 @@ def group_activity(
             result.append(item)
             i += 1
             continue
+        # Only the recording's current run carries a review chip (the shared
+        # rule). It is normally the newest finish, but a superseded run can
+        # finish later; show the counted run so the chip and link stay true.
+        shown = next((m for m in members if m.unresolved_count > 0), item)
         result.append(
             GroupedActivityItem(
-                item=item,
+                item=shown,
                 count=len(run_ids),
                 run_ids=tuple(rid for rid in run_ids if rid is not None),
             )
