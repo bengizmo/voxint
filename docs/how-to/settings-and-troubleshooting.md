@@ -348,6 +348,17 @@ below.
 
 ### Setup and settings
 
+- **I forgot the console password, or the browser says "You are not signed
+  in".** That page appears after a wrong password, or when you close the
+  browser's sign-in box. Reload the page to try again. The password is the one
+  you chose when you installed Voxint, and the username is `admin` unless the
+  `VOXINT_USER` line in your `.env` file says otherwise. To set a new password:
+  1. Open the file named `.env` in your Voxint folder with a text editor.
+  2. Change the line that starts with `VOXINT_PASSWORD=` to your new password,
+     and save the file.
+  3. In a terminal in that folder, run `docker compose up -d`. Voxint restarts
+     its console with the new password.
+  4. Reload the page and sign in.
 - **The console keeps sending me back to `/setup`.** This is expected until
   onboarding is finished. The gate holds every page there until you complete the
   wizard. Finish it and you are released.

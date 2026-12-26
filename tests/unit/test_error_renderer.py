@@ -191,3 +191,59 @@ def test_nonexistent_route_returns_html_to_browser(app_client: TestClient) -> No
     assert response.headers["content-type"].startswith("text/html")
     assert "Page not found" in response.text
     _assert_security_headers(response)
+
+
+# ------------------------------------------------------- sign-in page (#872)
+
+_CREDS = ("admin", "right-password")
+
+
+@pytest.fixture()
+def basic_client(tmp_path) -> TestClient:  # type: ignore[no-untyped-def]
+    settings = Settings(
+        media_root=tmp_path, voxint_user=_CREDS[0], voxint_password=_CREDS[1]
+    )
+    return TestClient(create_app(settings=settings), raise_server_exceptions=False)
+
+
+@pytest.mark.parametrize("auth", [None, ("admin", "wrong-password")])
+def test_browser_sign_in_failure_gets_a_plain_html_page(
+    basic_client: TestClient, auth: tuple[str, str] | None
+) -> None:
+    """A wrong password, or Cancel on the browser's prompt (no credentials),
+    shows a page that says where the password came from and how to reset it,
+    and keeps the Basic challenge so the browser can prompt again."""
+    response = basic_client.get("/review", auth=auth, headers={"accept": "text/html"})
+
+    assert response.status_code == 401
+    assert response.headers["content-type"].startswith("text/html")
+    assert response.headers["www-authenticate"] == 'Basic realm="voxint-review"'
+    assert "You are not signed in" in response.text
+    assert "the one you chose when you installed Voxint" in response.text
+    assert "VOXINT_PASSWORD=" in response.text
+    assert "docker compose up -d" in response.text
+    assert "invalid credentials" not in response.text
+    assert '{"detail"' not in response.text
+    _assert_security_headers(response)
+
+
+@pytest.mark.parametrize("accept", ["application/json", "*/*", None])
+def test_api_client_sign_in_failure_keeps_the_json(
+    basic_client: TestClient, accept: str | None
+) -> None:
+    headers = {"accept": accept} if accept else {}
+    response = basic_client.get("/review", auth=("admin", "wrong"), headers=headers)
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "invalid credentials"}
+    assert response.headers["www-authenticate"] == 'Basic realm="voxint-review"'
+
+
+def test_other_html_401_is_not_the_sign_in_page(app_client: TestClient) -> None:
+    """Only the Basic challenge gets the password advice; another 401 (no
+    challenge header) keeps the generic page."""
+    response = app_client.get("/_test/error/401", headers={"accept": "text/html"})
+
+    assert response.status_code == 401
+    assert "VOXINT_PASSWORD" not in response.text
+    assert "Go back" in response.text

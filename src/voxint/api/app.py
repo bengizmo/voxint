@@ -336,9 +336,42 @@ def _error_page_values(status_code: int, detail: Any) -> tuple[str, str]:
     return "Request error", str(detail)
 
 
-def _html_error_response(request: Request, status_code: int, detail: Any) -> Response:
+# The sign-in page a browser gets when the single-operator HTTP Basic prompt
+# fails or is cancelled (#872). The browser shows it after the prompt closes, so
+# it says where the password came from and how to set a new one.
+_SIGN_IN_TITLE = "You are not signed in"
+_SIGN_IN_DETAIL = (
+    "Voxint did not accept that username and password, or the sign-in box was"
+    " closed. Reload the page to try again."
+)
+_SIGN_IN_ADVICE = (
+    "The password is the one you chose when you installed Voxint. The username is"
+    " admin, unless the VOXINT_USER line in Voxint's .env file says otherwise.",
+    "Forgot the password? Open the file named .env in your Voxint folder, change the line"
+    " that starts with VOXINT_PASSWORD= to a new password, and save the file. Then"
+    " run docker compose up -d in that folder and sign in with the new password.",
+)
+
+
+def _is_basic_challenge(exc: HTTPException) -> bool:
+    """A 401 from the single-operator HTTP Basic check (it carries the
+    ``WWW-Authenticate: Basic`` challenge that makes the browser prompt)."""
+    challenge = (exc.headers or {}).get("WWW-Authenticate", "")
+    return exc.status_code == 401 and challenge.lower().startswith("basic ")
+
+
+def _html_error_response(
+    request: Request,
+    status_code: int,
+    detail: Any,
+    *,
+    sign_in: bool = False,
+) -> Response:
     """Render the standalone error template, with a resilient text fallback."""
-    title, safe_detail = _error_page_values(status_code, detail)
+    if sign_in:
+        title, safe_detail = _SIGN_IN_TITLE, _SIGN_IN_DETAIL
+    else:
+        title, safe_detail = _error_page_values(status_code, detail)
     try:
         response: HTMLResponse = templates.TemplateResponse(
             request,
@@ -347,6 +380,9 @@ def _html_error_response(request: Request, status_code: int, detail: Any) -> Res
                 "status_code": status_code,
                 "title": title,
                 "detail": safe_detail,
+                "advice": _SIGN_IN_ADVICE if sign_in else (),
+                # A reload re-opens the browser's sign-in box; "Go back" would not.
+                "reload_link": sign_in,
             },
             status_code=status_code,
         )
@@ -373,7 +409,9 @@ async def _http_exception_handler(request: Request, exc: HTTPException) -> Respo
         return response
     detail: Any = "Internal Server Error" if exc.status_code >= 500 else exc.detail
     if _wants_html(request):
-        response = _html_error_response(request, exc.status_code, detail)
+        response = _html_error_response(
+            request, exc.status_code, detail, sign_in=_is_basic_challenge(exc)
+        )
     else:
         response = Response(
             json.dumps({"detail": detail}),

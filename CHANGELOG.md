@@ -115,6 +115,14 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   edits, the Verified marks on 3 lines and your 1 clean-up mark. This can't be
   undone." `voxint restart` and the restart refusal print the same sentences.
   Exit codes and flags are unchanged.
+- **A failed sign-in says how to get back in** (#872). After a wrong
+  password, or Cancel on the browser's sign-in box, the browser showed
+  "Request error: invalid credentials". It now shows "You are not signed in",
+  says the password is the one chosen at install time and the username is
+  `admin` unless `VOXINT_USER` says otherwise, and explains how to set a new
+  password in `.env`. The reply keeps its 401 status and `WWW-Authenticate`
+  header, so a reload prompts again. Scripts and other clients that do not
+  ask for HTML still get `{"detail": "invalid credentials"}`.
 
 ## [0.53.0] - 2026-12-26
 
