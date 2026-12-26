@@ -214,3 +214,13 @@ def test_ct2_legacy_replays_frozen_baseline(
         str(wav), language="en", vad_filter=(vad_mode == "vad_true")
     )
     _assert_zero_drift(got, ref, f"{entry_key} {vad_mode}")
+    # The additive segment ``word_count`` (#832) postdates the frozen oracle,
+    # so it is checked on its own rather than re-blessing the snapshot: every
+    # segment carries one, and together they account for the flat word list
+    # that _assert_zero_drift just matched against the oracle.
+    counts = [segment["word_count"] for segment in got.segments]
+    assert all(isinstance(c, int) and c >= 0 for c in counts), counts
+    assert sum(counts) == len(got.words), (
+        f"{entry_key} {vad_mode}: word counts add up to {sum(counts)}, "
+        f"not the {len(got.words)} words"
+    )
