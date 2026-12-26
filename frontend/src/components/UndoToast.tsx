@@ -22,8 +22,9 @@ interface UndoToastProps {
   onUndoSettled?: (success: boolean) => void;
   onDismiss: () => void;
   // Called after a non-claim 409 (the action was re-ruled, the window ran
-  // out, the speaker it would restore is archived, or a rename's undo was
-  // refused: an undo is never guaranteed), while the write guard is still held, so the caller can refetch
+  // out, the speaker it would restore is archived, a rename's undo was
+  // refused, or a split's join was refused: an undo is never guaranteed),
+  // while the write guard is still held, so the caller can refetch
   // server truth before any other edit runs (issue #718). It must settle
   // promptly and never reject: the guard stays held until it does.
   onConflict?: () => Promise<void>;

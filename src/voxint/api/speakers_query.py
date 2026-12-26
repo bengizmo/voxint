@@ -210,8 +210,10 @@ def _sort_rows(rows: list[OverviewRow], sort: str) -> list[OverviewRow]:
     )
 
 
-# The placeholder names auto-enrollment gives a new voice ("Voice 1", ...), the
-# same shape adjudication.naming treats as "still unnamed".
+# The placeholder names auto-enrollment gives a new voice ("Voice 1", ...).
+# This checks the name shape only. adjudication.naming also requires that
+# auto-enrollment created the voice and no person renamed it, so a hand-made
+# "Voice 40" is unnamed here but named in the editor (#861 tracks one rule).
 _PLACEHOLDER_NAME = re.compile(re.escape(NAME_PREFIX) + r"[0-9]+")
 
 
