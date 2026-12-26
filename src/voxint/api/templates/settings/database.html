@@ -16,8 +16,27 @@
 {% if database.available %}
 <p>Total database size: <strong>{{ (database.size_bytes / 1048576) | round(1) }} MiB</strong>
    <span class="muted">({{ database.size_bytes }} bytes)</span></p>
+{% else %}
+<p class="notice" role="status">Could not read the database size right now. The
+   database may be down or not yet migrated.</p>
+{% endif %}
+</section>
+
+<section aria-labelledby="backup-heading">
+<h2 id="backup-heading">Backups</h2>
+<p class="muted">Back up your data regularly. If you installed with the native launcher,
+   run <code>voxint-native.sh backup</code> to create a timestamped database dump.
+   Otherwise, stop Voxint (or ensure the database is quiet) and use
+   <code>pg_dump</code> to copy your Postgres data. Keep backups somewhere off
+   this machine.</p>
+</section>
+
+<details class="settings-advanced" data-settings-advanced>
+  <summary>Advanced <span class="muted">(table sizes, retention and cleanup settings)</span></summary>
+{% if database.available %}
+<section aria-labelledby="tables-heading">
+<h2 id="tables-heading">Largest tables</h2>
 {% if database.tables %}
-<h3>Largest tables</h3>
 <p class="muted">Estimated live rows, largest first. Estimates come from Postgres
    statistics and can lag recent writes.</p>
 <div class="table-wrap">
@@ -33,12 +52,8 @@
 {% else %}
 <p class="muted">No table statistics reported yet.</p>
 {% endif %}
-{% else %}
-<p class="notice" role="status">Could not read the database size right now. The
-   database may be down or not yet migrated.</p>
-{% endif %}
 </section>
-
+{% endif %}
 <section aria-labelledby="retention-heading">
 <h2 id="retention-heading">Retention and cleanup</h2>
 <p class="muted">Media retention reclaims only the large normalized-audio
@@ -58,14 +73,6 @@
 </table>
 </div>
 </section>
-
-<section aria-labelledby="backup-heading">
-<h2 id="backup-heading">Backups</h2>
-<p class="muted">Back up your data regularly. If you installed with the native launcher,
-   run <code>voxint-native.sh backup</code> to create a timestamped database dump.
-   Otherwise, stop Voxint (or ensure the database is quiet) and use
-   <code>pg_dump</code> to copy your Postgres data. Keep backups somewhere off
-   this machine.</p>
-</section>
+</details>
 </div>
 {% endblock %}

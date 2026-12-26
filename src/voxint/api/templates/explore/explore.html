@@ -30,6 +30,9 @@
     display: flex; align-items: center; gap: var(--space-1); font-size: var(--t-sm);
     color: var(--ink-2); cursor: pointer;
   }
+  .explore-filter-hints {
+    list-style: none; margin: var(--space-1) 0 0; padding: 0; font-size: var(--t-sm);
+  }
   .explore-results-header {
     display: flex; justify-content: space-between; align-items: center;
     margin-block: var(--space-3);
@@ -153,15 +156,21 @@
       </select>
       {% endif %}
 
-      <label class="explore-toggle">
-        <input type="checkbox" name="confidence" value="1"{% if filters.low_confidence_only %} checked{% endif %}>
+      {%- set low_conf_hint = "Only lines where the transcriber was unsure of the words." %}
+      {%- set suspect_hint = "Only lines that repeat the same words over and over, a sign the transcriber may have made them up." %}
+      <label class="explore-toggle" title="{{ low_conf_hint }}">
+        <input type="checkbox" name="confidence" value="1" aria-describedby="explore-hint-confidence"{% if filters.low_confidence_only %} checked{% endif %}>
         Low confidence only
       </label>
-      <label class="explore-toggle">
-        <input type="checkbox" name="suspect" value="1"{% if filters.suspect_only %} checked{% endif %}>
+      <label class="explore-toggle" title="{{ suspect_hint }}">
+        <input type="checkbox" name="suspect" value="1" aria-describedby="explore-hint-suspect"{% if filters.suspect_only %} checked{% endif %}>
         Suspect only
       </label>
     </div>
+    <ul class="explore-filter-hints oc-muted">
+      <li id="explore-hint-confidence"><strong>Low confidence:</strong> {{ low_conf_hint|replace("Only lines", "lines") }}</li>
+      <li id="explore-hint-suspect"><strong>Suspect:</strong> {{ suspect_hint|replace("Only lines", "lines") }}</li>
+    </ul>
   </form>
 
   {% if query %}

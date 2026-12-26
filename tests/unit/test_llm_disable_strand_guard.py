@@ -35,8 +35,8 @@ def test_disable_blocked_by_run_assets() -> None:
     settings = _settings(llm_enabled=True, enrichment_run_assets_enabled=True)
     message = _llm_disable_strand_error(None, settings)
     assert message is not None
-    assert "run assets" in message
-    assert "it needs the LLM" in message  # singular blocker
+    assert "“Summaries and topics” (General tab, under Advanced)" in message
+    assert "it needs the AI model" in message  # singular blocker
 
 
 def test_disable_blocked_by_names_llm() -> None:
@@ -47,7 +47,7 @@ def test_disable_blocked_by_names_llm() -> None:
     )
     message = _llm_disable_strand_error(None, settings)
     assert message is not None
-    assert "the LLM name pass" in message
+    assert "“Ask the AI model for names too” (General tab, under Advanced)" in message
 
 
 def test_disable_blocked_by_web_research_producer() -> None:
@@ -59,7 +59,7 @@ def test_disable_blocked_by_web_research_producer() -> None:
     )
     message = _llm_disable_strand_error(None, settings)
     assert message is not None
-    assert "web-research enrichment" in message
+    assert "“Research each recording” (Media tab, under Advanced)" in message
 
 
 def test_multiple_blockers_join_into_one_grammatical_message() -> None:
@@ -76,10 +76,12 @@ def test_multiple_blockers_join_into_one_grammatical_message() -> None:
     assert message is not None
     # Stable validator order: names_llm, web-research, run assets.
     assert (
-        "Turn off the LLM name pass, web-research enrichment, and run assets"
+        "Turn off “Ask the AI model for names too” (General tab, under Advanced),"
+        " “Research each recording” (Media tab, under Advanced), and"
+        " “Summaries and topics” (General tab, under Advanced)"
         in message
     )
-    assert "they need the LLM" in message  # plural blockers
+    assert "they need the AI model" in message  # plural blockers
 
 
 def test_message_carries_no_config_identifiers() -> None:
@@ -107,7 +109,7 @@ def test_defensive_fallback_on_unmapped_new_violation(
     monkeypatch.setattr(settings_module, "validate_effective_flags", fake_validate)
     message = _llm_disable_strand_error(None, _settings(llm_enabled=True))
     assert message is not None
-    assert "Another feature still needs LLM enhancement" in message
+    assert "Another feature still needs AI clean-up" in message
     assert novel not in message  # the raw invariant string never reaches the operator
 
 

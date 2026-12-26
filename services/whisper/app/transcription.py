@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from app.backends import TranscribeOptions
+from app.oom import DecodeBatching
 from app.prompt import render_prompt
 
 if TYPE_CHECKING:
@@ -234,6 +235,10 @@ class TranscriptionOutput:
     # Token count of ``initial_prompt_used`` (larger of the two decode-path
     # encodings), set by the facade; None when no prompt was passed.
     prompt_tokens: int | None = None
+    # How the batched decode ran (#838): requested vs used batch size and the
+    # out-of-memory retry, if any. None on the non-VAD sequential path, which
+    # does not batch.
+    batching: DecodeBatching | None = None
 
 
 def assemble_transcription_output(
@@ -243,6 +248,7 @@ def assemble_transcription_output(
     duration_seconds: float,
     language_probability: float | None = None,
     initial_prompt_used: str | None = None,
+    batching: DecodeBatching | None = None,
 ) -> TranscriptionOutput:
     """Assemble a ``TranscriptionOutput`` from faster-whisper ``Segment``s.
 
@@ -316,6 +322,7 @@ def assemble_transcription_output(
         suspect_segment_count=suspect_count,
         language_probability=language_probability,
         initial_prompt_used=initial_prompt_used,
+        batching=batching,
     )
 
 
@@ -546,4 +553,5 @@ class WhisperTranscriber:
                 raw.language_probability if raw.language else None
             ),
             initial_prompt_used=raw.initial_prompt_used,
+            batching=raw.batching,
         )

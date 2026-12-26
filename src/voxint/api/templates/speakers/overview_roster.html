@@ -8,7 +8,8 @@
    and unverified ("Unnamed voices", collapsed by default). Heard-name
    annotation shows the machine-proposed name for unverified speakers. #}
 {% from "fragments/_chips.html" import chip %}
-{% set qs = "sort=" ~ sort ~ "&view=" ~ view %}
+{% set unused_qs = "&unused=1" if show_unused else "" %}
+{% set qs = "sort=" ~ sort ~ "&view=" ~ view ~ unused_qs %}
 {% if roster_error %}<p class="error" role="alert">{{ roster_error }}</p>{% endif %}
 {# Mutation CSRF tokens: the overview's action forms live on the detail page,
    but the route handler re-renders this fragment after mutations, so the tokens
@@ -31,8 +32,8 @@
     {{ overview.possible_duplicates_total }} pair{{ "s" if overview.possible_duplicates_total != 1 }} of voices sound alike
     <a href="/speakers/{{ overview.possible_duplicates[0].speaker_a_id }}" class="spk-todo-action">Compare</a>
     {% for d in overview.possible_duplicates %}
-    — <a href="/speakers/{{ d.speaker_a_id }}">{{ d.speaker_a_name }}</a> &amp;
-    <a href="/speakers/{{ d.speaker_b_id }}">{{ d.speaker_b_name }}</a>{% if not loop.last %}, {% endif %}
+    — <a href="/speakers/{{ d.speaker_a_id }}">{{ d.speaker_a_name }}</a>{% if d.speaker_a_id in overview.hidden_voice_ids %} <span class="oc-muted" data-hidden-voice>(unused, hidden below)</span>{% endif %} &amp;
+    <a href="/speakers/{{ d.speaker_b_id }}">{{ d.speaker_b_name }}</a>{% if d.speaker_b_id in overview.hidden_voice_ids %} <span class="oc-muted" data-hidden-voice>(unused, hidden below)</span>{% endif %}{% if not loop.last %}, {% endif %}
     {% endfor %}
     {% if overview.possible_duplicates_total > overview.possible_duplicates|length %}
     and {{ overview.possible_duplicates_total - overview.possible_duplicates|length }} more
@@ -50,7 +51,7 @@
 <div class="lib-toolbar">
   <nav class="view-toggle" aria-label="Sort by">
     {% for value, label in sorts %}
-    <a href="/speakers?sort={{ value }}&view={{ view }}"{% if value == sort %} aria-current="true"{% endif %}>{{ label }}</a>
+    <a href="/speakers?sort={{ value }}&view={{ view }}{% if show_unused %}&unused=1{% endif %}"{% if value == sort %} aria-current="true"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
 </div>
@@ -199,8 +200,21 @@
 <p class="oc-muted spk-group-empty">No verified speakers yet. Name a voice during review to add someone here.</p>
 {% endif %}
 
-{% else %}
+{% elif not unused_count %}
 <p class="oc-muted">No speakers yet. Voices join the roster when you name them while reviewing a recording.</p>
+{% endif %}
+
+{# Unused voices (UX audit P12): unnamed placeholders no current recording
+   uses, kept (they still match future runs) but out of the default view. #}
+{% if unused_count %}
+<p class="oc-muted spk-unused-toggle" data-unused-voices="{{ unused_count }}">
+  {{ unused_count }} unused voice{{ "s" if unused_count != 1 }} hidden: unnamed, and no current recording uses {{ "them" if unused_count != 1 else "it" }}.
+  <a href="/speakers?sort={{ sort }}&view={{ view }}&unused=1">Show unused voices</a>
+</p>
+{% elif show_unused %}
+<p class="oc-muted spk-unused-toggle">
+  <a href="/speakers?sort={{ sort }}&view={{ view }}">Hide unused voices</a>
+</p>
 {% endif %}
 
 {% if overview.inactive %}

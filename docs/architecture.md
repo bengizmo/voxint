@@ -339,9 +339,9 @@ for a whole-corpus catch-up with no broker. See
 weights requirement, and [gpu-contracts.md](gpu-contracts.md) for the model
 services this spine sits alongside.
 
-**The query path.** `api/meaning_query.py` serves the ranked `/search` "Meaning"
-mode, a distinct surface from the chronological `/runs` keyset browse (a
-`GET /runs` render is byte-stable except for the added Exact/Meaning tab strip).
+**The query path.** `api/meaning_query.py` serves ranked meaning search to the
+header Search palette (`GET /palette/passages`), a distinct surface from the
+chronological `/runs` keyset browse; `/search` redirects to Explore.
 The query is embedded first, with the same in-process singleton, never a Celery
 round-trip. Three arms then run over `segment_embeddings` inside one short
 read-only REPEATABLE READ transaction: a **vector** arm (pgvector

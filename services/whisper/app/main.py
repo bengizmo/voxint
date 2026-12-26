@@ -21,12 +21,15 @@ from app.errors import (
     path_violation,
     saturated,
 )
+from app.oom import DecodeBatching, GpuOutOfMemoryError
 from app.paths import PathNotFound, PathViolation, resolve_media_path
 from app.resource_probe import ResourceSampler, build_admission, build_resources
 from app.schemas import (
     CONTRACT_VERSION,
     SERVICE_NAME,
+    Batching,
     HealthResponse,
+    OomRetry,
     Segment,
     TranscribeRequest,
     TranscribeResponse,
@@ -183,6 +186,15 @@ async def transcribe(request: TranscribeRequest) -> TranscribeResponse:
         )
     except DecodeError as exc:
         raise invalid_media(str(exc)) from exc
+    except GpuOutOfMemoryError as exc:
+        # Same non-retryable inference_failed shape, with operator-facing text
+        # in place of the bare CTranslate2 message (#838).
+        logger.error(
+            "Transcription ran out of GPU memory for %s at batch sizes %s",
+            request.path,
+            exc.batch_sizes,
+        )
+        raise inference_failed(str(exc)) from exc
     except Exception as exc:
         logger.exception("Transcription failed for %s", request.path)
         raise inference_failed(f"Transcription failed: {exc}") from exc
@@ -192,6 +204,15 @@ async def transcribe(request: TranscribeRequest) -> TranscribeResponse:
 
     elapsed = time.time() - start
     rtf = result.duration_seconds / elapsed if elapsed > 0 else 0.0
+    if result.batching is not None and result.batching.attempts > 1:
+        logger.warning(
+            "Transcribed %s after a GPU out-of-memory retry: batch %d -> %d "
+            "(first attempt failed after %.1fs)",
+            request.path,
+            result.batching.batch_size_requested,
+            result.batching.batch_size_used,
+            result.batching.first_attempt_wall_seconds or 0.0,
+        )
     logger.info(
         "Transcribed %s: media=%.1fs wall=%.2fs (%.1fx real-time), %d segments (%d suspect)",
         request.path,
@@ -213,4 +234,22 @@ async def transcribe(request: TranscribeRequest) -> TranscribeResponse:
         suspect_segment_count=result.suspect_segment_count,
         initial_prompt_used=result.initial_prompt_used,
         prompt_tokens=result.prompt_tokens,
+        batching=_batching_body(result.batching),
+    )
+
+
+def _batching_body(batching: DecodeBatching | None) -> Batching | None:
+    if batching is None:
+        return None
+    retry = None
+    if batching.first_attempt_error is not None:
+        retry = OomRetry(
+            first_attempt_error=batching.first_attempt_error,
+            first_attempt_wall_seconds=batching.first_attempt_wall_seconds or 0.0,
+        )
+    return Batching(
+        batch_size_requested=batching.batch_size_requested,
+        batch_size_used=batching.batch_size_used,
+        attempts=batching.attempts,
+        oom_retry=retry,
     )

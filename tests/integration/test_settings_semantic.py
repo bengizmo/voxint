@@ -175,7 +175,7 @@ def test_autogenerate_without_feature_is_refused_and_writes_nothing(
         follow_redirects=False,
     )
     assert resp.status_code == 200
-    assert "Turn semantic search on before auto-indexing" in resp.text
+    assert "Turn search by meaning on before indexing new runs automatically" in resp.text
     # Nothing was written: the pre-existing off override is untouched, autogen NULL.
     row = _row(session_factory)
     assert row is not None
