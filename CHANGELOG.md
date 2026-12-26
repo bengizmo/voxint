@@ -156,6 +156,12 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   announced as "Someone else for Voice 1, not Priya" instead of "Name this
   voice". The Explore search box and its project and speaker filters have
   labels.
+- **Phone screens no longer cut off the Media and Runs tables** (#872). Below
+  about 600 px wide, each row becomes a small card: the recording's name on its
+  own line, then its length, review status, age and its **Review** or **Open**
+  link, which used to be off the right edge with no sign the table scrolled.
+  On **Settings > Status**, the `docker compose restart ...` commands and the
+  settings tabs wrap instead of widening the page.
 
 ## [0.53.0] - 2026-12-26
 

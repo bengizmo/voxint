@@ -32,7 +32,7 @@
         <button type="submit" class="cb-btn cb-btn-primary" hx-disabled-elt="this">Start</button>
       </form>
     {% elif c.is_model_service and c.terminal_hint %}
-      <span class="oc-muted" style="font-size:var(--t-xs)">{{ c.terminal_hint }}</span>
+      <span class="oc-muted cr-hint" style="font-size:var(--t-xs)">{{ c.terminal_hint }}</span>
     {% elif c.action_url %}
       {% if c.action_style == "primary" %}
         <a class="cb-btn cb-btn-primary" href="{{ c.action_url }}">{{ c.action_label }}</a>

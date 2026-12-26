@@ -5,7 +5,7 @@
       benchmark media) shows a muted note instead of "N voices need review". -#}
   {% set counted_review = it.status == "completed" and not it.not_counted and it.unresolved_count > 0 %}
   <div class="gt-row{% if it.status == 'running' %} is-machine-active{% elif counted_review %} is-needs-human{% endif %}{% if just_finished %} is-just-finished{% endif %}" id="run-row-{{ it.run_id }}"{% if oob %} hx-swap-oob="true"{% endif %}>
-    <span>
+    <span class="gt-primary">
       {#- The short run id lives in the tooltip and data attribute, not the row
           text: it is only needed to tell runs apart, which the run page shows. -#}
       <a href="/runs/{{ it.run_id }}" class="media-title" style="color:var(--ink);text-decoration:none"
@@ -62,7 +62,7 @@
   </div>
   {% if it.snippet %}
   <div class="gt-row">
-    <span class="oc-muted" style="grid-column: 1 / -1; padding: 0 var(--space-3) var(--space-2);">
+    <span class="oc-muted gt-primary" style="grid-column: 1 / -1; padding: 0 var(--space-3) var(--space-2);">
       ⏱ {{ "%d:%02d" | format(it.snippet.start_seconds // 60, it.snippet.start_seconds % 60) }}
       — {{ it.snippet.html }}
     </span>

@@ -95,7 +95,7 @@
         <input type="checkbox" class="folder-check" data-folder-check="{{ group.folder_id }}"
                aria-label="Select all in {{ folder_display_name(group.folder_path) }}">
       </span>
-      <span class="gt-folder-name">
+      <span class="gt-folder-name gt-primary">
         <button type="button" class="folder-toggle" data-expand="{{ group.folder_id }}"
                 aria-expanded="false" aria-label="Expand {{ folder_display_name(group.folder_path) }}">▸</button>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="var(--ink-2)" aria-hidden="true"><path d="M1.5 2A1.5 1.5 0 000 3.5v9A1.5 1.5 0 001.5 14h13a1.5 1.5 0 001.5-1.5V5a1.5 1.5 0 00-1.5-1.5H7.71L6.85 2.64A1.5 1.5 0 005.57 2H1.5z"/></svg>
@@ -129,11 +129,11 @@
                {% if (row.id|string) in selected_ids %}checked{% endif %}>
         <input type="hidden" name="run_baseline" value="{{ row.id }}:{{ row.latest_run_id or 'none' }}">
       </span>
-      <span class="gt-child-indent">
+      <span class="gt-child-indent gt-primary">
         {{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}
         {{ file_missing_notice(row) }}
       </span>
-      <span class="num">—</span>
+      <span class="num gt-narrow-hide">—</span>
       <span class="num">{{ format_duration(row.duration_seconds) }}</span>
       <span>{{ media_status(row) }}</span>
       <span class="num">
@@ -155,14 +155,14 @@
              {% if (row.id|string) in selected_ids %}checked{% endif %}>
       <input type="hidden" name="run_baseline" value="{{ row.id }}:{{ row.latest_run_id or 'none' }}">
     </span>
-    <span>
+    <span class="gt-primary">
       {{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}
       {% if paginated and row.folder_path %}
       <span class="chip chip-neutral" style="margin-left:var(--space-1)">{{ folder_display_name(row.folder_path) }}</span>
       {% endif %}
       {{ file_missing_notice(row) }}
     </span>
-    <span class="num">—</span>
+    <span class="num gt-narrow-hide">—</span>
     <span class="num">{{ format_duration(row.duration_seconds) }}</span>
     <span>{{ media_status(row) }}</span>
     <span class="num">
@@ -185,7 +185,7 @@
                {% if (row.id|string) in selected_ids %}checked{% endif %}>
         <input type="hidden" name="run_baseline" value="{{ row.id }}:{{ row.latest_run_id or 'none' }}">
       </span>
-      <span>
+      <span class="gt-primary">
         {{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}
         {{ file_missing_notice(row) }}
       </span>

@@ -1,0 +1,52 @@
+"""Phone layouts (#872): wide tables stack into cards and terminal commands
+wrap below about 600px, so nothing is pushed off a 390px screen.
+
+The layout itself was checked in a browser at 390x844 (no page wider than the
+screen, every Review/Open link on screen); these tests pin the pieces that make
+it work so a template edit cannot silently drop them."""
+
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+from voxint.api.app import templates
+
+_TEMPLATES = Path(__file__).resolve().parents[2] / "src/voxint/api/templates"
+
+
+def _phone_css() -> str:
+    css = (_TEMPLATES / "base.html").read_text()
+    blocks = re.findall(r"@media \(max-width: 37\.5rem\) \{(.*?)\n    \}", css, flags=re.DOTALL)
+    return "\n".join(blocks)
+
+
+def test_phone_css_stacks_tables_and_wraps_commands() -> None:
+    css = _phone_css()
+    assert ".grid-table.gt-stack { display: block;" in css
+    assert ".grid-table.gt-stack .gt-header { display: none; }" in css
+    assert ".grid-table.gt-stack .gt-row:not([hidden]) { display: flex;" in css
+    assert ".component-row { flex-wrap: wrap; }" in css
+    assert ".filter-tabs { flex-wrap: wrap; }" in css
+
+
+def test_media_and_runs_tables_opt_in_to_stacking() -> None:
+    media = (_TEMPLATES / "media/media.html").read_text()
+    assert media.count('class="grid-table gt-stack media-grid"') == 2
+    runs = (_TEMPLATES / "legacy_runs/runs.html").read_text()
+    assert 'class="grid-table gt-stack"' in runs and 'aria-label="Runs"' in runs
+    assert 'class="gt-primary"' in (_TEMPLATES / "legacy_runs/_run_row.html").read_text()
+    assert (_TEMPLATES / "media/_results.html").read_text().count("gt-primary") == 4
+
+
+def test_terminal_hint_renders_as_a_wrapping_command() -> None:
+    row = SimpleNamespace(
+        key="whisper", dot="warn", label="Transcriber", state_text="unreachable",
+        is_model_service=True, controllable=False, state=None,
+        terminal_hint="docker compose restart whisper", action_url=None,
+    )
+    html = templates.env.get_template("settings/_service_row.html").render(c=row)
+    assert '<span class="oc-muted cr-hint"' in html
+    assert "docker compose restart whisper" in html
+    assert ".component-row .cr-hint { white-space: normal; overflow-wrap: anywhere;" in (
+        _TEMPLATES / "base.html"
+    ).read_text()
