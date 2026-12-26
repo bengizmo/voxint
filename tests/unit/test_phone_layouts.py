@@ -29,6 +29,26 @@ def test_phone_css_stacks_tables_and_wraps_commands() -> None:
     assert ".filter-tabs { flex-wrap: wrap; }" in css
 
 
+def test_phone_css_shows_the_select_all_and_the_cell_labels() -> None:
+    """The header row is hidden on phones, so what it carried moves into the
+    cards: a phone-only Select all, and a label on cells whose bare value
+    would not say what it is."""
+    css = _phone_css()
+    assert ".gt-phone-only { display: inline-flex; }" in css
+    assert (
+        '.grid-table.gt-stack .gt-row > [data-label]::before { content: attr(data-label) ": ";'
+        in css
+    )
+    whole = (_TEMPLATES / "base.html").read_text()
+    assert ".gt-phone-only { display: none; }" in whole
+
+
+def test_runs_rows_label_took_and_created() -> None:
+    row = (_TEMPLATES / "legacy_runs/_run_row.html").read_text()
+    assert 'data-label="Took"' in row
+    assert 'data-label="Created"' in row
+
+
 def test_media_and_runs_tables_opt_in_to_stacking() -> None:
     media = (_TEMPLATES / "media/media.html").read_text()
     assert media.count('class="grid-table gt-stack media-grid"') == 2

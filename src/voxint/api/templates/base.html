@@ -1159,6 +1159,10 @@
        small card: the name on its own line, then the rest wrapping under it,
        the action on the right. The header row is hidden; each cell reads on
        its own. */
+    /* Shown only below 37.5rem, where it stands in for a hidden table header. */
+    .gt-phone-only { display: none; }
+    .lib-select-all { align-items: center; gap: var(--space-1); margin: var(--space-2) 0;
+                font-size: var(--t-sm); color: var(--ink-2); }
     @media (max-width: 37.5rem) {
       .grid-table.gt-stack { display: block; overflow-x: visible; }
       .grid-table.gt-stack .gt-header { display: none; }
@@ -1172,6 +1176,11 @@
       .grid-table.gt-stack .gt-row > .gt-narrow-hide { display: none; }
       .grid-table.gt-stack .gt-row > .gt-action { margin-left: auto; }
       .grid-table.gt-stack .gt-child-indent { padding-left: var(--space-3); }
+      /* The header row is hidden here, so a cell whose bare value would not say
+         what it is ("3m", "2 h ago", "12") carries its column name. */
+      .grid-table.gt-stack .gt-row > [data-label]::before { content: attr(data-label) ": ";
+                  color: var(--ink-2); }
+      .gt-phone-only { display: inline-flex; }
     }
 
     /* Runs page: collapsible filter and aux-jobs disclosures (#381). */

@@ -161,6 +161,9 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   about 600 px wide, each row becomes a small card: the recording's name on its
   own line, then its length, review status, age and its **Review** or **Open**
   link, which used to be off the right edge with no sign the table scrolled.
+  A **Select all** box sits above the Media cards, and values that would read
+  as bare numbers are labelled: "Took" and "Created" on Runs, "Items" on a
+  folder, "Trashed" in the Trash.
   On **Settings > Status**, the `docker compose restart ...` commands and the
   settings tabs wrap instead of widening the page.
 

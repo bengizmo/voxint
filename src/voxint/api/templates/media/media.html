@@ -307,6 +307,10 @@
   </div>
 
 {% if view == "table" %}
+  {#- Phones hide the header row below, and its Select all with it (#872). -#}
+  <label class="gt-phone-only lib-select-all">
+    <input type="checkbox" data-select-all-box aria-label="Select all"> Select all
+  </label>
   <div class="grid-table gt-stack media-grid" role="region" aria-label="Media library" tabindex="0"
        style="grid-template-columns: 2.2rem 1fr auto auto auto auto auto;">
     <div class="gt-header">
@@ -861,15 +865,15 @@
   // Looked up on every bind: the upload panel can replace the whole library
   // region, bulk form included (or add one to an empty library).
   var form = null;
-  var boxes, actionBar, countEl, selectAllBox;
+  var boxes, actionBar, countEl, selectAllBoxes = [];
 
   function refresh() {
     var n = boxes.filter(function (b) { return b.checked; }).length;
     if (actionBar) { actionBar.hidden = n === 0; }
     if (countEl) { countEl.textContent = n + ' selected'; }
-    if (selectAllBox) {
-      selectAllBox.checked = n > 0 && n === boxes.length;
-      selectAllBox.indeterminate = n > 0 && n < boxes.length;
+    for (var sa of selectAllBoxes) {
+      sa.checked = n > 0 && n === boxes.length;
+      sa.indeterminate = n > 0 && n < boxes.length;
     }
     for (var b of boxes) {
       var row = b.closest('.gt-row') || b.closest('.lib-cards > li');
@@ -891,12 +895,14 @@
     boxes = Array.from(form.querySelectorAll('input[name=media_id]'));
     actionBar = form.querySelector('[data-action-bar]');
     countEl = form.querySelector('[data-selected-count]');
-    selectAllBox = form.querySelector('[data-select-all-box]');
+    // The table header and, on phones, the toolbar above it each carry one.
+    selectAllBoxes = Array.from(form.querySelectorAll('[data-select-all-box]'));
     for (var b of boxes) { b.addEventListener('change', refresh); }
-    if (selectAllBox && !selectAllBox.dataset.selBound) {
-      selectAllBox.dataset.selBound = '1';
-      selectAllBox.addEventListener('change', function () {
-        for (var b of boxes) { b.checked = selectAllBox.checked; }
+    for (var sa of selectAllBoxes) {
+      if (sa.dataset.selBound) continue;
+      sa.dataset.selBound = '1';
+      sa.addEventListener('change', function () {
+        for (var b of boxes) { b.checked = this.checked; }
         refresh();
       });
     }

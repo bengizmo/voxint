@@ -761,3 +761,47 @@ def test_upload_panel_copy_is_plain(client: TestClient) -> None:
     # while the library row moves on to Running.
     assert "'Sent for transcription'" in page.text
     assert "Queued for transcription" not in page.text
+
+
+# ---- phone layout (#872) -------------------------------------------------------
+
+
+def test_table_view_keeps_select_all_outside_the_hidden_header(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    """Phones hide the table header, so the table view also renders a
+    phone-only Select all above the rows, bound by the same hook."""
+    with session_factory() as session:
+        _add_media(session, source_path="incoming/p1.wav")
+        session.commit()
+    body = client.get("/media?view=table").text
+
+    phone_select = re.search(
+        r'<label class="gt-phone-only[^"]*">\s*<input type="checkbox" data-select-all-box[^>]*>'
+        r"\s*Select all\s*</label>",
+        body,
+    )
+    assert phone_select is not None
+    assert body.count('<input type="checkbox" data-select-all-box') == 2
+    # Every select-all box drives the selection, not only the first one.
+    assert "querySelectorAll('[data-select-all-box]')" in body
+
+
+def test_trash_rows_label_their_age_on_phones(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    with session_factory() as session:
+        media = _add_media(session, source_path="incoming/gone.wav")
+        media.trashed_at = datetime.now(UTC)
+        session.commit()
+    body = client.get("/media?view=table&trashed=1").text
+
+    assert 'data-label="Trashed"' in body
+
+
+def test_folder_rows_label_their_item_count_on_phones(
+    client: TestClient, _seeded_folders: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    body = client.get("/media?view=table").text
+
+    assert re.search(r'<span class="num" data-label="Items">3</span>', body)
