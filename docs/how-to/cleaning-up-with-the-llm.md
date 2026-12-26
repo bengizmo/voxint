@@ -80,7 +80,10 @@ records which model made the clean-up and when.
 
 The **Download** section on the clean-up page lists the cleaned copy in every
 transcript format: plain text and Markdown (each as a reading copy or with
-times), `.srt` and `.vtt` subtitles, and `.json`. Subtitles keep the original
+times), `.srt` and `.vtt` subtitles, and `.json`. The plain-text copies are
+laid out like the download menu's: the reading copy starts with the
+recording's name, and the timed copy starts each line with its time, such as
+`1:05`. Subtitles keep the original
 timing: each caption shows the cleaned words for the same stretch of audio.
 
 The cleaned copy is not combined with the reading view's **Remove filler

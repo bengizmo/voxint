@@ -3,7 +3,7 @@
 Real alembic against the shared test database (head restored in teardown):
 the voice counter starts at the highest "Voice N" already on the roster, the
 name history is append-only apart from a user's deletion clearing user_id,
-and downgrade to 0073 drops both tables and the trigger function.
+and downgrade to 0074 drops both tables and the trigger function.
 """
 
 import uuid
@@ -45,7 +45,7 @@ def _speaker(conn: object, name: str) -> uuid.UUID:
 def test_upgrade_seeds_the_counter_and_downgrade_drops_everything(
     engine: Engine, alembic_cfg: Config
 ) -> None:
-    command.downgrade(alembic_cfg, "0073")
+    command.downgrade(alembic_cfg, "0074")
     with engine.begin() as conn:
         _speaker(conn, "Voice 3")
         _speaker(conn, "Voice 12")
@@ -57,7 +57,7 @@ def test_upgrade_seeds_the_counter_and_downgrade_drops_everything(
         with pytest.raises(IntegrityError):
             conn.execute(text("INSERT INTO speaker_voice_counter (id, last_number) VALUES (2, 0)"))
         conn.rollback()
-    command.downgrade(alembic_cfg, "0073")
+    command.downgrade(alembic_cfg, "0074")
     tables = set(inspect(engine).get_table_names())
     assert not {"speaker_name_events", "speaker_voice_counter"} & tables
     with engine.connect() as conn:

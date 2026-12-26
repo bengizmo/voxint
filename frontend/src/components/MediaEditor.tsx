@@ -10,6 +10,9 @@ import { createVoiceSamplePlayer, type VoiceSamplePlayer } from "../lib/voice-sa
 import { ApiError, apiFetch } from "../lib/api-client";
 import {
   type SegmentPatchResult,
+  isLastPiece,
+  isSplitPiece,
+  lineIndex,
   nextTarget,
   siblingCount,
   useBusyGuard,
@@ -25,6 +28,7 @@ import { makeNonce } from "../lib/nonce";
 import type { PlaybackCapability } from "../lib/playback";
 import type { Turn } from "../lib/peaks";
 import type { OutlineProps } from "../lib/outline";
+import type { MissedSpeechWindow } from "../lib/missed-speech";
 import { partition, type LabelStateShape } from "../lib/speaker-bands";
 import { usePointerCoarse } from "../lib/pointer";
 import { findSilentVoices, suggestedCutIndex } from "../lib/silent-voices";
@@ -45,7 +49,7 @@ import {
 import { SpeakerAssignPopover } from "./SpeakerAssignPopover";
 import { SpeakerCombobox } from "./SpeakerCombobox";
 import { type LabelsResult, SpeakerRail } from "./SpeakerRail";
-import { UndoToast } from "./UndoToast";
+import { UndoToast, joinNonce } from "./UndoToast";
 import { useNamingFlow } from "./NamingConfirm";
 import { findMergeCandidates, type MergeSuggestion } from "../lib/merge-candidates";
 import { MergeSuggestionToast } from "./MergeSuggestionToast";
@@ -71,6 +75,8 @@ export interface MediaEditorProps {
   segments: Segment[];
   capability: PlaybackCapability;
   lowConfidenceThreshold: number;
+  // "Possible missed speech" windows (issue #837), passed to the player.
+  missedSpeechWindows?: MissedSpeechWindow[];
   reviewToken: string | null;
   initialProgress: { verified: number; total: number };
   peaksUrl?: string | null;
@@ -109,6 +115,7 @@ export function MediaEditor({
   segments: initialSegments,
   capability,
   lowConfidenceThreshold,
+  missedSpeechWindows,
   reviewToken: initialReviewToken,
   initialProgress,
   peaksUrl,
@@ -173,6 +180,9 @@ export function MediaEditor({
   const helpOpenRef = useRef(false);
   helpOpenRef.current = helpOpen;
   const [assignStatus, setAssignStatus] = useState<string | null>(null);
+  // An announcement for the line a write is about to change (a join), which
+  // the line-change reset below would otherwise wipe as soon as it lands.
+  const lineStatusRef = useRef<string | null>(null);
   const [provOpen, setProvOpen] = useState(false);
   const [translatePhase, setTranslatePhase] = useState<
     "idle" | "starting" | "started" | "error"
@@ -845,6 +855,12 @@ export function MediaEditor({
     else if (choice.action) void writeWordMark(focusParentId, unit.start, unit.end, choice.action);
   }, [focusParentId, writeWordMark, marksSnapshot]);
   const isSplitParent = siblingCount(segments, focusParentId) > 1;
+  // A line that still has an active cut but renders whole: its text was
+  // re-enhanced after the split, so its words no longer derive pieces
+  // (issue #833). It is still split for editing, and can be joined.
+  const stuckSplit = !isSplitParent && current?.splitRevision != null;
+  const splitLine = isSplitParent || stuckSplit;
+  const lastPiece = isLastPiece(segments, cursor);
   // Never the raw diarization label (audit P3): fall back to the voice's
   // display name from the label states.
   const speakerDisplayName =
@@ -880,7 +896,8 @@ export function MediaEditor({
     if (!ownSave) setEditText(text);
     setEditOvertaken(false);
     setConfirmDiscard(false);
-    setAssignStatus(null);
+    setAssignStatus(lineStatusRef.current);
+    lineStatusRef.current = null;
     setVoiceNotice(null);
     setMergeSuggestion(null);
     setProvOpen(false);
@@ -921,6 +938,13 @@ export function MediaEditor({
 
   const verifyAndAdvance = useCallback(async () => {
     if (current?.segmentId == null || busyRef.current) return;
+    // A split line is verified once, from its last piece (issue #833): on an
+    // earlier piece this moves on to the next one, so every piece gets a listen
+    // and nothing is marked verified that was not offered as the whole line.
+    if (isSplitPiece(current) && !isLastPiece(segments, cursor)) {
+      if (goTo(cursor + 1)) keyboardNavRef.current = true;
+      return;
+    }
     if (editText !== (current.text ?? "") && !confirmDiscard) {
       setConfirmDiscard(true);
       return;
@@ -958,6 +982,7 @@ export function MediaEditor({
   }, [
     current,
     cursor,
+    segments,
     editText,
     confirmDiscard,
     postJson,
@@ -1019,17 +1044,16 @@ export function MediaEditor({
       setBusy(true);
       setError(null);
       try {
-        const result = await postForm<{
-          segments: Segment[];
-          progress: { verified: number; total: number };
-        }>(
+        const result = await postForm<RelabelResult>(
           `/review/${runId}/segments/${sourceSegmentId}/split`,
-          { word_index: String(wordIndex) },
+          { word_index: String(wordIndex), nonce: makeNonce() },
         );
         if (!result) return;
         setConfirmDiscard(false);
         setSegments(result.segments);
         setProgress(result.progress);
+        // A replayed split carries no undo; keep any toast that is still valid.
+        if (result.undo) setUndoInfo(result.undo);
         void reloadAnnotationsRef.current?.();
         void refreshMarksRef.current();
         const targetIdx = result.segments.findIndex(
@@ -1087,14 +1111,60 @@ export function MediaEditor({
     [postForm, runId, busyRef, setBusy],
   );
 
+  // Join the current piece's line back into one line (issue #833). The same
+  // route and nonce as the split's undo toast, so either control joins once.
+  // A refusal (the line changed since) shows the reason and reloads the line.
+  const joinLine = useCallback(async () => {
+    const cur = currentRef.current;
+    if (busyRef.current || !claimCsrf || !cur) return;
+    const lineId = cur.sourceSegmentId;
+    const revision = cur.splitRevision;
+    if (lineId == null || revision == null) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await postForm<LabelsResult & { joined?: boolean }>(`/review/${runId}/undo/split`, {
+        csrf_token: claimCsrf,
+        segment_id: lineId,
+        revision,
+        nonce: joinNonce(revision),
+      });
+      if (!result) {
+        lineStatusRef.current = null;
+        await refetchAfterUndoConflict();
+        return;
+      }
+      setUndoInfo((prev) =>
+        prev?.kind === "split" && prev.segmentId === lineId ? null : prev,
+      );
+      const index = lineIndex(result.segments, lineId);
+      // A replayed join after a re-split leaves the line split: say so rather
+      // than announce a join that did not happen.
+      const status = result.joined
+        ? "Joined back into one line."
+        : "This line was split again since, so it was not joined.";
+      const after = index >= 0 ? result.segments[index] : undefined;
+      // The line-change reset clears the status, so hand it over only when the
+      // line's text changes; otherwise that reset never runs and it would leak.
+      if (after && after.text !== cur.text) lineStatusRef.current = status;
+      onLabelsChanged(result, { keepUndo: true });
+      if (index >= 0) setCursor(index);
+      if (!(after && after.text !== cur.text)) setAssignStatus(status);
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }, [busyRef, setBusy, claimCsrf, postForm, runId, onLabelsChanged, refetchAfterUndoConflict, setCursor]);
+
   const reassignSegment = useCallback(
     async (speakerId: string | null, target: Segment | null = current) => {
       if (busyRef.current) return;
       const targetParentId = target?.sourceSegmentId ?? null;
       if (targetParentId === null) return;
-      if (siblingCount(segments, targetParentId) > 1) {
+      if (siblingCount(segments, targetParentId) > 1 || target?.splitRevision != null) {
         setError(
-          "This segment is split — assign speakers on each part with its own picker.",
+          "This line is split. Choose a speaker for each piece with its own picker, or join it back into one line first.",
         );
         return;
       }
@@ -1263,7 +1333,7 @@ export function MediaEditor({
 
   // Lazily fetch split words when split mode is engaged.
   useEffect(() => {
-    if (!splitMode || !writable || focusParentId === null || isSplitParent) {
+    if (!splitMode || !writable || focusParentId === null || splitLine) {
       setSplitData(null);
       return;
     }
@@ -1307,7 +1377,7 @@ export function MediaEditor({
     return () => {
       controller.abort();
     };
-  }, [splitMode, writable, focusParentId, isSplitParent, runId, current?.corrected]);
+  }, [splitMode, writable, focusParentId, splitLine, runId, current?.corrected]);
 
   const startTranslate = useCallback(async () => {
     if (translateBusyRef.current) return;
@@ -1739,6 +1809,9 @@ export function MediaEditor({
                 type="button"
                 onClick={() => { setSplitMode((on) => !on); exitCleanup(); }}
                 aria-pressed={splitMode}
+                // A line still split whose pieces can't be shown has no words to
+                // cut; leaving split mode stays possible.
+                disabled={!splitMode && stuckSplit}
                 className="text-sm"
               >
                 {splitMode ? "Exit split mode" : "Split"}
@@ -1962,7 +2035,7 @@ export function MediaEditor({
                 <textarea
                   ref={editRef}
                   value={editText}
-                  disabled={isSplitParent}
+                  disabled={splitLine}
                   onChange={(e) => {
                     setEditText(e.target.value);
                     setConfirmDiscard(false);
@@ -1980,12 +2053,24 @@ export function MediaEditor({
                   className="w-full text-sm disabled:opacity-60"
                   aria-label="Corrected transcript text for this segment"
                 />
-                {isSplitParent && (
-                  <p className="muted text-sm" role="note">
-                    This segment is split, so editing is disabled.
-                  </p>
+                {splitLine && (
+                  <div className="text-sm my-1">
+                    <p className="muted" role="note">
+                      {stuckSplit
+                        ? "This line was split, then its text changed, so its pieces can't be shown. To change its words or speaker, join it back into one line."
+                        : "This line is split into pieces. To change its words, join it back into one line, edit it, then split it again."}
+                      {isSplitParent && !lastPiece && " Listen to each piece, then verify the line from its last piece."}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void joinLine()}
+                      disabled={busy || !claimCsrf}
+                    >
+                      Join back into one line
+                    </button>
+                  </div>
                 )}
-                {splitMode && !isSplitParent && (
+                {splitMode && !splitLine && (
                   <p className="text-sm" role="status">
                     {splitData == null
                       ? "Loading words…"
@@ -2002,12 +2087,19 @@ export function MediaEditor({
                     disabled={busy}
                     className="primary mr-2"
                   >
-                    {walkMode ? "Verify & next" : "Verify"} {chip(REVIEW_KEY.verify)}
+                    {isSplitParent
+                      ? lastPiece
+                        ? "Verify this line (all pieces)"
+                        : "Next piece"
+                      : walkMode
+                        ? "Verify & next"
+                        : "Verify"}{" "}
+                    {chip(REVIEW_KEY.verify)}
                   </button>
                   <button
                     type="button"
                     onClick={() => void saveEdit()}
-                    disabled={busy || isSplitParent}
+                    disabled={busy || splitLine}
                     className="mr-2"
                   >
                     Save edit {chip(SAVE_EDIT_LABEL)}
@@ -2030,7 +2122,7 @@ export function MediaEditor({
                     Replay {chip(REVIEW_KEY.replay)}
                   </button>
                 </div>
-                {!isSplitParent && (
+                {!splitLine && (
                   <div className="tp-reassign text-sm my-1">
                     Assign speaker
                     {speakers.length > 0 && !coarsePointer && (
@@ -2099,6 +2191,7 @@ export function MediaEditor({
               segments={segments}
               capability={capability}
               lowConfidenceThreshold={lowConfidenceThreshold}
+              missedSpeechWindows={missedSpeechWindows}
               onSegmentSelect={writable ? select : undefined}
               onSpeakerClick={writable ? handleSpeakerClick : undefined}
               popoverSegmentIndex={popoverTarget?.segmentIndex ?? null}
@@ -2225,7 +2318,7 @@ export function MediaEditor({
       {naming.dialog}
       {undoInfo && writable && reviewToken && (
         <UndoToast
-          key={undoInfo.kind === "merge" ? undoInfo.mergeNonce : undoInfo.kind === "word-mark" ? undoInfo.markId : undoInfo.kind === "name" ? undoInfo.eventId : undoInfo.decisionId}
+          key={undoInfo.kind === "merge" ? undoInfo.mergeNonce : undoInfo.kind === "word-mark" ? undoInfo.markId : undoInfo.kind === "name" ? undoInfo.eventId : undoInfo.kind === "split" ? undoInfo.revision : undoInfo.decisionId}
           undo={undoInfo}
           runId={runId}
           reviewToken={reviewToken}
@@ -2233,9 +2326,28 @@ export function MediaEditor({
           onClaimLost={onAnnotationClaimLost}
           onUndone={(data) => {
             setUndoInfo(null);
-            // A rename's undo says what it did to summaries and topic lists.
-            setAssignStatus(data.undone?.note ?? null);
+            if (undoInfo.kind !== "split") {
+              // A rename's undo says what it did to summaries and topic lists.
+              setAssignStatus(data.undone?.note ?? null);
+              onLabelsChanged(data);
+              return;
+            }
+            // The pieces are one line again: keep the cursor on it. A stale
+            // toast replayed after a re-split leaves the line split; say so
+            // rather than let the toast vanish as if it had joined.
+            const index = lineIndex(data.segments, undoInfo.segmentId);
+            const joined = (data as LabelsResult & { joined?: boolean }).joined;
+            const status = joined === false
+              ? "This line was split again since, so it was not joined."
+              : null;
+            setAssignStatus(null);
+            const after = index >= 0 ? data.segments[index] : undefined;
+            const lineChanges = after !== undefined && after.text !== current?.text;
+            // Same hand-over as joinLine: the line-change reset consumes it.
+            if (lineChanges) lineStatusRef.current = status;
             onLabelsChanged(data);
+            if (index >= 0) setCursor(index);
+            if (!lineChanges && status) setAssignStatus(status);
           }}
           onUndoStart={() => {
             if (undoInfo.kind === "word-mark") markUndoRequest.current = beginMarksWrite();

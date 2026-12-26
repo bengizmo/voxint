@@ -786,7 +786,35 @@ flow that genuinely blocks downstream processing; nothing enters it today.)
   settings. The flag is inert for SRT/VTT (cue timing is structural) and JSON
   (keys are a frozen contract). The picker offers a **Read on screen** link above
   the format list. RTTM carries raw diarization labels only, so it takes no
-  variant.
+  variant. The plain-text links ask for one of two named `txt` profiles (#833):
+  reading copies for `style=reading` (the recording's name, a blank line, then
+  the untimed turns, byte for byte `to_txt_turns(..., timestamps=False)`) and
+  timed copies for `style=clock` (the default's segment lines, each stamped
+  `[m:ss]`, `[h:mm:ss]` from an hour, floored like the console's `formatTime`
+  by `format_short_clock` in `src/voxint/export/__init__.py`). A `txt` export
+  without a style keeps its golden-pinned bracketed-seconds bytes on every
+  transport, and `style=turns` is unchanged. `parse_style` is the one parser
+  for all three surfaces: txt takes `turns|reading|clock`
+  (`TXT_STYLES`), md `turns|blocks` (`MARKDOWN_STYLES`), one value per
+  request, pinned by `tests/contracts/test_export_styles.py`. A profile is
+  complete: it ignores `timestamps`, and never composes with another style.
+  `reading` follows the turns path (filters, translations and the cleaned
+  variant as for `turns`); `clock` follows the segment path and, like the
+  default `txt`, refuses the turn filters. The reading title is
+  `recording_name` (`src/voxint/export/service.py`), the same name the read
+  view's heading prints, without the Markdown title's date. Two run facts shape
+  the menu (#833, `src/voxint/api/export_menu.py`): the enhanced links (and the
+  read view's enhanced tab) show only when a segment's `enhanced_text` is
+  distinct from its `raw_text` (`enhance_match` writes it from the LLM or the
+  corrections list, today only when it differs; pre-#82 runs may hold a copy
+  equal to raw, which the comparison hides), so a hidden variant is one that
+  would equal raw. The "none yet" wording applies only while the current
+  cycle's `enhance_match` has not completed on a run still in progress. A note
+  counts the voices a corrected download would still print without a name,
+  decided per attribution identity (a diarization label with no speaker, or a
+  speaker in `placeholder_speaker_ids`; unlabelled segments are not voices)
+  over both the emissions' segment-level attribution and the word-level turns,
+  reusing the page's own walk.
 - **Read mode + Markdown** (issues #65, #741): a server-rendered on-screen
   reading view (`GET /runs/{id}/transcript?read=1`, no island) and the `.md`
   export both render the same speaker turns. `attributed_turns`
@@ -818,8 +846,8 @@ flow that genuinely blocks downstream processing; nothing enters it today.)
   stays as `--style blocks` and remains the body of annotation pull-quotes. Deliberately not built: a speaker-name
   omission toggle (caption guidance keeps speaker IDs; anonymization belongs in
   the roster, not the exporter) and a plain-`.txt` default flip (the timestamped
-  default is a golden-pinned contract; the reading copy is surfaced in the UI
-  instead), both parked for a real user story.
+  default is a golden-pinned contract; the console picks the opt-in named
+  profiles instead), both parked for a real user story.
 - **Triage & correction** (issues #53/#58): the transcript flags **low-confidence**
   segments (persisted `transcript_segments.confidence = exp(avg_logprob)`, below a
   configurable threshold) as "uncertain", a non-background cue so it never

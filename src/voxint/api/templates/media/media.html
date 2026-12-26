@@ -44,8 +44,17 @@
 
 {# Status chip for a media item — shared by table rows and cards to prevent drift. #}
 {% macro media_status(row) %}
+  {#- The review count comes from the file's current run (its newest finished
+      one). When a newer run failed, is still working, or was cancelled, show
+      that state first, then the earlier run's count, so neither is hidden. -#}
   {%- if row.latest_run_id -%}
-    {%- if row.unresolved_count -%}
+    {%- if row.latest_run_status == "failed" and row.unresolved_count -%}
+    <span class="chip chip-danger" data-latest-failed>Latest run failed</span>
+    <span title="From the earlier finished run, which is still the one to review">{{ needs_review_chip(row.unresolved_count) }}</span>
+    {%- elif row.latest_run_status in ("running", "queued", "paused", "cancelled") and row.unresolved_count -%}
+    {{ chip(humanize_status(row.latest_run_status)) }}
+    <span title="From the earlier finished run, which is still the one to review">{{ needs_review_chip(row.unresolved_count) }}</span>
+    {%- elif row.unresolved_count -%}
     {{ needs_review_chip(row.unresolved_count) }}
     {%- elif row.latest_run_status == "completed" -%}
     {{ chip("reviewed") }}

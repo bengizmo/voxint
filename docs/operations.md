@@ -307,6 +307,66 @@ configured `BATCH_SIZE`, while `asr_batching` says which batch produced this
 transcript. The response field is documented in
 [gpu-contracts.md](gpu-contracts.md#whisper-post-v1transcribe-port-8022).
 
+#### How word timings are placed (issue #832)
+
+The whisper service returns one flat list of words, and each segment says how
+many of them it produced (`word_count`). The transcribe stage gives each
+segment exactly those words. A whisper service older than #832 sends no
+counts, and the stage then places each word in the segment it overlaps most
+in time. That older method can put a word from an overlapping segment into its
+neighbour, which leaves both lines without usable word timings. Keep the
+whisper image on the same release as the rest of the stack.
+
+Every transcribe attempt that stored word timings records the method in its
+stage metrics, under `asr_word_partition`: `{"v": 1, "method": "service"}` or
+`{"v": 1, "method": "time_overlap"}`. To find runs placed by the older method:
+
+```bash
+docker compose exec postgres psql -U voxint -d voxint -c \
+  "SELECT pipeline_run_id, finished_at FROM stage_runs
+   WHERE stage = 'transcribe'
+     AND metrics->'asr_word_partition'->>'method' = 'time_overlap'
+   ORDER BY finished_at DESC"
+```
+
+Runs stored before #832 have no entry and kept the time placement; they are
+not rewritten. If the counts in a response do not add up, the run fails with
+**transcription service sent inconsistent word timings** and nothing from
+that attempt is stored. Retrying sends the same request to the same service,
+so check the whisper image's version first.
+
+#### The "possible missed speech" check (issue #837)
+
+On a run transcribed with a vocabulary, the whisper service checks each VAD
+window of the batched decode and the transcribe attempt stores the result under
+`asr_missed_speech` in its stage metrics: every window with its span, speech
+seconds, word count, rate, edge gaps and `reasons`
+(`{"v": 1, "status": "checked", ...}`), or
+`{"v": 1, "status": "malformed", "error": ...}` when the service sent a result
+the client could not read. Runs without a vocabulary, on a service older than
+#837, or with `vad_filter` off have no entry. The editor shows only
+`low_word_rate` windows; `long_edge_gap` is stored for later scoring. Contract
+details are in [gpu-contracts.md](gpu-contracts.md). To list runs with flagged
+windows:
+
+```bash
+docker compose exec postgres psql -U voxint -d voxint -c \
+  "SELECT pipeline_run_id, finished_at,
+          (SELECT count(*) FROM jsonb_array_elements(metrics->'asr_missed_speech'->'windows') w
+           WHERE w->'reasons' ? 'low_word_rate') AS flagged
+   FROM stage_runs
+   WHERE stage = 'transcribe' AND metrics->'asr_missed_speech'->>'status' = 'checked'
+   ORDER BY finished_at DESC"
+```
+
+On the `ct2-legacy` engine (the default) the check decodes the audio and runs
+VAD a second time after the decode, on prompted requests only. That extra pass
+has not been timed separately: the #837 GPU runs recorded only the total wall
+time of prompted and unprompted requests, which also includes the prompt's own
+cost. If the check fails for any reason (that pass included), the service logs
+an error and the response carries no `missed_speech` field; the transcription
+is unaffected and the run shows no card.
+
 #### What the installer applies automatically
 
 On the GPU or ROCm tier, `scripts/install.sh` inventories every GPU on the host,
@@ -887,6 +947,8 @@ docker compose exec -T api voxint export <run-id> --format vtt   > out.vtt
 docker compose exec -T api voxint export <run-id> --format json  > out.json
 docker compose exec -T api voxint export <run-id> --format rttm  > out.rttm
 docker compose exec -T api voxint export <run-id> --format txt   > out.txt
+docker compose exec -T api voxint export <run-id> --format txt --style reading > reading.txt
+docker compose exec -T api voxint export <run-id> --format txt --style clock   > timed.txt
 docker compose exec -T api voxint export <run-id> --format md    > out.md
 docker compose exec -T api voxint export <run-id> --format md --no-timestamps > reading.md
 docker compose exec -T api voxint export <run-id> --format md --style blocks > blocks.md
@@ -905,21 +967,28 @@ docker compose exec -T api voxint export <run-id> --format md --style blocks > b
 - `--no-timestamps`: drop the per-line time column (default `txt`), or the
   paragraph timestamps and minute markers (`md`, and `txt` with `--style turns`),
   for a clean reading copy. Ignored for the other formats, whose timing is
-  structural.
-- `--style turns|blocks`: the layout, for `md` and `txt`. On `md`, `turns` is
-  the default and is described below. `blocks` is the layout from before 0.51: a
-  `##` speaker heading per contiguous same-speaker run over a `>` blockquote
-  paragraph, with a per-paragraph `[start-end]` time range gated by the
-  timestamps flag. On `txt`, the only style is `turns`, and it is never the
-  default: without `--style`, `txt` keeps its one line per segment. See "Plain
-  text in the `turns` layout" below. Passing `--style` with any other format is
-  an error (`style applies to the md and txt formats only`), and so is
-  `--style blocks` with `txt` (`unknown style 'blocks' for txt; valid: turns`).
-- `--drop-fillers`: remove standalone English fillers from a `turns` export
-  (`--format md`, or `--format txt --style turns`). See "Fillers" below.
+  structural, and for `txt --style reading` and `txt --style clock`, which fix
+  their own timing.
+- `--style turns|blocks|reading|clock`: the layout, for `md` and `txt`. On
+  `md`, `turns` is the default and is described below. `blocks` is the layout
+  from before 0.51: a `##` speaker heading per contiguous same-speaker run over
+  a `>` blockquote paragraph, with a per-paragraph `[start-end]` time range
+  gated by the timestamps flag. On `txt`, the styles are `turns` and the two
+  named profiles `reading` and `clock`, and none of them is the default: without
+  `--style`, `txt` keeps its one line per segment with bracketed seconds. See
+  "Plain text in the `turns` layout" and "Named plain-text profiles" below.
+  Passing `--style` with any other format is an error (`style applies to the md
+  and txt formats only`), and so is a style the format does not take, such as
+  `--style blocks` with `txt` (`unknown style 'blocks' for txt; valid: turns,
+  reading, clock`) or `--style reading` with `md` (`unknown style 'reading';
+  valid: turns, blocks`).
+- `--drop-fillers`: remove standalone English fillers from a turns export
+  (`--format md`, or `--format txt` with `--style turns` or `--style reading`).
+  See "Fillers" below.
 - `--drop-repeats`: remove an immediately repeated English function word or word
-  pair, such as `the the`, from a `turns` export (`--format md`, or
-  `--format txt --style turns`). See "Repeats" below.
+  pair, such as `the the`, from a turns export (`--format md`, or
+  `--format txt` with `--style turns` or `--style reading`). See "Repeats"
+  below.
 - `-o PATH`: write to a file instead of stdout (refuses to overwrite an
   existing file unless `--force`).
 
@@ -927,8 +996,9 @@ The same exports are available over HTTP at
 `GET /review/{run_id}/export.{txt,md,srt,vtt,json,rttm}` (add `?text=raw` for the
 raw variant, `?timestamps=false` on `txt`/`md` for the reading copy, or
 `?style=blocks` on `md` for the older layout, `?style=turns` on `txt` for
-plain-text paragraphs, or `?fillers=drop` and `?repeats=drop` to remove fillers
-and repeated words from a `turns` export). The
+plain-text paragraphs, `?style=reading` or `?style=clock` on `txt` for the
+named profiles, or `?fillers=drop` and `?repeats=drop` to remove fillers
+and repeated words from a turns export). The
 `/api/v1/runs/{run_id}/transcript` route takes the same `style`, `fillers` and
 `repeats` parameters with `format=md` or `format=txt`. `keep` is the default
 for both filters. For an existing run, on either route, these return 422:
@@ -936,14 +1006,17 @@ for both filters. For an existing run, on either route, these return 422:
 | Request | Message |
 |---|---|
 | `style` with `srt`, `vtt`, `json` or `rttm` | `style applies to the md and txt formats only` |
-| a `txt` style other than `turns` | `unknown style 'blocks' for txt; valid: turns` |
-| a non-empty `fillers` or `repeats` outside a `turns` layout (including `txt` without `style=turns`) | `fillers applies to md turns and txt turns only` (or `repeats ...`) |
+| a `txt` style other than `turns`, `reading` or `clock`, including two joined (`reading,clock`) | `unknown style 'blocks' for txt; valid: turns, reading, clock` |
+| an `md` style other than `turns` or `blocks` | `unknown style 'reading'; valid: turns, blocks` |
+| a non-empty `fillers` or `repeats` outside a turns layout (including `txt` without a style and `txt` with `style=clock`) | `fillers applies to md turns, txt turns and txt reading only` (or `repeats ...`) |
 | `fillers=drop` or `repeats=drop` with `lang` | `fillers cannot be combined with a translation` (or `repeats ...`) |
 | `text=cleaned` with `lang` (console routes only) | `a translation cannot be combined with the cleaned variant` |
 | `text=cleaned` with `fillers=drop` or `repeats=drop` (console routes only) | `fillers cannot be combined with the cleaned variant` (or `repeats ...`) |
 
 Releases up to 0.51 worded the first and third messages as `style applies to
-the md format only` and `fillers applies to the md turns style only`.
+the md format only` and `fillers applies to the md turns style only`. Before
+the named profiles, the second read `valid: turns` and the filter message
+`fillers applies to md turns and txt turns only`.
 RTTM uses the run's UUID as the file id and the raw diarization labels
 (`SPEAKER_00` …), so it round-trips against diarization scoring tools, and it
 deliberately does **not** substitute adjudicated speaker names.
@@ -959,9 +1032,10 @@ The `/api/v1` transcript route and `voxint export --text` refuse it, and it is
 never a default or a fallback, so every other export is byte-identical whether
 or not a clean-up exists.
 
-- Segment formats (`txt` without a style, `md --style blocks`, `srt`, `vtt`,
-  `json`) substitute each line's stored cleaned text. Cue timing is unchanged.
-- `turns` layouts (`md`, `txt` with `style=turns`) apply the stored deletions
+- Segment formats (`txt` without a style or with `style=clock`,
+  `md --style blocks`, `srt`, `vtt`, `json`) substitute each line's stored
+  cleaned text. Cue timing is unchanged.
+- Turns layouts (`md`, `txt` with `style=turns` or `style=reading`) apply the stored deletions
   as word-level omits through the same projection as the reviewed turns
   export, so speaker attribution matches it exactly. The #757 word marks and
   the filler list are not applied.
@@ -1103,11 +1177,11 @@ How it is built:
   saved lists from the database and exits 2 if the database is unreachable or
   the saved list is not valid.
   Nothing stored changes. Filler removal is not available with a translation
-  or the `blocks` style. It works on `md` turns, `txt` with `style=turns`, and
-  read mode.
+  or the `blocks` style. It works on `md` turns, `txt` with `style=turns` or
+  `style=reading`, and read mode.
 - **Word marks.** The review console's clean-up mode (#757) records two
   per-word rulings that apply only where fillers are dropped (`md` turns, `txt`
-  with `style=turns`, read mode, each with `fillers=drop`). **keep** protects a
+  with `style=turns` or `style=reading`, read mode, each with `fillers=drop`). **keep** protects a
   word the filler list would remove; **omit** leaves out any word. Every other
   format and every export without `fillers=drop` is unchanged, and the stored
   text never changes. Marks live in the append-only `segment_word_marks` table
@@ -1128,8 +1202,9 @@ How it is built:
     requested text variant is refused: HTTP 409 on the console and `/api/v1`
     routes, a non-zero exit with no file written from `voxint export`. The
     message names the segments by clock time: "The requested text cannot place
-    the clean-up marks on segments at 01:05. Clear the marks in the review
-    console, or export with fillers kept." The console lists such a stale mark
+    the clean-up marks on segments at 1:05. Clear the marks in the review
+    console, or export with fillers kept." The times read like the console's
+    (`m:ss`, or `h:mm:ss` from an hour). The console lists such a stale mark
     on its line with **Clear**.
   - Effective marks count as editorial work in every restart warning.
 
@@ -1171,7 +1246,7 @@ How it is built:
   spelled like one on the list (French `on on`) can be shortened too.
   Nothing stored changes. Repeat removal is
   not available with a translation or the `blocks` style. It works on `md`
-  turns, `txt` with `style=turns`, and read mode.
+  turns, `txt` with `style=turns` or `style=reading`, and read mode.
 - **Translations.** With `?lang=`, each translated line stays whole under its
   line's speaker. Translated text has no word timings.
 
@@ -1216,8 +1291,9 @@ a download with the same options hold the same words. With a filter on:
   "The filters left out every word, using your filler list." and links the same
   way.
 - The Download transcript menu's Markdown links and reading-copy `txt` links
-  carry the active filters, and those `txt` links add `style=turns`. "Read on
-  screen" keeps the filters too. The timed `txt`, subtitle, `json`, `rttm` and
+  carry the active filters, and those `txt` links ask for `style=reading`.
+  "Read on screen" keeps the filters too. The timed `txt` (`style=clock`),
+  subtitle, `json`, `rttm` and
   translated links are unchanged. The menu's main links always download the
   reviewed (`corrected`) text, whichever tab the page shows. To download the
   `enhanced` or `raw` text the page shows, use "Other text variants", whose
@@ -1237,8 +1313,72 @@ gives each transcript segment to one speaker and prints its start and end time.
 The `turns` layout assigns speakers word by word and prints each paragraph's
 start clock. A diff between the two shows layout and attribution changes on top
 of any words a filter removed. That is why a filter on `txt` needs an explicit
-`style=turns`: a filter never changes the layout on its own. If every word is
+`style=turns` (or `style=reading`): a filter never changes the layout on its own. If every word is
 filtered out, the file is empty.
+
+#### Named plain-text profiles
+
+Two named `txt` profiles (#833) give a person reading the file a friendlier
+layout. They are opt-in: `txt` without a style keeps its bracketed-seconds
+bytes on every surface, and `style=turns` is unchanged. The console's Download
+transcript menu picks them: its reading-copy `.txt` links ask for `reading` and
+its timed `.txt` links for `clock`. The CLI (`--style reading`,
+`--style clock`) and `/api/v1/runs/{run_id}/transcript?format=txt&style=...`
+take them too.
+
+`--style reading` (`?style=reading`) writes the recording's name on the first
+line, a blank line, then the speaker turns exactly as `--style turns
+--no-timestamps` writes them:
+
+```text
+Board meeting notes
+
+Alex: Hello there.
+
+Sam: Hi.
+
+Alex: Later on.
+```
+
+The name is the one the read-mode page shows as its heading: the frozen
+sidecar title, else the source file name (percent-decoded). Runs of whitespace,
+line breaks included, become one space, so the title is always one line, and
+the same run always gets the same title. Unlike the Markdown title, it carries
+no recording date. If filters leave no words, the file is the title line alone.
+
+`--style clock` (`?style=clock`) writes one line per transcript segment, the
+same lines as the default `txt`, with the start time in the form the console
+shows it:
+
+```text
+[0:07] Alex: Hello there.
+[1:05] Sam: Hi.
+[1:02:05] Alex: Later on.
+```
+
+Times are `m:ss` below an hour and `h:mm:ss` from an hour, rounded down to the
+whole second, as the console's player rounds them. A line break inside a
+segment's text becomes a space, so each segment stays on one line. There is no
+title, and a run with no segments gives an empty file. The clock is for reading
+along. For timing work, use the default `txt` (start and end seconds to two
+decimals), `srt`, `vtt` or `json`.
+
+The rules both profiles share:
+
+- **One style per request.** A profile is complete and does not combine with
+  `turns`, with the other profile, or with `--no-timestamps`/`timestamps=`,
+  which both ignore. `style=reading,clock` and similar values return the
+  unknown-style 422. md takes neither profile.
+- **Text variants.** `text=corrected|enhanced|raw` works as for every format.
+  On the console, a translation (`lang=`) and the LLM clean-up
+  (`text=cleaned`) work too: `reading` follows the turns path and `clock` the
+  segment path.
+- **Filters.** `reading` takes `fillers=` and `repeats=` like `turns`. `clock`
+  is a segment layout, so it refuses them with the same 422 as the default
+  `txt`.
+- **File names.** A console download of `reading` is named
+  `<recording> - reading.txt` and one of `clock` `<recording> - timed.txt`,
+  whatever `timestamps` says.
 
 ### The browser console
 
@@ -1344,7 +1484,8 @@ The same API serves a browser console (HTTP Basic, `VOXINT_USER` /
   or word range whose newest ruling is an `assign`. A line whose speaker
   change was undone, or that was reset to follow its label, blocks nothing.
   A word-range ruling still counts after a later split stops matching it,
-  because it applies again if that boundary comes back.
+  because it applies again if that boundary comes back. Joining a line back
+  appends an `inherit` in each such range, so after a join they block nothing.
   The restart still voids those older rows before it deletes the segments,
   so the ledger keeps them as history.
 
@@ -1478,10 +1619,62 @@ materially enhanced; otherwise split mode reports plainly that the segment canno
 be split rather than guessing at boundaries. Splitting and inline editing are
 **mutually exclusive**: a segment that has been split cannot then be edited (and a
 segment with an operator correction cannot be split): the box is disabled with a
-short note, because a split's text is word-derived and a free-form edit would have
-nowhere faithful to live. A segment can be cut once (into two children); splitting
-an already-split segment into more parts is refused in this release, and there is
-no un-split control. A mis-split is cleared by re-transcribing the run. Like
+note to join the line back, edit it, then split it again, because a split's text
+is word-derived and a free-form edit would have nowhere faithful to live. A
+segment can have one active cut (two children); a second, different cut is
+refused until the line is joined back.
+
+Review state around a split (issue #833): a new cut clears the parent's verified
+mark. Verification stays parent-scoped: the walk stops on every piece of an
+unverified line, the earlier pieces offer **Next piece** (no write), and the last
+piece offers **Verify this line (all pieces)**, which posts the parent's
+`/verify`. The `N of M` counter counts parent segments, so a split line counts
+once. The split request carries an optional `nonce` (stored as the cut's
+`idempotency_key`). A known nonce adopts the split it made before any other
+check, so a retry never cuts again or fails, even after a join, a text
+correction, or a different re-split. A new nonce for a word that another request already cut is a 409
+("already split at that word"), so a success is never returned without its key
+stored. A whole-line speaker ruling (`/relabel` without a word range) on a split
+line is a 409 too, matching the console, which offers only the per-piece
+pickers there. A retry of a whole-line ruling that succeeded before the split
+(same nonce) adopts it. Undoing such a ruling once the line is split is refused,
+since the undo would write a whole-line ruling. A whole-line ruling made before
+the split still applies to the pieces and to the joined line.
+
+**Join a split back** with `POST /review/{run}/undo/split` (claim token, claim
+CSRF token, `segment_id`, `revision`, `nonce`). It is both the split's undo toast
+and the line's **Join back into one line** control, and it has no grace window.
+
+| Field | Meaning |
+|---|---|
+| `revision` | The piece's `splitRevision`: a digest of the line's active cut ids and its segment-scope rulings. Any newer cut or speaker ruling on the line makes the join a 409, and nothing is written. |
+| `nonce` | The join's idempotency key. The console sends `join:<revision>` from both controls, so a retry adopts the first join; the same key on another line is a 409. |
+
+The response is the label-states shape every undo returns, plus `joined`: true
+when the line has no active cut afterwards. A replayed join after the line was
+split again returns 200 with the current, split state and `joined: false`; the
+console only announces a join when `joined` is true. The revision does not cover
+label-scope rulings: relabelling the whole voice changes what the pieces follow
+but not the pieces' own rulings, which are all a join resets.
+
+A split line whose text is later re-enhanced (its words no longer derive pieces)
+renders whole but keeps its active cut and its `splitRevision`. The console
+treats it as split (no text edit, no whole-line speaker), says why, and offers
+the join; the join's resets retire the held word ranges without needing a word
+count.
+
+A join never deletes the cut. It stamps the write-once tombstone `joined_at`,
+`joined_by`, `join_key` (revision 0074, trigger-enforced; every other column is
+immutable), and only active cuts derive children, so the same word can be cut
+again later as a new row. In the same transaction it appends an `inherit` in
+every word range of the segment whose newest ruling is an `assign`, so no later
+split, at the same word or a different one, revives a piece's old speaker; a
+ruling made after the join is newer and wins. The parent's verified mark survives
+the join only when no reset was needed. Downgrading past revision 0074 refuses
+while any joined cut exists, since 0073 cannot represent one; delete those rows
+by hand first only if losing that history is acceptable. Clean-up marks and highlights are stored
+on the parent's word coordinates, so a split and a join neither move nor
+duplicate them. A mis-split can also still be cleared by re-transcribing the run. Like
 inline editing, splitting needs the browser island: with JavaScript off the
 transcript still lists any already-derived child lines, but no new split can be
 made.
@@ -1489,10 +1682,11 @@ made.
 **Reassign a split child to the right speaker.** A split's two halves start out
 sharing the parent segment's single resolved speaker, which is rarely what you
 want. The point of splitting a mis-merged segment is to give each half its own
-speaker. After a split, each derived child line shows a small **speaker:**
-dropdown listing your active roster; pick a speaker to reassign just that child,
-or pick **↺ inherit (follow the segment)** to clear that child's own speaker so
-it follows the segment again (a whole-segment reassignment if one exists,
+speaker. After a split, each derived child line shows a small picker that reads
+"Same as the line: <name>" (the island's `lineSpeaker`) until the child has a
+speaker of its own; pick a speaker to reassign just that child, or pick
+**Follow the line's speaker** (an `inherit` ruling) to clear that child's own
+speaker so it follows the segment again (a whole-segment reassignment if one exists,
 otherwise the diarization label). The choice is scoped to that child's exact
 word-range and stored as an append-only ruling on the immutable parent. It
 survives a later whole-label decision and, because it is append-only, an
@@ -1500,12 +1694,11 @@ survives a later whole-label decision and, because it is append-only, an
 word-range reassignment takes precedence over a whole-segment reassignment,
 which takes precedence over the label. Only active roster identities are offered (a merged or archived
 speaker cannot attract a new ruling); a run with no roster yet shows only the
-inherit option. Like the rest of the review loop, the picker needs the browser
+**Follow the line's speaker** option. Like the rest of the review loop, the picker needs the browser
 island and a held claim: with JavaScript off the child lines still render with
 their resolved speakers, but there is no per-child picker. (Correcting a split
-child's *text* per-range, and un-splitting an already-reassigned segment, are not
-yet available; clear a mistaken reassignment with **↺ inherit**, or re-transcribe
-to clear the split entirely.)
+child's *text* per-range is not available; join the line back, edit it, and split
+it again. Clear a mistaken reassignment with **Follow the line's speaker**.)
 
 **Waveform strip (who spoke when).** The transcript pages (read-only and
 review) draw a compact waveform under the audio player, tinted per speaker with
@@ -2117,8 +2310,9 @@ agreement) are skipped and left for manual review.
 
 Auto-enrollment is on by default (`AUTO_ENROLL=true` in `.env`). Set
 `AUTO_ENROLL=false` to disable it and leave all labels for human adjudication.
-Auto-enrolled speakers appear in the roster's "Unnamed voices" section with
-sequential display names. They carry full embeddings and participate in
+Auto-enrolled speakers appear in the roster's "Waiting for a name" section with
+sequential display names (named but unverified speakers sit under "Named, not
+yet confirmed"). They carry full embeddings and participate in
 cross-run matching the same way manually enrolled speakers do.
 
 Adjudication decisions from auto-enrollment use `Decision.AUTO_ENROLL` and
@@ -2298,7 +2492,20 @@ finished, so the review flow below becomes reachable only after onboarding compl
 
 1. **Queue**: the Media library (`/media`) lists recordings; its **Needs review**
    filter (`/media?status=needs_review`, where the old `/review` queue URL now
-   redirects) shows the ones awaiting a human ruling.
+   redirects) shows the ones awaiting a human ruling. Home, Media, Runs and
+   Speakers share one rule for what counts
+   (`voxint.adjudication.review_scope`): a run counts only when it is its media
+   item's current run (newest completed, non-archived run by
+   `(created_at, id)`) and the media is not trashed, purged or under
+   `benchmark/`. A newer run still processing or failed supersedes nothing.
+   Superseded runs show as **Older run** on `/runs` and are left out of the
+   Needs attention tab, the `?review=needed` filter and every count; one with
+   open labels is in neither `needed` nor `resolved` (it is not review work).
+   The editor's default run uses the same rule. Speakers' review figures (the
+   TO DO strip, and the unused-voice filter for the waiting sections) use it
+   too. Verification, lifetime statistics and insights pick the current run
+   the same way but keep trashed and benchmark media; only purged media drops
+   out.
 2. **Claim**: claiming a run gives you an exclusive slot for
    `REVIEW_CLAIM_TTL_SECONDS` (default 30 min); a closed tab self-releases
    when the TTL lapses, so the queue never dams. With several operators,
@@ -2447,7 +2654,7 @@ by their per-run claim token.
 | `GET /review/{run_id}` | 302 redirect into the run's media editor (`/media/{media_id}/editor?run=…`) |
 | `POST /review/{run_id}/labels/{label}/decision` | Record a human ruling for a label |
 | `POST /review/{run_id}/labels/{label}/enroll` | Enroll a label's audio as a roster speaker |
-| `GET /review/{run_id}/export.{txt,md,srt,vtt,json}?text=corrected\|raw\|enhanced` | Speaker-attributed transcript export (plain text, Markdown, SubRip, WebVTT, JSON); `txt`/`md` accept `&timestamps=false` for the reading copy; `md` accepts `&style=turns\|blocks` |
+| `GET /review/{run_id}/export.{txt,md,srt,vtt,json}?text=corrected\|raw\|enhanced` | Speaker-attributed transcript export (plain text, Markdown, SubRip, WebVTT, JSON); `txt`/`md` accept `&timestamps=false` for the reading copy; `md` accepts `&style=turns\|blocks`; `txt` accepts `&style=turns\|reading\|clock` |
 | `GET /review/{run_id}/export.rttm` | Diarization RTTM (raw labels, run-UUID file id) |
 | `GET /review/{run_id}/annotations/evidence-pack` | Printable evidence pack for the run's highlights and provenance; repeated `tag=` parameters filter it |
 | `GET /review/{run_id}/annotations/{annotation_id}/export.zip` | One highlight's Markdown quote, JSON provenance manifest, and extracted clip in a ZIP |

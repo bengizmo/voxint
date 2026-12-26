@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session, aliased, sessionmaker
 
 import voxint.adjudication.undo as undo_module
 from tests.integration.conftest import seed_onboarded
-from voxint.adjudication.ledger import ConflictingReplayError, record_decision
+from voxint.adjudication.ledger import ConflictingReplayError, WordRangeError, record_decision
 from voxint.adjudication.resolver import (
     effective_decisions,
     newest_in_scope,
@@ -1208,3 +1208,57 @@ def test_a_relabel_cannot_take_a_key_in_the_undo_namespace(
     with session_factory() as session:
         assert _segment_speaker(session, seeded) == seeded.alice
         assert _compensations(session, seeded) == 0
+
+
+def test_undo_of_a_whole_line_ruling_is_refused_once_the_line_is_split(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """A whole-line ruling is refused on a split line (#833), so its undo,
+    which would write one, is refused too."""
+    seeded = _seed(session_factory)
+    with session_factory() as session:
+        original = _rule(session, seeded, Decision.ASSIGN, speaker_id=seeded.bob)
+        session.add(_cut(seeded.run_id, seeded.segment_id, 2))
+        session.commit()
+        with pytest.raises(UndoDriftError, match="Join it back into one line"):
+            _undo(session, seeded, original.id)
+
+
+def test_retiring_a_range_accepts_only_an_inherit(
+    session_factory: sessionmaker[Session],
+) -> None:
+    seeded = _seed(session_factory, split_at=2)
+    with session_factory() as session, pytest.raises(WordRangeError, match="only an inherit"):
+        record_decision(
+            session, pipeline_run_id=seeded.run_id, diarization_label="S0",
+            decision=Decision.ASSIGN, operator="ben", idempotency_key=uuid.uuid4().hex,
+            speaker_id=seeded.bob, transcript_segment_id=seeded.segment_id,
+            start_word_index=2, end_word_index=4, retires_existing_range=True,
+        )
+
+
+def test_retiring_a_range_needs_an_earlier_ruling_in_that_range(
+    session_factory: sessionmaker[Session],
+) -> None:
+    seeded = _seed(session_factory, split_at=2)
+    with session_factory() as session:
+        _rule(session, seeded, Decision.ASSIGN, speaker_id=seeded.bob, word_range=(0, 2))
+        with pytest.raises(WordRangeError, match="no earlier ruling"):
+            record_decision(
+                session, pipeline_run_id=seeded.run_id, diarization_label="S0",
+                decision=Decision.INHERIT, operator="ben", idempotency_key=uuid.uuid4().hex,
+                transcript_segment_id=seeded.segment_id,
+                start_word_index=2, end_word_index=4, retires_existing_range=True,
+            )
+        # The held range can be retired even though the text no longer derives words.
+        segment = session.get(TranscriptSegment, seeded.segment_id)
+        assert segment is not None
+        segment.enhanced_text = "Hello there, big world!"
+        session.flush()
+        reset = record_decision(
+            session, pipeline_run_id=seeded.run_id, diarization_label="S0",
+            decision=Decision.INHERIT, operator="ben", idempotency_key=uuid.uuid4().hex,
+            transcript_segment_id=seeded.segment_id,
+            start_word_index=0, end_word_index=2, retires_existing_range=True,
+        )
+        assert reset.decision == Decision.INHERIT.value

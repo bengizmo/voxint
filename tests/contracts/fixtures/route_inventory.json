@@ -682,6 +682,12 @@
     ]
   ],
   [
+    "/review/{run_id}/undo/split",
+    [
+      "POST"
+    ]
+  ],
+  [
     "/review/{run_id}/undo/word-mark",
     [
       "POST"

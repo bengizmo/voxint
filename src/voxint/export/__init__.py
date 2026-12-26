@@ -443,6 +443,54 @@ def format_clock(seconds: float) -> str:
     return f"[{total // 3600:02d}:{total // 60 % 60:02d}:{total % 60:02d}]"
 
 
+def format_short_clock(seconds: float) -> str:
+    """``m:ss`` under an hour, ``h:mm:ss`` from one, as the console shows times.
+
+    Floors to the whole second like ``formatTime`` in ``frontend/src/lib/format.ts``,
+    so a clock in a file reads the same as the console's player and lists. Minutes
+    are not zero-padded below an hour (``0:07``, ``12:34``, ``1:01:05``). Where the
+    console prints a dash for a negative offset, an export clamps it to ``0:00``
+    like :func:`format_clock`, since every printed line needs a time.
+    """
+    total = int(max(seconds, 0))
+    hours, minutes, secs = total // 3600, total // 60 % 60, total % 60
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def _one_line(text: str) -> str:
+    """Fold every line break to a space so a value fills one physical line."""
+    return _normalize_line_breaks(text).replace("\n", " ")
+
+
+def to_txt_clock(lines: Sequence[TranscriptLine]) -> str:
+    """The ``clock`` txt profile: ``[m:ss] speaker: text``, one line per segment.
+
+    The start time only, floored by :func:`format_short_clock`, for a person
+    reading along. It is not a timing record: the default txt keeps the
+    bracketed start and end seconds to two decimals. Line breaks inside a
+    speaker or text fold to spaces so each segment stays on one line. No title,
+    and an empty run yields an empty file, as for the default.
+    """
+    body = "\n".join(
+        f"[{format_short_clock(line.start_seconds)}]"
+        f" {_one_line(line.speaker)}: {_turn_body(line.text)}"
+        for line in lines
+    )
+    return body + ("\n" if lines else "")
+
+
+def to_txt_reading(title: str, paragraphs: Sequence[ReadingParagraph]) -> str:
+    """The ``reading`` txt profile: a title line, then untimed speaker turns.
+
+    The title is the recording's name on one line (line breaks folded to
+    spaces, outer whitespace stripped), then a blank line and the same bytes
+    :func:`to_txt_turns` writes without timestamps. A run with no text left is
+    the title line alone.
+    """
+    body = to_txt_turns(paragraphs, timestamps=False)
+    return f"{_one_line(title).strip()}\n" + (f"\n{body}" if body else "")
+
+
 def _turn_body(text: str) -> str:
     """Join non-empty normalized lines with one space for either turn renderer."""
     return " ".join(

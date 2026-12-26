@@ -15,13 +15,8 @@ Two additive tables:
 
 No backfill: renames made before this migration have no history.
 
-Chaining note: this revision is numbered 0075 but revises 0073, the head of the
-branch it was written on. Revision 0074 (#854) is in flight on another branch.
-Once 0074 merges, re-chain this file (``down_revision = "0074"``) before this
-change merges, or alembic will report two heads.
-
 Revision ID: 0075
-Revises: 0073
+Revises: 0074
 Create Date: 2026-12-26 09:00:00.000000
 """
 
@@ -32,7 +27,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
 revision: str = "0075"
-down_revision: str | None = "0073"
+down_revision: str | None = "0074"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

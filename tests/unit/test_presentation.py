@@ -355,6 +355,15 @@ def test_humanize_error(error: str | None, expected: str | None) -> None:
             "Ask an administrator to check the media folder configuration.",
         ),
         (
+            [
+                "protocol_violation: The transcription service sent word timings that "
+                "do not line up with its segments: 1 of 2 segments carry a word count",
+            ],
+            "transcription service sent inconsistent word timings",
+            "No transcript was saved from this attempt. Check that the whisper service "
+            "runs the same Voxint release as the rest of the stack, then retry.",
+        ),
+        (
             ["inference_failed"],
             "model processing failed",
             "Retry once. If it fails again, check the model service logs for details.",

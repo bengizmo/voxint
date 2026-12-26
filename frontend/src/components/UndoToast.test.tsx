@@ -87,6 +87,10 @@ describe("UndoToast", () => {
       { kind: "relabel", decisionId: "dec-1", expiresAt: inMinutes(5) },
       "Segment speaker changed.",
     ],
+    [
+      { kind: "split", segmentId: "seg-1", revision: "rev-1", expiresAt: inMinutes(5) },
+      "Line split.",
+    ],
   ])("labels a %o undo", (undo, text) => {
     setup({ undo });
     expect(screen.getByRole("status").textContent).toContain(text);
@@ -112,6 +116,11 @@ describe("UndoToast", () => {
       { kind: "relabel", decisionId: "dec-3", expiresAt: inMinutes(5) },
       "/review/run-1/undo/relabel",
       { decision_id: "dec-3", nonce: "undo:dec-3" },
+    ],
+    [
+      { kind: "split", segmentId: "seg-1", revision: "rev-1", expiresAt: inMinutes(5) },
+      "/review/run-1/undo/split",
+      { segment_id: "seg-1", revision: "rev-1", nonce: "join:rev-1" },
     ],
   ])(
     "posts a %o undo to its endpoint and hands back the labels",

@@ -3472,25 +3472,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     export_p.add_argument(
         "--style",
-        choices=["turns", "blocks"],
+        choices=["turns", "blocks", "reading", "clock"],
         help=(
-            "Layout for md, or explicit turns for txt (md default: turns; blocks uses a speaker"
-            " heading over a blockquote per segment run; turns assigns"
-            " speakers word by word and writes paragraphs with start clocks;"
-            " txt has no header or Markdown emphasis)"
+            "Layout. md: turns (default) or blocks; blocks uses a speaker"
+            " heading over a blockquote per segment run, turns assigns"
+            " speakers word by word and writes paragraphs with start clocks."
+            " txt: turns (the same paragraphs, no header or Markdown emphasis),"
+            " reading (the recording's name on the first line, then untimed"
+            " turns) or clock (one line per segment with its m:ss start time)."
+            " reading and clock fix their own timing and ignore --no-timestamps."
+            " Without --style, txt keeps the start and end seconds per segment"
         ),
     )
     export_p.add_argument(
         "--drop-fillers",
         action="store_true",
-        help="remove standalone um/uh and friends from md turns or txt --style turns",
+        help="remove standalone um/uh and friends from md turns or txt --style turns/reading",
     )
     export_p.add_argument(
         "--drop-repeats",
         action="store_true",
         help=(
             "remove an immediately repeated word or word pair such as 'the the' from the"
-            " md turns or txt --style turns export"
+            " md turns or txt --style turns/reading export"
         ),
     )
     export_p.add_argument(
@@ -3508,7 +3512,10 @@ def build_parser() -> argparse.ArgumentParser:
         dest="timestamps",
         action="store_false",
         default=True,
-        help="omit timestamps (txt bracket column / md time range; ignored for other formats)",
+        help=(
+            "omit timestamps (txt bracket column / md time range; ignored for other"
+            " formats and for txt --style reading/clock)"
+        ),
     )
     export_p.add_argument("-o", "--output", help="write to PATH instead of stdout")
     export_p.add_argument(

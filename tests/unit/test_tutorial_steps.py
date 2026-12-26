@@ -96,3 +96,11 @@ def test_every_step_has_nonempty_copy() -> None:
         copy = STEP_COPY[step]
         assert copy.title.strip()
         assert copy.body.strip()
+
+
+def test_check_words_says_split_and_clean_up_need_real_word_timings() -> None:
+    """#833: the sample clip has no word timings, so the tour says plainly that
+    Split and Clean up need a real transcription instead of leaving them broken."""
+    body = STEP_COPY[TutorialStep.CHECK_WORDS].body
+    assert "Split and Clean up need word timings from a real transcription" in body
+    assert "own recordings" in body

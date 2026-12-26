@@ -10,7 +10,7 @@ import {
   partition,
   summary,
   TOO_SHORT_REASONS,
-  whyText,
+  whyExplanation,
   type LabelStateShape,
   type RailPartition,
 } from "./speaker-bands";
@@ -390,57 +390,152 @@ describe("summary", () => {
   });
 });
 
-describe("whyText", () => {
-  it("uses the fixed ambiguous explanation without evidence values", () => {
+describe("whyExplanation", () => {
+  const known = { matchDecision: "rejected", candidateSpeakerName: "Ada" } as const;
+
+  // One row per real case: the plain summary a first-time user reads.
+  const table: Array<[string, Partial<LabelStateShape>, string]> = [
+    [
+      "no known people yet",
+      { matchDecision: "ineligible", matchReason: "no_roster" },
+      "When this recording was processed, Voxint didn't know anyone yet, so there was no one to compare this voice with.",
+    ],
+    [
+      "too little speech",
+      { matchReason: "too_little_speech" },
+      "This voice has too little clear speech for Voxint to compare it with the people it knows.",
+    ],
+    [
+      "one known person, named, who does not match",
+      { ...known, matchReason: "below_cosine", matchSimilarity: 0, matchVoteAgreement: 1 },
+      "When this recording was processed, Voxint knew only one person, Ada, and this voice didn't sound like them.",
+    ],
+    [
+      "one known person, unnamed candidate",
+      {
+        matchDecision: "rejected",
+        matchReason: "below_cosine",
+        matchSimilarity: 0.1,
+      },
+      "When this recording was processed, Voxint knew only one person, and this voice didn't sound like them.",
+    ],
+    [
+      "below the match threshold with several people known",
+      { ...known, matchReason: "below_cosine", matchSimilarity: 0.4, matchMargin: 0.2 },
+      "When this recording was processed, this voice didn't sound enough like anyone Voxint knew. The closest was Ada, and that was not close enough to suggest.",
+    ],
+    [
+      "a close second candidate",
+      { ...known, matchReason: "below_margin", matchSimilarity: 0.8, matchMargin: 0.01 },
+      "When this recording was processed, this voice sounded almost as much like another person as it did like Ada, so Voxint didn't guess.",
+    ],
+    [
+      "low agreement across the voice's speech",
+      {
+        ...known,
+        matchReason: "below_vote_agreement",
+        matchSimilarity: 0.8,
+        matchMargin: 0.2,
+        matchVoteAgreement: 0.4,
+      },
+      "When this recording was processed, only part of this voice's speech sounded like Ada, so Voxint didn't guess.",
+    ],
+    [
+      "low agreement without a named candidate",
+      {
+        matchDecision: "rejected",
+        matchReason: "below_vote_agreement",
+        matchSimilarity: 0.8,
+        matchMargin: 0.2,
+        matchVoteAgreement: 0.4,
+      },
+      "When this recording was processed, different parts of this voice's speech sounded like different people, so Voxint didn't guess.",
+    ],
+    [
+      "two known people sound close",
+      { band: "review", candidateSpeakerName: "Ada", matchSimilarity: 0.91, matchMargin: 0.02 },
+      "Two people Voxint knows sound close to this voice. Listen, then choose.",
+    ],
+    [
+      "a match that needs your check",
+      {
+        band: "review",
+        candidatePromptAllowed: true,
+        candidateSpeakerId: "s1",
+        candidateSpeakerName: "Ada",
+        matchDecision: "accepted",
+        matchReason: "accepted",
+        matchSimilarity: 0.8,
+        matchMargin: 0.3,
+      },
+      "This voice sounds like Ada, but not clearly enough for Voxint to name them without your check.",
+    ],
+  ];
+
+  it.each(table)("explains %s in plain words", (_case, overrides, expected) => {
+    expect(whyExplanation(make(overrides))?.summary).toBe(expected);
+  });
+
+  // The roster and gates move on after processing, so every "no match" reason
+  // speaks about that time, never in the present tense (review M1).
+  it.each([
+    "no_roster",
+    "below_cosine",
+    "below_margin",
+    "below_vote_agreement",
+  ])("ties the %s sentence to when the recording was processed", (reason) => {
+    for (const extra of [{}, { matchMargin: 0.2 }, { candidateSpeakerName: "Ada" }]) {
+      const summary = whyExplanation(
+        make({ matchDecision: "rejected", matchReason: reason, matchSimilarity: 0.3, ...extra }),
+      )?.summary;
+      expect(summary).toMatch(/^When this recording was processed, /);
+      expect(summary).not.toMatch(/\bknows\b|so far|won't guess|doesn't sound/);
+    }
+  });
+
+  it("keeps the raw numbers for the Details disclosure", () => {
     expect(
-      whyText(
+      whyExplanation(
+        make({ ...known, matchReason: "below_cosine", matchSimilarity: 0, matchVoteAgreement: 1 }),
+      )?.details,
+    ).toEqual([
+      "Voice similarity: 0.00",
+      "Lead over the next closest person: none, Voxint knew only one person then",
+      "Agreement across this voice's speech: 1.00",
+    ]);
+    expect(
+      whyExplanation(
         make({
-          band: "review",
-          candidateSpeakerName: "Ada",
-          matchSimilarity: 0.91,
-          matchMargin: 0.02,
-        }),
-      ),
-    ).toBe("Two known speakers sound close to this voice. Listen, then choose.");
-  });
-
-  it("returns null without similarity evidence", () => {
-    expect(whyText(make())).toBeNull();
-  });
-
-  it("describes one-speaker evidence without agreement", () => {
-    expect(
-      whyText(make({ bandReason: "Strong match.", cosineConfidence: 0.876, matchMargin: null })),
-    ).toBe(
-      "Strong match. Voice similarity 0.88. Lead over the next closest voice none (only one known speaker).",
-    );
-  });
-
-  it("omits the lead sentence when matching recorded no row", () => {
-    expect(
-      whyText(
-        make({
-          bandReason: "Strong enough to trust on its own.",
-          cosineConfidence: 0.9,
-          matchDecision: null,
-          matchMargin: null,
-        }),
-      ),
-    ).toBe("Strong enough to trust on its own. Voice similarity 0.90.");
-  });
-
-  it("describes match evidence with margin and agreement", () => {
-    expect(
-      whyText(
-        make({
+          ...known,
+          matchReason: "below_margin",
           cosineConfidence: 0.2,
           matchSimilarity: 0.934,
           matchMargin: 0.127,
           matchVoteAgreement: 0.756,
         }),
-      ),
-    ).toBe(
-      "Voice similarity 0.93. Lead over the next closest voice 0.13. Agreement across this voice's speech 0.76.",
+      )?.details,
+    ).toEqual([
+      "Voice similarity: 0.93",
+      "Lead over the next closest person: 0.13",
+      "Agreement across this voice's speech: 0.76",
+    ]);
+  });
+
+  it("says nothing about the roster when matching recorded no row", () => {
+    const why = whyExplanation(
+      make({
+        bandReason: "Strong enough to trust on its own.",
+        cosineConfidence: 0.9,
+        matchDecision: null,
+      }),
     );
+    expect(why).toEqual({
+      summary: "Strong enough to trust on its own.",
+      details: ["Voice similarity: 0.90"],
+    });
+  });
+
+  it("returns null without a reason or evidence", () => {
+    expect(whyExplanation(make())).toBeNull();
   });
 });

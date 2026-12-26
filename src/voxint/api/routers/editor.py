@@ -32,6 +32,7 @@ from voxint.adjudication.transcript import (
     attributed_transcript,
     label_display_name,
 )
+from voxint.adjudication.turns import load_turn_inputs, project_turns, segment_turn_slices
 from voxint.api.annotation_view import annotation_limits, annotations_payload
 from voxint.api.csrf import (
     CSRF_ANNOTATION_TAGS,
@@ -45,6 +46,7 @@ from voxint.api.csrf import (
     mint_csrf_token,
 )
 from voxint.api.editor_query import MediaDetail, media_detail
+from voxint.api.export_menu import ExportMenuFacts, export_menu_facts
 from voxint.api.heard_names_view import heard_name_payloads
 from voxint.api.languages import LANGUAGE_NAMES, language_label
 from voxint.api.palette import PaletteCommand, palette_actions
@@ -69,7 +71,6 @@ from voxint.api.speaker_colors import run_label_universe, speaker_palette
 from voxint.api.speaker_timeline import build_speaker_timeline
 from voxint.api.transcript_view import (
     _transcript_island_props,
-    export_turn_slices,
     speaker_choices,
 )
 from voxint.api.tutorial_view import _tutorial_banner
@@ -176,6 +177,7 @@ def media_detail_page(
     claim_valid = False
     speaker_timeline = None
     assets = None
+    menu_facts: ExportMenuFacts | None = None
 
     if detail.selected_run is not None:
         run_id = detail.selected_run.id
@@ -200,10 +202,15 @@ def media_detail_page(
                 session, selected_run_obj, settings, _get_media_gate(request)
             )
 
+            # One turn walk feeds both the editor's turn notes and the
+            # download menu's unnamed-voice note.
+            turn_states, spans, emissions = load_turn_inputs(session, run_id)
+            turns = project_turns(emissions, spans, turn_states, text=TranscriptText.CORRECTED)
             island_props = _transcript_island_props(
                 session, run_id, lines, palette, capability, settings,
-                export_turns=export_turn_slices(session, run_id),
+                export_turns=segment_turn_slices(turns),
             )
+            menu_facts = export_menu_facts(session, selected_run_obj, emissions, turns)
             island_props["mediaId"] = str(media_id)
             island_props["reviewToken"] = str(token) if claim_valid else None
             island_props["initialProgress"] = {
@@ -359,6 +366,7 @@ def media_detail_page(
             "request": request,
             "detail": detail,
             "enhancement": enhancement,
+            "menu_facts": menu_facts,
             "media_label": media_label,
             "selected_run": selected_run_obj,
             "source_metadata": selected_run_obj.media_item.source_metadata

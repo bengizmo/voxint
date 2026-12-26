@@ -4,7 +4,7 @@ Repo-level contract tests import this module without GPU dependencies; keep it
 pydantic-only. See docs/gpu-contracts.md for the authoritative contract.
 """
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -72,6 +72,13 @@ class Segment(BaseModel):
     suspect: bool = False
     suspect_score: float | None = None
     suspect_span: str | None = None
+    # Additive v1 field (#832): how many consecutive entries of the response's
+    # flat ``words`` list this segment produced, in order. The counts of all
+    # segments add up to ``len(words)``, so the list splits back into segments
+    # exactly. An upgraded service always sends it, 0 for a segment without
+    # word timings; absent on older services. It describes which segment a
+    # word came from, not whether the word's time falls inside the segment.
+    word_count: int | None = Field(default=None, ge=0)
 
 
 class OomRetry(BaseModel):
@@ -100,6 +107,48 @@ class Batching(BaseModel):
     oom_retry: OomRetry | None = None
 
 
+class MissedSpeechWindow(BaseModel):
+    """One packed VAD window as the "possible missed speech" check saw it (#837).
+
+    Times are on the original timeline. ``speech_seconds`` sums the VAD speech
+    chunks packed into the window (faster-whisper's 400 ms speech padding
+    included, the decoder's padding to 30 s not). ``word_count`` counts the
+    words the window's decode produced. ``reasons`` lists the rules that fired,
+    empty for a window that looks fine; ``gap_edges`` names the edge(s) behind
+    ``long_edge_gap``.
+    """
+
+    window_index: int = Field(ge=0)
+    start_seconds: float = Field(ge=0.0, allow_inf_nan=False)
+    end_seconds: float = Field(ge=0.0, allow_inf_nan=False)
+    speech_seconds: float = Field(gt=0.0, allow_inf_nan=False)
+    word_count: int = Field(ge=0)
+    words_per_speech_second: float = Field(ge=0.0, allow_inf_nan=False)
+    lead_gap_seconds: float = Field(allow_inf_nan=False)
+    tail_gap_seconds: float = Field(allow_inf_nan=False)
+    reasons: list[Literal["low_word_rate", "long_edge_gap"]]
+    gap_edges: list[Literal["lead", "tail"]]
+
+
+class MissedSpeechThresholds(BaseModel):
+    min_words_per_speech_second: float
+    min_speech_seconds: float
+    long_edge_gap_seconds: float
+
+
+class MissedSpeech(BaseModel):
+    """The "possible missed speech" check over a prompted batched decode (#837).
+
+    Advisory: it reads the decode and changes nothing in it. ``windows`` lists
+    every packed window in decode order, flagged or not.
+    """
+
+    detector_version: int = Field(ge=1)
+    vad_plan_version: str
+    thresholds: MissedSpeechThresholds
+    windows: list[MissedSpeechWindow]
+
+
 class TranscribeResponse(BaseModel):
     language: str
     # Additive v1 field (#124): faster-whisper's language-detection score for
@@ -125,6 +174,25 @@ class TranscribeResponse(BaseModel):
     # batched (``vad_filter: true``) decode. ``null`` on the non-VAD sequential
     # path, which does not batch; absent on older services.
     batching: Batching | None = None
+    # Additive v1 field (#837): the "possible missed speech" check. Present
+    # ONLY when the request had a non-empty ``initial_prompt`` and
+    # ``vad_filter: true``; otherwise the key is left out entirely (never
+    # ``null``), so an unprompted response is byte-identical to one from a
+    # service without the check. ``response_body`` does the leaving out.
+    missed_speech: MissedSpeech | None = None
+
+
+def response_body(response: TranscribeResponse) -> dict[str, Any]:
+    """The JSON body for ``/v1/transcribe``: the model's dump, with
+    ``missed_speech`` left out when the check did not run (#837).
+
+    Done here rather than with a model serializer, which would blank the
+    response schema in the service's OpenAPI document.
+    """
+    body = response.model_dump(mode="json")
+    if response.missed_speech is None:
+        del body["missed_speech"]
+    return body
 
 
 class HealthResponse(BaseModel):
@@ -153,6 +221,10 @@ class HealthResponse(BaseModel):
     vad_params: dict[str, Any] | None = None
     decode_config_hash: str | None = None
     model_revision: str | None = None
+    # Additive v1 field (#837): the "possible missed speech" check's version
+    # and thresholds. Not part of ``decode_config_hash``: the check reads the
+    # decode and never changes it. Null until the model is loaded.
+    missed_speech_detector: dict[str, Any] | None = None
     # Additive v1 field (hardware-aware processing, W1): optional nested
     # hardware telemetry. Absent on older services; an upgraded service always
     # emits it (GPU tri-state + always-present admission). Consumers tolerate

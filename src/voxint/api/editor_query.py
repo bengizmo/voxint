@@ -14,6 +14,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from voxint.adjudication.review_scope import RunKey, pick_current_runs
 from voxint.db.models import MediaItem, PipelineRun, RunStatus
 
 
@@ -108,8 +109,24 @@ def media_detail(
         else:
             return None
     else:
+        # Default to the media item's current run, the run every review count
+        # uses (adjudication.review_scope), so opening a recording shows the
+        # voices Home and Media counted. Only when every completed run is
+        # archived does the newest archived one open, as before.
+        current = pick_current_runs(
+            RunKey(
+                run_id=r.id,
+                media_item_id=r.media_item_id,
+                status=r.status,
+                archived=r.archived_at is not None,
+                created_at=r.created_at,
+            )
+            for r in runs
+        ).get(media.id)
         for r in runs:
-            if r.status == RunStatus.COMPLETED.value:
+            if (current is not None and r.id == current) or (
+                current is None and r.status == RunStatus.COMPLETED.value
+            ):
                 selected = _to_selected(r)
                 break
 

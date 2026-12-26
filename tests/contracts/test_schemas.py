@@ -24,6 +24,9 @@ class TestWhisperSchemas:
         response = whisper_schemas.TranscribeResponse.model_validate(fixture["response"])
         assert response.suspect_segment_count == 1
         assert response.segments[1].suspect is True
+        # Additive v1 field (#832): counts add up to the flat word list.
+        assert [s.word_count for s in response.segments] == [1, 0]
+        assert sum(s.word_count for s in response.segments) == len(response.words)
 
     def test_unknown_request_field_rejected(self, whisper_schemas: ModuleType) -> None:
         with pytest.raises(ValidationError):

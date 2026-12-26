@@ -570,6 +570,12 @@
     ]
   ],
   [
+    "/review/{run_id}/undo/split",
+    [
+      "POST"
+    ]
+  ],
+  [
     "/review/{run_id}/word-marks",
     [
       "GET"

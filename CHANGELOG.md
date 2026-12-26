@@ -32,6 +32,35 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   `speaker_name_events` history and the `speaker_voice_counter` row, so a
   renamed voice's number is never handed out again. The history keeps run and
   ruling ids without foreign keys, so it never blocks deleting a recording.
+
+- **A split line can be joined back** (#833). Right after a split, a note offers
+  **Undo**, and either piece has **Join back into one line** under the edit box.
+  Joining restores the original line's text and speaker, and resets any speaker
+  given to a piece so a later split (at the same word or another) starts fresh.
+  A join refuses with a reason when the line changed in another tab since you
+  opened it. Database revision 0074 keeps the split table append-only: a join
+  stamps the cut instead of deleting it, and a trigger keeps the cut's own
+  columns unchangeable.
+
+- **Two named plain-text layouts, `reading` and `clock`** (#833). `--style
+  reading` (`?style=reading`) puts the recording's name, as the reading view
+  shows it, on the first line, then the untimed speaker turns with a blank
+  line between them. `--style clock` (`?style=clock`) writes one line per
+  segment starting with its time as the console shows it, such as `[1:05]` or
+  `[1:02:05]`. The reading-copy `.txt` links in the download menu and on the
+  LLM clean-up page use `reading`, and their timed `.txt` links use `clock`.
+  Both work on the console export routes,
+  `voxint export --format txt --style ...` and
+  `/api/v1/runs/{id}/transcript?format=txt&style=...`. They are opt-in: a
+  `txt` export without a style keeps its bracketed start and end seconds byte
+  for byte, and `style=turns` is unchanged. A profile ignores `timestamps` and
+  combines with no other style. `reading` takes the filler and repeat filters;
+  `clock`, like the default, does not. The messages for an unknown `txt` style
+  and a misplaced filter now list the new values
+  (`valid: turns, reading, clock`; `... md turns, txt turns and txt reading
+  only`), and the "cannot place the clean-up marks" refusal writes its times
+  the same way (`1:05` instead of `01:05`).
+
 - **"It's Priya": naming a voice that introduced itself** (#833). When a voice
   says its own name in one of its lines ("Hi, I'm Priya", "My name is Priya
   Sharma", "Hello, this is Priya"), its card in the editor quotes the line and
@@ -48,6 +77,23 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   card shows the quote without the button and says why. A suggestion goes away when its line is
   edited, split or reassigned. The **Speaker name suggestions** setting turns
   it off.
+
+- **"Possible missed speech" marks on vocabulary runs** (#837). With a
+  vocabulary, the transcription model sometimes skips speech in a part of the
+  recording. The whisper service now checks every part of a prompted decode and
+  reports it in an additive `missed_speech` response field, absent on
+  unprompted and sequential decodes so those responses stay byte-identical. The
+  editor marks lines that overlap a part with fewer than 1.5 words per second of
+  detected speech, with a **Listen from** button that plays the part from its
+  start; a flagged part that no line overlaps gets its own note. The run page
+  counts and lists the flagged parts. Measured through the shipped service on
+  one 12 GB GPU with one glossary, the shown rule caught 10 of 14 bad parts with
+  no false flag in 175 on the calibration clips, and 6 of 6 with no false flag
+  in 102 on 8 held-out clips. A second check (long gaps at a part's edges) is
+  recorded but not shown. The check never fails a transcription: if it breaks,
+  the service logs an error and leaves the field out. Nothing changes in the
+  text or exports. `/healthz` lists the check's version and thresholds;
+  `decode_config_hash` and contract `v1` are unchanged.
 
 - **The editor shows where the Markdown export will change speaker inside a
   line** (#742). The Markdown export and the reading view work out speakers
@@ -72,6 +118,30 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   matches more than one voice in the run, in any letter case, is refused as
   ambiguous, `--everywhere` or not. The search index's speaker names follow a
   rename and its undo.
+
+- **"Why no match?" in plain words** (UX audit P10). The editor's explanation
+  is now a sentence built from the same evidence, about the time the
+  recording was processed, for example "When this recording was processed,
+  Voxint knew only one person, Ada, and this voice didn't sound like them." It
+  covers no known people yet, too little speech, a voice below the match
+  threshold, a close second candidate and low agreement across the voice's
+  speech. The raw scores sit under a **Details** disclosure. Matching numbers
+  and thresholds are unchanged.
+
+- **Reviewing a split line** (#833). A new split clears the line's verified
+  mark, since its speakers changed. The review loop now stops on each piece; an
+  earlier piece offers **Next piece**, and the last piece offers **Verify this
+  line (all pieces)**. The counter still counts the line once. A piece's
+  speaker picker reads "Same as the line: <name>" with a **Follow the line's
+  speaker** choice, in place of "speaker: inherit". A piece's text stays
+  read-only, and the editor now says how to change it: join the line back,
+  edit it, then split it again. A whole-line speaker change on a split line is
+  now refused by the server too (the editor already offered only the per-piece
+  pickers there).
+- **The guided tutorial says Split and Clean up need word timings** (#833). Its
+  sample clip has none, so the Check the words step says to try them on your
+  own recordings.
+
 - **The Speakers page no longer shows "N name suggestions to review".** It
   linked to the retired review workbench, which now opens the editor, where
   those stored suggestions (from `voxint enrich names`) were not shown, so the
@@ -107,6 +177,23 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   the line with the word nearest the boundary outlined, scrolled into view.
   The cut still waits for your click. Once the piece has a speaker, the card
   says who it went to and moves on to the voice's next turn.
+- **The download menu fits the recording** (#833). The enhanced downloads
+  show only when this recording has cleaned-up wording, from the language
+  model or your corrections list. A partly cleaned run still offers them. When
+  nothing changed the words, the enhanced copy would only repeat the raw one,
+  so the menu offers the reviewed and raw text and says there is no enhanced
+  version (or that there is none yet, while the run is still working). The
+  reading view's **enhanced** tab follows the same rule. When the transcript
+  and subtitle files would still call someone **Voice 2**, the menu says so
+  and, for anyone who can edit, links to the editor to name them. It says
+  nothing when every voice has a name.
+- **The plain-text reading copy in the download menu is laid out in speaker
+  turns** (#833), with a blank line between paragraphs, the same layout as the
+  Markdown reading copy. The menu link now asks for the `reading` profile
+  (see Added). A `txt` export without a style keeps one line per segment, on
+  every route and in the CLI.
+- **The reading view is titled with the recording's name** (#833), in the page
+  heading and the browser tab, instead of the run's short id.
 
 - **Calmer Runs, Settings, Explore, Home and Speakers pages** (UX audit, second
   batch). With AI clean-up switched off, the Runs page shows one quiet line
@@ -207,6 +294,43 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 - **Undoing a new person's enrollment now honours the undo window.** The
   server accepted an enroll undo at any time after the toast closed; it now
   refuses one past `UNDO_GRACE_SECONDS`, as the other undos do.
+
+- **One rule for "needs review" on Home, Media, Runs and Speakers** (UX audit
+  B1). The pages used to count differently: Home counted every finished run,
+  including the older runs of a recording processed again, while the Media
+  folder badge counted only runs paused for a ruling and so read "all reviewed"
+  over a folder of unreviewed files. Now every page counts one run per
+  recording, the newest one that finished and is not archived, and leaves out
+  recordings in the trash and benchmark media. A newer run still processing or
+  one that failed replaces nothing. On **Runs**, a run that a newer run
+  replaced shows a muted **Older run** in place of "N voices need review", has
+  no **Review** link, and is left out of the **Needs attention** tab (runs of
+  trashed, removed or benchmark recordings say so too). Home's card now reads
+  **recordings to review**. When a re-run failed, Media shows **Latest run
+  failed** beside the earlier run's count, the folder badge counts the file
+  once, and opening the recording shows that earlier run: the editor now opens
+  the run the counts use, never a newer archived one. The rule lives in one
+  module (`voxint.adjudication.review_scope`). Speakers uses it two ways: the
+  review work (the TO DO strip and the voices waiting for a name) leaves out
+  trashed and benchmark recordings as Home does, so a placeholder voice heard
+  only on a trashed recording is hidden with the unused voices. Confirmation,
+  **Known speakers**, lifetime numbers and insights still count every
+  recording that has not been removed, so trashing the recording a person was
+  confirmed on does not unconfirm them. A recording permanently removed from
+  the trash no longer counts: its audio is gone, so a confirmation made only
+  on it no longer makes that person confirmed.
+- **Speakers sections match the TO DO strip** (UX audit B1). "Unnamed voices"
+  held named speakers such as the tutorial's "Jordan Rivera (Tutorial)" and
+  counted differently from "N voices waiting for a name". The page now has
+  **Waiting for a name** (voices still called "Voice N") and **Named, not yet
+  confirmed**, each heading counting its own cards. The TO DO strip keeps its
+  short nudge (5 minutes or more of speech, or saved automatically, up to
+  five) and now names those voices as "N voices to check first".
+- **Home no longer says "Speaker verified" for new speaker rows** (UX audit
+  B1). The feed listed every new speaker row that way, including the voices
+  Voxint saves by itself, so it contradicted Speakers' "0 verified by you". It
+  now reads **Voice saved automatically** or **Speaker added**.
+
 - **Long vocabularies no longer fail long recordings on small GPUs** (#838).
   On the CUDA images, when a batched transcription runs out of GPU memory
   (seen on a 12 GB card shared with the other model services, with a long
@@ -224,6 +348,24 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   (requested and used batch size, attempts, and the first attempt's error
   and time on a retry), stored on the transcribe attempt's stage metrics
   under `asr_batching`. No migration.
+- **Lines next to an overlapping segment keep their word timings** (#832).
+  On the batched path, whisper segments can overlap in time, and a word in the
+  overlap could be placed in the wrong segment. Neither line then had usable
+  word timings, which blocked clean-up anchoring, word marks and word-level
+  splits on 10 of 359 lines (about 3%) across 20 English test recordings, all
+  of them next to an overlap. Each segment in the
+  whisper response now carries an additive `word_count`, the number of entries
+  it added to the flat `words` list, and the transcribe stage cuts the list by
+  those counts, so every segment gets exactly the words whisper produced for
+  it. Nothing else in the response changes (words, text, timings, contract
+  `v1`, `decode_config_hash`). This applies to every new transcription; on the
+  same recordings no other line's words changed.
+  With a whisper service older than this release, words are placed by time
+  as before. Counts that do not add up fail the transcribe stage with
+  **transcription service sent inconsistent word timings** instead of
+  quietly falling back. The method used is stored on the transcribe attempt's
+  stage metrics under `asr_word_partition`. Stored runs are not changed. No
+  migration.
 
 - **Adding media from Home takes one click**. Home's **+ Add media** and
   **Upload a recording** buttons (and the Runs page's **+ Add media**) open

@@ -81,6 +81,9 @@ class TranscriptLine:
     # assignment ONLY when one truly exists, never an inherited speaker dressed up
     # as a child ruling, and "inherit" is selected exactly when this is ``None``.
     word_range_speaker_id: uuid.UUID | None = None
+    # On a split child (issue #833): the speaker the whole line resolves to, which
+    # the child follows when it has no word-range override. ``None`` elsewhere.
+    line_speaker: str | None = None
     # Deterministic domain-pack correction provenance (#83). Carried straight from
     # the segment so the console can show which pack/rule produced each edit. Set
     # on a WHOLE segment only — a split parent's derived children leave these
@@ -298,6 +301,7 @@ def attributed_transcript(
                     word_range_speaker_id=(
                         child_override.speaker_id if child_override is not None else None
                     ),
+                    line_speaker=speaker,
                 )
             )
         else:

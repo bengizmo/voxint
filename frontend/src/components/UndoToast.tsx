@@ -40,7 +40,13 @@ const UNDO_COPY: Record<UndoPayload["kind"], string> = {
   decide: "Decision applied.",
   merge: "Labels merged.",
   relabel: "Segment speaker changed.",
+  split: "Line split.",
 };
+
+// A join's idempotency key, derived from the line revision it joins.
+export function joinNonce(revision: string): string {
+  return `join:${revision}`;
+}
 
 // The undo route and its form fields for each kind. The nonce is derived from
 // the undone action, so a retried click replays instead of undoing twice.
@@ -50,6 +56,14 @@ function undoRequest(undo: UndoPayload): [string, Record<string, string>] {
   }
   if (undo.kind === "name") {
     return ["name", { event_id: undo.eventId, nonce: `undo:${undo.eventId}` }];
+  }
+  if (undo.kind === "split") {
+    // The same nonce as the line's own "Join back" control: one join per
+    // revision, whichever control sends it.
+    return [
+      "split",
+      { segment_id: undo.segmentId, revision: undo.revision, nonce: joinNonce(undo.revision) },
+    ];
   }
   if (undo.kind === "merge") {
     return [

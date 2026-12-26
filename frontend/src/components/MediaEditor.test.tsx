@@ -61,6 +61,7 @@ const player = vi.hoisted(() => ({
   // A transcript line or waveform-region click selects through this.
   onSegmentSelect: undefined as ((index: number) => boolean | void) | undefined,
   splitFocus: null as TranscriptPlayerProps["splitFocus"],
+  onSplitAt: undefined as TranscriptPlayerProps["onSplitAt"],
   reassignGroups: undefined as TranscriptPlayerProps["reassignGroups"],
 }));
 vi.mock("./TranscriptPlayer", async () => {
@@ -74,6 +75,7 @@ vi.mock("./TranscriptPlayer", async () => {
       player.highlightLabels = props.highlightLabels ?? null;
       player.onSegmentSelect = props.onSegmentSelect;
       player.splitFocus = props.splitFocus ?? null;
+      player.onSplitAt = props.onSplitAt;
       player.reassignGroups = props.reassignGroups;
       useImperativeHandle(props.ref, () => ({
         pausePlayback: player.pausePlayback,
@@ -1379,5 +1381,238 @@ describe("a voice with no line of its own (audit B3)", () => {
       segmentIndex: 0, sourceSegmentId: "seg-0", suggestedIndex: 1,
     }));
     expect(apiFetch.mock.calls.some(([url]) => url === "/review/run/segments/seg-0/words")).toBe(true);
+  });
+});
+
+describe("split lines (#833)", () => {
+  const pieces = [
+    {
+      ...segments[0], text: "Hello there", wordStart: 0, wordEnd: 2,
+      lineSpeaker: "Alice", splitRevision: "rev-1",
+    },
+    {
+      ...segments[0], start: 0.5, text: "big world", reviewTarget: false,
+      wordStart: 2, wordEnd: 4, lineSpeaker: "Alice", splitRevision: "rev-1",
+    },
+    segments[1],
+  ] satisfies Segment[];
+  const joined = [{ ...segments[0], text: "Hello there big world" }, segments[1]];
+
+  function renderSplit(lines: Segment[] = pieces) {
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio"
+      segments={lines}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 2 }}
+      lowConfidenceThreshold={0.5}
+      reviewToken="claim"
+      claimCsrf="claim-csrf"
+      initialProgress={{ verified: 0, total: 2 }}
+      speakers={[{ id: "alice", displayName: "Alice" }, { id: "bob", displayName: "Bob" }]}
+      labelStates={defaultLabelStates}
+    />);
+  }
+
+  function respond(json: unknown) {
+    vi.mocked(apiFetch).mockResolvedValueOnce({ json: async () => json } as unknown as Response);
+  }
+
+  it("keeps a piece's words read-only and says how to change them", () => {
+    renderSplit();
+    expect(editBox().disabled).toBe(true);
+    expect(screen.getByRole("note").textContent).toContain(
+      "To change its words, join it back into one line, edit it, then split it again.",
+    );
+    expect(screen.getByRole("button", { name: "Join back into one line" })).toBeTruthy();
+  });
+
+  it("moves to the next piece instead of verifying an earlier one", async () => {
+    renderSplit();
+    expect(player.cursorIndex).toBe(0);
+    expect(screen.getByRole("note").textContent).toContain("verify the line from its last piece");
+    fireEvent.click(screen.getByRole("button", { name: /^Next piece/ }));
+    await waitFor(() => expect(player.cursorIndex).toBe(1));
+    fireEvent.keyDown(document.body, { key: "v" });
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
+    expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe("/review/run/segments/seg-0/verify");
+  });
+
+  it("never posts a verify from the verify key on an earlier piece", async () => {
+    renderSplit();
+    fireEvent.keyDown(document.body, { key: "v" });
+    await waitFor(() => expect(player.cursorIndex).toBe(1));
+    expect(apiFetch).not.toHaveBeenCalled();
+  });
+
+  it("offers Verify for the whole line on its last piece", async () => {
+    renderSplit();
+    act(() => { player.onSegmentSelect?.(1); });
+    const verify = await screen.findByRole("button", { name: /^Verify this line \(all pieces\)/ });
+    expect(screen.getByRole("note").textContent).not.toContain("last piece");
+    respond({
+      segmentId: "seg-0", verified: true, corrected: false, text: "",
+      progress: { verified: 1, total: 2 },
+    });
+    fireEvent.click(verify);
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
+    expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe("/review/run/segments/seg-0/verify");
+    // One line verified, counted once although it has two pieces.
+    await waitFor(() =>
+      expect(document.querySelector(".progress-wrap")?.textContent).toContain("1 of 2"),
+    );
+  });
+
+  it("joins the line back with its revision and keeps the cursor on it", async () => {
+    renderSplit();
+    act(() => { player.onSegmentSelect?.(1); });
+    respond({
+      segments: joined, progress: { verified: 0, total: 2 }, labels: defaultLabelStates,
+      joined: true,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Join back into one line" }));
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
+    expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe("/review/run/undo/split");
+    const sent = body();
+    expect(sent.get("segment_id")).toBe("seg-0");
+    expect(sent.get("revision")).toBe("rev-1");
+    expect(sent.get("nonce")).toBe("join:rev-1");
+    expect(sent.get("csrf_token")).toBe("claim-csrf");
+    expect(await screen.findByText("Joined back into one line.")).toBeTruthy();
+    expect(player.cursorIndex).toBe(0);
+    expect(editBox().disabled).toBe(false);
+  });
+
+  it("shows why a stale join was refused and reloads the line", async () => {
+    renderSplit();
+    vi.mocked(apiFetch).mockRejectedValueOnce(
+      new ApiError(409, "This line changed since you opened it. Reload, then join it again."),
+    );
+    respond({ segments: pieces, progress: { verified: 0, total: 2 }, labels: defaultLabelStates });
+    fireEvent.click(screen.getByRole("button", { name: "Join back into one line" }));
+    expect(await screen.findByText(/This line changed since you opened it/)).toBeTruthy();
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(apiFetch).mock.calls[1][0]).toBe("/review/run/labels");
+  });
+
+  it("offers undo after a split and joins through it", async () => {
+    renderSplit(segments);
+    const expiresAt = new Date(Date.now() + 300_000).toISOString();
+    respond({
+      segments: [pieces[0], pieces[1], segments[1]],
+      progress: { verified: 0, total: 2 },
+      undo: { kind: "split", segmentId: "seg-0", revision: "rev-1", expiresAt },
+    });
+    act(() => { player.onSplitAt?.("seg-0", 2); });
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
+    const splitBody = body();
+    expect(splitBody.get("word_index")).toBe("2");
+    expect(splitBody.get("nonce")?.length).toBeGreaterThanOrEqual(8);
+    expect(await screen.findByText("Line split.")).toBeTruthy();
+    respond({ segments: joined, progress: { verified: 0, total: 2 }, labels: defaultLabelStates });
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(apiFetch).mock.calls[1][0]).toBe("/review/run/undo/split");
+    const undoBody = new URLSearchParams(String(vi.mocked(apiFetch).mock.calls[1][1]?.body));
+    expect(undoBody.get("nonce")).toBe("join:rev-1");
+    expect(undoBody.get("revision")).toBe("rev-1");
+    await waitFor(() => expect(screen.queryByText("Line split.")).toBeNull());
+    expect(player.cursorIndex).toBe(0);
+  });
+});
+
+describe("split lines after review (#833)", () => {
+  const pieces = [
+    { ...segments[0], text: "Hello there", wordStart: 0, wordEnd: 2, lineSpeaker: "Alice", splitRevision: "rev-1" },
+    { ...segments[0], start: 0.5, text: "big world", reviewTarget: false, wordStart: 2, wordEnd: 4, lineSpeaker: "Alice", splitRevision: "rev-1" },
+    segments[1],
+  ] satisfies Segment[];
+
+  function renderLines(lines: Segment[]) {
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio" segments={lines}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 2 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim" claimCsrf="claim-csrf"
+      initialProgress={{ verified: 0, total: 2 }}
+      speakers={[{ id: "alice", displayName: "Alice" }]}
+      labelStates={defaultLabelStates}
+    />);
+  }
+  function respond(json: unknown) {
+    vi.mocked(apiFetch).mockResolvedValueOnce({ json: async () => json } as unknown as Response);
+  }
+  function status(): string {
+    return Array.from(document.querySelectorAll(".visually-hidden[role=status]"))
+      .map((el) => el.textContent).join("");
+  }
+
+  it("says so when a stale split toast finds the line split again", async () => {
+    renderLines(segments);
+    const expiresAt = new Date(Date.now() + 300_000).toISOString();
+    respond({
+      segments: pieces, progress: { verified: 0, total: 2 },
+      undo: { kind: "split", segmentId: "seg-0", revision: "rev-1", expiresAt },
+    });
+    act(() => { player.onSplitAt?.("seg-0", 2); });
+    expect(await screen.findByText("Line split.")).toBeTruthy();
+    respond({
+      segments: pieces, progress: { verified: 0, total: 2 }, labels: defaultLabelStates,
+      joined: false,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() =>
+      expect(status()).toBe("This line was split again since, so it was not joined."),
+    );
+    act(() => { player.onSegmentSelect?.(2); });
+    await waitFor(() => expect(status()).toBe(""));
+  });
+
+  it("keeps Split off on a split line whose pieces can't be shown", () => {
+    renderLines([{ ...segments[0], text: "Hello there, big world!", splitRevision: "rev-9" }, segments[1]]);
+    const split = screen.getByRole("button", { name: "Split" }) as HTMLButtonElement;
+    expect(split.disabled).toBe(true);
+  });
+
+  it("does not announce a join the server reports did not happen", async () => {
+    renderLines(pieces);
+    respond({
+      segments: pieces, progress: { verified: 0, total: 2 }, labels: defaultLabelStates,
+      joined: false,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Join back into one line" }));
+    await waitFor(() =>
+      expect(status()).toBe("This line was split again since, so it was not joined."),
+    );
+    expect(status()).not.toContain("Joined back");
+    // Moving on to another line shows nothing left over from the join.
+    act(() => { player.onSegmentSelect?.(2); });
+    await waitFor(() => expect(status()).toBe(""));
+  });
+
+  it("leaves no join status behind after a refused join", async () => {
+    renderLines(pieces);
+    vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(409, "This line changed since you opened it."));
+    respond({ segments: pieces, progress: { verified: 0, total: 2 }, labels: defaultLabelStates });
+    fireEvent.click(screen.getByRole("button", { name: "Join back into one line" }));
+    await screen.findByText(/This line changed since you opened it/);
+    act(() => { player.onSegmentSelect?.(2); });
+    await waitFor(() => expect(status()).toBe(""));
+  });
+
+  it("offers Join on a split line that renders whole after its text changed", async () => {
+    const stuck = [{ ...segments[0], text: "Hello there, big world!", splitRevision: "rev-9" }, segments[1]];
+    renderLines(stuck);
+    expect(editBox().disabled).toBe(true);
+    expect(screen.getByRole("note").textContent).toContain("its pieces can't be shown");
+    expect(screen.queryByRole("button", { name: "Assign a speaker to this whole segment" })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Verify/ }).textContent).toMatch(/^Verify/);
+    respond({
+      segments: [{ ...stuck[0], splitRevision: null }, segments[1]],
+      progress: { verified: 0, total: 2 }, labels: defaultLabelStates, joined: true,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Join back into one line" }));
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
+    expect(body().get("revision")).toBe("rev-9");
+    // The text did not change, so the status is set directly and stays.
+    await waitFor(() => expect(status()).toBe("Joined back into one line."));
+    expect(editBox().disabled).toBe(false);
   });
 });

@@ -112,6 +112,9 @@ same contract.
     versions, VAD params + plan version), `vad_plan_version`, `vad_params`, and `model_revision`
     (the pinned HF snapshot). It never hashes weights per request; it exists so
     two deployments are distinguishable and a numerics change is visible.
+    Beside it, `missed_speech_detector` (#837) lists the "possible missed
+    speech" check's `detector_version` and thresholds. It is not part of the
+    digest, because the check reads the decode and never changes it.
   - **pyannote only** additionally carries a `checkpoint_fingerprint` (#125),
     populated once the model is loaded (`null` while `degraded`). It is a weight
     identity, not a pipeline identity: a digest over the two actually-loaded
@@ -335,7 +338,8 @@ Response:
       "confidence": 0.95,
       "suspect": false,
       "suspect_score": null,
-      "suspect_span": null
+      "suspect_span": null,
+      "word_count": 1
     }
   ],
   "words": [
@@ -432,13 +436,131 @@ Response:
   once at load, and is observed before the attempt, so it stays a stable
   "which deployment answered" key. The per-request `batching` object is what
   records that a given transcript came from the smaller batch.
+- `missed_speech` (additive v1 field, #837): the "possible missed speech"
+  check. **Present only when the request had a non-empty `initial_prompt` and
+  `vad_filter: true`.** Otherwise the key is left out entirely (never `null`),
+  so an unprompted or sequential response is byte-identical to one from a
+  service without the check (pinned on both engines by
+  `tests/contracts/test_whisper_missed_speech.py`, against FastAPI's own render
+  of the pre-#837 `response_model` route). That identity rests on the service's
+  `fastapi==0.104.1` pin: the endpoint now renders with `JSONResponse`
+  (`json.dumps`), which is what 0.104.1 uses for `response_model` too, while
+  newer FastAPI releases serialize `response_model` with pydantic's JSON writer
+  and spell some floats differently (measured under fastapi 0.168: `1e-7`
+  against `1e-07`). Bumping the pin means re-checking the bytes; a contract test
+  fails until then. The check reads the decode
+  and changes nothing in it: contract `v1` and `decode_config_hash` are
+  unchanged. It exists because a vocabulary prompt can make the batched decoder
+  return far less text than a VAD window holds (skipped window starts, prompt
+  echoes, loops, near-empty output); no threshold on the batched path catches
+  this, and the unprompted decode of the same audio is unaffected.
+
+  ```json
+  "missed_speech": {
+    "detector_version": 1,
+    "vad_plan_version": "fw-1.2.1-batched-v1",
+    "thresholds": {"min_words_per_speech_second": 1.5, "min_speech_seconds": 3.0,
+                   "long_edge_gap_seconds": 3.0},
+    "windows": [
+      {"window_index": 0, "start_seconds": 0.0, "end_seconds": 22.99,
+       "speech_seconds": 22.352, "word_count": 23, "words_per_speech_second": 1.029,
+       "lead_gap_seconds": 12.66, "tail_gap_seconds": 0.492,
+       "reasons": ["low_word_rate", "long_edge_gap"], "gap_edges": ["lead"]}
+    ]
+  }
+  ```
+
+  | Field | Meaning |
+  |---|---|
+  | `windows` | Every packed VAD window, in decode order, flagged or not (so a later corpus can count misses and re-score other thresholds from stored runs). |
+  | `start_seconds`, `end_seconds` | The window's span on the original timeline: the first packed speech chunk's start to the last one's end. |
+  | `speech_seconds` | The summed duration of the speech chunks packed into the window (`chunks_metadata["duration"]`). faster-whisper's 400 ms `speech_pad_ms` is already inside those chunks (`get_speech_timestamps` applies it); the decoder's padding to 30 s is not counted. |
+  | `word_count` | Words the window's decode produced (its segments' `words`), from the attempt that produced the transcript. |
+  | `lead_gap_seconds`, `tail_gap_seconds` | Window start to first word, last word to window end. Both equal the window span when there are no words. |
+  | `reasons` | `low_word_rate`: `speech_seconds >= 3.0` and `word_count / speech_seconds < 1.5`. `long_edge_gap`: a gap `> 3.0` s, with the edge(s) in `gap_edges`. Empty for a window that looks fine. |
+
+  Windows are matched to segments by faster-whisper's `seek`
+  (`int(window offset * 100)`, stamped by `BatchedInferencePipeline.forward`).
+  The `ct2` engine runs the check on the plan it decoded; `ct2-legacy`, whose
+  pipeline keeps its plan to itself, decodes the audio and runs the same VAD
+  again (`build_vad_plan`, byte-identical by the VADPlan gate), on prompted
+  requests only. After an out-of-memory retry (#838) the check sees only the
+  retry's segments.
+
+  The check is advisory and never fails a decode. Any failure inside it (a
+  segment whose `seek` names no window, the legacy engine's second audio decode
+  or VAD pass, a detector bug, or a result the response schema rejects) is
+  logged at error level and the field is left out, so the response is the full
+  transcription with no `missed_speech` key. No separate "failed" status is
+  sent: an absent field already means "no check, nothing flagged" to the app,
+  and the error log carries the cause. The detector itself stays strict about a
+  `seek` it cannot place, so it never reports flags for the wrong audio; a
+  contract test ties that stamping to the pinned faster-whisper release.
+
+  Measured through the shipped service on the release image (one 12 GB GPU,
+  large-v2 int8, batch 16, one 15-term glossary). A window is bad when the
+  glossary decode has fewer than 80% of the unprompted decode's words in it.
+
+  | Set | Clips | Windows | Bad | `low_word_rate` caught | False flags |
+  |---|---|---|---|---|---|
+  | Calibration | 9 | 189 | 14 | 10 | 0 of 175 |
+  | Held out | 8 | 108 | 6 | 6 | 0 of 102 |
+
+  `long_edge_gap` caught 10 of 14 with 2 false flags on the calibration set and
+  6 of 6 with 1 false flag on the held-out set. An earlier version of this table
+  reported 11 held-out clips. Three of them were byte copies of other clips,
+  one of them a calibration clip, so the counts above leave them out. Unprompted responses carried no
+  `missed_speech` key on every clip. The fixture
+  `tests/contracts/fixtures/whisper_missed_speech_windows.json` holds the
+  calibration set's per-window numbers from an earlier offline analysis that
+  assigned words to windows by time (13 bad windows there); it pins the
+  thresholds, not the shipped word assignment. The review console shows
+  `low_word_rate` only; `long_edge_gap` is recorded until a larger corpus has
+  scored it. Changing a threshold or a rule bumps `detector_version`.
+  `/healthz` lists the version and thresholds under `missed_speech_detector`,
+  outside the digest.
+
+  Voxint's ASR client parses the field strictly when present, except that a
+  reason or edge value it does not know is dropped and the known ones are kept,
+  so a newer service's added reason does not cost an older app its flags. A
+  malformed field (including a number too large for a float) never fails the
+  transcription: it is logged and stored as
+  `{"v": 1, "status": "malformed", "error": ...}`, and nothing is flagged. A
+  well-formed one is stored whole under `asr_missed_speech` in the transcribe
+  attempt's stage metrics (no migration). The editor marks lines by time overlap
+  with the shown windows when it renders, so splits and merges keep the marks,
+  and lists on its own any flagged window that no line overlaps.
 - Word timestamps are always requested from the model; `words` may still be
   empty when the model yields none (e.g. pure silence). Since #59 the pipeline
-  consumes this flat list (it was previously dropped at the ASR client),
-  buckets each word into its segment by maximum temporal overlap, and stores
-  the result as a nullable `words` JSONB column on `transcript_segments`. This
-  is derived detail beside the immutable ASR text/interval, not a numerics
-  contract of its own, so it carries no parity gate.
+  consumes this flat list (it was previously dropped at the ASR client) and
+  stores each segment's share as a nullable `words` JSONB column on
+  `transcript_segments`. This is derived detail beside the immutable ASR
+  text/interval, not a numerics contract of its own, so it carries no parity
+  gate.
+- `segments[].word_count` (additive v1 field, #832): how many consecutive
+  entries of `words` the segment produced, in order. It is counted in the same
+  loop that builds `words`, on both engines, so the counts always add up to
+  `len(words)`, and a segment without word timings sends `0`. It says which
+  segment a word came from, not whether the word's time falls inside the
+  segment: on the batched path, restored segments can overlap in time. The
+  transcribe stage checks only that the counts add up; that each count is cut
+  in the right place is the service's guarantee, pinned by
+  `tests/contracts/test_whisper_segment_word_count.py`. Older services omit it. Adding it
+  changed nothing else in the response (`words`, texts, timings, contract
+  `v1`, `decode_config_hash`); the ct2-legacy replay
+  (`tests/parity/test_whisper_ct2_legacy_replay.py`) still compares the
+  oracle fields unchanged and checks the counts separately.
+
+  Voxint's transcribe stage cuts `words` by these counts when every segment
+  carries one and they add up. When no segment carries one (a service older
+  than #832) it falls back to the #59 placement: each word joins the segment it
+  overlaps most in time, ties going to the nearest, then the earlier, segment.
+  Counts on only some segments, or counts that do not add up, are a contract
+  violation: the stage fails (`protocol_violation`, not retried) and stores
+  nothing. A negative or non-integer count is rejected by the client. Which
+  method placed the words is recorded under `asr_word_partition` in the
+  transcribe attempt's stage metrics
+  ([operations.md](operations.md#how-word-timings-are-placed-issue-832)).
 - `transcript` is the segment texts joined with single spaces, verbatim.
 - `confidence` values are `exp(avg_logprob)` clamped to [0, 1]; segment
   `confidence` is `null` when the model provides no logprob; the top-level
