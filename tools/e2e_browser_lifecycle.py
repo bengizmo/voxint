@@ -64,6 +64,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from voxint.adjudication.ledger import record_decision
 from voxint.adjudication.resolver import effective_decisions
 from voxint.adjudication.review_state import verified_progress
+from voxint.adjudication.splits import ACTIVE_CUT
 from voxint.app_settings import complete_onboarding
 from voxint.clients.llm import enhanced_size_ceiling
 from voxint.db.models import (
@@ -970,7 +971,12 @@ class Expectation:
     Editor-specific (Phase 6a, #157 — all optional, backward compatible):
 
     ``split_parent_indexes`` — segment_index values expected to have at least
-    one ``SegmentSplitBoundary``; segments NOT listed here must have none.
+    one active (not joined) ``SegmentSplitBoundary``; segments NOT listed here
+    must have none. A joined cut (``joined_at`` set) is history and is ignored
+    here, using the product's own ``ACTIVE_CUT`` predicate.
+    ``joined_parent_indexes`` — ``None`` (key absent) skips the check; a list is
+    exact: segment_index values that must carry at least one joined cut, so a
+    split-then-join lane is told apart from a lane whose split never wrote.
     ``expected_annotations`` — exact ``TranscriptAnnotation`` count for the run
     (``None`` skips the check; default ``None``).
 
@@ -986,6 +992,7 @@ class Expectation:
     corrections: dict[int, str]
     progress: tuple[int, int]
     split_parent_indexes: frozenset[int] = frozenset()
+    joined_parent_indexes: frozenset[int] | None = None
     expected_annotations: int | None = None
     label_rulings: dict[str, tuple[str, str | None]] | None = None
 
@@ -1020,6 +1027,15 @@ class Expectation:
         split_idxs = [_strict_index(i, "a split parent index") for i in raw_splits]
         if len(set(split_idxs)) != len(split_idxs):
             raise ValueError("split_parent_indexes contains duplicates")
+        raw_joined = data.get("joined_parent_indexes")
+        joined_idxs: frozenset[int] | None = None
+        if raw_joined is not None:
+            if not isinstance(raw_joined, list):
+                raise ValueError("joined_parent_indexes must be a list of integers")
+            joined_list = [_strict_index(i, "a joined parent index") for i in raw_joined]
+            if len(set(joined_list)) != len(joined_list):
+                raise ValueError("joined_parent_indexes contains duplicates")
+            joined_idxs = frozenset(joined_list)
         raw_annot = data.get("expected_annotations")
         if raw_annot is not None and (
             isinstance(raw_annot, bool) or not isinstance(raw_annot, int) or raw_annot < 0
@@ -1067,6 +1083,7 @@ class Expectation:
                 _strict_index(prog["total"], "progress.total"),
             ),
             split_parent_indexes=frozenset(split_idxs),
+            joined_parent_indexes=joined_idxs,
             expected_annotations=raw_annot,
             label_rulings=label_rulings,
         )
@@ -1120,26 +1137,53 @@ def reconcile_run(session: Session, run_id: uuid.UUID, expect: Expectation) -> l
     if got_progress != expect.progress:
         problems.append(f"progress={got_progress}, expected {expect.progress}")
 
-    split_rows = (
+    # Every cut row, active or joined, must belong to a segment of this run.
+    # Only active cuts make pieces: a join keeps the row and stamps joined_at
+    # (revision 0074), so a joined cut is history, not a split. ACTIVE_CUT is the
+    # product's own predicate, so the verifier cannot drift from it.
+    all_split_rows = (
         session.query(SegmentSplitBoundary)
         .filter(SegmentSplitBoundary.pipeline_run_id == run_id)
         .all()
     )
-    split_parent_ids = {row.parent_segment_id for row in split_rows}
+    active_ids = {
+        row_id
+        for (row_id,) in session.query(SegmentSplitBoundary.id).filter(
+            SegmentSplitBoundary.pipeline_run_id == run_id, ACTIVE_CUT
+        )
+    }
     seg_id_to_index = {seg.id: seg.segment_index for seg in segments}
-    unmappable = split_parent_ids - seg_id_to_index.keys()
+    unmappable = {row.parent_segment_id for row in all_split_rows} - seg_id_to_index.keys()
     if unmappable:
         problems.append(
             f"split rows reference parent segment IDs not in this run: "
             f"{sorted(str(s) for s in unmappable)}"
         )
-    got_split_indexes = {seg_id_to_index[sid] for sid in split_parent_ids if sid in seg_id_to_index}
+    got_split_indexes = {
+        seg_id_to_index[row.parent_segment_id]
+        for row in all_split_rows
+        if row.id in active_ids and row.parent_segment_id in seg_id_to_index
+    }
     missing_splits = expect.split_parent_indexes - got_split_indexes
     if missing_splits:
         problems.append(f"expected splits on segments {sorted(missing_splits)} but none found")
     extra_splits = got_split_indexes - expect.split_parent_indexes
     if extra_splits:
         problems.append(f"unexpected splits on segments {sorted(extra_splits)}")
+    if expect.joined_parent_indexes is not None:
+        got_joined_indexes = {
+            seg_id_to_index[row.parent_segment_id]
+            for row in all_split_rows
+            if row.id not in active_ids and row.parent_segment_id in seg_id_to_index
+        }
+        missing_joins = expect.joined_parent_indexes - got_joined_indexes
+        if missing_joins:
+            problems.append(
+                f"expected joined cuts on segments {sorted(missing_joins)} but none found"
+            )
+        extra_joins = got_joined_indexes - expect.joined_parent_indexes
+        if extra_joins:
+            problems.append(f"unexpected joined cuts on segments {sorted(extra_joins)}")
 
     if expect.expected_annotations is not None:
         got_annot = (
