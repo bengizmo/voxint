@@ -53,8 +53,8 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   start; a flagged part that no line overlaps gets its own note. The run page
   counts and lists the flagged parts. Measured through the shipped service on
   one 12 GB GPU with one glossary, the shown rule caught 10 of 14 bad parts with
-  no false flag in 175 on the calibration clips, and 8 of 9 with no false flag
-  in 161 on 11 held-out clips. A second check (long gaps at a part's edges) is
+  no false flag in 175 on the calibration clips, and 6 of 6 with no false flag
+  in 102 on 8 held-out clips. A second check (long gaps at a part's edges) is
   recorded but not shown. The check never fails a transcription: if it breaks,
   the service logs an error and leaves the field out. Nothing changes in the
   text or exports. `/healthz` lists the check's version and thresholds;
