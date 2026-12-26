@@ -80,6 +80,31 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   languages get built-in lists once native speakers have reviewed them.
 
 ### Fixed
+- **The macOS native preview now comes back after a restart** (#68). Its
+  `launchd` files lived in `~/.voxint-native/run/` and `~/.voxint-metal/run/`,
+  which macOS does not load at login, so after a restart or log-out nothing
+  started again. `up` now installs them in `~/Library/LaunchAgents/` (labels
+  `com.voxint.native.*` and `com.voxint.metal.*`, each file marked as Voxint's),
+  so the stack starts at the next login, and `down` removes them so a stopped
+  stack stays stopped. Re-running `up` replaces the files and deletes the old
+  ones under `run/`. The core-service files no longer hold the database
+  password or console secrets: each service reads them from
+  `~/.voxint-native/run/<service>.env` (mode 0600). `status` and `doctor` say
+  whether Voxint will start again after a restart. Existing previews: run `up`
+  once after updating. Because the stack now starts by itself at login, the
+  API, worker and beat refuse to start (and log why) when the checkout carries
+  database changes `up` has not applied yet, for example after a `git pull`.
+  The maintenance Postgres that `restore` and `upgrade-db` run is never a login
+  agent, and `up` refuses to start after an interrupted `upgrade-db` or
+  `restore --fresh`, naming the command that finishes the job. `down` exits
+  non-zero, and keeps the agent, for a service that will not stop.
+- **The macOS native preview no longer needs Node for a release checkout.** When
+  the checkout's `frontend/` matches the release tag for its version, `setup`
+  stages the prebuilt review console from that release's PyPI wheel, fetched
+  from PyPI only (your own uv index settings are ignored) and checked file by
+  file before the console is swapped in, so a failed copy leaves the previous
+  console working. A development checkout whose console code differs is still
+  built with Node 22, and `doctor` says which case applies.
 - **Adding media from Home takes one click**. Home's **+ Add media** and
   **Upload a recording** buttons (and the Runs page's **+ Add media**) open
   `/media?add=upload`, which renders the upload area already open, with or

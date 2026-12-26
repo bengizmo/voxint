@@ -12,10 +12,14 @@
 # prove the native lifecycle end-to-end before any dependency is removed.
 #
 #   setup                 brew-install the datastore binaries, create the core
-#                         venv, initdb a PRIVATE cluster, generate secrets
+#                         venv, stage the review console (prebuilt from the
+#                         release wheel when frontend/ matches it, else built
+#                         with Node), initdb a PRIVATE cluster, generate secrets
 #   up | down             start/stop the whole core stack under launchd
 #                         (KeepAlive restarts a crashed service -- the native
-#                         equivalent of the containers' restart policy). `up`
+#                         equivalent of the containers' restart policy; the
+#                         agents in ~/Library/LaunchAgents bring it back at the
+#                         next login after a restart, until `down`). `up`
 #                         provisions the role/db/extension and runs
 #                         `alembic upgrade head` BEFORE starting api/worker,
 #                         reproducing compose's migrate gate.
@@ -38,6 +42,10 @@
 #
 # Layout (override the root with VOXINT_NATIVE_HOME):
 #   $HOME/.voxint-native/{venv,pgdata,logs,run,backups,state.env}
+# plus one launchd agent per service in $HOME/Library/LaunchAgents
+# (com.voxint.native.<svc>.plist), so launchd starts the stack again at the next
+# login after a restart. `up` writes them; `down` removes them. They carry no
+# secrets: each service reads its env from run/<svc>.env (0600).
 #
 # A launcher-managed PRIVATE Postgres+Redis is the default: brew provides the
 # binaries, but the cluster + data live under VOXINT_NATIVE_HOME on their own
@@ -72,7 +80,7 @@ VOXINT_NATIVE_HOME=${VOXINT_NATIVE_HOME:-$HOME/.voxint-native}
 # Transcript semantic-search (issue #121) MiniLM ONNX weights. The Docker image
 # bakes them; a native install fetches the minilm-onnx-v1 asset. The embedder
 # reads these via raw os.getenv (NOT the .env-backed Settings), so they must be
-# in the process env -- baked into the api/worker/beat plists below. Convention
+# in the process env -- written into the api/worker/beat env files below. Convention
 # path under the native home; operator-overridable for a shared/alternate copy.
 NATIVE_MINILM_ONNX_PATH=${VOXINT_NATIVE_MINILM_ONNX_PATH:-$VOXINT_NATIVE_HOME/models/minilm/model.onnx}
 NATIVE_MINILM_TOKENIZER_PATH=${VOXINT_NATIVE_MINILM_TOKENIZER_PATH:-$VOXINT_NATIVE_HOME/models/minilm/tokenizer.json}
@@ -82,9 +90,16 @@ NATIVE_MINILM_TOKENIZER_PATH=${VOXINT_NATIVE_MINILM_TOKENIZER_PATH:-$VOXINT_NATI
 NATIVE_DATASTORES="postgres redis"
 NATIVE_SERVICES="api worker beat"
 LAUNCHD_PREFIX=com.voxint.native
+# launchd loads every plist in this directory into the user's gui domain at
+# login. A job bootstrapped from any other path lasts only until logout or
+# restart, which is why the agents live here (and nowhere else).
+LAUNCH_AGENTS_DIR=$HOME/Library/LaunchAgents
+# Written into every agent plist this launcher renders. The stale-agent sweep
+# only ever deletes a com.voxint.native.*.plist that carries it.
+AGENT_MARKER='Managed by Voxint (scripts/native/voxint-native.sh)'
 
 # Bare CR/LF, used by validate_native_inputs to reject values that would forge a
-# second launchd plist env record or corrupt state.env. (NUL cannot survive a
+# second line in a service env file or corrupt state.env. (NUL cannot survive a
 # shell variable, so CR/LF are the reachable control characters.)
 _CR=$'\r'
 _NL=$'\n'
@@ -130,8 +145,8 @@ TITANET_PORT=8021
 
 # The model-service URLs the api/worker reach. Default to the metal launcher's
 # loopback ports (the delegated, same-box case). Overridable so `--no-models`
-# with the models on OTHER hardware actually works: launchd bakes these into the
-# plist and inherits no ambient env, so a bare `ASR_URL` in the operator's shell
+# with the models on OTHER hardware actually works: `up` writes these into the
+# service env file and launchd inherits no ambient env, so a bare `ASR_URL` in the operator's shell
 # would be ignored -- the override MUST flow through here.
 NATIVE_ASR_URL=${VOXINT_NATIVE_ASR_URL:-http://127.0.0.1:$WHISPER_PORT}
 NATIVE_DIARIZER_URL=${VOXINT_NATIVE_DIARIZER_URL:-http://127.0.0.1:$PYANNOTE_PORT}
@@ -167,7 +182,23 @@ fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 # ---------------------------------------------------------------------------
 core_venv()   { printf '%s/venv' "$VOXINT_NATIVE_HOME"; }
 plist_label() { printf '%s.%s' "$LAUNCHD_PREFIX" "$1"; }
-plist_path()  { printf '%s/run/%s.plist' "$VOXINT_NATIVE_HOME" "$(plist_label "$1")"; }
+plist_path()  { printf '%s/%s.plist' "$LAUNCH_AGENTS_DIR" "$(plist_label "$1")"; }
+# Where releases before the LaunchAgents move rendered the plists (with secrets
+# in their env). `up` and `down` delete any left behind.
+legacy_plist_path() { printf '%s/run/%s.plist' "$VOXINT_NATIVE_HOME" "$(plist_label "$1")"; }
+# The per-service env file the agent's loader reads at every (re)start.
+service_env_file() { printf '%s/run/%s.env' "$VOXINT_NATIVE_HOME" "$1"; }
+# Maintenance Postgres (restore / upgrade-db) is loaded from here, NOT from
+# LaunchAgents, so a restart mid-maintenance never starts it at login.
+maintenance_plist_path() { printf '%s/run/%s.maintenance.plist' "$VOXINT_NATIVE_HOME" "$(plist_label "$1")"; }
+# Written by `up` after `alembic upgrade head` succeeds: the migration files the
+# database was migrated to. The api/worker/beat agents refuse to start when the
+# checkout's migration files no longer match it (see AGENT_CORE_LOADER).
+migration_stamp() { printf '%s/run/migrated.stamp' "$VOXINT_NATIVE_HOME"; }
+migrations_dir() { printf '%s/alembic/versions' "$REPO_ROOT"; }
+# Markers for maintenance that must finish before the stack may start again.
+upgrade_marker() { printf '%s/.upgrade-in-progress' "$VOXINT_NATIVE_HOME"; }
+restore_marker() { printf '%s/.restore-in-progress' "$VOXINT_NATIVE_HOME"; }
 service_log() { printf '%s/logs/%s.log' "$VOXINT_NATIVE_HOME" "$1"; }
 
 # Model-service delegation. metal_script is the sibling launcher; models_delegated
@@ -259,7 +290,7 @@ _reject_control_chars() {
 
 # Validate the operator-settable VOXINT_NATIVE_* knobs BEFORE they reach a shell
 # (pg_ctl -o), superuser SQL identifiers (CREATE ROLE / DROP DATABASE), a launchd
-# plist env record (a newline forges a second KEY=VALUE, e.g. PYTHONPATH), or
+# service env-file line (a newline forges a second KEY=VALUE, e.g. PYTHONPATH), or
 # bash arithmetic (log sizes -- bash evaluates command-substitution syntax there).
 # These env overrides are the only externally-influenced inputs; state.env is
 # script-written at mode 0600 from values that already passed here.
@@ -290,7 +321,7 @@ validate_native_inputs() {
     # Reject 0: a 0 MB threshold rotates on every run and 0 archives keeps none.
     [ "$val" -ge 1 ] || fail "$name must be >= 1 (got: $val)"
   done
-  # Values that become launchd plist env records or state.env lines: a newline
+  # Values that become service env-file lines or state.env lines: a newline
   # would forge a second record. The DB password is additionally handed to psql
   # as a quoted variable (see ensure_database), so quotes there are safe -- only
   # newlines must be rejected.
@@ -301,7 +332,7 @@ validate_native_inputs() {
   _reject_control_chars VOXINT_NATIVE_ASR_URL "$NATIVE_ASR_URL"
   _reject_control_chars VOXINT_NATIVE_DIARIZER_URL "$NATIVE_DIARIZER_URL"
   _reject_control_chars VOXINT_NATIVE_EMBEDDER_URL "$NATIVE_EMBEDDER_URL"
-  # These also become plist env records (API_HOST directly; the brew prefix and
+  # These also become env-file lines (API_HOST directly; the brew prefix and
   # pg bindir via PATH), so a newline in any of them would forge a second record.
   _reject_control_chars VOXINT_NATIVE_API_HOST "$NATIVE_API_HOST"
   _reject_control_chars VOXINT_NATIVE_BREW_PREFIX "$NATIVE_BREW_PREFIX"
@@ -439,7 +470,7 @@ write_state_env() {
 
 # ---------------------------------------------------------------------------
 # Per-service argv and environment. ONE assembly point each, used by both the
-# launchd plist generator and `run --foreground`, so the supervised and debug
+# launchd env-file writer and `run --foreground`, so the supervised and debug
 # paths cannot drift. native_program_args prints one argv element per line;
 # native_service_env prints KEY=VALUE lines (datastores carry their config as
 # flags and need no baked env). launchd inherits no shell environment.
@@ -484,7 +515,7 @@ native_service_env() {
   esac
   # MEDIA_ROOT is resolved from a dotenv value / directory name, so guard it here
   # (the last serialized value not already checked in validate_native_inputs): a
-  # newline would forge a second plist env record.
+  # newline would forge a second env-file line.
   _reject_control_chars MEDIA_ROOT "$media_root"
   printf 'DATABASE_URL=%s\n' "$(native_database_url)"
   printf 'REDIS_URL=%s\n' "$(native_redis_url)"
@@ -497,14 +528,14 @@ native_service_env() {
   printf 'DIARIZER_URL=%s\n' "$NATIVE_DIARIZER_URL"
   printf 'EMBEDDER_URL=%s\n' "$NATIVE_EMBEDDER_URL"
   printf 'COMPUTE_TIER=metal\n'
-  # Install-kind marker for the settings status page (#317). Plists are
-  # re-rendered on every `up` (bootstrap_service), so existing installs pick
+  # Install-kind marker for the settings status page (#317). Env files are
+  # rewritten on every `up` (bootstrap_service), so existing installs pick
   # this up on their next start with no migration step.
   printf 'VOXINT_INSTALL_KIND=native\n'
   printf 'PYTHONUNBUFFERED=1\n'
   # Transcript semantic-search MiniLM weights: the embedder resolves these with
   # raw os.getenv, so the supervised processes need them in-env (not just .env).
-  # Guard against a newline forging a second plist record (as MEDIA_ROOT is).
+  # Guard against a newline forging a second env-file line (as MEDIA_ROOT is).
   _reject_control_chars VOXINT_MINILM_ONNX_PATH "$NATIVE_MINILM_ONNX_PATH"
   _reject_control_chars VOXINT_MINILM_TOKENIZER_PATH "$NATIVE_MINILM_TOKENIZER_PATH"
   printf 'VOXINT_MINILM_ONNX_PATH=%s\n' "$NATIVE_MINILM_ONNX_PATH"
@@ -530,39 +561,116 @@ native_service_env() {
 # launchd plist generation. KeepAlive/SuccessfulExit=false restarts crashed
 # services but lets `down` (bootout) and clean exits stay down -- the native
 # analogue of the containers' contract-tested `restart: unless-stopped`.
+#
+# The plist carries no environment of its own. DATABASE_URL (with the DB
+# password), VOXINT_PASSWORD and CSRF_SECRET would otherwise sit in a file under
+# ~/Library/LaunchAgents, where backups and other tools read freely. Instead
+# each job starts through AGENT_ENV_LOADER: /bin/sh reads run/<svc>.env (0600,
+# one KEY=VALUE per line, written by write_service_env_file) and execs the real
+# program, so launchd still supervises the service's own PID.
 # ---------------------------------------------------------------------------
+# $0 = the env file, "$@" = the service argv. `read -r` + `export "$l"` take
+# each line literally (no quote, `$` or backslash processing); a missing env
+# file fails the redirect, so the job exits non-zero and KeepAlive retries.
+# shellcheck disable=SC2016
+AGENT_ENV_LOADER='while IFS= read -r l || [ -n "$l" ]; do [ -z "$l" ] || export "$l"; done < "$0" && exec "$@"'
+# api/worker/beat run the checkout's code (editable install), so after a
+# `git pull` without `up` a login start would run new code against the old
+# schema. This loader first compares the checkout's migration files ($2, listed
+# exactly as migration_fingerprint does) with the stamp `up` wrote after
+# migrating ($1). On a mismatch it logs one plain line and exits 78; KeepAlive
+# retries every ~10s until `up` migrates and rewrites the stamp. $0 = env file.
+# shellcheck disable=SC2016
+#
+# The listing and the comparison are ONE pair of shell strings, used verbatim by
+# this loader, by migration_fingerprint (what `up` stamps) and by
+# migrations_current (what status/doctor check), so the three cannot diverge.
+# $1 = stamp file, $2 = migrations dir in both.
+# shellcheck disable=SC2016
+MIGRATION_LIST_SH='cd "$2" 2>/dev/null && LC_ALL=C ls -1 -- *.py 2>/dev/null'
+# shellcheck disable=SC2016
+MIGRATION_CHECK_SH='m=$('"$MIGRATION_LIST_SH"'); [ -n "$m" ] && [ "$m" = "$(cat "$1" 2>/dev/null)" ]'
+# shellcheck disable=SC2016
+AGENT_CORE_LOADER='if ! { '"$MIGRATION_CHECK_SH"'; }; then echo "voxint: not starting: this checkout has database changes that have not been applied yet (for example after git pull). Run: scripts/native/voxint-native.sh up" >&2; exit 78; fi; e=$0; shift 2; while IFS= read -r l || [ -n "$l" ]; do [ -z "$l" ] || export "$l"; done < "$e" && exec "$@"'
+
+# The migration files the checkout carries, one per line, C-sorted. The SAME
+# listing AGENT_CORE_LOADER computes, so the stamp and the check cannot drift.
+migration_fingerprint() {
+  /bin/sh -c "$MIGRATION_LIST_SH" voxint-migrations "$(migration_stamp)" "$(migrations_dir)"
+}
+
+# True when the stamp `up` wrote matches the checkout's migrations: exactly the
+# test AGENT_CORE_LOADER runs before api/worker/beat start.
+migrations_current() {
+  /bin/sh -c "$MIGRATION_CHECK_SH" voxint-migrations "$(migration_stamp)" "$(migrations_dir)"
+}
+
+write_migration_stamp() {
+  local fp out
+  out=$(migration_stamp)
+  fp=$(migration_fingerprint) || fp=""
+  [ -n "$fp" ] || fail "no migration files under $(migrations_dir) -- is this a Voxint checkout?"
+  mkdir -p "$(dirname "$out")"
+  if ! { printf '%s\n' "$fp" > "$out.tmp.$$" && mv -f "$out.tmp.$$" "$out"; }; then
+    fail "could not write $out"
+  fi
+}
+
 xml_escape() {
   printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
 }
 
+write_service_env_file() {
+  # $1 = service, $2 = resolved MEDIA_ROOT. Atomic + 0600 from creation (umask
+  # in a subshell), like write_state_env: the file holds the service secrets.
+  local svc=$1 media_root=$2 out block
+  out=$(service_env_file "$svc")
+  # Captured OUTSIDE the write: a native_service_env failure (a control char in
+  # MEDIA_ROOT) aborts here under set -e instead of leaving a partial file.
+  block=$(native_service_env "$svc" "$media_root")
+  mkdir -p "$(dirname "$out")"
+  (
+    umask 077
+    tmp=$out.tmp.$$
+    if [ -n "$block" ]; then printf '%s\n' "$block"; fi > "$tmp"
+    mv -f "$tmp" "$out"
+    chmod 600 "$out"
+  ) || fail "could not write $out"
+}
+
 render_plist() {
-  # $1 = service, $2 = resolved MEDIA_ROOT, $3 = output path.
-  local svc=$1 media_root=$2 out=$3 line key value env_block args_block arg
-  # Captured OUTSIDE the output block: a failure inside the while-subshell pipes
+  # $1 = service, $2 = output path. The env lives in service_env_file (see above).
+  local svc=$1 out=$2 args_block arg
+  # Captured OUTSIDE the output block: a failure inside the while-subshell pipe
   # below would be swallowed and ship a partial plist; here it aborts under set -e.
-  env_block=$(native_service_env "$svc" "$media_root")
   args_block=$(native_program_args "$svc")
   {
     printf '<?xml version="1.0" encoding="UTF-8"?>\n'
     printf '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+    printf '<!-- %s. Written by "up", removed by "down". -->\n' "$AGENT_MARKER"
     printf '<plist version="1.0">\n<dict>\n'
     printf '  <key>Label</key><string>%s</string>\n' "$(plist_label "$svc")"
     printf '  <key>ProgramArguments</key>\n  <array>\n'
+    printf '    <string>/bin/sh</string>\n'
+    printf '    <string>-c</string>\n'
+    case $svc in
+      api|worker|beat)
+        printf '    <string>%s</string>\n' "$(xml_escape "$AGENT_CORE_LOADER")"
+        printf '    <string>%s</string>\n' "$(xml_escape "$(service_env_file "$svc")")"
+        printf '    <string>%s</string>\n' "$(xml_escape "$(migration_stamp)")"
+        printf '    <string>%s</string>\n' "$(xml_escape "$(migrations_dir)")"
+        ;;
+      *)
+        printf '    <string>%s</string>\n' "$(xml_escape "$AGENT_ENV_LOADER")"
+        printf '    <string>%s</string>\n' "$(xml_escape "$(service_env_file "$svc")")"
+        ;;
+    esac
     printf '%s\n' "$args_block" | while IFS= read -r arg; do
       printf '    <string>%s</string>\n' "$(xml_escape "$arg")"
     done
     printf '  </array>\n'
     printf '  <key>WorkingDirectory</key><string>%s</string>\n' \
       "$(xml_escape "$REPO_ROOT")"
-    printf '  <key>EnvironmentVariables</key>\n  <dict>\n'
-    printf '%s\n' "$env_block" | while IFS= read -r line; do
-      [ -n "$line" ] || continue
-      key=${line%%=*}
-      value=${line#*=}
-      printf '    <key>%s</key><string>%s</string>\n' \
-        "$(xml_escape "$key")" "$(xml_escape "$value")"
-    done
-    printf '  </dict>\n'
     printf '  <key>RunAtLoad</key><true/>\n'
     printf '  <key>KeepAlive</key>\n  <dict>\n'
     printf '    <key>SuccessfulExit</key><false/>\n'
@@ -573,9 +681,242 @@ render_plist() {
       "$(xml_escape "$(service_log "$svc")")"
     printf '</dict>\n</plist>\n'
   } > "$out"
-  # The plist embeds DATABASE_URL (with the DB password), VOXINT_PASSWORD, and
-  # CSRF_SECRET; keep it operator-only rather than the umask-default 0644.
+  # No secrets inside any more, but keep the 0600 the launcher has always used.
   chmod 600 "$out" || fail "could not secure $out"
+}
+
+# ---------------------------------------------------------------------------
+# launchd agent install / removal. One code path for every job this launcher
+# owns (datastores, core services, the rotation job), so `up` is idempotent
+# (re-render, bootout, bootstrap: a label is loaded at most once) and `down`
+# leaves nothing behind that would start again at the next login.
+# ---------------------------------------------------------------------------
+agent_bootout() {
+  # $1 = label. bootout returns BEFORE the job is fully gone (an immediate
+  # bootstrap races it and fails with EIO), so wait (bounded, ~10s) until
+  # `launchctl print` stops finding it. Returns 0 if it was loaded and is now
+  # gone, 1 if it was not loaded, 2 if it is still loaded after the wait.
+  local label=$1 was=1 i=0
+  launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1 && was=0
+  while launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; do
+    i=$((i + 1))
+    [ "$i" -le 50 ] || return 2
+    sleep 0.2
+  done
+  return "$was"
+}
+
+agent_install() {
+  # $1 = service, $2 = its rendered plist (default: the LaunchAgents path).
+  # (Re)load it: bootout + bounded wait + bootstrap.
+  local svc=$1 plist=${2:-} label rc=0
+  [ -n "$plist" ] || plist=$(plist_path "$svc")
+  label=$(plist_label "$svc")
+  plutil -lint -s "$plist" || fail "generated plist failed plutil lint: $plist"
+  agent_bootout "$label" || rc=$?
+  [ "$rc" -ne 2 ] || fail "$label did not unload within 10s (launchctl bootout race)"
+  if ! launchctl bootstrap "gui/$(id -u)" "$plist"; then
+    if label_disabled "$label" "$(launchd_disabled_overrides)"; then
+      fail "macOS has $label switched off, so it cannot start. Turn it back on with: launchctl enable gui/$(id -u)/$label -- then run: $0 up"
+    fi
+    fail "launchctl bootstrap failed for $label (see $(service_log "$svc")). If you switched a Voxint background item (shown as \"sh\") off under System Settings > General > Login Items, switch it back on and run: $0 up"
+  fi
+}
+
+agent_remove() {
+  # $1 = service. Stop it, then delete its agent plist, env file, maintenance
+  # plist and any pre-move plist, so nothing brings it back at the next login.
+  # Same return codes as agent_bootout. On a timeout (2) the files are KEPT: the
+  # job is still loaded, and the caller reports it and returns non-zero.
+  local svc=$1 rc=0
+  agent_bootout "$(plist_label "$svc")" || rc=$?
+  [ "$rc" -ne 2 ] || return 2
+  rm -f "$(plist_path "$svc")" "$(service_env_file "$svc")" \
+    "$(legacy_plist_path "$svc")" "$(maintenance_plist_path "$svc")"
+  return "$rc"
+}
+
+remove_legacy_plists() {
+  # Pre-move plists under run/ hold DATABASE_URL, VOXINT_PASSWORD and
+  # CSRF_SECRET inline. Delete them first thing in `up` and `down`, before any
+  # step that can fail. (Their jobs, if loaded, share our labels, so the normal
+  # bootout by label still unloads them.)
+  local svc
+  for svc in $NATIVE_DATASTORES $NATIVE_SERVICES logrotate; do
+    rm -f "$(legacy_plist_path "$svc")"
+  done
+}
+
+stale_agent_files() {
+  # Print the com.voxint.native.*.plist files in LAUNCH_AGENTS_DIR that this
+  # launcher wrote (they carry AGENT_MARKER) but whose service is not in "$@"
+  # (the services the caller is about to run), e.g. the datastore agents left
+  # from a managed cluster that no longer exists. One path per line.
+  local f name svc keep
+  for f in "$LAUNCH_AGENTS_DIR/$LAUNCHD_PREFIX".*.plist; do
+    [ -f "$f" ] || continue
+    grep -qF "$AGENT_MARKER" "$f" 2>/dev/null || continue
+    name=${f##*/}
+    name=${name%.plist}
+    name=${name#"$LAUNCHD_PREFIX".}
+    keep=0
+    for svc in "$@"; do
+      [ "$svc" = "$name" ] && keep=1
+    done
+    [ "$keep" = 1 ] || printf '%s\n' "$f"
+  done
+}
+
+remove_stale_agents() {
+  # "$@" = the services to keep. Unload and delete every other agent we own.
+  # A job that does not unload within ~10s keeps its file (it is still
+  # running); the rest are still processed, and the return is non-zero.
+  local f name list rc=0 brc
+  list=$(stale_agent_files "$@")
+  [ -n "$list" ] || return 0
+  while IFS= read -r f; do
+    name=${f##*/}
+    name=${name%.plist}
+    brc=0
+    agent_bootout "$name" || brc=$?
+    if [ "$brc" -eq 2 ]; then
+      say "  stale agent $name did not unload within 10s; left $f in place"
+      rc=1
+    else
+      rm -f "$f"
+      say "  removed stale agent $name"
+    fi
+  done <<STALE
+$list
+STALE
+  return "$rc"
+}
+
+# Is $1 (a label) switched off in launchd's per-user override database? $2 =
+# the captured `launchctl print-disabled gui/<uid>` output. Recent macOS prints
+# `"label" => disabled`, older releases `"label" => true`. A disabled agent is
+# not started at login (and `launchctl bootstrap` refuses it).
+label_disabled() {
+  # A glob match, not `printf | grep -q`: under pipefail grep -q's early exit
+  # can SIGPIPE the printf and turn a match into a false "not disabled".
+  local label=$1 out=$2
+  case $out in
+    *"\"$label\" => disabled"* | *"\"$label\" => true"*) return 0 ;;
+  esac
+  return 1
+}
+
+restart_state() {
+  # Will these services start again after a restart? $1 = the captured
+  # `launchctl print-disabled gui/<uid>` output, then the services. Prints one
+  # line: `ok`, `none` (no agent installed), `missing <svc>...`, `noenv
+  # <svc>...` (agent present, env file gone: every start would fail),
+  # `unmigrated <svc>...` (api/worker/beat would refuse to start: the checkout's
+  # migrations differ from what `up` applied) or `disabled <svc>...`. Pure
+  # apart from the file checks, for the tests.
+  local disabled_out=$1 svc missing="" noenv="" unmigrated="" disabled="" present=0 current=""
+  shift
+  for svc in "$@"; do
+    if [ -f "$(plist_path "$svc")" ]; then
+      present=$((present + 1))
+      [ -r "$(service_env_file "$svc")" ] || noenv="$noenv $svc"
+      case $svc in
+        api|worker|beat)
+          if [ -z "$current" ]; then
+            if migrations_current; then current=yes; else current=no; fi
+          fi
+          [ "$current" = yes ] || unmigrated="$unmigrated $svc"
+          ;;
+      esac
+      label_disabled "$(plist_label "$svc")" "$disabled_out" && disabled="$disabled $svc"
+    else
+      missing="$missing $svc"
+    fi
+  done
+  if [ "$present" -eq 0 ]; then
+    printf 'none\n'
+  elif [ -n "$missing" ]; then
+    printf 'missing%s\n' "$missing"
+  elif [ -n "$noenv" ]; then
+    printf 'noenv%s\n' "$noenv"
+  elif [ -n "$unmigrated" ]; then
+    printf 'unmigrated%s\n' "$unmigrated"
+  elif [ -n "$disabled" ]; then
+    printf 'disabled%s\n' "$disabled"
+  else
+    printf 'ok\n'
+  fi
+}
+
+restart_message() {
+  # $1 = restart_state output, $2 = `operator` when Postgres and Redis are the
+  # operator's own (no managed cluster). One or two plain sentences.
+  local state=$1 mode=${2:-} svc fix=""
+  case $state in
+    ok)
+      if [ "$mode" = operator ]; then
+        printf 'The Voxint services will start again on their own after a restart, once you log in to this Mac. Your own Postgres and Redis are not managed by Voxint: they must also be running by then, or Voxint cannot work.'
+      else
+        printf 'Voxint will start again on its own after a restart, once you log in to this Mac.'
+      fi ;;
+    unmigrated\ *)
+      printf 'Voxint will not fully start after a restart:%s will refuse to start, because this checkout has database changes that have not been applied yet (for example after git pull). Run: scripts/native/voxint-native.sh up' \
+        "${state#unmigrated}" ;;
+    noenv\ *)
+      printf 'Voxint will not start after a restart: the settings file for%s is missing from %s/run. Run: %s up' \
+        "${state#noenv}" "$VOXINT_NATIVE_HOME" "$0" ;;
+    none)
+      printf 'Voxint will not start after a restart: it is not set up as a login service. Run: %s up' "$0" ;;
+    missing\ *)
+      printf 'Voxint will not fully start after a restart: no login agent for%s. Run: %s up' \
+        "${state#missing}" "$0" ;;
+    disabled\ *)
+      for svc in ${state#disabled }; do
+        fix="$fix launchctl enable gui/$(id -u)/$(plist_label "$svc");"
+      done
+      printf 'Voxint will not fully start after a restart: macOS has%s switched off. Turn them back on with:%s then run: %s up' \
+        "${state#disabled}" "$fix" "$0" ;;
+    *) printf 'Cannot tell whether Voxint will start after a restart (%s).' "$state" ;;
+  esac
+}
+
+# launchd's per-user enable/disable overrides, for label_disabled. Empty when
+# launchctl is unavailable or refuses (never fatal: status/doctor only read it).
+launchd_disabled_overrides() {
+  launchctl print-disabled "gui/$(id -u)" 2>/dev/null || true
+}
+
+# `operator` when the datastores are the operator's own, for restart_message.
+restart_mode() { managed_cluster || printf 'operator'; }
+
+# A maintenance run that did not finish (a crash or restart part-way through
+# upgrade-db or restore --fresh) leaves its marker. Prints a plain explanation
+# and returns 0 when one is present, so `up` refuses and `doctor` reports it
+# instead of starting the app against a half-built database.
+unfinished_maintenance() {
+  local m
+  if [ -f "$(upgrade_marker)" ]; then
+    m=$(cat "$(upgrade_marker)" 2>/dev/null || true)
+    printf 'an upgrade-db run did not finish, so the database at %s may be incomplete. Your pre-upgrade data is kept at %s. Restore it with: %s upgrade-db --rollback' \
+      "$NATIVE_PGDATA" "${m:-a pgdata.pg<old>-<stamp> folder next to it}" "$0"
+    return 0
+  fi
+  if [ -f "$(restore_marker)" ]; then
+    m=$(cat "$(restore_marker)" 2>/dev/null || true)
+    printf 'a restore --fresh did not finish, so the database may be empty or incomplete. Retry it with: %s restore --fresh %s (the safety backup it took first is in %s/backups/). Delete %s only if you accept the database as it is.' \
+      "$0" "${m:-<dump-file>}" "$VOXINT_NATIVE_HOME" "$(restore_marker)"
+    return 0
+  fi
+  return 1
+}
+
+# The services `up` puts under launchd for the current install mode.
+expected_agent_services() {
+  if managed_cluster; then
+    printf '%s %s' "$NATIVE_DATASTORES" "$NATIVE_SERVICES"
+  else
+    printf '%s' "$NATIVE_SERVICES"
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -605,45 +946,230 @@ delegate_metal() {
 }
 
 # ---------------------------------------------------------------------------
-# Frontend island build + staging. Vite builds frontend/dist (base=/static/app/,
-# manifest emitted at dist/.vite/manifest.json); the api serves those files from
-# _APP_ASSETS_DIR. `setup` builds and stages; without node/npm it degrades
-# gracefully (the console will not hydrate until the islands are built).
+# Review-console islands. The api serves the Vite build (base=/static/app/,
+# manifest at .vite/manifest.json) from _APP_ASSETS_DIR. `setup` stages them one
+# of two ways, so Node is only needed when it has to be:
+#   1. Prebuilt, from the published voxint wheel. When this checkout's frontend/
+#      tree is identical to the release tag for its version (v$(checkout_version)),
+#      a local build would compile the same sources, so setup copies the files the
+#      PyPI wheel ships instead. No Node.
+#   2. Built from source (npm ci && npm run build), for a checkout whose
+#      frontend/ differs from that release (development), or when the wheel
+#      cannot be fetched. Needs Node 22.
+# Without either, setup still completes and says why the console will not hydrate.
 # ---------------------------------------------------------------------------
-stage_frontend_dist() {
-  local app dist
-  app=$(app_assets_dir); dist=$(frontend_dir)/dist
-  [ -f "$dist/.vite/manifest.json" ] \
-    || fail "no built frontend at $dist (missing .vite/manifest.json) -- build it first"
-  mkdir -p "$app"
-  # OVERLAY the new build rather than wipe-then-copy. The api parses its manifest
-  # once at import, so deleting the old hashed bundles before it restarts would
-  # 404 the still-running console mid-upgrade; and a wipe that partially failed
-  # could serve a new manifest against stale files. Copying the dist CONTENTS
-  # (trailing /. = "contents of") overwrites the manifest + adds the new hashed
-  # files, which is all the freshly-restarted api references. Old fingerprinted
-  # bundles linger unreferenced (negligible for a single-operator preview);
-  # the tracked .gitkeep is untouched.
-  cp -R "$dist"/. "$app"/ || fail "staging frontend dist into $app failed"
+# Check that a Vite manifest ($1) parses and that every file it names (each
+# entry's `file`, `css` and `assets`) exists under $2. Prints the problem and
+# returns non-zero otherwise. Uses the core venv's Python (setup creates it
+# before the console step); paths that are absolute or climb out with `..` are
+# rejected.
+console_manifest_complete() {
+  local manifest=$1 root=$2 py
+  py=$(core_venv)/bin/python
+  [ -x "$py" ] || { say "  cannot check the console: no Python at $py (run: $0 setup)"; return 1; }
+  "$py" -I -c '
+import json, os, sys
+manifest, root = sys.argv[1], sys.argv[2]
+try:
+    with open(manifest, encoding="utf-8") as fh:
+        data = json.load(fh)
+except (OSError, ValueError) as exc:
+    sys.exit(f"  console manifest unreadable: {exc}")
+if not isinstance(data, dict) or not data:
+    sys.exit("  console manifest is empty")
+missing = []
+for entry in data.values():
+    if not isinstance(entry, dict):
+        sys.exit("  console manifest has a malformed entry")
+    names = [entry.get("file")] + list(entry.get("css", [])) + list(entry.get("assets", []))
+    for name in names:
+        if not isinstance(name, str) or not name or name.startswith("/") or ".." in name.split("/"):
+            sys.exit(f"  console manifest names an unsafe path: {name!r}")
+        if not os.path.isfile(os.path.join(root, name)):
+            missing.append(name)
+if missing:
+    sys.exit("  console files missing: " + ", ".join(sorted(set(missing))[:5]))
+' "$manifest" "$root" >&2
 }
 
+stage_console_assets() {
+  # $1 = a directory holding a built console (.vite/manifest.json plus the
+  # hashed bundles it names). Copies it into the api's asset dir so the live
+  # console is never left half-updated:
+  #   1. validate the new build (manifest parses, every bundle it names exists);
+  #   2. copy everything EXCEPT the manifest (hashed names, so nothing the
+  #      running console uses is overwritten with different content);
+  #   3. re-check the new manifest against the asset dir;
+  #   4. swap the manifest in last, by an atomic rename.
+  # A failure at any step returns non-zero with the previous manifest, and so
+  # the previous console, untouched. Old fingerprinted bundles are never
+  # deleted (a still-running api may reference them); the tracked .gitkeep is
+  # left alone.
+  local src=$1 app e name
+  app=$(app_assets_dir)
+  if [ ! -f "$src/.vite/manifest.json" ]; then
+    say "  no built console at $src (missing .vite/manifest.json)"
+    return 1
+  fi
+  console_manifest_complete "$src/.vite/manifest.json" "$src" || return 1
+  mkdir -p "$app/.vite" || return 1
+  for e in "$src"/* "$src"/.[!.]*; do
+    [ -e "$e" ] || continue
+    name=${e##*/}
+    [ "$name" = .vite ] && continue
+    cp -R "$e" "$app"/ || { say "  copying $name into $app failed; the previous console is unchanged"; return 1; }
+  done
+  for e in "$src"/.vite/*; do
+    [ -e "$e" ] || continue
+    [ "${e##*/}" = manifest.json ] && continue
+    cp -R "$e" "$app/.vite"/ || { say "  copying ${e##*/} into $app/.vite failed; the previous console is unchanged"; return 1; }
+  done
+  console_manifest_complete "$src/.vite/manifest.json" "$app" || {
+    say "  the copied console is incomplete; the previous console is unchanged"
+    return 1
+  }
+  if ! { cp "$src/.vite/manifest.json" "$app/.vite/.manifest.json.tmp.$$" \
+      && mv -f "$app/.vite/.manifest.json.tmp.$$" "$app/.vite/manifest.json"; }; then
+    rm -f "$app/.vite/.manifest.json.tmp.$$"
+    say "  could not swap in the new console manifest; the previous console is unchanged"
+    return 1
+  fi
+}
+
+stage_frontend_dist() { stage_console_assets "$(frontend_dir)/dist"; }
+
+# The voxint version this checkout declares (pyproject.toml [project] version;
+# a contract test keeps it equal to __version__). Non-zero with no output if
+# it cannot be read.
+checkout_version() {
+  local repo=${1:-$REPO_ROOT} v
+  v=$(sed -n -E 's/^version = "([0-9][0-9A-Za-z.+-]*)"$/\1/p' "$repo/pyproject.toml" 2>/dev/null \
+    | head -1 || true)
+  [ -n "$v" ] || return 1
+  printf '%s\n' "$v"
+}
+
+# True when $1's frontend/ (tracked, modified and untracked-but-not-ignored
+# files alike) is identical to the tree at tag v$2. A shallow clone without the
+# tag, or no git at all, is "not identical": the caller then builds from source.
+frontend_matches_release() {
+  local repo=$1 version=$2 dirty
+  command -v git >/dev/null 2>&1 || return 1
+  git -C "$repo" rev-parse -q --verify "refs/tags/v$version^{commit}" >/dev/null 2>&1 \
+    || return 1
+  git -C "$repo" diff --quiet "v$version" -- frontend >/dev/null 2>&1 || return 1
+  dirty=$(git -C "$repo" status --porcelain --untracked-files=normal -- frontend 2>/dev/null) \
+    || return 1
+  [ -z "$dirty" ] || return 1
+  # Vite also reads git-ignored env files (.env.local, .env.production.local)
+  # from frontend/. A checkout carrying one may build a different console.
+  dirty=$(git -C "$repo" ls-files --others --ignored --exclude-standard -- 'frontend/.env*' 2>/dev/null) \
+    || return 1
+  [ -z "$dirty" ]
+}
+
+release_console_cache() { printf '%s/cache/console-%s' "$VOXINT_NATIVE_HOME" "$1"; }
+
+# The only index the release console is fetched from.
+RELEASE_CONSOLE_INDEX=https://pypi.org/simple
+
+stage_release_console() {
+  # $1 = version. Fetch exactly voxint==$1 from PyPI into a scratch dir under
+  # our home and stage the console files it ships. Returns non-zero, with the
+  # reason on stderr, if the wheel cannot be fetched or carries no console.
+  #
+  # The fetch is pinned to PyPI: --no-config ignores uv.toml / pyproject uv
+  # settings, the UV_* index variables are unset (uv honours them even with
+  # --no-config), --default-index names PyPI and nothing else, --only-binary
+  # refuses an sdist build, --no-deps pulls nothing else and --no-cache skips
+  # any previously cached copy. The wheel's integrity rests on PyPI over HTTPS,
+  # the same trust as `pip install voxint`: the release publishes no separate
+  # checksum to compare against (docs/native-macos-preview.md).
+  local version=$1 dest src
+  dest=$(release_console_cache "$version")
+  rm -rf "$dest"
+  mkdir -p "$dest"
+  if ! env -u UV_INDEX -u UV_INDEX_URL -u UV_EXTRA_INDEX_URL -u UV_DEFAULT_INDEX \
+      -u UV_FIND_LINKS -u UV_NO_INDEX -u UV_INDEX_STRATEGY -u UV_CONFIG_FILE \
+      uv pip install --quiet --no-config --no-cache \
+      --default-index "$RELEASE_CONSOLE_INDEX" --index-strategy first-index \
+      --no-deps --only-binary :all: \
+      --python "$(core_venv)/bin/python" --target "$dest" "voxint==$version" >&2; then
+    say "  could not download the voxint $version wheel from PyPI"
+    rm -rf "$dest"
+    return 1
+  fi
+  src=$dest/voxint/api/static/app
+  if [ ! -f "$src/.vite/manifest.json" ]; then
+    say "  the voxint $version wheel has no prebuilt console ($src/.vite/manifest.json missing)"
+    rm -rf "$dest"
+    return 1
+  fi
+  if ! stage_console_assets "$src"; then
+    rm -rf "$dest"
+    return 1
+  fi
+  rm -rf "$dest"
+}
+
+console_source_stamp() { printf '%s/.console-source' "$VOXINT_NATIVE_HOME"; }
+
 build_frontend() {
-  local fe app
-  fe=$(frontend_dir); app=$(app_assets_dir)
+  # Build the console from this checkout's frontend/ with Node and stage it.
+  # Returns 0 having staged it, 3 when it cannot run here (no frontend/ or no
+  # Node; the reason is printed), 4 when staging the build failed (previous
+  # console untouched), or fails on a broken build.
+  local fe
+  fe=$(frontend_dir)
   if [ ! -d "$fe" ]; then
     say "  no frontend/ directory at $fe -- skipping island build"
-    return 0
+    return 3
   fi
   if ! command -v npm >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
-    say "  node/npm not found -- skipping island build; the console will not"
-    say "  hydrate until you build $fe and re-run setup (see docs/operations/native-macos-preview.md)"
-    return 0
+    say "  node/npm not found -- cannot build the console from $fe"
+    return 3
   fi
   say "  npm ci && npm run build in $fe"
   ( cd "$fe" && npm ci >&2 && npm run build >&2 ) || fail "frontend build failed"
-  stage_frontend_dist
-  git -C "$REPO_ROOT" rev-parse HEAD > "$VOXINT_NATIVE_HOME/.setup-head-stamp" 2>/dev/null || true
-  say "  islands staged -> $app"
+  stage_frontend_dist || return 4
+}
+
+install_console() {
+  # The `setup` step. Always returns 0: a missing console is reported, not
+  # fatal, so the rest of the install still completes (as before).
+  local version="" app rc=0
+  app=$(app_assets_dir)
+  version=$(checkout_version) || version=""
+  if [ -n "$version" ] && frontend_matches_release "$REPO_ROOT" "$version"; then
+    say "  this checkout's console code matches release v$version:"
+    say "  staging the prebuilt console from the voxint $version wheel (Node not needed)"
+    if stage_release_console "$version"; then
+      printf 'release %s\n' "$version" > "$(console_source_stamp)"
+      git -C "$REPO_ROOT" rev-parse HEAD > "$VOXINT_NATIVE_HOME/.setup-head-stamp" 2>/dev/null || true
+      say "  islands staged -> $app"
+      return 0
+    fi
+    say "  falling back to building the console from source"
+  elif [ -n "$version" ]; then
+    say "  this checkout's console code differs from release v$version (or that tag is"
+    say "  not in this clone), so it is built from source"
+  fi
+  build_frontend || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    printf 'checkout\n' > "$(console_source_stamp)"
+    git -C "$REPO_ROOT" rev-parse HEAD > "$VOXINT_NATIVE_HOME/.setup-head-stamp" 2>/dev/null || true
+    say "  islands staged -> $app"
+    return 0
+  fi
+  if [ "$rc" -eq 4 ]; then
+    say "  The console could not be staged (see above); any console staged before is unchanged."
+    say "  Fix the problem shown and re-run setup."
+    return 0
+  fi
+  say "  The review console will not load until its islands are staged. Either check"
+  say "  out a release (git checkout v<version>, then re-run setup; no Node needed) or"
+  say "  install Node 22 and re-run setup (see docs/native-macos-preview.md)."
+  return 0
 }
 
 # ---------------------------------------------------------------------------
@@ -711,6 +1237,7 @@ render_logrotate_plist() {
   {
     printf '<?xml version="1.0" encoding="UTF-8"?>\n'
     printf '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+    printf '<!-- %s. Written by "up", removed by "down". -->\n' "$AGENT_MARKER"
     printf '<plist version="1.0">\n<dict>\n'
     printf '  <key>Label</key><string>%s</string>\n' "$(plist_label logrotate)"
     printf '  <key>ProgramArguments</key>\n  <array>\n'
@@ -745,22 +1272,11 @@ install_logrotate() {
   # Rotate oversized logs now AND (re)install the daily job -- under KeepAlive the
   # services can run for months without another `up`, so the inline rotation
   # alone would not bound growth. Same bounded bootout-race dance as services.
-  local plist label i
   cmd_rotate_logs || true
-  plist=$(plist_path logrotate)
-  label=$(plist_label logrotate)
-  render_logrotate_plist "$plist"
-  plutil -lint -s "$plist" || fail "generated plist failed plutil lint: $plist"
-  launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1 || true
-  i=0
-  while launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; do
-    i=$((i + 1))
-    [ "$i" -le 50 ] || fail "$label did not unload within 10s (launchctl bootout race)"
-    sleep 0.2
-  done
-  launchctl bootstrap "gui/$(id -u)" "$plist" \
-    || fail "launchctl bootstrap failed for $label (see $(service_log logrotate))"
-  say "installed $label (daily, keeps $VOXINT_NATIVE_LOG_ARCHIVES archives over ${VOXINT_NATIVE_LOG_MAX_MB}MB)"
+  mkdir -p "$LAUNCH_AGENTS_DIR"
+  render_logrotate_plist "$(plist_path logrotate)"
+  agent_install logrotate
+  say "installed $(plist_label logrotate) (daily, keeps $VOXINT_NATIVE_LOG_ARCHIVES archives over ${VOXINT_NATIVE_LOG_MAX_MB}MB)"
 }
 
 # ---------------------------------------------------------------------------
@@ -843,7 +1359,7 @@ cmd_setup() {
   local venv fresh=0 metal_setup_rc=0
   step "Directories under $VOXINT_NATIVE_HOME"
   mkdir -p "$VOXINT_NATIVE_HOME/logs" "$VOXINT_NATIVE_HOME/run" "$VOXINT_NATIVE_HOME/backups"
-  # Secrets live here (state.env, plists, DB dumps). Keep the tree operator-only
+  # Secrets live here (state.env, run/<svc>.env, DB dumps). Keep the tree operator-only
   # so a permissive umask cannot leave credentials group/world-readable.
   chmod 700 "$VOXINT_NATIVE_HOME" "$VOXINT_NATIVE_HOME/logs" \
     "$VOXINT_NATIVE_HOME/run" "$VOXINT_NATIVE_HOME/backups" \
@@ -883,8 +1399,8 @@ cmd_setup() {
   say "  installing voxint (editable) into the core venv"
   uv pip install --quiet --python "$venv/bin/python" -e "$REPO_ROOT" >&2
 
-  step "Frontend islands (npm build + stage)"
-  build_frontend
+  step "Review-console islands"
+  install_console
 
   step "Private PostgreSQL 17 cluster"
   init_cluster
@@ -951,24 +1467,27 @@ wait_for_redis() {
 }
 
 bootstrap_service() {
-  # Render + (re)load one service under launchd. Idempotent: bootout is a no-op
-  # when not loaded, but RETURNS BEFORE the job is fully gone -- an immediate
-  # bootstrap races it and fails with EIO -- so wait (bounded) for the unload.
-  local svc=$1 media_root=$2 plist label i
-  plist=$(plist_path "$svc")
-  label=$(plist_label "$svc")
-  render_plist "$svc" "$media_root" "$plist"
-  plutil -lint -s "$plist" || fail "generated plist failed plutil lint: $plist"
-  launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1 || true
-  i=0
-  while launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; do
-    i=$((i + 1))
-    [ "$i" -le 50 ] || fail "$label did not unload within 10s (launchctl bootout race)"
-    sleep 0.2
-  done
-  launchctl bootstrap "gui/$(id -u)" "$plist" \
-    || fail "launchctl bootstrap failed for $label (see $(service_log "$svc"))"
-  say "started $label"
+  # Write the env file, render the agent into ~/Library/LaunchAgents and
+  # (re)load it (agent_install: bootout, bounded wait, bootstrap). Idempotent:
+  # re-running replaces the plist and the one registration for its label.
+  # $3 = `maintenance` (restore / upgrade-db Postgres): load the job from run/
+  # instead, after deleting any login agent for it, so a restart in the middle
+  # of the maintenance does not start it at login. Same label either way.
+  local svc=$1 media_root=$2 mode=${3:-} plist rc=0
+  write_service_env_file "$svc" "$media_root"
+  if [ "$mode" = maintenance ]; then
+    agent_bootout "$(plist_label "$svc")" || rc=$?
+    [ "$rc" -ne 2 ] || fail "$(plist_label "$svc") did not unload within 10s -- stop it (run: $0 down) and retry"
+    rm -f "$(plist_path "$svc")"
+    plist=$(maintenance_plist_path "$svc")
+  else
+    mkdir -p "$LAUNCH_AGENTS_DIR"
+    rm -f "$(maintenance_plist_path "$svc")"
+    plist=$(plist_path "$svc")
+  fi
+  render_plist "$svc" "$plist"
+  agent_install "$svc" "$plist"
+  say "started $(plist_label "$svc")${mode:+ (maintenance; not started at login)}"
 }
 
 managed_cluster() { [ -f "$NATIVE_PGDATA/PG_VERSION" ]; }
@@ -1047,7 +1566,12 @@ check_asset_freshness() {
     fi
   fi
 
-  local src_manifest staged_manifest
+  # A console staged from the release wheel is not compared against a local
+  # frontend/dist (an older dev build would always "differ"); the HEAD stamp
+  # above already flags a checkout that moved since setup.
+  local src_manifest staged_manifest console_src=""
+  [ -f "$(console_source_stamp)" ] && console_src=$(cat "$(console_source_stamp)" 2>/dev/null || true)
+  case $console_src in release\ *) return 0 ;; esac
   src_manifest="$(frontend_dir)/dist/.vite/manifest.json"
   staged_manifest="$(app_manifest_path)"
   if [ -f "$src_manifest" ] && [ -f "$staged_manifest" ]; then
@@ -1060,8 +1584,13 @@ check_asset_freshness() {
 cmd_up() {
   require_macos
   load_state
-  local media_root svc managed=0 metal_up_rc=0 worker_ready_rc=0 worker_log_offset=0
+  local media_root svc managed=0 metal_up_rc=0 worker_ready_rc=0 worker_log_offset=0 unfinished
+  # First, before anything that can fail: drop pre-move plists with secrets.
+  remove_legacy_plists
   [ -x "$(core_venv)/bin/voxint" ] || fail "core venv missing -- run: $0 setup"
+  if unfinished=$(unfinished_maintenance); then
+    fail "$unfinished"
+  fi
   check_asset_freshness
   managed_cluster && managed=1
   # An interrupted upgrade can leave a set-aside cluster but no live one at
@@ -1076,6 +1605,12 @@ cmd_up() {
   [ "$managed" = 1 ] && require_cluster_binary_major_match
   media_root=$(resolved_media_root_or_fail)
   mkdir -p "$VOXINT_NATIVE_HOME/run" "$VOXINT_NATIVE_HOME/logs"
+  # Agents we own that this `up` will not (re)install, e.g. datastore agents
+  # left from a managed cluster that is gone, would otherwise start a broken
+  # job at every login.
+  # shellcheck disable=SC2046
+  remove_stale_agents $(expected_agent_services) logrotate \
+    || fail "an old Voxint login agent would not stop (see above) -- run: $0 down, then retry"
 
   if [ "$managed" = 1 ]; then
     step "Starting managed datastores under launchd"
@@ -1100,6 +1635,9 @@ cmd_up() {
 
   step "Applying migrations (alembic upgrade head) BEFORE starting api/worker"
   run_alembic upgrade head || fail "alembic upgrade head failed (see the error above)"
+  # Only after a successful migration: the api/worker/beat agents compare the
+  # checkout's migrations with this stamp at every start (AGENT_CORE_LOADER).
+  write_migration_stamp
   say "  database at head"
 
   step "Starting core services under launchd"
@@ -1143,6 +1681,8 @@ cmd_up() {
 
   step "Ready"
   say "Core stack starting. Console: http://$NATIVE_API_HOST:$NATIVE_API_PORT"
+  # shellcheck disable=SC2046
+  say "$(restart_message "$(restart_state "$(launchd_disabled_overrides)" $(expected_agent_services))" "$(restart_mode)")"
   say "Check readiness with: $0 status"
   # Open the console in the default browser (macOS `open`); harmless if absent.
   # Wait (bounded) for /healthz first so the browser does not race the api's
@@ -1191,27 +1731,30 @@ wait_for_worker() {
 }
 
 cmd_down() {
-  local svc label i
+  local svc label rc overall=0
+  remove_legacy_plists
   # Core services first, then the datastores they depend on, then the daily
-  # rotation job. Order among these does not matter for teardown.
+  # rotation job. Order among these does not matter for teardown. agent_remove
+  # also deletes each agent from ~/Library/LaunchAgents, so a stopped stack
+  # stays stopped after a restart, and sweeps any other agent we own. A job
+  # that will not unload keeps its file; the rest still go, and `down` then
+  # returns non-zero.
   for svc in $NATIVE_SERVICES $NATIVE_DATASTORES logrotate; do
     label=$(plist_label "$svc")
-    if launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1; then
-      # bootout returns before the job is fully torn down; wait (bounded) so a
-      # following `status`/`up` sees the real state, not a mid-teardown ghost.
-      i=0
-      while launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; do
-        i=$((i + 1))
-        [ "$i" -le 50 ] || break
-        sleep 0.2
-      done
-      say "stopped $label"
-    else
-      say "$label was not running"
-    fi
+    rc=0
+    agent_remove "$svc" || rc=$?
+    case $rc in
+      0) say "stopped $label" ;;
+      2) say "$label did not stop within 10s and is still running; its agent file is kept. Retry: $0 down"
+         overall=1 ;;
+      *) say "$label was not running" ;;
+    esac
   done
-  # Stop the model services too (unless --no-models). Non-fatal.
-  delegate_metal down || true
+  remove_stale_agents || overall=1
+  # Stop the model services too (unless --no-models). A model job that would
+  # not stop also makes `down` return non-zero.
+  delegate_metal down || overall=1
+  return "$overall"
 }
 
 # Best-effort liveness of a launchd job from captured `launchctl print` output.
@@ -1294,6 +1837,10 @@ cmd_status() {
       printf '%-9s %-12s %s\n' "$svc" "[$state]" "$(launchd_job_state "$print_out")"
     fi
   done
+
+  step "After a restart"
+  # shellcheck disable=SC2046
+  say "$(restart_message "$(restart_state "$(launchd_disabled_overrides)" $(expected_agent_services))" "$(restart_mode)")"
 
   step "Version"
   say "working tree: $(git -C "$REPO_ROOT" describe --tags --always --dirty 2>/dev/null || echo unknown)"
@@ -1452,7 +1999,7 @@ restore_preflight() {
     step "Starting Postgres for maintenance restore (services stay down)"
     media_root=$(resolved_media_root_or_fail) \
       || fail "could not resolve MEDIA_ROOT for maintenance restore"
-    bootstrap_service postgres "$media_root"
+    bootstrap_service postgres "$media_root" maintenance
     wait_for_postgres || fail "Postgres did not come up for maintenance restore"
   fi
   # Prove the reachable postmaster is OUR managed cluster before any mutation --
@@ -1499,13 +2046,12 @@ restore_postmigrate() {
   run_alembic upgrade head \
     || fail "alembic upgrade head failed after restore -- $NATIVE_DB_NAME now holds the dump's data at the dump's revision (maintenance Postgres left up for inspection; stop with: $0 down). Is the dump's revision newer than this checkout?"
   step "Stopping maintenance Postgres (app services remain down)"
-  local label i
-  label=$(plist_label postgres)
-  launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1 || true
-  i=0
-  while launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; do
-    i=$((i + 1)); [ "$i" -le 50 ] || break; sleep 0.2
-  done
+  # agent_remove, not a bare bootout: no Postgres agent may linger and start
+  # Postgres alone at the next login.
+  local rc=0
+  agent_remove postgres || rc=$?
+  [ "$rc" -ne 2 ] \
+    || say "WARNING: maintenance Postgres did not stop within 10s and is still running -- stop it with: $0 down"
 }
 
 cmd_restore() {
@@ -1632,6 +2178,9 @@ fresh_restore() {
   # (`x=$(...) || fail`): a probe ERROR is never conflated with an empty result, so
   # the "assert absent" gate cannot pass open on a mid-flight connection failure.
   step "Rebuilding $NATIVE_DB_NAME from template0"
+  # From the DROP until the restore succeeds, `up` must refuse to start the app
+  # (unfinished_maintenance), even after a crash or restart.
+  printf '%s\n' "$file" > "$(restore_marker)" || fail "could not write $(restore_marker)"
   old_oid=$(super_psql_scalar postgres \
     "SELECT oid FROM pg_database WHERE datname='$NATIVE_DB_NAME'") \
     || { rm -f "$RESTORE_TOC" "$RESTORE_FILTERED"; fail "could not read current OID of $NATIVE_DB_NAME"; }
@@ -1678,6 +2227,7 @@ fresh_restore() {
   rm -f "$RESTORE_TOC" "$RESTORE_FILTERED"
 
   restore_postmigrate
+  rm -f "$(restore_marker)"
   say "restore --fresh complete: $NATIVE_DB_NAME rebuilt from $file (run: $0 up)"
   trap - EXIT
 }
@@ -1698,15 +2248,11 @@ fresh_restore() {
 # Stop the managed Postgres launchd job (idempotent; bounded wait). Shared by the
 # rollback paths, which may run while the new maintenance postmaster is up.
 _stop_managed_postgres() {
-  local label i
-  label=$(plist_label postgres)
-  launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1 || true
-  i=0
-  while launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; do
-    i=$((i + 1))
-    [ "$i" -le 50 ] || return 1     # still loaded after ~10s: the caller must NOT move data
-    sleep 0.2
-  done
+  # Also removes the agent file (see agent_remove), so a stopped maintenance
+  # Postgres does not come back at the next login.
+  local rc=0
+  agent_remove postgres || rc=$?
+  [ "$rc" -ne 2 ] || return 1       # still loaded after ~10s: the caller must NOT move data
   return 0
 }
 
@@ -1837,6 +2383,7 @@ _upgrade_rollback() {
   local setaside=$NATIVE_PGDATA.failed-$stamp
   if [ ! -d "$retained" ]; then
     say "rollback: no retained cluster at $retained -- nothing to restore (already rolled back?)"
+    [ -d "$NATIVE_PGDATA" ] && rm -f "$(upgrade_marker)" "$(restore_marker)"
     return 0
   fi
   # Never move a live data directory. If the managed Postgres will not stop within
@@ -1864,6 +2411,8 @@ _upgrade_rollback() {
   fi
   if [ ! -e "$NATIVE_PGDATA" ]; then
     if mv "$retained" "$NATIVE_PGDATA"; then
+      # The old cluster is whole again: nothing half-built is left to guard.
+      rm -f "$(upgrade_marker)" "$(restore_marker)"
       say "rollback: restored the pre-upgrade cluster (Postgres $old) to $NATIVE_PGDATA"
     else
       say "rollback: WARNING could not restore $retained -> $NATIVE_PGDATA -- resolve manually"
@@ -2010,6 +2559,9 @@ _upgrade_run() {
   # gap before the mv makes it a safe no-op (pgdata untouched). This leaves no
   # window where a crash between the two traps has NO recovery trap armed.
   trap '_upgrade_rollback "$_UPG_OLD" "$_UPG_STAMP"' EXIT
+  # Survives a crash or restart (the trap does not): `up` refuses while it is
+  # present, and _upgrade_rollback clears it once the old cluster is back.
+  printf '%s\n' "$retained" > "$(upgrade_marker)" || fail "could not write $(upgrade_marker)"
   mv "$NATIVE_PGDATA" "$retained" || fail "could not rename $NATIVE_PGDATA -> $retained"
 
   step "Initializing the new Postgres $new cluster"
@@ -2017,7 +2569,7 @@ _upgrade_run() {
   local media_root
   media_root=$(resolved_media_root_or_fail) \
     || fail "could not resolve MEDIA_ROOT for the new cluster"
-  bootstrap_service postgres "$media_root"
+  bootstrap_service postgres "$media_root" maintenance
   wait_for_postgres || fail "the new Postgres $new cluster did not come up (see $(service_log postgres))"
   ensure_database                   # voxint role + empty db + vector ext (fresh_restore needs the role)
 
@@ -2028,6 +2580,7 @@ _upgrade_run() {
     || fail "restore into the new cluster failed -- rolling back to Postgres $old"
 
   trap - EXIT                       # success: disarm the rollback
+  rm -f "$(upgrade_marker)"
   step "Upgrade complete: Postgres $old -> $new"
   say "run: $0 up"
   say "the pre-upgrade cluster is retained at $retained"
@@ -2199,17 +2752,42 @@ cmd_doctor() {
   # root, so the two launchers land on the identical physical dir by construction.
   say "  (the model launcher reads the same MEDIA_ROOT from $envf)"
 
-  step "Frontend islands"
-  if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
-    doctor_report PASS "node + npm present (needed to build the console islands)"
-  else
-    doctor_report FAIL "node/npm missing -- the review console cannot be built (brew install node)"
-  fi
+  step "Review-console islands"
   if [ -f "$(app_manifest_path)" ]; then
     doctor_report PASS "console islands staged ($(app_manifest_path))"
   else
     doctor_report FAIL "console islands not staged -- run: $0 setup (the console will not hydrate)"
   fi
+  local version="" have_node=0
+  version=$(checkout_version) || version=""
+  command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 && have_node=1
+  if [ -n "$version" ] && frontend_matches_release "$REPO_ROOT" "$version"; then
+    doctor_report PASS "console code matches release v$version: setup uses the prebuilt console from the voxint $version wheel, so Node is not needed"
+  elif [ "$have_node" = 1 ]; then
+    doctor_report PASS "console code differs from release v${version:-?} (or the tag is not in this clone): setup builds it with node $(node --version 2>/dev/null)"
+  elif [ -f "$(app_manifest_path)" ]; then
+    doctor_report SKIP "console code differs from release v${version:-?} and node/npm are missing: the staged console stays as it is; a re-run of setup cannot rebuild it without Node 22"
+  else
+    doctor_report FAIL "console code differs from release v${version:-?} (or the tag is not in this clone) and node/npm are missing: check out a release (git checkout v<version>) or install Node 22, then run: $0 setup"
+  fi
+
+  step "Unfinished maintenance"
+  local unfinished
+  if unfinished=$(unfinished_maintenance); then
+    doctor_report FAIL "$unfinished"
+  else
+    doctor_report PASS "no unfinished upgrade-db or restore --fresh"
+  fi
+
+  step "Restart recovery"
+  local rstate
+  # shellcheck disable=SC2046
+  rstate=$(restart_state "$(launchd_disabled_overrides)" $(expected_agent_services))
+  case $rstate in
+    ok)   doctor_report PASS "$(restart_message "$rstate" "$(restart_mode)")" ;;
+    none) doctor_report SKIP "$(restart_message "$rstate")" ;;
+    *)    doctor_report FAIL "$(restart_message "$rstate")" ;;
+  esac
 
   step "Semantic search weights"
   # Transcript semantic search (issue #121) is on by default, but it needs the
@@ -2217,7 +2795,7 @@ cmd_doctor() {
   # must fetch the minilm-onnx-v1 asset and point VOXINT_MINILM_ONNX_PATH /
   # VOXINT_MINILM_TOKENIZER_PATH at the files. Use the app's own probe so this
   # check resolves paths exactly as the worker and CLI do -- against the SAME
-  # convention paths the plists bake, so doctor and the services agree.
+  # convention paths the env files carry, so doctor and the services agree.
   export VOXINT_MINILM_ONNX_PATH="$NATIVE_MINILM_ONNX_PATH"
   export VOXINT_MINILM_TOKENIZER_PATH="$NATIVE_MINILM_TOKENIZER_PATH"
   venv=$(core_venv)
@@ -2284,7 +2862,7 @@ cmd_run() {
     || fail "only --foreground is supported (background runs go through: $0 up)"
   load_state
   media_root=$(resolved_media_root_or_fail)
-  # Same env assembly the plists use -- the debug path may not drift.
+  # Same env assembly the supervised env files use -- the debug path may not drift.
   while IFS= read -r line; do
     [ -n "$line" ] && export "${line?}"
   done <<EOF
@@ -2354,7 +2932,9 @@ main() {
       say "usage: $0 <setup|up|down|status|logs|doctor|backup|restore|upgrade-db|run|rotate-logs> [--no-models]"
       say "  setup                 brew datastores + core venv + islands + cluster + secrets"
       say "  up / down             start/stop Postgres+Redis+api/worker/beat under launchd"
-      say "                        (up provisions the db and runs alembic upgrade head first)"
+      say "                        (up provisions the db and runs alembic upgrade head first,"
+      say "                        and installs login agents so the stack starts again after"
+      say "                        a restart; down removes them)"
       say "  status                supervision state + /healthz + datastore reachability"
       say "  logs <svc> [-f]       show/follow a service log"
       say "  doctor                environment checks"

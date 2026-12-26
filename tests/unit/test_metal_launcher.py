@@ -37,6 +37,9 @@ def run_lib(
     env = os.environ.copy()
     env["VOXINT_METAL_LIB"] = "1"
     env["VOXINT_METAL_HOME"] = str(home)
+    # HOME too: plist_path is $HOME/Library/LaunchAgents and `down` deletes
+    # files there; never touch the developer's real agents.
+    env["HOME"] = str(home)
     env["VOXINT_METAL_PYTHON"] = sys.executable
     env.pop("TITANET_ORT_PROVIDERS", None)
     env.pop("VOXINT_METAL_DIARIZER_DEVICE", None)
@@ -664,3 +667,188 @@ def test_run_requires_foreground_flag(tmp_path: Path) -> None:
     proc = run_lib(tmp_path, "cmd_run whisper")
     assert proc.returncode != 0
     assert "--foreground" in proc.stderr
+
+
+
+# --------------------------------------------------------------------------- #
+# Reboot recovery: agents live in ~/Library/LaunchAgents, which launchd loads at
+# every login (a job bootstrapped from any other path is gone after a restart).
+# --------------------------------------------------------------------------- #
+def _launchd_stub(tmp_path: Path) -> dict[str, str]:
+    """Stateful hermetic launchctl + plutil: `bootstrap` refuses an already
+    loaded label (as launchd does), `bootout` unloads, `print` finds loaded."""
+    binp = tmp_path / "launchd-stub"
+    binp.mkdir()
+    state = tmp_path / "launchd-state"
+    state.mkdir()
+    (binp / "launchctl").write_text(
+        "#!/usr/bin/env bash\n"
+        f'S="{state}"\n'
+        'touch "$S/loaded"\n'
+        'cmd=$1; shift\n'
+        'case $cmd in\n'
+        '  print) grep -qxF "${1##*/}" "$S/loaded" ;;\n'
+        '  bootout)\n'
+        '    label=${1##*/}\n'
+        '    grep -qxF "$label" "$S/loaded" || exit 3\n'
+        '    grep -vxF "$label" "$S/loaded" > "$S/loaded.new" || true\n'
+        '    mv "$S/loaded.new" "$S/loaded" ;;\n'
+        '  bootstrap)\n'
+        '    label=$(basename "$2" .plist)\n'
+        '    [ -f "$2" ] || exit 2\n'
+        '    if grep -qxF "$label" "$S/loaded"; then exit 5; fi\n'
+        '    printf "%s\\n" "$label" >> "$S/loaded" ;;\n'
+        "  *) exit 0 ;;\n"
+        "esac\n"
+    )
+    (binp / "plutil").write_text("#!/usr/bin/env bash\nexit 0\n")
+    for name in ("launchctl", "plutil"):
+        (binp / name).chmod(0o755)
+    return {"PATH": f"{binp}:{os.environ.get('PATH', '')}"}
+
+
+def _loaded(tmp_path: Path) -> list[str]:
+    f = tmp_path / "launchd-state" / "loaded"
+    return f.read_text().splitlines() if f.exists() else []
+
+
+def test_plist_path_is_the_user_launch_agents_dir(tmp_path: Path) -> None:
+    proc = run_lib(tmp_path, "plist_path whisper; echo; legacy_plist_path whisper")
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.splitlines() == [
+        f"{tmp_path}/Library/LaunchAgents/com.voxint.metal.whisper.plist",
+        f"{tmp_path}/run/com.voxint.metal.whisper.plist",
+    ]
+
+
+def test_plists_carry_the_ownership_marker(tmp_path: Path) -> None:
+    out = tmp_path / "w.plist"
+    assert run_lib(tmp_path, f'render_plist whisper /media/root "{out}"').returncode == 0
+    lr = tmp_path / "lr.plist"
+    assert run_lib(tmp_path, f'render_logrotate_plist "{lr}"').returncode == 0
+    for f in (out, lr):
+        assert "<!-- Managed by Voxint (scripts/metal/voxint-metal.sh)." in f.read_text()
+        plistlib.loads(f.read_bytes())
+
+
+def test_agent_install_is_idempotent_and_down_removes(tmp_path: Path) -> None:
+    env = _launchd_stub(tmp_path)
+    agents = tmp_path / "Library" / "LaunchAgents"
+    (tmp_path / "run").mkdir()
+    legacy = tmp_path / "run" / "com.voxint.metal.whisper.plist"
+    legacy.write_text("old")
+    script = (
+        'mkdir -p "$LAUNCH_AGENTS_DIR"\n'
+        'render_plist whisper /media/root "$(plist_path whisper)"\n'
+        "agent_install whisper\n"
+    )
+    for _ in range(2):
+        proc = run_lib(tmp_path, script, extra_env=env)
+        assert proc.returncode == 0, proc.stderr
+    assert _loaded(tmp_path) == ["com.voxint.metal.whisper"]
+    assert (agents / "com.voxint.metal.whisper.plist").is_file()
+    assert not legacy.exists()
+    proc = run_lib(tmp_path, "cmd_down", extra_env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert _loaded(tmp_path) == []
+    assert list(agents.iterdir()) == []
+    assert "stopped com.voxint.metal.whisper" in proc.stderr
+    assert "com.voxint.metal.pyannote was not running" in proc.stderr
+
+
+@pytest.mark.parametrize(
+    ("installed", "disabled", "expected", "needle"),
+    [
+        ((), "", "none", "will not start after a restart"),
+        (
+            ("whisper", "pyannote", "titanet"),
+            "",
+            "ok",
+            "will start again on their own after a restart, once you log in",
+        ),
+        (("whisper",), "", "missing pyannote titanet", "no login agent for pyannote titanet"),
+        (
+            ("whisper", "pyannote", "titanet"),
+            '\t"com.voxint.metal.titanet" => disabled\n',
+            "disabled titanet",
+            "com.voxint.metal.titanet;",
+        ),
+    ],
+)
+def test_restart_state_and_message(
+    tmp_path: Path,
+    installed: tuple[str, ...],
+    disabled: str,
+    expected: str,
+    needle: str,
+) -> None:
+    agents = tmp_path / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    for svc in installed:
+        (agents / f"com.voxint.metal.{svc}.plist").write_text("x")
+    proc = run_lib(
+        tmp_path,
+        'st=$(restart_state "$DIS" $METAL_SERVICES); printf "%s\\n" "$st"; restart_message "$st"',
+        extra_env={"DIS": disabled},
+    )
+    assert proc.returncode == 0, proc.stderr
+    state, message = proc.stdout.split("\n", 1)
+    assert state == expected
+    assert needle in message
+
+
+def test_down_keeps_the_file_of_a_job_that_will_not_stop(tmp_path: Path) -> None:
+    env = _launchd_stub(tmp_path)
+    script = (
+        'mkdir -p "$LAUNCH_AGENTS_DIR"\n'
+        "for s in whisper titanet; do\n"
+        '  render_plist "$s" /media/root "$(plist_path "$s")" && agent_install "$s"\n'
+        "done\n"
+    )
+    assert run_lib(tmp_path, script, extra_env=env).returncode == 0
+    lc = tmp_path / "launchd-stub" / "launchctl"
+    lc.write_text(
+        lc.read_text().replace(
+            "  bootout)\n",
+            '  bootout)\n    [ "${1##*/}" = com.voxint.metal.whisper ] && exit 0\n',
+        )
+    )
+    proc = run_lib(tmp_path, "cmd_down", extra_env=env)
+    assert proc.returncode != 0
+    agents = tmp_path / "Library" / "LaunchAgents"
+    assert (agents / "com.voxint.metal.whisper.plist").exists()
+    assert not (agents / "com.voxint.metal.titanet.plist").exists()
+    assert "com.voxint.metal.whisper did not stop within 10s" in proc.stderr
+
+
+def test_up_drops_legacy_plists_before_anything_can_fail(tmp_path: Path) -> None:
+    (tmp_path / "run").mkdir()
+    legacy = tmp_path / "run" / "com.voxint.metal.whisper.plist"
+    legacy.write_text("old")
+    # cmd_up then fails (no .env / venvs in this throwaway home), after the sweep.
+    proc = run_lib(tmp_path, "cmd_up", extra_env=_launchd_stub(tmp_path))
+    assert proc.returncode != 0
+    assert not legacy.exists()
+
+
+def test_agent_install_explains_a_switched_off_agent(tmp_path: Path) -> None:
+    env = _launchd_stub(tmp_path)
+    lc = tmp_path / "launchd-stub" / "launchctl"
+    lc.write_text(
+        lc.read_text()
+        .replace("  bootstrap)\n", "  bootstrap)\n    exit 119\n", 1)
+        .replace(
+            "  *) exit 0 ;;\n",
+            '  print-disabled) printf \'\\t"com.voxint.metal.whisper" => disabled\\n\' ;;\n'
+            "  *) exit 0 ;;\n",
+        )
+    )
+    script = (
+        'mkdir -p "$LAUNCH_AGENTS_DIR"\n'
+        'render_plist whisper /media/root "$(plist_path whisper)"\n'
+        "agent_install whisper\n"
+    )
+    proc = run_lib(tmp_path, script, extra_env=env)
+    assert proc.returncode != 0
+    assert "macOS has com.voxint.metal.whisper switched off" in proc.stderr
+    assert f"launchctl enable gui/{os.getuid()}/com.voxint.metal.whisper" in proc.stderr
