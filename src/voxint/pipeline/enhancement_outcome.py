@@ -5,8 +5,10 @@ stage opens a circuit (or reaches its run budget), skips the rest and still
 completes. A skipped segment keeps ``enhanced_text`` NULL, which also means
 "the model changed nothing", so the column cannot tell a partial pass from a
 full one. The stage therefore records an :class:`EnhancementOutcome` on its
-attempt's ``StageRun.metrics`` under :data:`METRICS_KEY`, and the console reads
-it back with :func:`enhancement_summary` to say so in plain words.
+attempt's ``StageRun.metrics`` under :data:`METRICS_KEY`. The console reads it
+back with :func:`enhancement_summary` to say so in plain words, and the public
+API's run responses read it with :func:`enhancement_summaries` (#830), so the
+two can never disagree.
 
 The record is written whenever the model engine ran, including a full success,
 so "fully processed" stays distinguishable from "the model never ran" (no
@@ -16,17 +18,24 @@ text that retry has already reset.
 """
 
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
-from sqlalchemy import select
+from sqlalchemy import Row, case, select
 from sqlalchemy.orm import Session
 
 from voxint.db.models import STAGE_ORDER, PipelineRun, Stage, StageRun, StageStatus
 
 METRICS_KEY = "enhancement"
+# The public run API (#830) reports this record, so every stored version must
+# stay readable: a bump needs a reader for the older versions too, or every
+# run recorded before it reads as null ("no outcome") to API clients.
+# tests/contracts/test_api_v1_run_response.py pins that a v1 record parses.
 SCHEMA_VERSION = 1
+# segment_index and the counts are Postgres INTEGER columns or derived from
+# them; anything larger is a corrupt record, never a real pass.
+_INT_MAX = 2**31 - 1
 
 EnhancementStop = Literal["circuit", "budget"]
 _STOPS: tuple[EnhancementStop, ...] = ("circuit", "budget")
@@ -97,7 +106,7 @@ class EnhancementOutcome:
             for source in (batches, segments)
             for name in ("total", "succeeded", "failed")
         ]
-        if not all(type(value) is int and value >= 0 for value in counts):
+        if not all(type(value) is int and 0 <= value <= _INT_MAX for value in counts):
             return None
         if stopped is not None and stopped not in _STOPS:
             return None
@@ -108,6 +117,11 @@ class EnhancementOutcome:
             return None
         b_total, b_ok, b_failed, s_total, s_ok, s_failed = cast(list[int], counts)
         if b_ok + b_failed > b_total or s_ok + s_failed > s_total:
+            return None
+        # A range must be ordered and lie inside the pass's segments (indexes
+        # run 0..total-1). One bad range rejects the whole record rather than
+        # trusting the rest of something that was not written by this stage.
+        if not all(0 <= first <= last < s_total for first, last in unprocessed):
             return None
         return cls(
             b_total, b_ok, b_failed, s_total, s_ok, s_failed,
@@ -127,6 +141,10 @@ def index_ranges(indexes: Iterable[int]) -> tuple[tuple[int, int], ...]:
     return tuple(ranges)
 
 
+# (pipeline_run_id, processing_cycle, stage, attempt, status, metrics)
+_AttemptRow = Row[uuid.UUID, int, str, int, str, dict[str, Any] | None]
+
+
 def enhancement_summary(session: Session, run_id: uuid.UUID) -> EnhancementOutcome | None:
     """The outcome of the enhance_match attempt that produced the run's
     current text, or None if that attempt has not completed, recorded nothing
@@ -139,15 +157,36 @@ def enhancement_summary(session: Session, run_id: uuid.UUID) -> EnhancementOutco
     run = session.get(PipelineRun, run_id)
     if run is None:
         return None
+    return enhancement_summaries(session, [run])[run.id]
+
+
+def enhancement_summaries(
+    session: Session, runs: Sequence[PipelineRun]
+) -> dict[uuid.UUID, EnhancementOutcome | None]:
+    """:func:`enhancement_summary` for many runs in one query, so a listing
+    reads the same answer the console shows without a query per run."""
+    if not runs:
+        return {}
     rows = session.execute(
         select(
+            StageRun.pipeline_run_id,
             StageRun.processing_cycle,
             StageRun.stage,
             StageRun.attempt,
             StageRun.status,
-            StageRun.metrics,
-        ).where(StageRun.pipeline_run_id == run_id)
+            # Other stages' rows only place restarts; their metrics stay put.
+            case(
+                (StageRun.stage == Stage.ENHANCE_MATCH.value, StageRun.metrics), else_=None
+            ).label("metrics"),
+        ).where(StageRun.pipeline_run_id.in_([run.id for run in runs]))
     ).all()
+    by_run: dict[uuid.UUID, list[_AttemptRow]] = {run.id: [] for run in runs}
+    for row in rows:
+        by_run[row.pipeline_run_id].append(row)
+    return {run.id: _select(run, by_run[run.id]) for run in runs}
+
+
+def _select(run: PipelineRun, rows: Sequence[_AttemptRow]) -> EnhancementOutcome | None:
     enhance_at = STAGE_ORDER.index(Stage.ENHANCE_MATCH)
     cycle = run.processing_cycle
     while cycle >= 1:

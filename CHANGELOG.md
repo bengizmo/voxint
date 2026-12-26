@@ -6,6 +6,19 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Added
+- **The run API says whether the LLM clean-up finished** (#830).
+  `GET /api/v1/runs/{id}`, `GET /api/v1/runs` and the cancel, pause and
+  resume replies gain an `enhancement` field: whether every segment was
+  processed, why the pass stopped early (`circuit` or `budget`), segment
+  counts, and each stretch of the transcript the model skipped, as its start
+  and end time and how many segments it covers. It is `null` when there is
+  no outcome to report (the model was off, the run has not reached Enhance +
+  match, a retry is running or failed, or the stored record is unreadable).
+  It reads the same attempt as the console's notice, so the two always
+  agree. The field is new; existing fields are unchanged. Details in
+  `docs/operations.md`.
+
 ### Fixed
 - **`voxint speakers name` refuses a name that would mean two voices** (#846).
   An unnamed voice shows a `Voice N` name from its label number, and Voxint
@@ -38,6 +51,7 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 ## [0.53.0] - 2026-12-26
 
 ### Added
+
 - **One undoable way to name a voice.** The voice card's **Create**, the
   **It's Priya** button, a line's speaker menu (**Create** and **Rename**), the
   Speakers page's **Rename** and `voxint speakers name` now share one naming

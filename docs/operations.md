@@ -1380,6 +1380,52 @@ The rules both profiles share:
   `<recording> - reading.txt` and one of `clock` `<recording> - timed.txt`,
   whatever `timestamps` says.
 
+### Checking a run's LLM clean-up over the API
+
+`GET /api/v1/runs/{run_id}`, `GET /api/v1/runs` and the replies to
+`POST /api/v1/runs/{run_id}/cancel`, `/pause` and `/resume` carry an
+`enhancement` field (#830). It says whether the language model's clean-up
+pass (Enhance + match) processed every segment. It reads the same attempt
+the console's "Text clean-up is incomplete" notice reads, so the two agree.
+
+```json
+"enhancement": {
+  "complete": false,
+  "stopped": "circuit",
+  "segments": {"total": 120, "succeeded": 96, "failed": 6, "skipped": 18},
+  "unprocessed": [
+    {"start_seconds": 81.2, "end_seconds": 93.0, "segments": 6},
+    {"start_seconds": 210.4, "end_seconds": 251.7, "segments": 18}
+  ]
+}
+```
+
+- `enhancement` is `null` when there is no outcome to report: the language
+  model was off, the run has not reached Enhance + match, a retry of it is
+  running or failed, or the stored record is unreadable.
+- `complete` is `true` when the model processed every segment.
+- `stopped` is `circuit` (the model stopped answering), `budget` (the run's
+  time budget ran out) or `null` (the pass reached the last batch). Some
+  batches can fail without stopping the pass, so check `complete`, not
+  `stopped`.
+- `segments.succeeded` counts segments in batches whose reply was accepted.
+  It does not mean the model changed their text.
+- `unprocessed` lists each stretch of consecutive segments the model did not
+  process, in transcript order: the first segment's start time, the last
+  segment's end time (both in seconds) and how many segments it covers. A
+  time is `null` only if that segment no longer exists. Internal segment
+  numbers are not part of the API.
+
+The `unprocessed` list is not capped. Neighbouring stretches merge, so there
+are at most half as many as there were batches, rounded up: about 40 for a
+three-hour recording at the default 32 segments per batch. The batches a
+circuit or budget stop skipped form one stretch at the end. A listing reads
+every run's outcome in at most two extra database queries, however many runs
+the page holds.
+
+The retry is Restart from **Enhance + match** on the run page; see
+[quality-gates.md](quality-gates.md) for how the clean-up fails and retries.
+
 ### The browser console
 
 The same API serves a browser console (HTTP Basic, `VOXINT_USER` /

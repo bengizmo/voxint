@@ -3,16 +3,18 @@
 import base64
 import json
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import Integer, any_, bindparam, select
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.orm import Session
 
 from voxint.api.api_app import ApiKeyDep, ApiSessionDep, ApiWriteDep
-from voxint.db.models import PipelineRun
+from voxint.db.models import PipelineRun, TranscriptSegment
 from voxint.ingest.service import (
     IngestError,
     RunNotFoundError,
@@ -20,6 +22,7 @@ from voxint.ingest.service import (
     pause_run,
     resume_run,
 )
+from voxint.pipeline.enhancement_outcome import EnhancementOutcome, enhancement_summaries
 from voxint.pipeline.transitions import StaleRevisionError
 
 router = APIRouter(prefix="/runs", tags=["runs"])
@@ -29,6 +32,37 @@ _MAX_PAGE_SIZE = 200
 
 
 # ---- Response schemas ----
+
+class EnhancementSegmentCounts(BaseModel):
+    total: int
+    succeeded: int
+    failed: int
+    skipped: int
+
+
+class UnprocessedRange(BaseModel):
+    """Consecutive transcript segments the language model did not process:
+    the first segment's start, the last segment's end, and how many segments
+    the range covers. Segment numbering stays internal on purpose."""
+
+    start_seconds: float | None
+    end_seconds: float | None
+    segments: int
+
+
+class EnhancementResponse(BaseModel):
+    """What the run's LLM clean-up (Enhance + match) covered (#769, #830).
+
+    ``complete`` is true when the model processed every segment. ``stopped``
+    says why a pass ended early ("circuit": the model stopped answering;
+    "budget": the run's time budget ran out); it is null when the pass ran to
+    the end, even if some batches failed along the way."""
+
+    complete: bool
+    stopped: Literal["circuit", "budget"] | None
+    segments: EnhancementSegmentCounts
+    unprocessed: list[UnprocessedRange]
+
 
 class RunResponse(BaseModel):
     id: str
@@ -40,6 +74,10 @@ class RunResponse(BaseModel):
     created_at: str
     updated_at: str
     detected_language: str | None
+    # Null when there is no outcome to report: the model never ran, the run
+    # has not reached Enhance + match, a retry of it has not completed, or the
+    # stored record is unreadable.
+    enhancement: EnhancementResponse | None
 
 
 class RunsListResponse(BaseModel):
@@ -52,7 +90,92 @@ class LifecycleRequest(BaseModel):
     expected_revision: int | None = None
 
 
-def _run_to_response(run: PipelineRun) -> RunResponse:
+_Span = tuple[float, float]
+
+
+def _segment_spans(
+    session: Session, outcomes: Mapping[uuid.UUID, EnhancementOutcome | None]
+) -> dict[tuple[uuid.UUID, int], _Span]:
+    """Start and end times of every segment that opens or closes an
+    unprocessed range, for all the given runs in one query.
+
+    The statement's bind parameters grow with the number of runs (a page is
+    at most _MAX_PAGE_SIZE), never with the number of ranges: the endpoint
+    indexes travel as one array, and rows another run needed are dropped here."""
+    keys = {
+        (run_id, index)
+        for run_id, outcome in outcomes.items()
+        if outcome is not None
+        for pair in outcome.unprocessed
+        for index in pair
+    }
+    if not keys:
+        return {}
+    rows = session.execute(
+        select(
+            TranscriptSegment.pipeline_run_id,
+            TranscriptSegment.segment_index,
+            TranscriptSegment.start_seconds,
+            TranscriptSegment.end_seconds,
+        ).where(
+            TranscriptSegment.pipeline_run_id.in_(sorted({run_id for run_id, _ in keys})),
+            TranscriptSegment.segment_index
+            == any_(
+                bindparam(
+                    "range_endpoints",
+                    sorted({index for _, index in keys}),
+                    type_=postgresql.ARRAY(Integer),
+                )
+            ),
+        )
+    ).all()
+    return {
+        (row[0], row[1]): (row[2], row[3]) for row in rows if (row[0], row[1]) in keys
+    }
+
+
+def _enhancement_to_response(
+    run_id: uuid.UUID,
+    outcome: EnhancementOutcome | None,
+    spans: Mapping[tuple[uuid.UUID, int], _Span],
+) -> EnhancementResponse | None:
+    if outcome is None:
+        return None
+    ranges = []
+    for first, last in outcome.unprocessed:
+        start, end = spans.get((run_id, first)), spans.get((run_id, last))
+        ranges.append(
+            UnprocessedRange(
+                start_seconds=None if start is None else start[0],
+                end_seconds=None if end is None else end[1],
+                segments=last - first + 1,
+            )
+        )
+    return EnhancementResponse(
+        complete=outcome.complete,
+        stopped=outcome.stopped,
+        segments=EnhancementSegmentCounts(
+            total=outcome.segments_total,
+            succeeded=outcome.segments_succeeded,
+            failed=outcome.segments_failed,
+            skipped=outcome.segments_skipped,
+        ),
+        unprocessed=ranges,
+    )
+
+
+def _runs_to_responses(session: Session, runs: list[PipelineRun]) -> list[RunResponse]:
+    """Serialize runs with their clean-up outcome in a fixed number of
+    queries however many runs there are."""
+    outcomes = enhancement_summaries(session, runs)
+    spans = _segment_spans(session, outcomes)
+    return [
+        _run_to_response(run, _enhancement_to_response(run.id, outcomes[run.id], spans))
+        for run in runs
+    ]
+
+
+def _run_to_response(run: PipelineRun, enhancement: EnhancementResponse | None) -> RunResponse:
     return RunResponse(
         id=str(run.id),
         media_item_id=str(run.media_item_id),
@@ -63,6 +186,7 @@ def _run_to_response(run: PipelineRun) -> RunResponse:
         created_at=run.created_at.isoformat() if run.created_at else "",
         updated_at=run.updated_at.isoformat() if run.updated_at else "",
         detected_language=run.detected_language,
+        enhancement=enhancement,
     )
 
 
@@ -119,7 +243,7 @@ def list_runs(
         _encode_cursor(items[-1].created_at, items[-1].id) if has_more else None
     )
     return RunsListResponse(
-        items=[_run_to_response(r) for r in items],
+        items=_runs_to_responses(session, items),
         next_cursor=next_cursor,
         has_more=has_more,
     )
@@ -134,7 +258,7 @@ def get_run(
     run = session.get(PipelineRun, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    return _run_to_response(run)
+    return _runs_to_responses(session, [run])[0]
 
 
 def _lifecycle_action(
@@ -154,7 +278,7 @@ def _lifecycle_action(
     run = session.get(PipelineRun, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    return _run_to_response(run)
+    return _runs_to_responses(session, [run])[0]
 
 
 @router.post("/{run_id}/cancel")
