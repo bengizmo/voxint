@@ -6,6 +6,8 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-26
+
 ### Added
 - **One undoable way to name a voice.** The voice card's **Create**, the
   **It's Priya** button, a line's speaker menu (**Create** and **Rename**), the
@@ -5695,7 +5697,8 @@ First public release.
   build-from-source overlays (`compose.build.yaml`, `compose.gpu.build.yaml`),
   one-shot `migrate` gate, swappable domain pack.
 
-[Unreleased]: https://github.com/bengizmo/voxint/compare/v0.52.0...HEAD
+[Unreleased]: https://github.com/bengizmo/voxint/compare/v0.53.0...HEAD
+[0.53.0]: https://github.com/bengizmo/voxint/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/bengizmo/voxint/compare/v0.51.0...v0.52.0
 [0.51.0]: https://github.com/bengizmo/voxint/compare/v0.50.0...v0.51.0
 [0.50.0]: https://github.com/bengizmo/voxint/compare/v0.49.0...v0.50.0
