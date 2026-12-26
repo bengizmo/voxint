@@ -47,7 +47,7 @@ it("keeps the split-part speaker picker out of an opacity stacking context", () 
     onReassign={() => {}}
   />);
 
-  const picker = screen.getByRole("button", { name: 'Reassign speaker for "First part"' });
+  const picker = screen.getByRole("button", { name: 'Speaker for "First part"' });
   const line = picker.closest("p.tp-line");
   expect(line).not.toBeNull();
   for (let el: Element | null = picker; el && el !== line; el = el.parentElement) {
@@ -286,6 +286,38 @@ it("marks verified lines, and only those, as verified", () => {
   const rows = container.querySelectorAll("p.tp-line");
   expect(rows[0].contains(marks[0])).toBe(true);
   expect(rows[1].querySelector(".tp-verified-mark")).toBeNull();
+});
+
+// #833: a piece names the voice it follows in plain words, never "inherit".
+it("names a piece's speaker in plain words", () => {
+  render(<TranscriptPlayer
+    runId="run" mediaUrl="/audio"
+    segments={[{ ...splitPart, lineSpeaker: "Priya" }]}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 1 }}
+    lowConfidenceThreshold={0.5}
+    reassignSpeakers={[{ id: "alice", displayName: "Alice" }]}
+    onReassign={() => {}}
+  />);
+  const picker = screen.getByRole("button", { name: 'Speaker for "First part"' });
+  expect(picker.textContent).toContain("Same as the line: Priya");
+  const line = picker.closest("p.tp-line");
+  expect(line?.textContent).not.toMatch(/inherit|speaker:/i);
+  fireEvent.click(picker);
+  expect(screen.getByRole("option", { name: "Follow the line's speaker" })).toBeTruthy();
+  expect(screen.queryByText(/inherit/i)).toBeNull();
+});
+
+it("falls back to the piece's speaker when the line's name is missing", () => {
+  render(<TranscriptPlayer
+    runId="run" mediaUrl="/audio" segments={[splitPart]}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 1 }}
+    lowConfidenceThreshold={0.5}
+    reassignSpeakers={[{ id: "alice", displayName: "Alice" }]}
+    onReassign={() => {}}
+  />);
+  expect(
+    screen.getByRole("button", { name: 'Speaker for "First part"' }).textContent,
+  ).toContain("Same as the line: Alice");
 });
 
 // #837: "possible missed speech". A line overlapping a flagged window gets the

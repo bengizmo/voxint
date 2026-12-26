@@ -7,6 +7,15 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 ## [Unreleased]
 
 ### Added
+- **A split line can be joined back** (#833). Right after a split, a note offers
+  **Undo**, and either piece has **Join back into one line** under the edit box.
+  Joining restores the original line's text and speaker, and resets any speaker
+  given to a piece so a later split (at the same word or another) starts fresh.
+  A join refuses with a reason when the line changed in another tab since you
+  opened it. Database revision 0074 keeps the split table append-only: a join
+  stamps the cut instead of deleting it, and a trigger keeps the cut's own
+  columns unchangeable.
+
 - **Two named plain-text layouts, `reading` and `clock`** (#833). `--style
   reading` (`?style=reading`) puts the recording's name, as the reading view
   shows it, on the first line, then the untimed speaker turns with a blank
@@ -77,6 +86,20 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   cleaned one. Each clean-up attempt records its counts in its stage metrics.
 
 ### Changed
+- **Reviewing a split line** (#833). A new split clears the line's verified
+  mark, since its speakers changed. The review loop now stops on each piece; an
+  earlier piece offers **Next piece**, and the last piece offers **Verify this
+  line (all pieces)**. The counter still counts the line once. A piece's
+  speaker picker reads "Same as the line: <name>" with a **Follow the line's
+  speaker** choice, in place of "speaker: inherit". A piece's text stays
+  read-only, and the editor now says how to change it: join the line back,
+  edit it, then split it again. A whole-line speaker change on a split line is
+  now refused by the server too (the editor already offered only the per-piece
+  pickers there).
+- **The guided tutorial says Split and Clean up need word timings** (#833). Its
+  sample clip has none, so the Check the words step says to try them on your
+  own recordings.
+
 - **The Speakers page no longer shows "N name suggestions to review".** It
   linked to the retired review workbench, which now opens the editor, where
   those stored suggestions (from `voxint enrich names`) were not shown, so the
