@@ -435,7 +435,13 @@ def _restart(args: argparse.Namespace) -> int:
 
     from voxint.db.models import STAGE_ORDER, PipelineRun, RunStatus, Stage
     from voxint.db.session import build_engine, build_session_factory, session_scope
-    from voxint.ingest import IngestError, RestartPrerequisiteError, restart_impact, restart_run
+    from voxint.ingest import (
+        IngestError,
+        RestartPrerequisiteError,
+        restart_impact,
+        restart_run,
+        review_lines_rewritten_text,
+    )
     from voxint.pipeline.transitions import InvalidTransitionError, StaleRevisionError
 
     try:
@@ -513,6 +519,19 @@ def _restart(args: argparse.Namespace) -> int:
                 except EOFError:
                     return 2
                 args.acknowledge_label_risk = True
+            if impact.review_lines_rewritten > 0 and not args.acknowledge_editorial:
+                # #830: Diarize + embed and Enhance + match delete nothing but
+                # rewrite the clean-up text under reviewed lines.
+                print(f"warning: {review_lines_rewritten_text(impact.review_lines_rewritten)}")
+                if args.yes:
+                    print("error: pass --acknowledge-editorial to acknowledge this")
+                    return 2
+                try:
+                    if input("Proceed? [y/N] ").strip().lower() not in {"y", "yes"}:
+                        return 2
+                except EOFError:
+                    return 2
+                args.acknowledge_editorial = True
             if impact.has_editorial_work and not args.acknowledge_editorial:
                 print(
                     f"warning: restart will permanently delete {impact.corrections} text"
@@ -687,11 +706,19 @@ def _restart_bulk_dry_run(
             print(f"{run_id}: label-risk ({impact.label_scope_decisions} label decisions)")
             counts["label_risk"] += 1
         elif impact.has_editorial_work and not acknowledge_editorial:
-            print(
-                f"{run_id}: editorial-loss ({impact.corrections} text corrections,"
-                f" {impact.verifications} verifications"
-                + (f", {impact.word_marks} clean-up marks)" if impact.word_marks else ")")
-            )
+            if impact.review_lines_rewritten > 0:
+                # #830: Diarize + embed or Enhance + match; same gate, nothing deleted.
+                lines = impact.review_lines_rewritten
+                print(
+                    f"{run_id}: editorial-loss ({lines} line{'' if lines == 1 else 's'}"
+                    " with review work may get new clean-up text)"
+                )
+            else:
+                print(
+                    f"{run_id}: editorial-loss ({impact.corrections} text corrections,"
+                    f" {impact.verifications} verifications"
+                    + (f", {impact.word_marks} clean-up marks)" if impact.word_marks else ")")
+                )
             counts["editorial_loss"] += 1
         else:
             print(f"{run_id}: restart-ready (from {stage_label})")
@@ -3412,7 +3439,11 @@ def build_parser() -> argparse.ArgumentParser:
     restart_p.add_argument(
         "--acknowledge-editorial",
         action="store_true",
-        help="acknowledge permanent loss of text corrections, verifications and clean-up marks",
+        help=(
+            "acknowledge permanent loss of text corrections, verifications and clean-up"
+            " marks, or (from diarize_embed or enhance_match) new clean-up text under"
+            " reviewed lines"
+        ),
     )
     restart_p.add_argument("--yes", "-y", action="store_true", help="skip the confirmation prompt")
     restart_p.set_defaults(fn=_restart)

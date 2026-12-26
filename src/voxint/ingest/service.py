@@ -33,7 +33,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any, BinaryIO
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -66,6 +66,9 @@ from voxint.pipeline.transitions import (
     cas_update_run,
     snapshot,
 )
+
+if TYPE_CHECKING:
+    from voxint.adjudication.word_marks import EffectiveMarks
 
 logger = logging.getLogger(__name__)
 
@@ -216,6 +219,13 @@ class RestartImpact:
     corrections: int = 0
     verifications: int = 0
     word_marks: int = 0
+    # Restart from Diarize + embed or Enhance + match only (#830): both keep the
+    # segments but clear and rewrite their clean-up text. Counts the lines
+    # carrying review work (a verified mark, an active split cut, an effective
+    # clean-up mark or a live highlight). The work itself is kept, but it can
+    # stop matching the new text. Stages that delete segments report their
+    # losses in the other counts instead, so the two warnings never overlap.
+    review_lines_rewritten: int = 0
 
     @property
     def requires_void(self) -> bool:
@@ -224,8 +234,14 @@ class RestartImpact:
 
     @property
     def has_editorial_work(self) -> bool:
-        """Restart would destroy operator corrections, verifications or clean-up marks."""
-        return self.corrections > 0 or self.verifications > 0 or self.word_marks > 0
+        """Restart would destroy operator corrections, verifications or clean-up
+        marks, or rewrite the text under lines that carry review work."""
+        return (
+            self.corrections > 0
+            or self.verifications > 0
+            or self.word_marks > 0
+            or self.review_lines_rewritten > 0
+        )
 
 
 class RunRestartBlockedError(IngestError):
@@ -296,8 +312,26 @@ class RunRestartEditorialLossError(IngestError):
     """Restart would destroy operator corrections, verifications or clean-up marks."""
 
     def __init__(
-        self, run_id: uuid.UUID, corrections: int, verifications: int, word_marks: int = 0,
+        self,
+        run_id: uuid.UUID,
+        corrections: int,
+        verifications: int,
+        word_marks: int = 0,
+        review_lines_rewritten: int = 0,
     ) -> None:
+        self.run_id = run_id
+        self.corrections = corrections
+        self.verifications = verifications
+        self.word_marks = word_marks
+        self.review_lines_rewritten = review_lines_rewritten
+        if corrections == 0 and verifications == 0 and word_marks == 0:
+            # Restart from Diarize + embed or Enhance + match (#830): nothing
+            # is deleted, but the clean-up text under reviewed lines can change.
+            super().__init__(
+                f"{review_lines_rewritten_text(review_lines_rewritten)}"
+                " Acknowledge this to proceed."
+            )
+            return
         parts: list[str] = []
         if corrections > 0:
             parts.append(f"{corrections} text correction(s)")
@@ -310,10 +344,28 @@ class RunRestartEditorialLossError(IngestError):
             f"this run has {detail} that will be permanently lost."
             " Acknowledge this to proceed."
         )
-        self.run_id = run_id
-        self.corrections = corrections
-        self.verifications = verifications
-        self.word_marks = word_marks
+
+
+def review_lines_rewritten_text(count: int) -> str:
+    """Plain warning for a restart that rewrites the clean-up text under
+    reviewed lines (#830): from Diarize + embed or Enhance + match.
+
+    Shared by the restart error, the CLI and the run page so the three say the
+    same thing. "May show new clean-up text" rather than "will show text you
+    have not checked": a corrected line keeps its correction in the default
+    view, and the pass can return the same text.
+    """
+    if count == 1:
+        return (
+            "1 line with review work may get new clean-up text. Splits on it can stop"
+            " applying, its clean-up marks and highlights may need redoing, and if it is"
+            " verified it may show new clean-up text."
+        )
+    return (
+        f"{count} lines with review work may get new clean-up text. Splits on them can"
+        " stop applying, their clean-up marks and highlights may need redoing, and"
+        " verified lines may show new clean-up text."
+    )
 
 
 class RestartPrerequisiteError(IngestError):
@@ -1074,6 +1126,7 @@ def restart_impact(
     run_id: uuid.UUID,
     *,
     from_stage: Stage | None = None,
+    marks: EffectiveMarks | None = None,
 ) -> RestartImpact:
     """Inspect what a restart would destroy or invalidate for *run_id*.
 
@@ -1083,14 +1136,22 @@ def restart_impact(
     - ACQUIRE / PREPARE / TRANSCRIBE: full counts (segments are deleted).
     - DIARIZE_EMBED: segments survive, so segment-scope decisions and
       enrichment evidence are zero; label-scope risk remains (labels
-      may shift).
-    - ENHANCE_MATCH / FINALIZE: all zeros (safe for all runs).
+      may shift). The restart also clears every segment's clean-up text and
+      reruns Enhance + match, so ``review_lines_rewritten`` is counted (#830).
+    - ENHANCE_MATCH: no decisions or evidence are touched, but the pass
+      rewrites every segment's clean-up text, so ``review_lines_rewritten``
+      counts the lines whose review work can stop matching (#830).
+    - FINALIZE: all zeros (safe for all runs).
 
     Voided decisions (those with a matching REVOKE) and REVOKE rows
     themselves are excluded from counts so runs whose decisions have
     already been revoked report accurate active-decision counts. The
     segment-scope count is of effective overrides: scopes whose newest row
     is an ASSIGN.
+
+    *marks* is the run's effective word-mark overlay when the caller already
+    loaded it (the run page reuses one load for several counts); ``None``
+    loads it here when a count needs it.
     """
     from voxint.adjudication.resolver import newest_in_scope
     from voxint.adjudication.word_marks import effective_marks
@@ -1107,12 +1168,20 @@ def restart_impact(
     enhance_idx = STAGE_ORDER.index(Stage.ENHANCE_MATCH)
     diarize_idx = STAGE_ORDER.index(Stage.DIARIZE_EMBED)
 
-    if stage_idx >= enhance_idx:
+    if stage_idx > enhance_idx:
         return RestartImpact(
             label_scope_decisions=0,
             segment_scope_decisions=0,
             enrichment_evidence=0,
             derived_embeddings=0,
+        )
+    if stage_idx == enhance_idx:
+        return RestartImpact(
+            label_scope_decisions=0,
+            segment_scope_decisions=0,
+            enrichment_evidence=0,
+            derived_embeddings=0,
+            review_lines_rewritten=_review_work_segment_count(session, run_id, marks),
         )
 
     revoked_ids = (
@@ -1146,6 +1215,7 @@ def restart_impact(
             segment_scope_decisions=0,
             enrichment_evidence=0,
             derived_embeddings=0,
+            review_lines_rewritten=_review_work_segment_count(session, run_id, marks),
         )
 
     # Effective overrides only (issue #718): scopes whose newest row is an
@@ -1218,18 +1288,83 @@ def restart_impact(
         derived_embeddings=derived_embeddings,
         corrections=corrections,
         verifications=verifications,
-        word_marks=len(effective_marks(session, run_id)),
+        word_marks=len(marks if marks is not None else effective_marks(session, run_id)),
     )
+
+
+def review_work_line_count(
+    session: Session, run_id: uuid.UUID, marks: EffectiveMarks | None = None
+) -> int:
+    """The run's lines carrying review work that a restart from Diarize + embed
+    or Enhance + match can strand (#830). The predicate does not depend on the
+    stage, so the run page computes it once for both menu rows."""
+    return _review_work_segment_count(session, run_id, marks)
+
+
+def _review_work_segment_count(
+    session: Session, run_id: uuid.UUID, marks: EffectiveMarks | None = None
+) -> int:
+    """Count the run's segments that carry review work a re-enhance can strand (#830).
+
+    A segment counts once if it has any of: a verified mark, an active split
+    cut, an effective clean-up (word) mark, or a live highlight covering it.
+    Every segment counts whatever its current clean-up state: the pass clears
+    and rewrites ``enhanced_text`` on all of them, and a different model or
+    endpoint can change text that was cleaned up before. Text corrections do
+    not exempt a segment: splits read the parent's words and enhanced text,
+    and the Enhanced view shows the pipeline text even on corrected lines.
+    One UNION query plus the one-query word-mark overlay (skipped when the
+    caller passes *marks*); no per-segment work.
+    """
+    from sqlalchemy import union
+
+    from voxint.adjudication.splits import ACTIVE_CUT
+    from voxint.adjudication.word_marks import effective_marks
+    from voxint.db.models import (
+        SegmentReviewState,
+        SegmentSplitBoundary,
+        TranscriptAnnotation,
+        TranscriptSegment,
+    )
+
+    verified = select(SegmentReviewState.transcript_segment_id.label("segment_id")).where(
+        SegmentReviewState.pipeline_run_id == run_id,
+        SegmentReviewState.verified_at.is_not(None),
+    )
+    split = select(SegmentSplitBoundary.parent_segment_id.label("segment_id")).where(
+        SegmentSplitBoundary.pipeline_run_id == run_id, ACTIVE_CUT
+    )
+    highlighted = (
+        select(TranscriptSegment.id.label("segment_id"))
+        .join(
+            TranscriptAnnotation,
+            (TranscriptAnnotation.pipeline_run_id == TranscriptSegment.pipeline_run_id)
+            & (TranscriptSegment.segment_index >= TranscriptAnnotation.start_segment_index)
+            & (TranscriptSegment.segment_index <= TranscriptAnnotation.end_segment_index),
+        )
+        .where(
+            TranscriptSegment.pipeline_run_id == run_id,
+            TranscriptAnnotation.deleted_at.is_(None),
+        )
+    )
+    ids: set[uuid.UUID] = set(session.execute(union(verified, split, highlighted)).scalars())
+    overlay = marks if marks is not None else effective_marks(session, run_id)
+    ids.update(segment_id for segment_id, _start, _end in overlay)
+    return len(ids)
 
 
 def restart_stage_profiles(
     full_impact: RestartImpact,
+    *,
+    review_lines: int = 0,
 ) -> list[dict[str, object]]:
-    """Derive per-stage restart profiles from a single full-restart impact.
+    """Derive per-stage restart profiles from a full-restart impact.
 
     Returns one dict per STAGE_ORDER member with keys: stage, label,
-    requires_void, label_risk, label_count, safe.  No DB queries -- pure
-    projection of the counts in *full_impact*.
+    requires_void, label_risk, label_count, corrections, verifications,
+    word_marks, review_lines, safe.  No DB queries -- pure projection of the
+    counts in *full_impact* and *review_lines* (:func:`review_work_line_count`),
+    which lands on the Diarize + embed and Enhance + match rows (#830).
     """
     _LABELS = {
         Stage.ACQUIRE: "Acquire",
@@ -1244,6 +1379,7 @@ def restart_stage_profiles(
     profiles: list[dict[str, object]] = []
     for i, stage in enumerate(STAGE_ORDER):
         if i >= enhance_idx:
+            rewritten = review_lines if i == enhance_idx else 0
             profiles.append(
                 {
                     "stage": stage.value,
@@ -1254,7 +1390,8 @@ def restart_stage_profiles(
                     "corrections": 0,
                     "verifications": 0,
                     "word_marks": 0,
-                    "safe": True,
+                    "review_lines": rewritten,
+                    "safe": rewritten == 0,
                 }
             )
         elif i >= diarize_idx:
@@ -1268,7 +1405,8 @@ def restart_stage_profiles(
                     "corrections": 0,
                     "verifications": 0,
                     "word_marks": 0,
-                    "safe": full_impact.label_scope_decisions == 0,
+                    "review_lines": review_lines,
+                    "safe": full_impact.label_scope_decisions == 0 and review_lines == 0,
                 }
             )
         else:
@@ -1284,6 +1422,7 @@ def restart_stage_profiles(
                     "corrections": full_impact.corrections,
                     "verifications": full_impact.verifications,
                     "word_marks": full_impact.word_marks,
+                    "review_lines": 0,
                     "safe": (
                         not full_impact.requires_void
                         and full_impact.label_scope_decisions == 0
@@ -1600,6 +1739,11 @@ def restart_run(
     *acknowledge_void* is not set (voiding subsumes label risk), and
     *acknowledge_label_risk* is not set, since re-diarization may reassign labels.
 
+    Raises :class:`RunRestartEditorialLossError` when *acknowledge_editorial*
+    is not set and the restart would delete corrections, verifications or
+    clean-up marks, or (from Enhance + match, #830) rewrite the clean-up text
+    under lines that carry review work.
+
     Raises :class:`RestartPrerequisiteError` when upstream stage outputs are
     missing and the run cannot start from the requested stage.
     """
@@ -1622,7 +1766,11 @@ def restart_run(
         raise RunRestartLabelRiskError(run_id, impact.label_scope_decisions)
     if impact.has_editorial_work and not acknowledge_editorial:
         raise RunRestartEditorialLossError(
-            run_id, impact.corrections, impact.verifications, impact.word_marks,
+            run_id,
+            impact.corrections,
+            impact.verifications,
+            impact.word_marks,
+            impact.review_lines_rewritten,
         )
 
     effective_stage = from_stage if from_stage is not None else Stage.ACQUIRE

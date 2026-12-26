@@ -57,10 +57,21 @@ class TestRestartImpactStageAware:
         ]
         return session
 
-    def test_enhance_match_always_clean(self) -> None:
+    def test_enhance_match_has_no_decision_blockers(self) -> None:
         session = self._session_with_counts(label_scope=5, segment_scope=3, evidence=2)
-        impact = restart_impact(session, uuid.uuid4(), from_stage=Stage.ENHANCE_MATCH)
+        with patch("voxint.ingest.service._review_work_segment_count", return_value=0):
+            impact = restart_impact(session, uuid.uuid4(), from_stage=Stage.ENHANCE_MATCH)
         assert impact == RestartImpact(0, 0, 0)
+        assert not impact.requires_void
+        session.scalar.assert_not_called()
+
+    def test_enhance_match_reports_reviewed_lines_as_editorial(self) -> None:
+        # #830: the pass rewrites every line's clean-up text.
+        session = self._session_with_counts()
+        with patch("voxint.ingest.service._review_work_segment_count", return_value=4):
+            impact = restart_impact(session, uuid.uuid4(), from_stage=Stage.ENHANCE_MATCH)
+        assert impact == RestartImpact(0, 0, 0, review_lines_rewritten=4)
+        assert impact.has_editorial_work
         assert not impact.requires_void
         session.scalar.assert_not_called()
 
@@ -73,7 +84,8 @@ class TestRestartImpactStageAware:
     def test_diarize_embed_drops_segment_blockers(self) -> None:
         session = MagicMock()
         session.scalar.side_effect = [7]  # only label_scope queried
-        impact = restart_impact(session, uuid.uuid4(), from_stage=Stage.DIARIZE_EMBED)
+        with patch("voxint.ingest.service._review_work_segment_count", return_value=0):
+            impact = restart_impact(session, uuid.uuid4(), from_stage=Stage.DIARIZE_EMBED)
         assert impact.label_scope_decisions == 7
         assert impact.segment_scope_decisions == 0
         assert impact.enrichment_evidence == 0
@@ -82,8 +94,19 @@ class TestRestartImpactStageAware:
     def test_diarize_embed_zero_labels(self) -> None:
         session = MagicMock()
         session.scalar.side_effect = [0]
-        impact = restart_impact(session, uuid.uuid4(), from_stage=Stage.DIARIZE_EMBED)
+        with patch("voxint.ingest.service._review_work_segment_count", return_value=0):
+            impact = restart_impact(session, uuid.uuid4(), from_stage=Stage.DIARIZE_EMBED)
         assert impact == RestartImpact(0, 0, 0)
+
+    def test_diarize_embed_reports_reviewed_lines_as_editorial(self) -> None:
+        # #830 review: Diarize + embed keeps the segments but clears their
+        # clean-up text and reruns Enhance + match, so it needs the same gate.
+        session = MagicMock()
+        session.scalar.side_effect = [2]
+        with patch("voxint.ingest.service._review_work_segment_count", return_value=5):
+            impact = restart_impact(session, uuid.uuid4(), from_stage=Stage.DIARIZE_EMBED)
+        assert impact == RestartImpact(2, 0, 0, review_lines_rewritten=5)
+        assert impact.has_editorial_work
 
     def test_transcribe_full_counts(self) -> None:
         session = self._session_with_counts(
@@ -664,7 +687,8 @@ class TestRestartPrerequisiteError:
 )
 def test_post_segment_stages_have_no_blockers(from_stage: Stage) -> None:
     session = MagicMock()
-    impact = restart_impact(session, uuid.uuid4(), from_stage=from_stage)
+    with patch("voxint.ingest.service._review_work_segment_count", return_value=0):
+        impact = restart_impact(session, uuid.uuid4(), from_stage=from_stage)
     assert impact == RestartImpact(0, 0, 0)
     assert not impact.requires_void
 
@@ -753,10 +777,24 @@ class TestRestartStageProfiles:
                 "corrections",
                 "verifications",
                 "word_marks",
+                "review_lines",
                 "safe",
             }
             assert isinstance(profile["label"], str)
             assert profile["label"]
+
+    def test_rewriting_rows_carry_reviewed_lines(self) -> None:
+        from voxint.ingest.service import restart_stage_profiles
+
+        profiles = restart_stage_profiles(RestartImpact(0, 0, 0), review_lines=3)
+        by_stage = {profile["stage"]: profile for profile in profiles}
+        for stage in ("diarize_embed", "enhance_match"):
+            assert by_stage[stage]["review_lines"] == 3
+            assert by_stage[stage]["safe"] is False
+        for stage, profile in by_stage.items():
+            if stage not in ("diarize_embed", "enhance_match"):
+                assert profile["review_lines"] == 0
+                assert profile["safe"] is True
 
     def test_returns_six_profiles(self) -> None:
         from voxint.ingest.service import restart_stage_profiles
