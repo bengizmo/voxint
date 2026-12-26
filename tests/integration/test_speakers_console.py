@@ -663,7 +663,7 @@ def _seed_name_candidate(
     return cand.id
 
 
-def test_reminders_pending_names_and_unverified_high_activity(
+def test_reminders_unverified_high_activity_and_no_draft_name_reminder(
     session_factory: sessionmaker[Session], tmp_path: Path
 ) -> None:
     client = _make_client(session_factory, tmp_path, speakers_enabled=True)
@@ -684,7 +684,10 @@ def test_reminders_pending_names_and_unverified_high_activity(
         session.commit()
     page = client.get("/speakers")
     assert page.status_code == 200
-    assert "2 name suggestions to review" in page.text
+    # Stored name drafts have no review surface in the editor, so the page no
+    # longer points at them (#833): the editor's voice cards suggest heard
+    # names on their own.
+    assert "name suggestion" not in page.text
     assert "1 voice waiting for a name" in page.text
     assert "TO DO" in page.text
 

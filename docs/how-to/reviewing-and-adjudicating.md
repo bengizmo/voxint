@@ -197,6 +197,43 @@ speaker)." These scores are never shown as percentages.
 > (unverified): "Alex".** reports a name spoken in the recording. Treat it as a
 > lead and listen before assigning the voice.
 
+### When a voice introduces itself
+
+If a voice says its own name in one of its lines, such as "Hi, I'm Priya" or
+"My name is Priya Sharma", its card quotes that line: **At 0:42 this voice
+says: "Hi, I'm Priya, I run the lab."** Beside the quote are three buttons:
+
+| Button | What it does |
+|---|---|
+| **It's Priya** | Names the voice Priya. It does exactly what typing "Priya" in the picker and choosing **Create "Priya"** does, and the **Undo** note appears the same way. Nothing is named until you click. |
+| **Play that line** | Plays the line the name was heard in, so you can check it first. |
+| **Hide** | Hides the suggestion until you reload the page. The voice is not changed. |
+
+Voxint only suggests a name from these introductions. A name said to someone
+else ("Thanks, Priya") is not suggested, because it does not tell you which
+voice is Priya. Nor is an introduction the speaker is repeating ("and she goes,
+I'm Priya"), or "I'm" followed by a word that is usually not a name ("I'm
+Calling", "I'm Married"). The rule reads words, not meaning, so it can still be
+wrong: always check the quote, and play the line when in doubt. Some cases show
+the quote with no **It's Priya** button:
+
+- **Someone with that name is already in your people.** Two people can share a
+  first name, so Voxint will not link this voice to them for you. If it is the
+  same person, choose them in the picker below the quote.
+- **The name belongs to a merged or archived person.** Restore them on the
+  **Speakers** page first, or name the voice another way.
+- **The voice sounds like someone else.** The card already offers **Confirm**
+  for that person, and says so: "This voice sounds like Sam, but in this
+  recording it says its name is Priya." Play the line before you choose.
+- **The voice sounds like the person with that name.** The card says the name
+  was heard too, and **Confirm** names them.
+
+Suggestions appear only on voices that still need you, and only on recordings
+Voxint detected as English. They read your own corrections of a line, or else
+the words as first transcribed, never the text from LLM clean-up. A suggestion
+disappears as soon as you edit, split or reassign its line. The **Speaker name
+suggestions** switch in **Settings** turns them off.
+
 ### Rule on a voice
 
 Use the actions on the card:

@@ -299,25 +299,9 @@ def _overview_context(
     unused_count = 0
     if not show_unused:
         overview, unused_count = hide_unused_voices(overview)
-    reminder_run_ids = {r.run_id for r in overview.name_suggestions}
-    reminder_runs = (
-        {
-            run.id: run
-            for run in session.execute(
-                select(PipelineRun)
-                .where(PipelineRun.id.in_(reminder_run_ids))
-                .options(
-                    selectinload(PipelineRun.media_item).selectinload(MediaItem.source_metadata)
-                )
-            ).scalars()
-        }
-        if reminder_run_ids
-        else {}
-    )
     return {
         "request": request,
         "overview": overview,
-        "reminder_runs": reminder_runs,
         "voiceprints": {
             row.entry.speaker.id: voiceprint_bars(row.entry.embeddings) for row in overview.rows
         },

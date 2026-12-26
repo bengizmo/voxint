@@ -77,8 +77,10 @@ three settings:
 
 The optional features are:
 
-- **Speaker name suggestions**: scans finished transcripts for likely speaker
-  names. This runs fully on your machine and needs no AI model.
+- **Speaker name suggestions**: when a voice introduces itself in an English
+  recording ("Hi, I'm Priya"), its card in the editor offers that name with an
+  **It's Priya** button (see [When a voice introduces itself](reviewing-and-adjudicating.md#when-a-voice-introduces-itself)).
+  This runs fully on your machine and needs no AI model.
 - **Download media from a URL**: lets you add media by pasting a web address,
   which Voxint downloads with yt-dlp. This does not use the AI features.
   Downloading reaches out to the network (see the last troubleshooting entry).
