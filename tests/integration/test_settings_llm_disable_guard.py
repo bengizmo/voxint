@@ -86,7 +86,7 @@ def test_disable_blocked_when_run_assets_on_via_row(
     resp = client.post("/settings/llm", data=_disable_form())
 
     assert resp.status_code == 200  # re-render, not the 303 success redirect
-    assert "run assets" in resp.text
+    assert "“Summaries and topics” (General tab, under Advanced)" in resp.text
     row = _row(session_factory)
     assert row is not None
     assert row.llm_enabled is True  # write-nothing: LLM stays on
@@ -140,7 +140,7 @@ def test_setup_disable_with_no_row_and_env_dependent_creates_no_row(
     resp = client.post("/setup/llm", data=_disable_form(CSRF_SETUP))
 
     assert resp.status_code == 200
-    assert "run assets" in resp.text
+    assert "“Summaries and topics” (General tab, under Advanced)" in resp.text
     assert _row(session_factory) is None  # nothing created
 
 
@@ -158,7 +158,7 @@ def test_disable_blocked_when_run_assets_on_via_env(
     resp = client.post("/settings/llm", data=_disable_form())
 
     assert resp.status_code == 200
-    assert "run assets" in resp.text
+    assert "“Summaries and topics” (General tab, under Advanced)" in resp.text
     row = _row(session_factory)
     assert row is not None
     assert row.llm_enabled is True
@@ -186,7 +186,7 @@ def test_setup_route_is_guarded_too(
     resp = client.post("/setup/llm", data=_disable_form(CSRF_SETUP))
 
     assert resp.status_code == 200
-    assert "the LLM name pass" in resp.text
+    assert "“Ask the AI model for names too” (General tab, under Advanced)" in resp.text
     row = _row(session_factory)
     assert row is not None
     assert row.llm_enabled is True

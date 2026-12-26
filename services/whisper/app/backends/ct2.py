@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from app.backends import TranscribeOptions
+from app.oom import DecodeBatching, decode_with_oom_retry, drain_pending_cuda_error
 from app.prompt import PromptBudget, budget_from_model
 from app.transcription import resolve_device_name
 
@@ -98,6 +99,9 @@ class RawResult:
     language: str | None = None
     language_probability: float | None = None
     duration: float = 0.0
+    # How the batched decode ran (#838): set by ``decode_windows`` only; the
+    # non-VAD sequential path does not batch and leaves it None.
+    batching: DecodeBatching | None = None
     # The exact prompt string handed to faster-whisper (#743); None when the
     # decode ran without one.
     initial_prompt_used: str | None = None
@@ -191,6 +195,17 @@ class Ct2Backend:
             self.is_initialized = True
             logger.info("Model loaded in %.2fs", time.time() - start)
 
+    def _recover_after_oom(self) -> None:
+        """Undo what an out-of-memory decode left behind (#838).
+
+        Clears the word-timestamp anchor and the CUDA error CTranslate2 leaves
+        pending, so the retry (or the next request) starts like a fresh decode.
+        """
+        self.pipeline.last_speech_timestamp = 0.0
+        drained = drain_pending_cuda_error(self.model.encode, self.model.model.n_mels)
+        if drained is not None:
+            logger.warning("Cleared a pending CUDA error after out-of-memory: %s", drained)
+
     def decode_windows(
         self, windows: list[SpeechWindow], options: TranscribeOptions
     ) -> RawResult:
@@ -202,6 +217,12 @@ class Ct2Backend:
         plan's global speech-chunk list. Empty ``windows`` (no speech) still
         runs faster-whisper's language detection on the dummy feature so the
         returned language matches the legacy no-speech behavior exactly.
+
+        The forward loop runs through ``decode_with_oom_retry`` (#838): a first
+        attempt at the configured batch, unchanged; only on CTranslate2's CUDA
+        out-of-memory is the whole loop redone once at half the batch. Features,
+        language detection and options are computed once and shared by both
+        attempts (none of them depends on the batch size).
         """
         import numpy as np
         from faster_whisper.audio import pad_or_trim
@@ -300,38 +321,54 @@ class Ct2Backend:
 
                 # Reproduce _batched_segments_generator (transcribe.py:580-617):
                 # ordered batches through forward, global segment ids, three-
-                # decimal segment rounding, Word(**word) materialization.
-                segments: list[Any] = []
-                seg_idx = 0
-                for i in range(0, len(features), self.batch_size):
-                    results = self.pipeline.forward(
-                        features[i : i + self.batch_size],
-                        tokenizer,
-                        metadata[i : i + self.batch_size],
-                        fw_options,
-                    )
-                    for result in results:
-                        for segment in result:
-                            seg_idx += 1
-                            segments.append(
-                                Segment(
-                                    seek=segment["seek"],
-                                    id=seg_idx,
-                                    text=segment["text"],
-                                    start=round(segment["start"], 3),
-                                    end=round(segment["end"], 3),
-                                    words=[Word(**word) for word in segment["words"]],
-                                    tokens=segment["tokens"],
-                                    avg_logprob=segment["avg_logprob"],
-                                    no_speech_prob=segment["no_speech_prob"],
-                                    compression_ratio=segment["compression_ratio"],
-                                    temperature=fw_options.temperatures[0],
+                # decimal segment rounding, Word(**word) materialization. One
+                # call is one complete decode at ``batch_size``; the OOM retry
+                # (#838) discards a failed call's segments wholesale.
+                def decode(batch_size: int) -> list[Any]:
+                    segments: list[Any] = []
+                    seg_idx = 0
+                    for i in range(0, len(features), batch_size):
+                        results = self.pipeline.forward(
+                            features[i : i + batch_size],
+                            tokenizer,
+                            metadata[i : i + batch_size],
+                            fw_options,
+                        )
+                        for result in results:
+                            for segment in result:
+                                seg_idx += 1
+                                segments.append(
+                                    Segment(
+                                        seek=segment["seek"],
+                                        id=seg_idx,
+                                        text=segment["text"],
+                                        start=round(segment["start"], 3),
+                                        end=round(segment["end"], 3),
+                                        words=[Word(**word) for word in segment["words"]],
+                                        tokens=segment["tokens"],
+                                        avg_logprob=segment["avg_logprob"],
+                                        no_speech_prob=segment["no_speech_prob"],
+                                        compression_ratio=segment["compression_ratio"],
+                                        temperature=fw_options.temperatures[0],
+                                    )
                                 )
-                            )
+                    return segments
+
+                # Still under the model lock: both attempts are one transaction.
+                segments, batching = decode_with_oom_retry(
+                    decode,
+                    self.batch_size,
+                    prompted=bool(options.initial_prompt),
+                    reset=self._recover_after_oom,
+                    # Measured on the CUDA build only (#838); ROCm reports
+                    # "rocm" here and keeps the old behaviour.
+                    enabled=self.device == "cuda",
+                )
                 return RawResult(
                     segments=segments,
                     language=language,
                     language_probability=language_probability,
+                    batching=batching,
                     initial_prompt_used=fw_options.initial_prompt,
                 )
             finally:

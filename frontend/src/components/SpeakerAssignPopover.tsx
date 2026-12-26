@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { SpeakerCombobox, type Speaker } from "./SpeakerCombobox";
+import type { SpeakerGroup } from "../lib/speaker-groups";
 
 export interface SpeakerAssignPopoverProps {
   anchorRect: DOMRect;
@@ -11,6 +12,8 @@ export interface SpeakerAssignPopoverProps {
   resolved: boolean;
   labelSegmentCount: number;
   speakers: readonly Speaker[];
+  // The picker's choices under headings (audit P3); absent lists `speakers`.
+  speakerGroups?: readonly SpeakerGroup<Speaker>[];
   onAssign: (speakerId: string, scope: "segment" | "label") => void;
   onCreate: (name: string, scope: "segment" | "label") => Promise<boolean>;
   onReset: (scope: "segment" | "label") => void;
@@ -86,6 +89,7 @@ export function SpeakerAssignPopover({
   resolved,
   labelSegmentCount,
   speakers,
+  speakerGroups,
   onAssign,
   onCreate,
   onReset,
@@ -171,13 +175,13 @@ export function SpeakerAssignPopover({
   }, [onClose]);
 
   useEffect(() => {
+    // Outside means outside along the event's own path, fixed at dispatch. A
+    // click inside can swap its target out before this listener runs (the
+    // Rename button becomes the rename form), and a detached target is not
+    // `contains`-ed by the panel any more.
     const onClick = (event: MouseEvent) => {
-      if (
-        event.target instanceof Node &&
-        !panelRef.current?.contains(event.target)
-      ) {
-        onClose();
-      }
+      const panel = panelRef.current;
+      if (panel && !event.composedPath().includes(panel)) onClose();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.isComposing) {
@@ -235,6 +239,7 @@ export function SpeakerAssignPopover({
       <style>{styles}</style>
       <SpeakerCombobox
         speakers={speakers}
+        groups={speakerGroups}
         mode="controlled"
         value={currentSpeakerId ?? undefined}
         label="Choose speaker"

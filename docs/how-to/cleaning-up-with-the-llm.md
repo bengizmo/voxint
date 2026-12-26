@@ -38,9 +38,9 @@ against the original line before using it:
 
 ## Before you start
 
-- **Turn on the LLM.** The clean-up uses the same LLM as transcript
-  enhancement. Open **Settings**, find the **LLM** section, and make sure
-  **LLM transcript enhancement** is on. See
+- **Turn on the LLM.** The clean-up uses the same AI model as AI clean-up
+  (LLM transcript enhancement). Open **Settings**, go to the **AI** tab, and
+  make sure **Turn on AI clean-up** is on. See
   [Settings & troubleshooting](settings-and-troubleshooting.md) if you have not
   set up the LLM yet.
 - **English recordings only.** If Voxint detected another language in the
@@ -80,7 +80,10 @@ records which model made the clean-up and when.
 
 The **Download** section on the clean-up page lists the cleaned copy in every
 transcript format: plain text and Markdown (each as a reading copy or with
-times), `.srt` and `.vtt` subtitles, and `.json`. Subtitles keep the original
+times), `.srt` and `.vtt` subtitles, and `.json`. The plain-text copies are
+laid out like the download menu's: the reading copy starts with the
+recording's name, and the timed copy starts each line with its time, such as
+`1:05`. Subtitles keep the original
 timing: each caption shows the cleaned words for the same stretch of audio.
 
 The cleaned copy is not combined with the reading view's **Remove filler

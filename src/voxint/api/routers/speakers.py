@@ -44,6 +44,7 @@ from voxint.api.speaker_insights import get_speaker_insights
 from voxint.api.speakers_query import (
     SORT_LABELS,
     VIEWS,
+    hide_unused_voices,
     normalize_sort,
     normalize_view,
     speakers_overview,
@@ -292,25 +293,15 @@ def _overview_context(
     settings: Settings = request.app.state.settings
     secret = request.app.state.csrf_secret
     overview = speakers_overview(session, gates_from_settings(settings), sort=sort)
-    reminder_run_ids = {r.run_id for r in overview.name_suggestions}
-    reminder_runs = (
-        {
-            run.id: run
-            for run in session.execute(
-                select(PipelineRun)
-                .where(PipelineRun.id.in_(reminder_run_ids))
-                .options(
-                    selectinload(PipelineRun.media_item).selectinload(MediaItem.source_metadata)
-                )
-            ).scalars()
-        }
-        if reminder_run_ids
-        else {}
-    )
+    # Unused placeholder voices (no current recording, no name) sit behind
+    # "Show unused voices"; nothing is deleted (UX audit P12).
+    show_unused = request.query_params.get("unused") == "1"
+    unused_count = 0
+    if not show_unused:
+        overview, unused_count = hide_unused_voices(overview)
     return {
         "request": request,
         "overview": overview,
-        "reminder_runs": reminder_runs,
         "voiceprints": {
             row.entry.speaker.id: voiceprint_bars(row.entry.embeddings) for row in overview.rows
         },
@@ -318,6 +309,8 @@ def _overview_context(
         "sorts": SORT_LABELS,
         "view": view,
         "views": VIEWS,
+        "show_unused": show_unused,
+        "unused_count": unused_count,
         "roster_error": error,
         "active_nav": "speakers",
         "now": datetime.now(UTC),
@@ -362,7 +355,8 @@ def _roster_response(request: Request, session: Session, error: str | None = Non
         )
     sort = normalize_sort(request.query_params.get("sort"))
     view = normalize_view(request.query_params.get("view"))
-    return RedirectResponse(f"/speakers?sort={sort}&view={view}", status_code=303)
+    unused = "&unused=1" if request.query_params.get("unused") == "1" else ""
+    return RedirectResponse(f"/speakers?sort={sort}&view={view}{unused}", status_code=303)
 
 
 # ---- Speaker roster curation (issue #7) ------------------------------------

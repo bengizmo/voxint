@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from fastapi import Request
@@ -27,10 +27,12 @@ from voxint.adjudication.corrections_view import (
     build_declared_rule_index,
     resolve_segment_provenance,
 )
+from voxint.adjudication.naming import placeholder_speaker_ids
 from voxint.adjudication.review_state import verified_progress
 from voxint.adjudication.splits import child_ranges
 from voxint.adjudication.transcript import TranscriptLine, TranscriptText, attributed_transcript
 from voxint.adjudication.turns import SegmentTurnSlice, attributed_turns, segment_turn_slices
+from voxint.api.missed_speech import island_windows, run_missed_speech
 from voxint.api.playback import PlaybackCapability
 from voxint.api.speaker_colors import run_label_universe, speaker_palette
 from voxint.config import Settings
@@ -43,6 +45,7 @@ from voxint.db.models import (
 )
 from voxint.enrichment.outline import build_outline
 from voxint.media.peaks import peaks_artifact_row
+from voxint.speakers.roster import active_speakers
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +63,26 @@ def _wants_island_json(request: Request) -> bool:
 # opposed to a present-but-untrusted timeline). Mirrors MEDIA_UNAVAILABLE_CODES
 # in frontend/src/components/PlaybackControls.tsx.
 _MEDIA_UNAVAILABLE_CODES = frozenset({"media_missing", "media_reclaimed", "media_unservable"})
+
+
+def speaker_choices(session: Session) -> list[dict[str, Any]]:
+    """The active roster as the editor's pickers read it.
+
+    ``placeholder`` marks an unnamed auto-enrolled voice (``Voice N``, see
+    :func:`~voxint.adjudication.naming.placeholder_speaker_ids`), so a picker can
+    leave out another recording's placeholders instead of offering a "Voice 2"
+    that is not this recording's Voice 2.
+    """
+    speakers = active_speakers(session)
+    placeholders = placeholder_speaker_ids(session, speakers)
+    return [
+        {
+            "id": str(sp.id),
+            "displayName": sp.display_name,
+            "placeholder": sp.id in placeholders,
+        }
+        for sp in speakers
+    ]
 
 
 ExportTurns = Mapping[uuid.UUID, tuple[SegmentTurnSlice, ...]]
@@ -138,6 +161,7 @@ def _transcript_island_props(
                 "end": end,
                 "paletteIndex": palette.get(label),
                 "overlap": overlap,
+                "label": label,
             }
             for start, end, label, overlap in turn_rows
         ],
@@ -145,6 +169,12 @@ def _transcript_island_props(
         # fallback compare against the SAME server setting, so they flag
         # identically. A segment with confidence None is never flagged.
         "lowConfidenceThreshold": settings.review_low_confidence_threshold,
+        # "Possible missed speech" (#837): the windows the whisper service's
+        # check flagged on a vocabulary run, on the original timeline. The
+        # islands mark the lines that overlap one when they render, so splits
+        # and merges keep the marks honest. Empty when nothing was flagged or
+        # the check did not run.
+        "missedSpeechWindows": island_windows(run_missed_speech(session, run_id)),
         "segments": [
             _island_segment(ln, palette, rule_index, export_turns) for ln in lines
         ],
@@ -276,12 +306,16 @@ def _island_segment(
     }
 
 
-def _run_island_segments(session: Session, run_id: uuid.UUID) -> list[dict[str, Any]]:
+def _run_island_segments(
+    session: Session, run_id: uuid.UUID, lines: Sequence[TranscriptLine] | None = None
+) -> list[dict[str, Any]]:
     """The run's island segment payload (issue #59) — CORRECTED variant, split
     parents expanded — for a live write to reconcile the console against server
-    truth. Same builder as hydration, so a split response and a page reload agree."""
+    truth. Same builder as hydration, so a split response and a page reload agree.
+    A caller that already walked the CORRECTED transcript passes its ``lines``."""
     palette = speaker_palette(run_label_universe(session, run_id))
-    lines = attributed_transcript(session, run_id, text=TranscriptText.CORRECTED)
+    if lines is None:
+        lines = attributed_transcript(session, run_id, text=TranscriptText.CORRECTED)
     rule_index = _load_run_rule_index(session, run_id)
     export_turns = export_turn_slices(session, run_id)
     return [_island_segment(ln, palette, rule_index, export_turns) for ln in lines]

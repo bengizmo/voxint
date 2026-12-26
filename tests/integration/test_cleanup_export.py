@@ -31,6 +31,7 @@ from voxint.db.models import (
     AppSettings,
     Decision,
     DiarizationTurn,
+    PipelineRun,
     RunCleanup,
     Speaker,
     TranscriptSegment,
@@ -38,12 +39,13 @@ from voxint.db.models import (
 )
 from voxint.enrichment.cleanup_jobs import create_job, execute_job
 from voxint.enrichment.translations import TranslationError
-from voxint.export import TranscriptFormat
+from voxint.export import TranscriptFormat, format_short_clock
 from voxint.export.filler_lists import DEFAULT_FILLER_LIST
 from voxint.export.service import (
     CleanedVariant,
     ExportOptionError,
     TranslationMismatchError,
+    recording_name,
     render_run_transcript,
 )
 
@@ -170,9 +172,62 @@ def test_turns_apply_the_deletions_as_omits(
     assert txt == body.replace("**S0:**", "S0:")
 
 
+def test_named_txt_profiles_render_the_cleaned_variant(
+    session_factory: sessionmaker[Session], run_id: uuid.UUID, client: TestClient,
+) -> None:
+    """reading takes the cleaned turns, clock the cleaned lines (#833)."""
+    _generate(session_factory, run_id)
+    with session_factory() as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        title = recording_name(run)
+    turns = _cleaned(client, run_id, "txt", style="turns", timestamps="false")
+    assert _cleaned(client, run_id, "txt", style="reading") == f"{title}\n\n{turns}"
+    default = _cleaned(client, run_id, "txt").splitlines()
+    clock = _cleaned(client, run_id, "txt", style="clock").splitlines()
+    assert len(clock) == len(default)
+    for timed, short in zip(default, clock, strict=True):
+        start = float(timed[1:].split()[0])
+        assert short == f"[{format_short_clock(start)}]{timed.split(']', 1)[1]}"
+    assert clock[0] == "[0:00] S0: I think it's fine."
+    # Pinned bytes for every txt layout of the cleaned variant: the default and
+    # turns are unchanged by the profiles (#833).
+    goldens = {
+        (): (
+            "[     0.00      5.00] S0: I think it's fine.\n"
+            "[     5.00      5.40] S0: So we went\n"
+            "[     5.40      5.80] S0: to Paris yesterday.\n"
+            "[    10.00     15.00] S0: Okay then.\n"
+            "[    15.00     20.00] S0: So -- we go.\n"
+        ),
+        (("timestamps", "false"),): (
+            "S0: I think it's fine.\nS0: So we went\nS0: to Paris yesterday.\n"
+            "S0: Okay then.\nS0: So -- we go.\n"
+        ),
+        (("style", "turns"),): (
+            "[00:00:00] S0: I think it's fine.\n\n[00:00:05] So we went to Paris yesterday."
+            "\n\n[00:00:10] Okay then. So -- we go.\n"
+        ),
+        (("style", "turns"), ("timestamps", "false")): (
+            "S0: I think it's fine.\n\nSo we went to Paris yesterday.\n\nOkay then. So -- we go.\n"
+        ),
+        (("style", "clock"),): (
+            "[0:00] S0: I think it's fine.\n[0:05] S0: So we went\n"
+            "[0:05] S0: to Paris yesterday.\n[0:10] S0: Okay then.\n[0:15] S0: So -- we go.\n"
+        ),
+        (("style", "reading"),): (
+            f"{title}\n\nS0: I think it's fine.\n\nSo we went to Paris yesterday.\n\n"
+            "Okay then. So -- we go.\n"
+        ),
+    }
+    for params, golden in goldens.items():
+        assert _cleaned(client, run_id, "txt", **dict(params)) == golden, params
+
+
 @pytest.mark.parametrize(
     "fmt, params", [("md", {}), ("txt", {"style": "turns"}), ("md", {"style": "blocks"}),
-                    ("txt", {}), ("srt", {}), ("json", {})],
+                    ("txt", {}), ("srt", {}), ("json", {}),
+                    ("txt", {"style": "reading"}), ("txt", {"style": "clock"})],
 )
 def test_a_generation_without_deletions_equals_the_reviewed_export(
     session_factory: sessionmaker[Session], run_id: uuid.UUID, client: TestClient,
@@ -399,7 +454,7 @@ def test_a_render_mismatch_maps_to_the_stale_detail(
         ("md", {"fillers": "drop"}, "fillers cannot be combined with the cleaned variant"),
         ("txt", {"style": "turns", "repeats": "drop"},
          "repeats cannot be combined with the cleaned variant"),
-        ("srt", {"fillers": "drop"}, "fillers applies to md turns and txt turns only"),
+        ("srt", {"fillers": "drop"}, "fillers applies to md turns, txt turns and txt reading only"),
         ("md", {"style": "bogus"}, "unknown style"),
     ],
 )

@@ -10,8 +10,11 @@ from voxint.export import TranscriptFormat
 from voxint.export.filler_lists import DEFAULT_FILLER_LIST
 from voxint.export.service import (
     DEFAULT_MARKDOWN_STYLE,
+    MARKDOWN_STYLES,
+    TXT_STYLES,
     ExportOptionError,
     MarkdownStyle,
+    TxtProfile,
     parse_fillers,
     parse_filter_value,
     parse_repeats,
@@ -41,7 +44,7 @@ def test_filter_layout_error_precedes_value_error(name: str) -> None:
     parser = parse_fillers if name == "fillers" else parse_repeats
     with pytest.raises(ExportOptionError) as exc:
         parser("bogus", TranscriptFormat.TXT, None)
-    assert str(exc.value) == f"{name} applies to md turns and txt turns only"
+    assert str(exc.value) == f"{name} applies to md turns, txt turns and txt reading only"
 
 
 @pytest.mark.parametrize("raw", [None, ""])
@@ -94,7 +97,10 @@ def test_fillers_absent_for_other_formats(raw: str | None) -> None:
 def test_fillers_wrong_layout(
     raw: str, fmt: TranscriptFormat | None, style: MarkdownStyle | None
 ) -> None:
-    with pytest.raises(ExportOptionError, match="fillers applies to md turns and txt turns only"):
+    with pytest.raises(
+        ExportOptionError,
+        match="fillers applies to md turns, txt turns and txt reading only",
+    ):
         parse_fillers(raw, fmt, style)
 
 
@@ -144,7 +150,10 @@ def test_repeats_values(raw: str | None, expected: bool) -> None:
 def test_repeats_wrong_layout(
     raw: str, fmt: TranscriptFormat | None, style: MarkdownStyle | None
 ) -> None:
-    with pytest.raises(ExportOptionError, match="repeats applies to md turns and txt turns only"):
+    with pytest.raises(
+        ExportOptionError,
+        match="repeats applies to md turns, txt turns and txt reading only",
+    ):
         parse_repeats(raw, fmt, style)
 
 
@@ -179,7 +188,10 @@ def test_renderer_rejects_repeats_with_translation_before_loading(
 
 def test_renderer_rejects_repeats_outside_md_turns_before_loading() -> None:
     session = Mock()
-    with pytest.raises(ExportOptionError, match="repeats applies to md turns and txt turns only"):
+    with pytest.raises(
+        ExportOptionError,
+        match="repeats applies to md turns, txt turns and txt reading only",
+    ):
         render_run_transcript(
             session, uuid.uuid4(), TranscriptFormat.TXT, text=TranscriptText.RAW, drop_repeats=True
         )
@@ -190,11 +202,13 @@ def test_txt_turns_style() -> None:
     assert parse_style("turns", TranscriptFormat.TXT) is MarkdownStyle.TURNS
 
 
-@pytest.mark.parametrize("raw", ["blocks", "bogus", "TURNS"])
+@pytest.mark.parametrize("raw", [
+    "blocks", "bogus", "TURNS", "Reading", "turns,reading", "reading clock", "reading+clock",
+])
 def test_txt_rejects_other_styles(raw: str) -> None:
     with pytest.raises(ExportOptionError) as exc:
         parse_style(raw, TranscriptFormat.TXT)
-    assert str(exc.value) == f"unknown style {raw!r} for txt; valid: turns"
+    assert str(exc.value) == f"unknown style {raw!r} for txt; valid: turns, reading, clock"
 
 
 @pytest.mark.parametrize("name", ["fillers", "repeats"])
@@ -310,3 +324,95 @@ def test_report_counts_and_single_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     ) == result.content
     attribution.assert_called_once()
     filtering.assert_called_once()
+
+
+# ---- Named txt profiles (#833) ----------------------------------------------
+
+
+def test_style_sets() -> None:
+    assert TXT_STYLES == ("turns", "reading", "clock")
+    assert MARKDOWN_STYLES == ("turns", "blocks")
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("reading", TxtProfile.READING), ("clock", TxtProfile.CLOCK),
+])
+def test_txt_profiles_parse(raw: str, expected: TxtProfile) -> None:
+    assert parse_style(raw, TranscriptFormat.TXT) is expected
+
+
+@pytest.mark.parametrize("raw", ["reading", "clock"])
+def test_txt_profiles_are_txt_only(raw: str) -> None:
+    with pytest.raises(ExportOptionError) as exc:
+        parse_style(raw, TranscriptFormat.MARKDOWN)
+    assert str(exc.value) == f"unknown style {raw!r}; valid: turns, blocks"
+    for fmt in (None, TranscriptFormat.JSON, TranscriptFormat.SRT, TranscriptFormat.VTT):
+        with pytest.raises(ExportOptionError, match="style applies to the md and txt formats only"):
+            parse_style(raw, fmt)
+
+
+@pytest.mark.parametrize("name", ["fillers", "repeats"])
+@pytest.mark.parametrize("raw, expected", [(None, False), ("keep", False), ("drop", True)])
+def test_reading_takes_turn_filters(name: str, raw: str | None, expected: bool) -> None:
+    parser = parse_fillers if name == "fillers" else parse_repeats
+    assert parser(raw, TranscriptFormat.TXT, TxtProfile.READING) is expected
+
+
+@pytest.mark.parametrize("name", ["fillers", "repeats"])
+@pytest.mark.parametrize("raw", ["keep", "drop"])
+@pytest.mark.parametrize("fmt", [TranscriptFormat.TXT, TranscriptFormat.MARKDOWN])
+def test_clock_refuses_turn_filters(name: str, raw: str, fmt: TranscriptFormat) -> None:
+    parser = parse_fillers if name == "fillers" else parse_repeats
+    with pytest.raises(ExportOptionError) as exc:
+        parser(raw, fmt, TxtProfile.CLOCK)
+    assert str(exc.value) == f"{name} applies to md turns, txt turns and txt reading only"
+    # A profile never stands in for md turns.
+    with pytest.raises(ExportOptionError):
+        parser(raw, TranscriptFormat.MARKDOWN, TxtProfile.READING)
+
+
+@pytest.mark.parametrize("timestamps", [True, False])
+def test_clock_renders_segments_and_ignores_timestamps(
+    monkeypatch: pytest.MonkeyPatch, timestamps: bool,
+) -> None:
+    from voxint.adjudication.transcript import TranscriptLine
+    from voxint.export.service import render_run_transcript_report
+
+    line = TranscriptLine(start_seconds=65.5, end_seconds=66.0, speaker="Alex", text="Hi.")
+    attribution = Mock(return_value=[line])
+    turns = Mock(side_effect=AssertionError("clock is a segment layout"))
+    monkeypatch.setattr("voxint.export.service.attributed_transcript", attribution)
+    monkeypatch.setattr("voxint.export.service.attributed_turns", turns)
+    result = render_run_transcript_report(
+        Mock(), uuid.uuid4(), TranscriptFormat.TXT, text=TranscriptText.RAW,
+        style=TxtProfile.CLOCK, timestamps=timestamps,
+    )
+    assert result.content == "[1:05] Alex: Hi.\n"
+    attribution.assert_called_once()
+
+
+@pytest.mark.parametrize("timestamps", [True, False])
+def test_reading_renders_turns_under_the_recording_name(
+    monkeypatch: pytest.MonkeyPatch, timestamps: bool,
+) -> None:
+    from tests.unit.test_turn_filters import piece, turn
+    from voxint.export.service import render_run_transcript_report
+
+    run = Mock(sidecar={"title": "Board\nmeeting"})
+    session = Mock()
+    session.get.return_value = run
+    monkeypatch.setattr(
+        "voxint.export.service.attributed_turns",
+        Mock(return_value=[turn(piece("the um the cat", coarse=True))]),
+    )
+    monkeypatch.setattr("voxint.export.service.effective_marks", lambda *a: {})
+    monkeypatch.setattr(
+        "voxint.export.service.attributed_transcript",
+        Mock(side_effect=AssertionError("reading is a turn layout")),
+    )
+    result = render_run_transcript_report(
+        session, uuid.uuid4(), TranscriptFormat.TXT, text=TranscriptText.RAW,
+        style=TxtProfile.READING, timestamps=timestamps, fillers=DEFAULT_FILLER_LIST,
+    )
+    assert result.content == "Board meeting\n\nAlex: the the cat\n"
+    assert result.fillers_removed == 1

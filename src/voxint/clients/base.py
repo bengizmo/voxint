@@ -10,6 +10,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+# The start of the error a run fails with when the service's per-segment word
+# counts (#832) are malformed (the ASR client) or inconsistent (the transcribe
+# stage). api.presentation matches on it to show a plain label.
+WORD_COUNT_MISMATCH_MESSAGE = (
+    "The transcription service sent word timings that do not line up with its "
+    "segments"
+)
 
 @dataclass(frozen=True)
 class TranscriptionSegment:
@@ -23,6 +30,10 @@ class TranscriptionSegment:
     # None when the provider reported none; the #53 review console flags
     # low-confidence segments and never fabricates a value for a NULL.
     confidence: float | None = None
+    # How many consecutive entries of the result's flat ``words`` this segment
+    # produced (#832), so the transcribe stage can split the list exactly.
+    # None when the service predates the field.
+    word_count: int | None = None
 
 
 @dataclass(frozen=True)
@@ -41,6 +52,103 @@ class TranscriptionWord:
 
 
 @dataclass(frozen=True)
+class TranscriptionBatching:
+    """How the whisper service ran its batched decode (#838). Provenance only.
+
+    ``batch_size_used`` differs from ``batch_size_requested`` only when the
+    first attempt ran out of GPU memory and the service redid the whole decode
+    once at half the batch (``attempts == 2``); the first attempt's error text
+    and wall time are then set. A retried transcript equals a fresh decode at
+    ``batch_size_used``.
+    """
+
+    batch_size_requested: int
+    batch_size_used: int
+    attempts: int = 1
+    first_attempt_error: str | None = None
+    first_attempt_wall_seconds: float | None = None
+
+    def as_metrics(self) -> dict[str, object]:
+        """The JSON shape stored on the transcribe attempt's stage metrics."""
+        payload: dict[str, object] = {
+            "v": 1,
+            "batch_size_requested": self.batch_size_requested,
+            "batch_size_used": self.batch_size_used,
+            "attempts": self.attempts,
+        }
+        if self.attempts > 1:
+            payload["first_attempt_error"] = self.first_attempt_error
+            payload["first_attempt_wall_seconds"] = self.first_attempt_wall_seconds
+        return payload
+
+
+# The reasons the whisper service's "possible missed speech" check can give
+# for a window (#837). ``low_word_rate`` is the only one the console shows;
+# ``long_edge_gap`` is stored for scoring on a larger corpus.
+MISSED_SPEECH_REASONS = frozenset({"low_word_rate", "long_edge_gap"})
+MISSED_SPEECH_GAP_EDGES = frozenset({"lead", "tail"})
+
+
+@dataclass(frozen=True)
+class MissedSpeechWindow:
+    """One packed VAD window as the service's missed-speech check saw it (#837).
+
+    Times are on the original timeline; ``word_count`` is the raw decoder word
+    count for the window and ``speech_seconds`` the VAD speech it held.
+    """
+
+    window_index: int
+    start_seconds: float
+    end_seconds: float
+    speech_seconds: float
+    word_count: int
+    words_per_speech_second: float
+    lead_gap_seconds: float
+    tail_gap_seconds: float
+    reasons: tuple[str, ...] = ()
+    gap_edges: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class MissedSpeechCheck:
+    """The service's "possible missed speech" check over a prompted decode (#837).
+
+    Advisory only: it never changes the transcript. ``windows`` lists every
+    packed window in decode order, flagged or not.
+    """
+
+    detector_version: int
+    vad_plan_version: str
+    thresholds: tuple[tuple[str, float], ...]
+    windows: tuple[MissedSpeechWindow, ...]
+
+    def as_metrics(self) -> dict[str, object]:
+        """The JSON shape stored on the transcribe attempt's stage metrics."""
+        return {
+            "v": 1,
+            "status": "checked",
+            "detector_version": self.detector_version,
+            "vad_plan_version": self.vad_plan_version,
+            "thresholds": dict(self.thresholds),
+            "windows": [
+                {
+                    "window_index": w.window_index,
+                    "start_seconds": w.start_seconds,
+                    "end_seconds": w.end_seconds,
+                    "speech_seconds": w.speech_seconds,
+                    "word_count": w.word_count,
+                    "words_per_speech_second": w.words_per_speech_second,
+                    "lead_gap_seconds": w.lead_gap_seconds,
+                    "tail_gap_seconds": w.tail_gap_seconds,
+                    "reasons": list(w.reasons),
+                    "gap_edges": list(w.gap_edges),
+                }
+                for w in self.windows
+            ],
+        }
+
+
+@dataclass(frozen=True)
 class TranscriptionResult:
     segments: tuple[TranscriptionSegment, ...]
     language: str | None = None
@@ -51,9 +159,10 @@ class TranscriptionResult:
     # NOT a code-switch signal.
     language_probability: float | None = None
     # Flat, provider-ordered word timings for the whole transcript (empty when
-    # the provider reports none — older services, fakes). Downstream buckets them
-    # into segments by time; never inferred when absent. Order is preserved as
-    # received, not re-sorted.
+    # the provider reports none — older services, fakes). Downstream splits them
+    # into segments by each segment's ``word_count`` (#832), or by time when the
+    # service predates that field; never inferred when absent. Order is
+    # preserved as received, not re-sorted.
     words: tuple[TranscriptionWord, ...] = ()
     # The exact vocabulary prompt the provider passed to its engine (#743):
     # the whisper service selects whole terms that fit the engine's prompt
@@ -62,6 +171,17 @@ class TranscriptionResult:
     initial_prompt_used: str | None = None
     # Token count of ``initial_prompt_used`` as the service measured it.
     prompt_tokens: int | None = None
+    # Batch sizes and any out-of-memory retry of the batched decode (#838).
+    # None when the service predates the field or the decode did not batch.
+    batching: TranscriptionBatching | None = None
+    # The "possible missed speech" check (#837): set only when the service ran
+    # it (a prompted batched decode) and sent a well-formed result. None when
+    # the service did not run it, predates it, or sent something malformed;
+    # ``missed_speech_error`` tells the last case apart.
+    missed_speech: MissedSpeechCheck | None = None
+    # Why a present ``missed_speech`` field could not be read, or None. A
+    # malformed advisory field never fails the transcription (#837).
+    missed_speech_error: str | None = None
 
 
 @dataclass(frozen=True)

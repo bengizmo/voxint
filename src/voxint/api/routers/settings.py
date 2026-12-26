@@ -187,7 +187,7 @@ _TUTORIAL_SEED_STORAGE_ERROR = (
 )
 _TUTORIAL_SEED_ASSET_ERROR = (
     "Could not set up the tutorial: its bundled sample data is missing or "
-    "unreadable. This is likely a broken installation — reinstall or reach out "
+    "unreadable. This is likely a broken installation. Reinstall, or reach out "
     "for help."
 )
 
@@ -318,11 +318,17 @@ def _setup_context(
 # test locks the keys against ``validate_effective_flags``.
 _LLM_DEPENDENCY_LABELS: dict[str, str] = {
     "enrichment_names_llm_enabled requires llm_enabled=true — the "
-    "LLM name pass reuses the configured enhancement endpoint": "the LLM name pass",
+    "LLM name pass reuses the configured enhancement endpoint": (
+        "“Ask the AI model for names too” (General tab, under Advanced)"
+    ),
     "enrichment_run_assets_enabled requires llm_enabled=true — the"
-    " asset generators reuse the configured enhancement endpoint": "run assets",
+    " asset generators reuse the configured enhancement endpoint": (
+        "“Summaries and topics” (General tab, under Advanced)"
+    ),
     "enrichment_web_research_enabled requires llm_enabled=true — the"
-    " producer reuses the configured enhancement endpoint": "web-research enrichment",
+    " producer reuses the configured enhancement endpoint": (
+        "“Research each recording” (Media tab, under Advanced)"
+    ),
 }
 
 
@@ -389,14 +395,13 @@ def _llm_disable_strand_error(row: AppSettings | None, settings: Settings) -> st
         # the three llm-dependency invariants change when llm_enabled flips). Still
         # refuse, without naming a feature we can't identify.
         return (
-            "Another feature still needs LLM enhancement. Turn it off in the Features"
-            " or Sources & research section before turning LLM enhancement off."
+            "Another feature still needs AI clean-up. Turn it off under Advanced"
+            " on the General or Media tab before turning AI clean-up off."
         )
     needs = "it needs" if len(labels) == 1 else "they need"
     return (
-        f"Turn off {_join_operator_labels(labels)} before turning LLM enhancement off"
-        f" — {needs} the LLM. You can turn features off in the Features and Sources &"
-        " research sections."
+        f"Turn off {_join_operator_labels(labels)} before turning AI clean-up off,"
+        f" because {needs} the AI model."
     )
 
 
@@ -640,40 +645,41 @@ _FEATURE_FLAG_META: tuple[tuple[str, str, str], ...] = (
     (
         "enrichment_names_enabled",
         "Speaker name suggestions",
-        "Scan finalized transcripts for likely speaker names. Runs fully offline —"
-        " no LLM required.",
+        "When a voice introduces itself in an English recording (\"Hi, I'm Priya\"),"
+        " its card in the editor offers that name. Runs on this machine and needs no AI model.",
     ),
     (
         "enrichment_names_llm_enabled",
-        "LLM name pass",
-        "Additionally ask the enhancement LLM to propose names. Requires LLM"
-        " enhancement and speaker name suggestions to be on.",
+        "Ask the AI model for names too",
+        "Also ask the AI clean-up model to suggest names. Needs AI clean-up and"
+        " speaker name suggestions to be on.",
     ),
     (
         "enrichment_run_assets_enabled",
-        "Run assets (summary, topics, entities)",
-        "Generate a summary, topic list, and grounded entity mentions for each run."
-        " Requires LLM enhancement.",
+        "Summaries and topics",
+        "Write a summary, a topic list, and the people, places and organizations"
+        " mentioned in each recording. Needs AI clean-up.",
     ),
     (
         "enrichment_run_assets_autogenerate",
-        "Auto-generate run assets",
-        "Start run-asset generation automatically when a run is finalized. Requires"
-        " run assets to be on.",
+        "Make summaries automatically",
+        "Start the summary and topics as soon as a recording finishes. Needs"
+        " summaries and topics to be on.",
     ),
     (
         "llm_bundled_enabled",
         "Use the bundled local model",
-        "Route transcript enhancement and run-asset summaries + entities to the"
-        " bundled local model, so they work with no external API key. It powers"
-        " ONLY those — topics, web research, and LLM name suggestions still need a"
-        " BYO endpoint and key. Requires LLM enhancement to be on, and the bundled"
-        " model service to be running (compose.llm.yaml).",
+        "Send AI clean-up and the summaries and mentions to the bundled local"
+        " model, so they work with no external API key. It covers only those two:"
+        " topics, web research, and AI name suggestions still need your own AI"
+        " endpoint and key. Needs AI clean-up to be on and the bundled model"
+        " service to be running (compose.llm.yaml).",
     ),
     (
         "ytdlp_enabled",
         "Download media from a URL",
-        "Allow submitting media by URL, fetched with yt-dlp. Independent of the LLM features.",
+        "Allow adding media by pasting a web address. Voxint downloads it with"
+        " yt-dlp. This does not use the AI features.",
     ),
 )
 _FEATURE_FLAG_NAMES: tuple[str, ...] = tuple(name for name, _, _ in _FEATURE_FLAG_META)
@@ -694,10 +700,22 @@ _FEATURE_DEPS: dict[str, tuple[str, ...]] = {
     "enrichment_run_assets_autogenerate": ("enrichment_run_assets_enabled",),
 }
 
+# Features that need an AI model (or name one) go in the General tab's Advanced
+# disclosure (UX audit P10). Display grouping only: keys, persistence and the
+# dependency rules are unchanged.
+_ADVANCED_FEATURE_FLAGS: frozenset[str] = frozenset(
+    {
+        "enrichment_names_llm_enabled",
+        "enrichment_run_assets_enabled",
+        "enrichment_run_assets_autogenerate",
+        "llm_bundled_enabled",
+    }
+)
+
 _DEP_LABELS: dict[str, str] = {
-    "llm_enabled": "LLM transcript enhancement (AI tab)",
-    "enrichment_names_enabled": "speaker name suggestions",
-    "enrichment_run_assets_enabled": "run assets",
+    "llm_enabled": "AI clean-up (AI tab)",
+    "enrichment_names_enabled": "“Speaker name suggestions”",
+    "enrichment_run_assets_enabled": "“Summaries and topics”",
 }
 
 
@@ -746,69 +764,72 @@ _FEATURE_FLAG_CHOICES: tuple[str, ...] = ("on", "off", "inherit")
 _FEATURE_INVARIANT_COPY: dict[str, str] = {
     "enrichment_names_llm_enabled requires llm_enabled=true — the "
     "LLM name pass reuses the configured enhancement endpoint": (
-        "The LLM name pass needs LLM transcript enhancement turned on. Turn it on"
-        " in the LLM section below, or turn the LLM name pass off."
+        "“Ask the AI model for names too” (under Advanced) needs AI clean-up"
+        " turned on. Turn AI clean-up on in the AI tab, or turn this switch off."
     ),
     "enrichment_names_llm_enabled requires enrichment_names_enabled=true"
     " — the LLM pass is additive to the offline name producer": (
-        "The LLM name pass needs speaker name suggestions turned on — it adds to"
-        " the offline name finder."
+        "“Ask the AI model for names too” (under Advanced) needs “Speaker name"
+        " suggestions” turned on. It adds to the offline name finder."
     ),
     "enrichment_run_assets_enabled requires llm_enabled=true — the"
     " asset generators reuse the configured enhancement endpoint": (
-        "Run assets need LLM transcript enhancement turned on. Turn it on in the"
-        " LLM section below, or turn run assets off."
+        "“Summaries and topics” (under Advanced) needs AI clean-up turned on."
+        " Turn AI clean-up on in the AI tab, or turn this switch off."
     ),
     "enrichment_run_assets_autogenerate requires"
     " enrichment_run_assets_enabled=true — the post-finalize step"
     " only enqueues the feature it rides on": (
-        "Auto-generating run assets needs run assets turned on."
+        "“Make summaries automatically” needs “Summaries and topics” turned on."
+        " Both are under Advanced."
     ),
     # Sources & research section (issue #76). The producer + base-URL invariants.
     "enrichment_web_research_enabled requires voxint_web_research=true"
     " — the producer's only egress is the controlled retrieval tools": (
-        "Web-research enrichment needs Web research turned on above — the"
-        " producer's only way out to the network is through it."
+        "“Research each recording” (under Advanced) needs “Web research” turned"
+        " on. It reaches the network only through it."
     ),
     "enrichment_web_research_enabled requires llm_enabled=true — the"
     " producer reuses the configured enhancement endpoint": (
-        "Web-research enrichment needs LLM transcript enhancement turned on. Turn"
-        " it on in the LLM section, or turn web-research enrichment off."
+        "“Research each recording” (under Advanced) needs AI clean-up turned on."
+        " Turn AI clean-up on in the AI tab, or turn this switch off."
     ),
     "voxint_web_research=true requires web_search_base_url — the"
     " searxng provider has no default endpoint": (
-        "Web research needs a search provider endpoint. Enter one below, or turn Web research off."
+        "“Web research” needs a search provider endpoint. Enter one under Advanced,"
+        " or turn Web research off."
     ),
     "web_search_base_url must not contain whitespace or backslashes": (
-        "The search provider endpoint can't contain spaces or backslashes — check"
+        "The search provider endpoint can't contain spaces or backslashes. Check"
         " for a stray character."
     ),
     "web_search_base_url is malformed": (
-        "The search provider endpoint isn't a valid web address — check for a typo"
+        "The search provider endpoint isn't a valid web address. Check for a typo"
         " (for example an invalid port)."
     ),
     "web_search_base_url must be an absolute http(s) URL": (
         "The search provider endpoint must be a full web address starting with http:// or https://."
     ),
     "web_search_base_url must not embed credentials — use web_search_api_key": (
-        "Don't put a username or password in the endpoint — use the API key field below instead."
+        "Don't put a username or password in the endpoint. Use the Search provider"
+        " API key field under Advanced instead."
     ),
     "web_search_base_url must be a bare endpoint (no query/fragment)": (
-        "Enter just the endpoint address — no “?query” or “#fragment” at the end."
+        "Enter just the endpoint address, with no “?query” or “#fragment” at the end."
     ),
 }
 
 _SEMANTIC_INVARIANT_COPY = (
-    "Turn semantic search on before auto-indexing new runs — the automatic"
-    " step only runs the feature it rides on."
+    "Turn search by meaning on before indexing new runs automatically. The"
+    " automatic step only runs the feature it belongs to."
 )
 _TRANSLATION_INVARIANT_COPY = (
-    "Pick a preferred language before turning auto-translate on — the"
+    "Pick a preferred language before turning automatic translation on. The"
     " automatic step needs to know which language to translate into."
 )
 _SYNTHDETECT_INVARIANT_COPY = (
-    "Turn AI-content detection on before auto-detecting new runs"
-    " — the automatic step only runs the feature it rides on."
+    "Turn AI-content detection on before checking new runs automatically."
+    " The automatic step only runs the feature it belongs to."
 )
 
 
@@ -822,21 +843,21 @@ _SYNTHDETECT_INVARIANT_COPY = (
 _DOCTOR_REMEDIATION: dict[str, str] = {
     "database": (
         "Start Postgres, then re-check. Voxint keeps every run and its transcript"
-        " here — nothing can be submitted until it's up."
+        " here, so nothing can be submitted until it's up."
     ),
     "redis": (
-        "Start Redis, then re-check. It's the task queue — submissions wait here to"
+        "Start Redis, then re-check. It's the task queue: submissions wait here to"
         " be picked up, so the pipeline can't run without it."
     ),
     "models": (
-        "Start the model services — the GPU overlay (compose.gpu.yaml) or, with no"
+        "Start the model services: the GPU overlay (compose.gpu.yaml) or, with no"
         " NVIDIA GPU, the CPU overlay (compose.cpu.yaml); see the README quickstart."
-        " If one just started it may still be loading its model — re-check in a"
+        " If one just started it may still be loading its model, so re-check in a"
         " moment."
     ),
     "llm": (
-        "LLM transcript enhancement is on but the endpoint didn't answer (or rejected"
-        " the check) — check the LLM section in Settings. Transcription and diarization"
+        "AI clean-up is on but its endpoint didn't answer (or rejected the check)."
+        " Check the AI tab in Settings. Transcription and diarization"
         " still run; enhancement is simply skipped until the endpoint is reachable."
     ),
     # The bundled lane fails differently from the BYO one: the fix is to start
@@ -862,7 +883,7 @@ _DOCTOR_REMEDIATION: dict[str, str] = {
     # services. No current check lands here (see _doctor_category), but a future one
     # gets honest generic copy instead of an empty string or a misleading fix.
     "other": (
-        "This dependency isn't ready — check its configuration in Settings or the"
+        "This dependency isn't ready. Check its configuration in Settings or the"
         " README, then re-check."
     ),
 }
@@ -999,7 +1020,7 @@ def _build_components(
                 # LLM work is effectively disabled; the row stays visible so the
                 # operator can discover the capability.
                 dot = "off"
-                state_text = "off -- used for polish & profiles"
+                state_text = "off (optional AI clean-up and speaker profiles)"
                 action_url = "/settings#llm"
                 action_label = "Turn on"
                 action_style = "primary"
@@ -1259,7 +1280,7 @@ def _handle_reset_flag(
             session.rollback()
             section_key = _RESET_ERROR_SECTION.get(flag_name, "features_errors")
             overrides: dict[str, Any] = {
-                section_key: [f"Reset not applied — {e}" for e in errors],
+                section_key: [f"Reset not applied. {e}" for e in errors],
             }
             return templates.TemplateResponse(
                 request,
@@ -1377,7 +1398,7 @@ def _persist_feature_flags(
     for name in _FEATURE_FLAG_NAMES:
         choice = submitted.get(name, "inherit")
         if choice not in _FEATURE_FLAG_CHOICES:
-            return ["Unrecognized feature setting — choose On, Off, or Use installation setting."]
+            return ["Unrecognized feature setting. Choose On, Off, or Use installation setting."]
         candidates[name] = None if choice == "inherit" else (choice == "on")
 
     def _effective(name: str) -> bool:
@@ -1469,7 +1490,7 @@ def _persist_semantic_index(
         choice = submitted.get(name, "inherit")
         if choice not in _FEATURE_FLAG_CHOICES:
             return [
-                "Unrecognized semantic-search setting — choose On, Off, or Use"
+                "Unrecognized semantic-search setting. Choose On, Off, or Use"
                 " installation setting."
             ]
         candidates[name] = None if choice == "inherit" else (choice == "on")
@@ -1513,13 +1534,13 @@ def _persist_translation(
     target_choice = submitted.get("translation_target_language", "inherit").strip()
     if target_choice != "inherit" and target_choice.lower() not in LANGUAGE_NAMES:
         return [
-            "Unrecognized language choice — pick a language from the list or"
+            "Unrecognized language choice. Pick a language from the list or"
             " Use installation setting."
         ]
     auto_choice = submitted.get("translation_autogenerate", "inherit")
     if auto_choice not in _FEATURE_FLAG_CHOICES:
         return [
-            "Unrecognized auto-translate setting — choose On, Off, or Use installation setting."
+            "Unrecognized auto-translate setting. Choose On, Off, or Use installation setting."
         ]
     target_candidate = None if target_choice == "inherit" else target_choice.lower()
     auto_candidate = None if auto_choice == "inherit" else (auto_choice == "on")
@@ -1590,7 +1611,7 @@ def _persist_web_research(
         submitted_master not in _FEATURE_FLAG_CHOICES
         or submitted_producer not in _FEATURE_FLAG_CHOICES
     ):
-        return ["Unrecognized setting — choose On, Off, or Use installation setting."]
+        return ["Unrecognized setting. Choose On, Off, or Use installation setting."]
     cand_master = None if submitted_master == "inherit" else submitted_master == "on"
     cand_producer = None if submitted_producer == "inherit" else submitted_producer == "on"
 
@@ -2222,6 +2243,7 @@ def _settings_context(
                 "disabled": disabled,
                 "disabled_reason": reason,
                 "dependent": any(d in flag_states for d in deps),
+                "advanced": name in _ADVANCED_FEATURE_FLAGS,
             }
         )
     # Semantic search section (issue #121): two tri-state rows (the feature +
@@ -3063,7 +3085,7 @@ def settings_corrections(
     except DomainPackError:
         message = (
             "Domain packs can't be loaded right now, so corrections can't be "
-            "validated — check your domain-pack configuration and try again."
+            "validated. Check your domain-pack configuration and try again."
         )
         if wants_json:
             return JSONResponse({"ok": False, "error": message, "row": None}, status_code=422)

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MediaEditor, type MediaEditorProps } from "./MediaEditor";
 import { ApiError } from "../lib/api-client";
 import type { WriteGuard } from "../lib/editor-mutations";
-import type { LabelsResult } from "./SpeakerRail";
+import type { ComponentProps } from "react";
+import type { LabelsResult, SpeakerRail as RealSpeakerRail } from "./SpeakerRail";
 import type {
   Segment,
   TranscriptPlayerHandle,
@@ -35,11 +36,13 @@ vi.mock("./AnnotationLayer", () => ({
 const rail = vi.hoisted(() => ({
   writeGuard: undefined as WriteGuard | undefined,
   onLabelsChanged: null as ((result: LabelsResult) => void) | null,
+  props: null as ComponentProps<typeof RealSpeakerRail> | null,
 }));
 vi.mock("./SpeakerRail", () => ({
-  SpeakerRail: (props: { writeGuard?: WriteGuard; onLabelsChanged: (result: LabelsResult) => void }) => {
+  SpeakerRail: (props: ComponentProps<typeof RealSpeakerRail>) => {
     rail.onLabelsChanged = props.onLabelsChanged;
     rail.writeGuard = props.writeGuard;
+    rail.props = props;
     return null;
   },
 }));
@@ -47,6 +50,8 @@ vi.mock("./OutlinePanel", () => ({ OutlinePanel: () => null }));
 vi.mock("./KeymapHelp", () => ({ KeymapHelp: () => null }));
 const player = vi.hoisted(() => ({
   pausePlayback: vi.fn(),
+  playRange: vi.fn(),
+  revealSegment: vi.fn(),
   onMainPlay: undefined as (() => void) | undefined,
   cursorIndex: undefined as number | undefined,
   previewSegment: vi.fn(),
@@ -55,6 +60,8 @@ const player = vi.hoisted(() => ({
   highlightLabels: null as ReadonlySet<string> | null,
   // A transcript line or waveform-region click selects through this.
   onSegmentSelect: undefined as ((index: number) => boolean | void) | undefined,
+  splitFocus: null as TranscriptPlayerProps["splitFocus"],
+  reassignGroups: undefined as TranscriptPlayerProps["reassignGroups"],
 }));
 vi.mock("./TranscriptPlayer", async () => {
   const { useImperativeHandle } = await import("react");
@@ -66,8 +73,12 @@ vi.mock("./TranscriptPlayer", async () => {
       player.cursorIndex = props.cursorIndex;
       player.highlightLabels = props.highlightLabels ?? null;
       player.onSegmentSelect = props.onSegmentSelect;
+      player.splitFocus = props.splitFocus ?? null;
+      player.reassignGroups = props.reassignGroups;
       useImperativeHandle(props.ref, () => ({
         pausePlayback: player.pausePlayback,
+        playRange: player.playRange,
+        revealSegment: player.revealSegment,
         playSegment: player.playSegment,
         previewSegment: player.previewSegment,
         focusCursorRow: player.focusCursorRow,
@@ -93,7 +104,7 @@ const segments = [0, 1].map((index) => ({
 })) satisfies Segment[];
 
 const defaultLabelStates = [{
-  label: "VOICE/A", paletteIndex: 0, turnCount: 2, totalSeconds: 2,
+  label: "VOICE/A", displayName: "Alice", paletteIndex: 0, turnCount: 2, totalSeconds: 2,
   resolution: "human_assign", speakerId: "alice", speakerName: "Alice",
   cosineConfidence: null, cosineSpeakerId: null, cosineSpeakerName: null,
   cosineGrounded: false, llmHintName: null, band: null, bandReason: null,
@@ -874,7 +885,7 @@ it.each([
   });
 
   expect(editBox().value).toBe("Typed during verify");
-  expect(screen.getByText(/segment at 0\.00s/)).toBeTruthy();
+  expect(screen.getByText(/Segment at 0\.00s/)).toBeTruthy();
 });
 
 it("focuses the new line after a confirmed key move", async () => {
@@ -897,7 +908,7 @@ it("relabels another line from its popover without leaving an unsaved edit", asy
   await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
   expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe("/review/run/segments/seg-1/relabel");
   expect(editBox().value).toBe("My correction");
-  expect(screen.getByText(/segment at 0\.00s/)).toBeTruthy();
+  expect(screen.getByText(/Segment at 0\.00s/)).toBeTruthy();
 });
 
 async function loseClaimOn(key: { key: string; ctrlKey?: boolean }, target: Element) {
@@ -932,7 +943,7 @@ it("shows an unsaved edit while the claim is lost and restores it on re-claim (#
 
   await waitFor(() => expect(editBox().value).toBe("My correction"));
   expect(screen.queryByRole("textbox", { name: "Your unsaved edit" })).toBeNull();
-  expect(screen.getByText(/segment at 0\.00s/)).toBeTruthy();
+  expect(screen.getByText(/Segment at 0\.00s/)).toBeTruthy();
 });
 
 it("offers a plain re-claim when the claim is lost with no unsaved edit (#734)", async () => {
@@ -989,7 +1000,7 @@ it("does not advance from a line the operator moved to during a verify", async (
   });
 
   expect(editBox().value).toBe("Text 0");
-  expect(screen.getByText(/segment at 2\.00s/)).toBeTruthy();
+  expect(screen.getByText(/Segment at 2\.00s/)).toBeTruthy();
 });
 
 function renderSamples(seekEnabled = true, lines = segments, labelStates = defaultLabelStates) {
@@ -1177,4 +1188,137 @@ it("closing the popover leaves the playing sample alone", async () => {
   await waitFor(() => expect(audio.play).toHaveBeenCalledOnce());
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(audio.pause).not.toHaveBeenCalled();
+});
+
+function stubPointer(coarse: boolean) {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: coarse && query === "(pointer: coarse)",
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+}
+
+it("hides keyboard-shortcut chips on a touch device (audit P5)", () => {
+  stubPointer(true);
+  setup();
+  const actions = document.querySelector(".me-segment-actions");
+  expect(actions).not.toBeNull();
+  expect(screen.getByRole("button", { name: /^Verify & next$/ })).toBeTruthy();
+  expect(document.querySelectorAll(".me-toolbar kbd, .me-segment-actions kbd")).toHaveLength(0);
+  expect(actions!.textContent).not.toContain("(1–9)");
+});
+
+it("keeps the chips with a mouse or trackpad", () => {
+  stubPointer(false);
+  setup();
+  expect(screen.getByRole("button", { name: /^Verify & next v$/ })).toBeTruthy();
+  expect(document.querySelectorAll(".me-toolbar kbd").length).toBeGreaterThan(0);
+});
+
+it("names the walk toggle in plain words and says what it does", () => {
+  setup();
+  // One fixed accessible name; aria-pressed carries the state, the visible
+  // text says it for sighted users.
+  const toggle = screen.getByRole("button", { name: "Auto-advance" });
+  expect(toggle.getAttribute("aria-pressed")).toBe("true");
+  expect(toggle.textContent).toMatch(/^Auto-advance: on/);
+  expect(toggle.getAttribute("title")).toMatch(/verifying a line moves you to the next unchecked line/);
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  expect(toggle.textContent).toMatch(/^Auto-advance: off/);
+  expect(screen.queryByText(/walk mode/i)).toBeNull();
+});
+
+it("shows this recording's speaker name without the raw diarization label", () => {
+  setup();
+  const heading = document.querySelector(".me-segment-heading");
+  expect(heading?.textContent).toContain("Alice");
+  expect(heading?.textContent).not.toContain("VOICE/A");
+});
+
+it("groups picker choices and leaves out other recordings' placeholders (audit P3)", () => {
+  setup({
+    speakers: [
+      { id: "alice", displayName: "Alice" },
+      { id: "bob", displayName: "Bob" },
+      { id: "v9", displayName: "Voice 9", placeholder: true },
+    ],
+  });
+  const expected = [
+    { heading: "In this recording", speakers: [{ id: "alice", displayName: "Alice" }] },
+    { heading: "Named people", speakers: [{ id: "bob", displayName: "Bob" }] },
+  ];
+  expect(player.reassignGroups).toEqual(expected);
+  expect(rail.props?.speakerGroups).toEqual(expected);
+});
+
+it("keeps the picker groups' identity across a verify, so rows do not all re-render", async () => {
+  setup();
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+  const before = player.reassignGroups;
+  vi.mocked(apiFetch).mockResolvedValueOnce({
+    json: async () => ({
+      verified: true, corrected: false, text: "Text 1", progress: { verified: 1, total: 2 },
+    }),
+  } as unknown as Response);
+  fireEvent.keyDown(document.body, { key: "v" });
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
+  await act(async () => {});
+  // The verify did land: the segments changed identity underneath.
+  expect(screen.getAllByText((_, el) => el?.textContent === "1 of 2 segments verified · 1 left").length).toBeGreaterThan(0);
+  expect(player.reassignGroups).toBe(before);
+});
+
+it("renames a voice everywhere it shows, and it is no longer a placeholder", async () => {
+  vi.mocked(apiFetch).mockResolvedValue({
+    json: async () => ({ id: "alice", displayName: "Dana" }),
+  } as Response);
+  // The mocked transcript row is labelled by the line's speaker, which setup
+  // clicks as "Alice"; the placeholder flag is what matters here.
+  setup({
+    speakers: [{ id: "alice", displayName: "Alice", placeholder: true }],
+    labelStates: [{ ...defaultLabelStates[0], resolution: "auto_enroll" }],
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Rename/ }));
+  fireEvent.change(screen.getByLabelText("Rename “Alice”"), { target: { value: "Dana" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText("Renamed speaker to Dana.");
+  expect(rail.props?.labelStates?.[0]).toMatchObject({ displayName: "Dana", speakerName: "Dana" });
+  expect(rail.props?.speakers).toEqual([{ id: "alice", displayName: "Dana", placeholder: false }]);
+});
+
+describe("a voice with no line of its own (audit B3)", () => {
+  const turns = [
+    { start: 0, end: 0.6, label: "VOICE/B", paletteIndex: 1, overlap: false },
+    { start: 0, end: 2, label: "VOICE/A", paletteIndex: 0, overlap: false },
+  ];
+
+  it("tells the rail where the voice talks and plays its turn", () => {
+    setup({ turns });
+    const silent = rail.props?.silentVoices?.get("VOICE/B");
+    expect(silent).toMatchObject({ start: 0, end: 0.6, hostIndex: 0, hostSpeaker: "Alice", hostSplittable: true });
+    expect(rail.props?.silentVoices?.has("VOICE/A")).toBe(false);
+    expect(rail.props?.hearableLabels?.has("VOICE/B")).toBe(true);
+    act(() => rail.props?.onHearVoice?.("VOICE/B"));
+    expect(player.playRange).toHaveBeenCalledWith(0, 0.6);
+  });
+
+  it("opens split mode on the host line with the boundary word marked", async () => {
+    setup({ turns });
+    apiFetch.mockResolvedValueOnce({
+      json: async () => ({
+        splittable: true, reason: null,
+        words: [{ start: 0, end: 0.3, word: "Text" }, { start: 0.7, end: 1, word: " 0" }],
+      }),
+    } as unknown as Response);
+    act(() => rail.props?.onSplitVoiceLine?.("VOICE/B"));
+    expect(screen.getByRole("button", { name: "Exit split mode" }).getAttribute("aria-pressed")).toBe("true");
+    // The line is brought on screen, not just given the cursor.
+    expect(player.revealSegment).toHaveBeenCalledWith(0);
+    await waitFor(() => expect(player.splitFocus).toMatchObject({
+      segmentIndex: 0, sourceSegmentId: "seg-0", suggestedIndex: 1,
+    }));
+    expect(apiFetch.mock.calls.some(([url]) => url === "/review/run/segments/seg-0/words")).toBe(true);
+  });
 });

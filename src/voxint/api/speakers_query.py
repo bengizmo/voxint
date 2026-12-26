@@ -8,26 +8,25 @@ the roster (``speakers/roster.py``); voice-match chips from
 degrade to the default (the Home ``?window=`` convention) — never a 422.
 """
 
+import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TypeGuard
 
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
+from voxint.adjudication.naming import auto_created_speaker_ids
 from voxint.db.models import (
-    ClaimField,
-    EnrichmentCandidate,
-    ProfileReviewDecision,
     SpeakerAssignment,
 )
-from voxint.enrichment.queries import CandidateState, effective_state_sql
 from voxint.speakers.aggregate import (
     AggregateResult,
     SpeakerAggregate,
     aggregate_speakers,
     empty_aggregate,
 )
+from voxint.speakers.auto_enroll import NAME_PREFIX
 from voxint.speakers.matching import DuplicatePair, MatchingGates, find_possible_duplicates
 from voxint.speakers.roster import RosterEntry, roster_overview
 from voxint.speakers.tiers import TierSummary, evidence_for, tier_for
@@ -65,24 +64,17 @@ class OverviewRow:
     aggregate: SpeakerAggregate
     tier: TierSummary
     heard_name: str | None = None
+    # Auto-enrollment created this identity (ledger provenance, the same check
+    # the naming path uses), as opposed to an operator adding it by hand.
+    auto_created: bool = False
 
 
 # Reminders (#159, #181): flat caps + honest truncation (the lib-kit convention).
-NAME_SUGGESTION_CAP = 5
 UNVERIFIED_CAP = 5
 DUPLICATE_CAP = 3
 # A speaker below this much attributed speech is not "high-activity" — the
 # card nudges toward the biggest unconfirmed voices, not every stray minute.
 UNVERIFIED_FLOOR_SECONDS = 5 * 60.0
-
-
-@dataclass(frozen=True)
-class NameSuggestionReminder:
-    """Pending (proposed) speaker-name drafts on one recording — reviewed on
-    that recording's workbench, the only name-decision surface."""
-
-    run_id: uuid.UUID
-    count: int
 
 
 @dataclass(frozen=True)
@@ -106,43 +98,13 @@ class SpeakersOverview:
     total_seconds: float
     # Action reminders (#159): capped lists plus true totals so the strip can
     # say "and N more" honestly.
-    name_suggestions: tuple[NameSuggestionReminder, ...] = ()
-    name_suggestion_total: int = 0
     unverified_active: tuple[OverviewRow, ...] = ()
     unverified_active_total: int = 0
     possible_duplicates: tuple[DuplicateReminder, ...] = ()
     possible_duplicates_total: int = 0
-
-
-def _pending_name_suggestions(
-    session: Session,
-) -> tuple[tuple[NameSuggestionReminder, ...], int]:
-    """Proposed name drafts grouped by recording, busiest first.
-
-    Name candidates target a (run, label) — never a speaker row (DB shape
-    check) — so the reminder groups by run and links its workbench. The count
-    is raw proposed drafts (rerun duplicates the workbench would collapse are
-    still work waiting there, so the total stays honest about volume).
-    """
-    rows = session.execute(
-        select(EnrichmentCandidate.pipeline_run_id, func.count().label("n"))
-        .outerjoin(
-            ProfileReviewDecision,
-            ProfileReviewDecision.candidate_id == EnrichmentCandidate.id,
-        )
-        .where(
-            EnrichmentCandidate.field == ClaimField.NAME.value,
-            EnrichmentCandidate.pipeline_run_id.is_not(None),
-            effective_state_sql() == CandidateState.PROPOSED.value,
-        )
-        .group_by(EnrichmentCandidate.pipeline_run_id)
-        .order_by(func.count().desc(), EnrichmentCandidate.pipeline_run_id)
-    ).all()
-    reminders = tuple(
-        NameSuggestionReminder(run_id=row.pipeline_run_id, count=row.n)
-        for row in rows[:NAME_SUGGESTION_CAP]
-    )
-    return reminders, int(sum(row.n for row in rows))
+    # Speakers left out of ``rows`` by :func:`hide_unused_voices`, so a reminder
+    # that still names one can say it is hidden.
+    hidden_voice_ids: frozenset[uuid.UUID] = frozenset()
 
 
 def _possible_duplicate_reminders(
@@ -236,6 +198,58 @@ def _sort_rows(rows: list[OverviewRow], sort: str) -> list[OverviewRow]:
     )
 
 
+# The placeholder names auto-enrollment gives a new voice ("Voice 1", ...), the
+# same shape adjudication.naming treats as "still unnamed".
+_PLACEHOLDER_NAME = re.compile(re.escape(NAME_PREFIX) + r"[0-9]+")
+
+
+def is_unused_voice(row: OverviewRow) -> bool:
+    """An auto-enrolled, unverified voice still on its placeholder name that no
+    current recording attributes speech to.
+
+    These are auto-enrolled voices whose only appearances were on runs that are
+    no longer the canonical run for their recording (a re-run replaced them, or
+    the label was reassigned). The speaker row and its voiceprint stay, so it
+    can still match future runs; the overview just keeps the card out of the
+    default view because there is nothing to act on. A speaker the operator
+    created (even one they named "Voice 2") has no auto-enroll provenance, so it
+    always shows.
+    """
+    return (
+        row.auto_created
+        and row.aggregate.files == 0
+        and not row.aggregate.verified
+        and _PLACEHOLDER_NAME.fullmatch(row.entry.speaker.display_name) is not None
+    )
+
+
+def hide_unused_voices(overview: SpeakersOverview) -> tuple[SpeakersOverview, int]:
+    """The overview without unused voices, plus how many were held back.
+
+    The "waiting for a name" reminder never counted them: it counts voices
+    heard on a current run, and an unused voice has none, so its total is left
+    alone. A possible-duplicate pair that involves one
+    stays, since merging it may still be worth doing; the template marks the
+    hidden side through ``hidden_voice_ids``.
+    """
+    hidden = frozenset(
+        row.entry.speaker.id for row in overview.rows if is_unused_voice(row)
+    )
+    kept = tuple(row for row in overview.rows if row.entry.speaker.id not in hidden)
+    unverified = tuple(
+        row for row in overview.unverified_active if row.entry.speaker.id not in hidden
+    )
+    return (
+        replace(
+            overview,
+            rows=kept,
+            unverified_active=unverified,
+            hidden_voice_ids=hidden,
+        ),
+        len(hidden),
+    )
+
+
 def speakers_overview(
     session: Session, gates: MatchingGates, *, sort: str = DEFAULT_SORT
 ) -> SpeakersOverview:
@@ -253,6 +267,16 @@ def speakers_overview(
     evidence_by_key = {
         (item.run_id, item.label): item for item in evidence_for(session, all_keys)
     }
+    # Only placeholder-named speakers can be "unused voices"; look up creation
+    # provenance for those alone, in one query.
+    auto_created = auto_created_speaker_ids(
+        session,
+        (
+            e.speaker.id
+            for e in overview.active
+            if _PLACEHOLDER_NAME.fullmatch(e.speaker.display_name) is not None
+        ),
+    )
     rows: list[OverviewRow] = []
     for entry in overview.active:
         aggregate = result.by_speaker.get(entry.speaker.id) or empty_aggregate(
@@ -260,22 +284,21 @@ def speakers_overview(
         )
         evidence = [evidence_by_key[key] for key in aggregate.grounded_keys]
         rows.append(
-            OverviewRow(entry=entry, aggregate=aggregate, tier=tier_for(evidence, gates))
+            OverviewRow(
+                entry=entry,
+                aggregate=aggregate,
+                tier=tier_for(evidence, gates),
+                auto_created=entry.speaker.id in auto_created,
+            )
         )
     heard_names = _heard_names_for_speakers(session, rows)
     if heard_names:
         rows = [
-            OverviewRow(
-                entry=r.entry,
-                aggregate=r.aggregate,
-                tier=r.tier,
-                heard_name=heard_names.get(r.entry.speaker.id),
-            )
+            replace(r, heard_name=heard_names.get(r.entry.speaker.id))
             if r.entry.speaker.id in heard_names
             else r
             for r in rows
         ]
-    name_suggestions, name_total = _pending_name_suggestions(session)
     # Unverified high-activity (#159): much attributed speech, no confirming
     # human ruling anywhere — the voices most worth an operator look.
     unverified = sorted(
@@ -302,8 +325,6 @@ def speakers_overview(
         runs_scanned=result.runs_scanned,
         verified_count=sum(1 for r in rows if r.aggregate.verified),
         total_seconds=sum(r.aggregate.seconds for r in rows),
-        name_suggestions=name_suggestions,
-        name_suggestion_total=name_total,
         unverified_active=tuple(unverified[:UNVERIFIED_CAP]),
         unverified_active_total=len(unverified),
         possible_duplicates=dup_reminders,

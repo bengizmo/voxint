@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 from tools.e2e_browser_lifecycle import (
     _EDITOR_SEGMENTS,
@@ -51,6 +52,7 @@ from voxint.db.models import (
     ArtifactKind,
     AudioArtifact,
     Decision,
+    DiarizationTurn,
     MediaItem,
     PipelineRun,
     RunStatus,
@@ -260,6 +262,13 @@ def test_seed_editor_fixture_builds_30_segments(
         assert len(segs) == len(_EDITOR_SEGMENTS)
         labels = {s.diarization_label for s in segs}
         assert labels == {"S0", "S1", "S2", "S3"}
+        # Audit B3: S4 speaks (one turn inside segment 4) but has no line.
+        turn_labels = set(
+            session.scalars(
+                select(DiarizationTurn.label).where(DiarizationTurn.pipeline_run_id == run_id)
+            )
+        )
+        assert turn_labels == {"S0", "S1", "S2", "S3", "S4"}
 
 
 def test_seed_returns_media_id(session_factory: sessionmaker[Session], tmp_path: Path) -> None:

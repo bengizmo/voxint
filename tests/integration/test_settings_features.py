@@ -187,7 +187,7 @@ def test_invariant_violation_writes_nothing_and_preserves_input(
     )
     assert resp.status_code == 200  # re-render, not a redirect
     # Plain-language message — NOT the raw invariant identifier string.
-    assert "LLM name pass needs LLM transcript enhancement" in resp.text
+    assert "“Ask the AI model for names too” (under Advanced) needs AI clean-up" in resp.text
     assert "requires llm_enabled=true" not in resp.text
     # Nothing written: the rejected column stays NULL AND the seeded overrides survive.
     row = _row(session_factory)
@@ -217,7 +217,7 @@ def test_names_llm_requires_names_enabled(
         follow_redirects=False,
     )
     assert resp.status_code == 200
-    assert "needs speaker name suggestions turned on" in resp.text
+    assert "needs “Speaker name suggestions” turned on" in resp.text
     row = _row(session_factory)
     assert row is not None
     assert row.enrichment_names_llm_enabled is None  # nothing written
@@ -238,7 +238,7 @@ def test_autogenerate_requires_run_assets(
         follow_redirects=False,
     )
     assert resp.status_code == 200
-    assert "Auto-generating run assets needs run assets turned on" in resp.text
+    assert "“Make summaries automatically” needs “Summaries and topics” turned on" in resp.text
     assert _row(session_factory).enrichment_run_assets_autogenerate is None  # type: ignore[union-attr]
 
 

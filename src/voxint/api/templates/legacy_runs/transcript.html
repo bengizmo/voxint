@@ -1,18 +1,21 @@
 {% extends "base.html" %}
 {% from "fragments/export_menu.html" import export_menu %}
 {% from "fragments/outline_fallback.html" import outline_fallback %}
-{% block title %}Voxint — transcript {{ run.id.hex[:8] }}{% endblock %}
+{% block title %}Voxint — {{ recording_title if recording_title else "transcript " ~ run.id.hex[:8] }}{% endblock %}
 {# Canonical parent, no origin tracking: transcripts belong to Runs. #}
 {% block cb_breadcrumb %}runs / <strong>{{ run.id.hex[:8] }}</strong>{% endblock %}
 {% block body %}
 <p><a href="/runs/{{ run.id }}">← run</a></p>
-<h1>Transcript <code>{{ run.id.hex[:8] }}</code></h1>
+{% if recording_title %}<h1>{{ recording_title }}</h1>{% else %}<h1>Transcript <code>{{ run.id.hex[:8] }}</code></h1>{% endif %}
 <p class="muted"><code>{{ run.media_item.source_path }}</code></p>
 
 <nav class="top tab-strip" aria-label="Transcript version">
   {% for v in variants %}
+  {#- #833: no enhanced tab when the run has no enhanced text (kept if open). #}
+  {%- if v.value != "enhanced" or text == v or menu_facts is not defined or menu_facts.has_enhanced %}
   <a href="/runs/{{ run.id }}/transcript?text={{ v.value }}{% if read %}&read=1&timestamps={{ 'true' if read_timestamps else 'false' }}{% if drop_fillers %}&fillers=drop{% endif %}{% if drop_repeats %}&repeats=drop{% endif %}{% endif %}"
      {% if text == v %}aria-current="page"{% endif %}>{{ v.value }}</a>
+  {%- endif %}
   {% endfor %}
 </nav>
 
@@ -64,7 +67,7 @@
   a working rendition, not a certified translation.</p>
 {% endif %}
 
-{{ export_menu(run, text, translation_ctx.fresh, {"fillers": drop_fillers, "repeats": drop_repeats} if read else none, cleanup=cleanup_offered) }}
+{{ export_menu(run, text, translation_ctx.fresh, {"fillers": drop_fillers, "repeats": drop_repeats} if read else none, cleanup=cleanup_offered, facts=menu_facts, naming_href=("/media/" ~ run.media_item_id ~ "/editor?run=" ~ run.id) if shell.can_write else none) }}
 
 {# "your filler list" links to its settings section only for someone who can open
    Settings (admin-only); a reviewer in a multi-user install sees plain text. #}

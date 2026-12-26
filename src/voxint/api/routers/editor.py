@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -25,7 +26,12 @@ from voxint.adjudication.slots import (
     release_run,
     verify_claim,
 )
-from voxint.adjudication.transcript import TranscriptText, attributed_transcript
+from voxint.adjudication.transcript import (
+    TranscriptText,
+    attributed_transcript,
+    label_display_name,
+)
+from voxint.adjudication.turns import load_turn_inputs, project_turns, segment_turn_slices
 from voxint.api.annotation_view import annotation_limits, annotations_payload
 from voxint.api.csrf import (
     CSRF_ANNOTATION_TAGS,
@@ -39,7 +45,9 @@ from voxint.api.csrf import (
     CSRF_TRANSLATION_GENERATE,
     mint_csrf_token,
 )
-from voxint.api.editor_query import media_detail
+from voxint.api.editor_query import MediaDetail, media_detail
+from voxint.api.export_menu import ExportMenuFacts, export_menu_facts
+from voxint.api.heard_names_view import heard_name_payloads
 from voxint.api.languages import LANGUAGE_NAMES, language_label
 from voxint.api.palette import PaletteCommand, palette_actions
 from voxint.api.playback import MediaResolutionError, playback_capability, resolve_servable_media
@@ -58,13 +66,17 @@ from voxint.api.routers.legacy_runs import (
     _ASSET_KIND_TITLES,
     _run_assets_state,
 )
+from voxint.api.run_progress import LIVE_STATUSES, RunProgress, load_run_progress
 from voxint.api.speaker_colors import run_label_universe, speaker_palette
 from voxint.api.speaker_timeline import build_speaker_timeline
-from voxint.api.transcript_view import _transcript_island_props, export_turn_slices
+from voxint.api.transcript_view import (
+    _transcript_island_props,
+    speaker_choices,
+)
 from voxint.api.tutorial_view import _tutorial_banner
 from voxint.app_settings import get_app_settings, resolve_effective_translation_target_language
 from voxint.config import Settings
-from voxint.db.models import MediaItem, PipelineRun, RunStatus
+from voxint.db.models import MediaItem, PipelineRun, RunStatus, UserRole
 from voxint.enrichment.cleanup_jobs import cleanup_offered
 from voxint.enrichment.translation_jobs import (
     active_or_last_job as active_or_last_translation_job,
@@ -86,7 +98,6 @@ from voxint.media.clips import (
 from voxint.media.normalize import TARGET_SAMPLE_RATE
 from voxint.pipeline.enhancement_outcome import enhancement_summary
 from voxint.speakers.matching import gates_from_settings
-from voxint.speakers.roster import active_speakers
 from voxint.speakers.voice_sample import (
     VOICE_SAMPLE_MAX_SECONDS,
     voice_sample_availability,
@@ -95,6 +106,46 @@ from voxint.speakers.voice_sample import (
 from voxint.tutorial.steps import TutorialPage
 
 router = APIRouter(dependencies=[Depends(require_onboarded)])
+
+
+def _progress_roles(request: Request) -> dict[str, bool]:
+    """What the progress card may tell this user to do.
+
+    The Status page is admin-only, and Resume/retry need a role that can
+    write; in single-operator mode the operator is both.
+    """
+    settings: Settings = request.app.state.settings
+    user = getattr(request.state, "current_user", None)
+    if not settings.voxint_multi_user:
+        return {"progress_is_admin": True, "progress_can_write": True}
+    role = getattr(user, "role", None)
+    return {
+        "progress_is_admin": role == UserRole.ADMIN.value,
+        "progress_can_write": role is not None and role != UserRole.VIEWER.value,
+    }
+
+
+def _progress_run_id(detail: MediaDetail) -> uuid.UUID | None:
+    """The run whose progress the page shows in place of the editor, if any.
+
+    A selected run that has not completed is shown as-is. With no selection
+    (no completed run and no ``?run=``), the newest live run wins, then the
+    newest unarchived run, so a failed or cancelled first run says so plainly.
+    An archived run is the last resort: it is hidden from the run lists and
+    cannot be retried.
+    """
+    if detail.selected_run is not None:
+        if detail.selected_run.status == RunStatus.COMPLETED.value:
+            return None
+        return detail.selected_run.id
+    for candidates in (
+        [e for e in detail.chooser if e.status in LIVE_STATUSES],
+        [e for e in detail.chooser if not e.archived],
+        detail.chooser,
+    ):
+        if candidates:
+            return candidates[0].id
+    return None
 
 
 @router.get("/media/{media_id}/editor", name="media_detail")
@@ -126,6 +177,7 @@ def media_detail_page(
     claim_valid = False
     speaker_timeline = None
     assets = None
+    menu_facts: ExportMenuFacts | None = None
 
     if detail.selected_run is not None:
         run_id = detail.selected_run.id
@@ -150,29 +202,33 @@ def media_detail_page(
                 session, selected_run_obj, settings, _get_media_gate(request)
             )
 
+            # One turn walk feeds both the editor's turn notes and the
+            # download menu's unnamed-voice note.
+            turn_states, spans, emissions = load_turn_inputs(session, run_id)
+            turns = project_turns(emissions, spans, turn_states, text=TranscriptText.CORRECTED)
             island_props = _transcript_island_props(
                 session, run_id, lines, palette, capability, settings,
-                export_turns=export_turn_slices(session, run_id),
+                export_turns=segment_turn_slices(turns),
             )
+            menu_facts = export_menu_facts(session, selected_run_obj, emissions, turns)
             island_props["mediaId"] = str(media_id)
             island_props["reviewToken"] = str(token) if claim_valid else None
             island_props["initialProgress"] = {
                 "verified": verified_n,
                 "total": total,
             }
-            island_props["speakers"] = [
-                {"id": str(sp.id), "displayName": sp.display_name}
-                for sp in active_speakers(session)
-            ]
+            island_props["speakers"] = speaker_choices(session)
 
             ann_payload = annotations_payload(session, run_id, [])
             island_props["annotations"] = ann_payload["annotations"]
             island_props["annotationTags"] = ann_payload["tags"]
             island_props["annotationLimits"] = annotation_limits()
             states = label_states(session, run_id, gates=gates_from_settings(settings))
+            heard = heard_name_payloads(session, selected_run_obj, states, settings, lines)
             island_props["labelStates"] = [
                 {
                     "label": s.label,
+                    "displayName": label_display_name(s, s.label),
                     "paletteIndex": palette.get(s.label),
                     "turnCount": s.turn_count,
                     "totalSeconds": s.total_seconds,
@@ -197,6 +253,7 @@ def media_detail_page(
                     "matchMargin": s.match_margin,
                     "matchVoteAgreement": s.match_vote_agreement,
                     "matchEligibleSeconds": s.match_eligible_seconds,
+                    "heardName": heard.get(s.label),
                 }
                 for s in states
             ]
@@ -281,6 +338,13 @@ def media_detail_page(
                 "csrfCancel": mint_csrf_token(request.app.state.csrf_secret, CSRF_ASSETS_CANCEL),
             }
 
+    progress: RunProgress | None = None
+    progress_run_id = _progress_run_id(detail)
+    if progress_run_id is not None:
+        progress_run = session.get(PipelineRun, progress_run_id)
+        if progress_run is not None:
+            progress = load_run_progress(session, progress_run, now=datetime.now(tz=UTC))
+
     run_id_for_tutorial = detail.selected_run.id if detail.selected_run else None
     # #769: say so when the newest clean-up pass left segments unprocessed.
     enhancement = (
@@ -303,6 +367,7 @@ def media_detail_page(
             "request": request,
             "detail": detail,
             "enhancement": enhancement,
+            "menu_facts": menu_facts,
             "media_label": media_label,
             "selected_run": selected_run_obj,
             "source_metadata": selected_run_obj.media_item.source_metadata
@@ -321,6 +386,8 @@ def media_detail_page(
             "island_props": island_props,
             "token": token if claim_valid else None,
             "progress": {"verified": verified_n, "total": total},
+            "run_progress": progress,
+            **_progress_roles(request),
             "active_nav": "media",
             "tutorial": tutorial,
             "palette_actions": palette_actions(
@@ -328,6 +395,46 @@ def media_detail_page(
             ),
         },
     )
+
+
+@router.get("/media/{media_id}/editor/progress")
+def editor_run_progress(
+    media_id: uuid.UUID,
+    run: uuid.UUID,
+    request: Request,
+    operator: OperatorDep,
+    session: SessionDep,
+    seen: str | None = None,
+) -> Response:
+    """The polled run-progress card for a run of this media item.
+
+    ``seen`` is the run status the polling card was rendered with. When the
+    run has completed, or its status differs from ``seen``, an htmx poll gets
+    ``HX-Refresh`` so the whole page re-renders: the editor for a completed
+    run, and status chips that match the card otherwise. The body still
+    renders (with a transcript link once completed) for a non-htmx caller.
+    Failed and cancelled renders carry no poll attributes.
+    """
+    pipeline_run = session.get(PipelineRun, run)
+    if pipeline_run is None or pipeline_run.media_item_id != media_id:
+        raise HTTPException(status_code=404, detail="not found")
+    progress = load_run_progress(session, pipeline_run, now=datetime.now(tz=UTC))
+    response = templates.TemplateResponse(
+        request,
+        "editor/_run_progress.html",
+        {
+            "request": request,
+            "progress": progress,
+            "media_id": media_id,
+            **_progress_roles(request),
+        },
+    )
+    changed = seen is not None and seen != progress.status
+    if request.headers.get("HX-Request") == "true" and (
+        progress.phase == "completed" or changed
+    ):
+        response.headers["HX-Refresh"] = "true"
+    return response
 
 
 @router.post("/media/{media_id}/editor/claim")

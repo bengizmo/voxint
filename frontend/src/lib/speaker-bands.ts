@@ -1,5 +1,8 @@
 export interface LabelStateShape {
   label: string;
+  // This recording's name for the voice, by the server's transcript rule
+  // (label_display_name): the person's name, or "Voice N" while unnamed.
+  displayName: string;
   paletteIndex: number | null;
   turnCount: number;
   totalSeconds: number;
@@ -22,6 +25,32 @@ export interface LabelStateShape {
   matchMargin: number | null;
   matchVoteAgreement: number | null;
   matchEligibleSeconds: number;
+  // A self-introduction heard in this voice's own lines (#833), or null. The
+  // server's rule decides; see lib/heard-name.ts for when the card shows it.
+  heardName?: HeardNameShape | null;
+}
+
+export interface HeardQuote {
+  before: string;
+  name: string;
+  after: string;
+}
+
+export interface HeardNameShape {
+  name: string;
+  // The words around the introduction, from the correction or the raw ASR text,
+  // in three pieces (an ellipsis where clipped): pieces, not offsets, because
+  // Python and JS index strings differently.
+  quote: HeardQuote;
+  start: number;
+  // The line it was heard in: its parent segment, plus the word offset of a
+  // split piece (null on a whole line).
+  segmentId: string;
+  wordStart: number | null;
+  // The line's text as the editor showed it when the server looked.
+  lineText: string;
+  // Why the card shows the line without the button, or null for the button.
+  blocked: "name_taken" | "name_unavailable" | "voice_match" | "voice_agrees" | null;
 }
 
 export type Group = "needsYou" | "tooShort" | "matchedAutomatically" | "yourRulings";

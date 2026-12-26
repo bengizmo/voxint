@@ -25,9 +25,10 @@ so A then B then A records three rulings. The caller owns commit and rollback.
 
 import re
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 
-from sqlalchemy import String, and_, cast, or_, select
+from sqlalchemy import Select, String, and_, cast, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from voxint.activity import record_speaker_identified
@@ -172,37 +173,75 @@ def _other_runs(session: Session, run_id: uuid.UUID, speaker_id: uuid.UUID) -> i
     return len(session.scalars(live.union(machine)).all())
 
 
+def _auto_created_decisions() -> Select[uuid.UUID | None]:
+    """The ledger rows that prove auto-enrollment CREATED a speaker (not just
+    matched it): the system's own auto_enroll decision, keyed the way the
+    auto-enroll stage keys it, with "created" evidence for the same label."""
+    return (
+        select(AdjudicationDecision.speaker_id)
+        .join(
+            AutoEnrollEvidence,
+            and_(
+                AutoEnrollEvidence.pipeline_run_id == AdjudicationDecision.pipeline_run_id,
+                AutoEnrollEvidence.diarization_label == AdjudicationDecision.diarization_label,
+                AutoEnrollEvidence.decision == "created",
+            ),
+        )
+        .where(
+            AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
+            AdjudicationDecision.operator == "system:auto_enroll",
+            AdjudicationDecision.idempotency_key
+            == (
+                "auto_enroll:"
+                + cast(AdjudicationDecision.pipeline_run_id, String)
+                + ":"
+                + AdjudicationDecision.diarization_label
+            ),
+        )
+    )
+
+
 def _auto_created(session: Session, speaker_id: uuid.UUID) -> bool:
     """Creation provenance belongs to the identity, not its current label."""
     return bool(
         session.scalar(
             select(
-                select(AdjudicationDecision.id)
-                .join(
-                    AutoEnrollEvidence,
-                    and_(
-                        AutoEnrollEvidence.pipeline_run_id == AdjudicationDecision.pipeline_run_id,
-                        AutoEnrollEvidence.diarization_label
-                        == AdjudicationDecision.diarization_label,
-                        AutoEnrollEvidence.decision == "created",
-                    ),
-                )
-                .where(
-                    AdjudicationDecision.speaker_id == speaker_id,
-                    AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
-                    AdjudicationDecision.operator == "system:auto_enroll",
-                    AdjudicationDecision.idempotency_key
-                    == (
-                        "auto_enroll:"
-                        + cast(AdjudicationDecision.pipeline_run_id, String)
-                        + ":"
-                        + AdjudicationDecision.diarization_label
-                    ),
-                )
+                _auto_created_decisions()
+                .where(AdjudicationDecision.speaker_id == speaker_id)
                 .exists()
             )
         )
     )
+
+
+def auto_created_speaker_ids(
+    session: Session, speaker_ids: Iterable[uuid.UUID]
+) -> frozenset[uuid.UUID]:
+    """Which of ``speaker_ids`` auto-enrollment created: one query, same
+    predicate as the naming path's placeholder check."""
+    ids = list(speaker_ids)
+    if not ids:
+        return frozenset()
+    rows = session.scalars(
+        _auto_created_decisions()
+        .where(AdjudicationDecision.speaker_id.in_(ids))
+        .distinct()
+    )
+    return frozenset(sid for sid in rows if sid is not None)
+
+
+def _placeholder_name(display_name: str) -> bool:
+    return re.fullmatch(re.escape(NAME_PREFIX) + r"[0-9]+", display_name) is not None
+
+
+def placeholder_speaker_ids(session: Session, speakers: Iterable[Speaker]) -> set[uuid.UUID]:
+    """The speakers that are still unnamed auto-enrolled placeholders.
+
+    The module docstring's rule, in batch: auto-enrollment created the speaker
+    and its name still looks like ``Voice N``. One query for all of them.
+    """
+    candidates = [speaker.id for speaker in speakers if _placeholder_name(speaker.display_name)]
+    return set(auto_created_speaker_ids(session, candidates))
 
 
 def name_voice(
@@ -252,7 +291,7 @@ def name_voice(
             )
             placeholder = (
                 speaker is not None
-                and re.fullmatch(re.escape(NAME_PREFIX) + r"[0-9]+", speaker.display_name)
+                and _placeholder_name(speaker.display_name)
                 and _auto_created(session, speaker.id)
             )
             if placeholder and speaker is not None:

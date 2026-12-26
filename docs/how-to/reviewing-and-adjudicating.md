@@ -82,16 +82,30 @@ claiming step. A few related messages you may see:
   **re-claim to keep editing it**, which puts your text back in the edit box.
   With nothing unsaved, press **Re-claim to continue editing**.
 
-If a recording has been processed more than once, the **Run** card at the top
-of the editor lists the others under **Other runs**. The **Run details** link on
-that card opens the technical page where you can restart or archive a run.
+A single line at the top of the editor names the recording, its length, its
+size and the run's status. The rest of that line opens things on demand:
+
+- **Notes** opens a box for your own notes on this run. It reads **Notes
+  (added)** once the run has some. If your account can only read, **Notes**
+  appears only when there are notes to read.
+- **Other runs** appears when the recording has been processed more than once,
+  and lists the others so you can open one.
+- **Source** appears for a recording fetched from a web page, with its title,
+  uploader and link.
+- **Run details** opens the technical page where you can restart or archive a
+  run.
+
+Only one of these boxes is open at a time. Press Escape while you are in one, or
+click anywhere else on the page, to close it.
 
 ---
 
 ## Workflow A: Identify the voices
 
 The editor shows the speaker rail beside the transcript. Voxint separated the
-recording into voices and gave each one a label such as `SPEAKER_00`. The
+recording into voices and calls each one **Voice 1**, **Voice 2** and so on
+until you name it. Once a voice has a name, the transcript, the speaker timeline
+and the merge panel all use that name. The
 sentence at the top of the rail tells you how much work remains, for example "2
 voices need you, 1 with very little speech. 3 matched automatically." When you
 are done it reads "Every voice has a ruling." If matching never ran on the
@@ -142,6 +156,36 @@ Below the reason, the card shows the number of turns and seconds of speech. If
 the audio can be played from the timeline, **Hear this voice** jumps to the
 first transcript line for that voice and plays it. Listen before you rule.
 
+Sometimes a voice speaks but has no transcript line of its own. This happens on
+short clips: the transcriber gave one line to a single speaker, but a second
+voice talks during part of it. The card then says so, for example "This voice
+talks from 0:00 to 0:03, inside Voice 1's line. Split the line to give it its
+own text." **Hear this voice** plays just that stretch. **Split that line**
+moves to the line, turns on split mode, and outlines the word nearest the point
+where this voice starts or stops. Click that word (or another one) to make the
+cut, then give the new piece its speaker (see [Split a segment at a
+word](#split-a-segment-at-a-word)). Nothing changes until you click a word.
+A line splits only once, so when the voice talks in the middle of a line, the
+piece you cut off also keeps the words after it stops, and the card says so.
+
+Once that piece has a speaker, the card says who it went to. If the voice talks
+in more than one line, the card then moves on to its next turn, for example
+"That is turn 2 of 3."
+
+### Choosing a person in a picker
+
+The pickers that name a voice or a line split choices into two groups:
+
+- **In this recording** lists the people this transcript already shows.
+- **Named people** lists everyone else on your roster that has a name.
+
+Voices Voxint saved automatically from other recordings and that still have a
+placeholder name such as "Voice 7" are left out, so a "Voice 2" in the list is
+never confused with this recording's Voice 2. Type one's exact name to find it
+anyway; it then appears under **Other recordings**. The **Assign speaker** picker under
+the edit box keeps your whole roster in order, because the **1**–**9** keys
+follow it.
+
 Open **Why this match?** (or **Why no match?** on a card with no candidate) to
 see the reason followed by the raw scores, such as "Voice similarity 0.72. Lead
 over the next closest voice 0.05. Agreement across this voice's speech 0.75."
@@ -152,6 +196,43 @@ speaker)." These scores are never shown as percentages.
 > compares the sound with saved voice samples. The line **Heard name
 > (unverified): "Alex".** reports a name spoken in the recording. Treat it as a
 > lead and listen before assigning the voice.
+
+### When a voice introduces itself
+
+If a voice says its own name in one of its lines, such as "Hi, I'm Priya" or
+"My name is Priya Sharma", its card quotes that line: **At 0:42 this voice
+says: "Hi, I'm Priya, I run the lab."** Beside the quote are three buttons:
+
+| Button | What it does |
+|---|---|
+| **It's Priya** | Names the voice Priya. It does exactly what typing "Priya" in the picker and choosing **Create "Priya"** does, and the **Undo** note appears the same way. Nothing is named until you click. |
+| **Play that line** | Plays the line the name was heard in, so you can check it first. |
+| **Hide** | Hides the suggestion until you reload the page. The voice is not changed. |
+
+Voxint only suggests a name from these introductions. A name said to someone
+else ("Thanks, Priya") is not suggested, because it does not tell you which
+voice is Priya. Nor is an introduction the speaker is repeating ("and she goes,
+I'm Priya"), or "I'm" followed by a word that is usually not a name ("I'm
+Calling", "I'm Married"). The rule reads words, not meaning, so it can still be
+wrong: always check the quote, and play the line when in doubt. Some cases show
+the quote with no **It's Priya** button:
+
+- **Someone with that name is already in your people.** Two people can share a
+  first name, so Voxint will not link this voice to them for you. If it is the
+  same person, choose them in the picker below the quote.
+- **The name belongs to a merged or archived person.** Restore them on the
+  **Speakers** page first, or name the voice another way.
+- **The voice sounds like someone else.** The card already offers **Confirm**
+  for that person, and says so: "This voice sounds like Sam, but in this
+  recording it says its name is Priya." Play the line before you choose.
+- **The voice sounds like the person with that name.** The card says the name
+  was heard too, and **Confirm** names them.
+
+Suggestions appear only on voices that still need you, and only on recordings
+Voxint detected as English. They read your own corrections of a line, or else
+the words as first transcribed, never the text from LLM clean-up. A suggestion
+disappears as soon as you edit, split or reassign its line. The **Speaker name
+suggestions** switch in **Settings** turns them off.
 
 ### Rule on a voice
 
@@ -244,11 +325,13 @@ match, so it will not override your earlier decisions.
 
 ### One person split across two labels ("same speaker")
 
-Diarization sometimes splits **one** person into two labels: you'll see
-`SPEAKER_00` and `SPEAKER_03` that are clearly the same voice. Fix it right here
-with the **Same speaker across labels?** panel in the rail:
+Diarization sometimes splits **one** person into two voices: you'll see, say,
+**Voice 1** and **Voice 4** that are clearly the same person. Fix it right here
+with the **Same speaker across labels?** panel in the rail. It lists each voice
+by the name the transcript shows, with its voice number when it has a name, for
+example "Priya (Voice 1, 4 turns)":
 
-1. **Tick** the labels that are the same person in this recording.
+1. **Tick** the voices that are the same person in this recording.
 2. Under **Who are they?**, pick an existing speaker, or type a new name and
    choose **Create "[name]"**.
 3. Press **Preview merge…** to see the **exact change** Voxint will make (how
@@ -279,20 +362,21 @@ A counter at the top keeps score, for example **"7 of 32 segments verified · 25
 left"**. When every line is checked it reads "You have checked every line.", and
 two buttons appear: **Download transcript** and **Back to the library**.
 
-![The editor in walk mode: a counter reading "0 of 10 segments verified", the
-Exit walk mode, Split and Shortcuts buttons, a line counting the unidentified
+![The editor with auto-advance on: a counter reading "0 of 10 segments verified", the
+Auto-advance, Split and Shortcuts buttons, a line counting the unidentified
 voices with a Start reviewing link, an edit box for the current line with
 Verify & next, Save edit, Skip and Replay, a colored per-speaker waveform strip
 under the audio player, and the transcript lines
 below.](../images/transcript-review.png)
 
-### Walk mode
+### Auto-advance
 
-While any line is still unchecked, the editor opens in **walk mode**, which runs
-the loop for you: verifying a line takes you to the next unchecked line and
-plays it. Press **Exit walk mode** (or `w`) when you would rather move around
-freely. **Verify** then marks the current line and stays on it. Press **Walk
-mode** to turn the loop back on.
+While any line is still unchecked, the editor opens with **Auto-advance: on**,
+which runs the loop for you: verifying a line takes you to the next unchecked
+line and plays it. Press the button (or `w`) to switch to **Auto-advance: off**
+when you would rather move around freely. **Verify** then marks the current line
+and stays on it. Press it again to turn the loop back on. Hold the pointer over
+the button for a reminder of what it does.
 
 ### The verify-and-advance loop
 
@@ -316,6 +400,33 @@ Some lines carry a small dashed **"uncertain"** chip. The transcriber reported
 a listen and you don't have to re-read everything. Uncertain lines are often
 correct: the chip is a nudge to check, and Voxint never puts a percentage on it.
 (Older runs made before this feature simply won't show the chip.)
+
+### Parts where speech may be missing
+
+When a recording is transcribed with a vocabulary (your glossary or a domain
+pack's words), the transcription model sometimes skips speech: it can return
+only the end of a sentence, or almost nothing, for a stretch of the recording.
+Voxint checks each part of the recording it transcribed and compares how much
+text came back with how much speech it detected there.
+
+A line that overlaps a part with too little text shows a note under it:
+**"Possible missed speech. An automatic check found less transcript than the
+detected speech in this part of the recording. Listen to check; this may be a
+false alarm."** Press **Listen from** in the note to play that part from its
+start. The part often starts before the line does, because the skipped speech
+is usually what comes just before it. A part can cover several lines: the first
+one carries the full note, and the others show just **Possible missed speech**
+and the same button. If the check flagged a part that no line covers (the model
+returned nothing there), the note appears on its own above the transcript. If
+you hear words that are missing, type them into the line (see [Fix a line's
+words](#fix-a-lines-words) below).
+
+The run's page shows how many parts were flagged in its **Summary**, and lists
+their times under **Technical details**.
+
+> **Good to know:** the check never changes the transcript or your exports. It
+> runs only on recordings transcribed with a vocabulary, and it can miss some
+> skipped speech, so no note does not guarantee that nothing is missing.
 
 ### Fix a line's words
 
@@ -489,7 +600,7 @@ the arrow keys stay with the audio player.](../images/keyboard-shortcuts.png)
 
 | Key | Action |
 |---|---|
-| **v** | Verify this line (and, in walk mode, go to the next unchecked one) |
+| **v** | Verify this line (and, with auto-advance on, go to the next unchecked one) |
 | **n** | Skip to the next unchecked line |
 | **p** | Replay the current line |
 | **e** | Edit the current line's text |
@@ -500,7 +611,7 @@ the arrow keys stay with the audio player.](../images/keyboard-shortcuts.png)
 | **=** | Assign this line to the previous line's speaker |
 | **h** | Highlight the transcript text you have selected |
 | **d** | Open the **Download transcript** menu |
-| **w** | Turn walk mode on or off |
+| **w** | Turn auto-advance on or off |
 | **c** | Turn clean-up mode on or off for the current line |
 | **f** | In clean-up mode, keep (or stop keeping) the focused filler word |
 | **o** | In clean-up mode, leave out (or bring back) the focused word |
@@ -514,6 +625,8 @@ A few deliberate rules:
   types a "v" in the edit box instead of verifying.
 - **Space** (play/pause) and the **arrow keys** (scroll) stay with the audio
   player, as you'd expect.
+- **On a phone or tablet** the key hints on the buttons are hidden, since there
+  is no keyboard to press them on. The buttons work the same.
 - **Every shortcut also has a visible, clickable control** on the page; the
   keyboard is a shortcut, never the only way in. The digit keys mirror the
   on-screen **Assign speaker** picker; `1`–`9` do nothing on a run that has no

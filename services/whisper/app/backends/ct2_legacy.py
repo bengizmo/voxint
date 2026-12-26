@@ -9,9 +9,12 @@ proves the anchor is stable.
 
 The only additions over the pre-seam code are the ``kind`` descriptor, the
 fail-closed ``verify_device`` hook (both no-ops for the shipped cpu/cuda/rocm
-paths), and the #743 prompt provenance: the load-time ``prompt_budget`` and
-``initial_prompt_used`` read back from the kwargs the decode receives. None of
-them changes what is passed to faster-whisper.
+paths), the #743 prompt provenance (the load-time ``prompt_budget`` and
+``initial_prompt_used`` read back from the kwargs the decode receives; neither
+changes what is passed to faster-whisper), and the CUDA out-of-memory retry
+around the batched decode (#838), which a decode that succeeds first time never
+enters, and the prompted-only "possible missed speech" check (#837), which
+reads the decode afterwards.
 """
 
 import logging
@@ -21,6 +24,8 @@ import time
 from typing import Any, Literal
 
 from app.backends import TranscribeOptions
+from app.missed_speech import guarded_missed_speech
+from app.oom import DecodeBatching, decode_with_oom_retry, drain_pending_cuda_error
 from app.prompt import PromptBudget, budget_from_model
 from app.transcription import (
     DecodeError,
@@ -173,15 +178,33 @@ class Ct2LegacyBackend:
             "log_prob_threshold": -1.0,
         }
 
+        batching: DecodeBatching | None = None
         with self.model_lock:
             if vad_filter:
-                segments_iter, info = self.pipeline.transcribe(
-                    audio_path,
-                    language=language,
-                    batch_size=self.batch_size,
-                    word_timestamps=True,
-                    **transcribe_kwargs,
-                    **anti_hallucination,
+                # One call is one complete batched decode, the generator
+                # consumed inside the lock (model is not thread-safe). On a CUDA
+                # out-of-memory the whole decode is retried once at half the
+                # batch, still under the lock (#838); the first attempt is the
+                # unchanged shipped call.
+                def decode(batch_size: int) -> tuple[list[Any], Any]:
+                    segments_iter, info = self.pipeline.transcribe(
+                        audio_path,
+                        language=language,
+                        batch_size=batch_size,
+                        word_timestamps=True,
+                        **transcribe_kwargs,
+                        **anti_hallucination,
+                    )
+                    return list(segments_iter), info
+
+                (segments, info), batching = decode_with_oom_retry(
+                    decode,
+                    self.batch_size,
+                    prompted=bool(initial_prompt),
+                    reset=self._recover_after_oom,
+                    # Measured on the CUDA build only (#838); ROCm reports
+                    # "rocm" here and keeps the old behaviour.
+                    enabled=self.device == "cuda",
                 )
             else:
                 logger.info("VAD disabled — raw model transcribe (no Silero filtering)")
@@ -192,8 +215,8 @@ class Ct2LegacyBackend:
                     **transcribe_kwargs,
                     **anti_hallucination,
                 )
-            # Consume the generator inside the lock (model is not thread-safe).
-            segments = list(segments_iter)
+                # Consume the generator inside the lock (model is not thread-safe).
+                segments = list(segments_iter)
             # Detection score only when detection actually ran: faster-whisper
             # fills info.language_probability with a sentinel 1.0 on the forced
             # and non-multilingual branches, which is not an honest score (#124).
@@ -203,6 +226,15 @@ class Ct2LegacyBackend:
                 else None
             )
 
+        # The "possible missed speech" check (#837): only for a prompted batched
+        # decode, from the segments the final attempt produced. Outside the
+        # model lock; it never touches the model or the segments' text.
+        missed_speech = None
+        if vad_filter and initial_prompt:
+            missed_speech = guarded_missed_speech(
+                lambda: self._missed_speech(audio_path, segments)
+            )
+
         # Shared assembly (dedup'd into the front layer; byte-identity with the
         # frozen oracle is guarded by test_whisper_ct2_legacy_replay.py).
         return assemble_transcription_output(
@@ -210,8 +242,44 @@ class Ct2LegacyBackend:
             language=info.language,
             language_probability=language_probability,
             duration_seconds=info.duration,
+            batching=batching,
             initial_prompt_used=transcribe_kwargs.get("initial_prompt"),
+            missed_speech=missed_speech,
         )
+
+    def _missed_speech(self, audio_path: str, segments: list[Any]) -> dict[str, Any]:
+        """Rebuild the VAD plan and run the #837 check over the decode.
+
+        ``BatchedInferencePipeline.transcribe`` keeps its VAD plan to itself, so
+        this engine decodes the audio and runs the same VAD again
+        (``build_vad_plan``, byte-identical to the pipeline's own by the VADPlan
+        gate). That costs one extra audio decode and Silero pass, on prompted
+        requests only. Only the windows' metadata is kept, not their audio.
+        """
+        from faster_whisper.audio import decode_audio
+
+        from app.backends.vad_plan import SAMPLING_RATE, build_vad_plan
+        from app.missed_speech import detect_missed_speech
+
+        plan = build_vad_plan(decode_audio(audio_path, sampling_rate=SAMPLING_RATE))
+        windows_metadata = [window.metadata for window in plan.windows]
+        speech_chunks = plan.speech_chunks
+        del plan
+        return detect_missed_speech(windows_metadata, speech_chunks, segments)
+
+    def _recover_after_oom(self) -> None:
+        """Undo what an out-of-memory decode left behind (#838).
+
+        faster-whisper resets ``last_speech_timestamp`` only when its segment
+        generator runs to the end, so a decode that raised mid-way would leak
+        its last word time into the next decode; and CTranslate2 leaves a CUDA
+        error pending that would fail the next decode at once. Called only on
+        the out-of-memory path, before the retry and after a final failure.
+        """
+        self.pipeline.last_speech_timestamp = 0.0
+        drained = drain_pending_cuda_error(self.model.encode, self.model.model.n_mels)
+        if drained is not None:
+            logger.warning("Cleared a pending CUDA error after out-of-memory: %s", drained)
 
     def cleanup_memory(self) -> None:
         # Keyed on runtime capability, not the reported device label (which

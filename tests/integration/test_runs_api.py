@@ -204,6 +204,10 @@ class _RunsGridParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.rows: list[list[str]] = []
+        # The row's id attribute ("run-row-<uuid>"), parallel to ``rows``: the
+        # short run id is no longer visible row text, so tests match rows by it.
+        self.row_ids: list[str] = []
+        self._row_id = ""
         self._cells: list[list[str]] | None = None
         self._div_depth = 0
         self._span_depth = 0
@@ -214,6 +218,7 @@ class _RunsGridParser(HTMLParser):
             classes = dict(attrs).get("class", "") or ""
             if self._cells is None and "gt-row" in classes.split():
                 self._cells = []
+                self._row_id = dict(attrs).get("id", "") or ""
                 self._div_depth = 1
             elif self._cells is not None:
                 self._div_depth += 1
@@ -234,6 +239,7 @@ class _RunsGridParser(HTMLParser):
             self._div_depth -= 1
             if self._div_depth == 0:
                 self.rows.append([" ".join("".join(parts).split()) for parts in self._cells])
+                self.row_ids.append(self._row_id)
                 self._cells = None
 
     def handle_data(self, data: str) -> None:
@@ -245,6 +251,15 @@ def _runs_grid_rows(body: str) -> list[list[str]]:
     parser = _RunsGridParser()
     parser.feed(body)
     return parser.rows
+
+
+def _runs_grid_row(body: str, run_id: uuid.UUID) -> list[str]:
+    parser = _RunsGridParser()
+    parser.feed(body)
+    return next(
+        row for row, row_id in zip(parser.rows, parser.row_ids, strict=True)
+        if row_id == f"run-row-{run_id}"
+    )
 
 
 # --- resolver parity: the SQL classification must match label_states() --------
@@ -493,16 +508,14 @@ def test_runs_renders_took_for_completed_and_dash_for_queued(
     response = client.get("/runs")
     assert response.status_code == 200
     assert "<span>TOOK</span>" in response.text
-    rows = _runs_grid_rows(response.text)
-    completed_row = next(row for row in rows if completed.hex[:8] in row[0])
-    queued_row = next(row for row in rows if queued.hex[:8] in row[0])
+    completed_row = _runs_grid_row(response.text, completed)
+    queued_row = _runs_grid_row(response.text, queued)
     assert completed_row[4] == "3m40s"
     assert queued_row[4] == "—"
 
 
 def _status_cell(body: str, run_id: uuid.UUID) -> str:
-    row = next(row for row in _runs_grid_rows(body) if run_id.hex[:8] in row[0])
-    return row[1]
+    return _runs_grid_row(body, run_id)[1]
 
 
 def _percent(cell: str) -> int:
@@ -529,9 +542,7 @@ def test_running_status_chip_shows_stage_progress(
 
     response = client.get("/runs")
     assert response.status_code == 200
-    row = next(
-        row for row in _runs_grid_rows(response.text) if run_id.hex[:8] in row[0]
-    )
+    row = _runs_grid_row(response.text, run_id)
     assert len(row) == 7
     cell = row[1]
     assert cell.startswith("Transcribing ~")
@@ -1554,8 +1565,10 @@ def test_read_cleanup_exact_links(
     versions = re.search(r'aria-label="Transcript version">(.*?)</nav>', body, re.S)
     options = re.search(r'aria-label="Reading view options">(.*?)</nav>', body, re.S)
     assert versions is not None and options is not None
+    # The run has no enhanced text, so its enhanced tab is hidden (#833).
     assert re.findall(r'href="([^"]+)"', versions[1]) == [
-        url(v.value, timestamps, fillers, repeats) for v in TranscriptText
+        url(v.value, timestamps, fillers, repeats)
+        for v in TranscriptText if v is not TranscriptText.ENHANCED
     ]
     assert re.findall(r'href="([^"]+)"', options[1]) == [
         f"{base}?text=raw", url("raw", not timestamps, fillers, repeats),
@@ -1825,7 +1838,7 @@ def test_export_menu_unfiltered_unchanged(
     )
     assert response.status_code == 200
     menu = _export_menu_html(response.text).replace(str(run_id), "RUN_ID")
-    menu = menu.replace(run_id.hex[:8], "RUN_STEM")
+    menu = menu.replace(run_id.hex[:8], "RUN_STEM").replace(str(media_id), "MEDIA_ID")
     fixture = "export_menu_editor.html" if editor else "export_menu_read.html"
     expected = (Path(__file__).parent / "fixtures" / fixture).read_text()
     assert menu == expected
@@ -1853,34 +1866,32 @@ def test_export_menu_filtered_links_and_downloads(
     menu = _export_menu_html(response.text)
     base = f"/review/{run_id}/export"
     links = re.findall(r'href="([^"]+)"', menu)
+    # The seed's voices are unnamed, so the note links to the editor (#833);
+    # the download links follow it.
+    assert links[0].startswith("/media/") and links[0].endswith(f"/editor?run={run_id}")
+    links = links[1:]
+    # The fixture run has no enhanced text, so the enhanced links are hidden (#833).
     assert links == [
         f"/runs/{run_id}/transcript?read=1&amp;timestamps=false&amp;text=corrected{suffix}",
-        f"{base}.txt?text=corrected&amp;timestamps=false&amp;style=turns{suffix}",
-        f"{base}.txt?text=corrected",
+        f"{base}.txt?text=corrected&amp;style=reading{suffix}",
+        f"{base}.txt?text=corrected&amp;style=clock",
         f"{base}.md?text=corrected&amp;timestamps=false{suffix}",
         f"{base}.md?text=corrected{suffix}",
         f"{base}.srt?text=corrected",
         f"{base}.vtt?text=corrected",
         f"{base}.json?text=corrected",
         f"{base}.rttm",
-        f"{base}.txt?lang=es&amp;timestamps=false",
+        f"{base}.txt?lang=es&amp;style=reading",
         f"{base}.md?lang=es&amp;timestamps=false",
         f"{base}.srt?lang=es",
         f"{base}.vtt?lang=es",
         f"{base}.json?lang=es",
-        f"{base}.txt?text=enhanced&amp;timestamps=false&amp;style=turns{suffix}",
-        f"{base}.txt?text=raw&amp;timestamps=false&amp;style=turns{suffix}",
-        f"{base}.txt?text=enhanced",
-        f"{base}.txt?text=raw",
-        f"{base}.md?text=enhanced&amp;timestamps=false{suffix}",
+        f"{base}.txt?text=raw&amp;style=reading{suffix}",
+        f"{base}.txt?text=raw&amp;style=clock",
         f"{base}.md?text=raw&amp;timestamps=false{suffix}",
-        f"{base}.md?text=enhanced{suffix}",
         f"{base}.md?text=raw{suffix}",
-        f"{base}.srt?text=enhanced",
         f"{base}.srt?text=raw",
-        f"{base}.vtt?text=enhanced",
         f"{base}.vtt?text=raw",
-        f"{base}.json?text=enhanced",
         f"{base}.json?text=raw",
     ]
     assert menu.count(
@@ -1896,7 +1907,15 @@ def test_export_menu_filtered_links_and_downloads(
         + " ".join(run["text"] for run in row["runs"])
         for row in rows
     ]
-    assert plain.text == "\n\n".join(expected_lines) + "\n"
+    # The reading profile (#833) titles the copy with the reading view's name.
+    from voxint.export.service import recording_name
+
+    with session_factory() as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        title = recording_name(run)
+    assert f"<h1>{title}</h1>" in response.text
+    assert plain.text == f"{title}\n\n" + "\n\n".join(expected_lines) + "\n"
 
 
 @pytest.mark.parametrize("fillers,repeats", [(False, False), (True, False),

@@ -16,9 +16,8 @@ LLM endpoint, so the text never goes anywhere you did not choose.
 
 ## Before you start
 
-Translation uses the same LLM as transcript enhancement. Open **Settings**,
-find the **LLM** section, and make sure **LLM transcript enhancement** is
-turned on. If it is off, the translation controls tell you so and point you
+Translation uses the same AI model as AI clean-up. Open **Settings**, go to
+the **AI** tab, and make sure **Turn on AI clean-up** is on. If it is off, the translation controls tell you so and point you
 there. See [Settings & troubleshooting](settings-and-troubleshooting.md) if
 you have not set up the LLM yet.
 

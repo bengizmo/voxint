@@ -7,6 +7,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.concurrency import run_in_threadpool
@@ -21,16 +22,21 @@ from app.errors import (
     path_violation,
     saturated,
 )
+from app.oom import DecodeBatching, GpuOutOfMemoryError
 from app.paths import PathNotFound, PathViolation, resolve_media_path
 from app.resource_probe import ResourceSampler, build_admission, build_resources
 from app.schemas import (
     CONTRACT_VERSION,
     SERVICE_NAME,
+    Batching,
     HealthResponse,
+    MissedSpeech,
+    OomRetry,
     Segment,
     TranscribeRequest,
     TranscribeResponse,
     Word,
+    response_body,
 )
 from app.transcription import DecodeError
 from app.whisper_startup import apply_whisper_startup, should_advise_cpu_model
@@ -150,6 +156,7 @@ async def healthz() -> HealthResponse | JSONResponse:
         vad_params=identity.get("vad_params"),
         decode_config_hash=identity.get("decode_config_hash"),
         model_revision=identity.get("model_revision"),
+        missed_speech_detector=identity.get("missed_speech_detector"),
         resources=build_resources(sampler, admission),
     )
     if not loaded:
@@ -158,7 +165,7 @@ async def healthz() -> HealthResponse | JSONResponse:
 
 
 @app.post("/v1/transcribe", response_model=TranscribeResponse)
-async def transcribe(request: TranscribeRequest) -> TranscribeResponse:
+async def transcribe(request: TranscribeRequest) -> JSONResponse:
     if not transcriber.is_initialized:
         raise model_unavailable()
     try:
@@ -183,6 +190,15 @@ async def transcribe(request: TranscribeRequest) -> TranscribeResponse:
         )
     except DecodeError as exc:
         raise invalid_media(str(exc)) from exc
+    except GpuOutOfMemoryError as exc:
+        # Same non-retryable inference_failed shape, with operator-facing text
+        # in place of the bare CTranslate2 message (#838).
+        logger.error(
+            "Transcription ran out of GPU memory for %s at batch sizes %s",
+            request.path,
+            exc.batch_sizes,
+        )
+        raise inference_failed(str(exc)) from exc
     except Exception as exc:
         logger.exception("Transcription failed for %s", request.path)
         raise inference_failed(f"Transcription failed: {exc}") from exc
@@ -192,6 +208,23 @@ async def transcribe(request: TranscribeRequest) -> TranscribeResponse:
 
     elapsed = time.time() - start
     rtf = result.duration_seconds / elapsed if elapsed > 0 else 0.0
+    if result.batching is not None and result.batching.attempts > 1:
+        logger.warning(
+            "Transcribed %s after a GPU out-of-memory retry: batch %d -> %d "
+            "(first attempt failed after %.1fs)",
+            request.path,
+            result.batching.batch_size_requested,
+            result.batching.batch_size_used,
+            result.batching.first_attempt_wall_seconds or 0.0,
+        )
+    missed_speech = _missed_speech_body(result.missed_speech)
+    if missed_speech is not None:
+        logger.info(
+            "Missed-speech check for %s: %d of %d windows below the word rate",
+            request.path,
+            sum(1 for w in missed_speech.windows if "low_word_rate" in w.reasons),
+            len(missed_speech.windows),
+        )
     logger.info(
         "Transcribed %s: media=%.1fs wall=%.2fs (%.1fx real-time), %d segments (%d suspect)",
         request.path,
@@ -202,7 +235,7 @@ async def transcribe(request: TranscribeRequest) -> TranscribeResponse:
         result.suspect_segment_count,
     )
 
-    return TranscribeResponse(
+    response = TranscribeResponse(
         language=result.language,
         language_probability=result.language_probability,
         duration_seconds=result.duration_seconds,
@@ -213,4 +246,45 @@ async def transcribe(request: TranscribeRequest) -> TranscribeResponse:
         suspect_segment_count=result.suspect_segment_count,
         initial_prompt_used=result.initial_prompt_used,
         prompt_tokens=result.prompt_tokens,
+        batching=_batching_body(result.batching),
+        missed_speech=missed_speech,
+    )
+    # Rendered by the same JSONResponse class FastAPI uses for response_model,
+    # so the bytes match; only an unchecked missed_speech key is left out.
+    return JSONResponse(content=response_body(response))
+
+
+def _missed_speech_body(raw: dict[str, Any] | None) -> MissedSpeech | None:
+    """The #837 field for the response, or ``None`` to leave it out.
+
+    The engines already validate inside ``guarded_missed_speech``; this repeats
+    the rule at the response, so a result that slipped past an engine costs the
+    field and never turns a good decode into a 500.
+    """
+    if raw is None:
+        return None
+    try:
+        return MissedSpeech.model_validate(raw)
+    except Exception:
+        logger.error(
+            "Dropped an invalid possible-missed-speech result from the response",
+            exc_info=True,
+        )
+        return None
+
+
+def _batching_body(batching: DecodeBatching | None) -> Batching | None:
+    if batching is None:
+        return None
+    retry = None
+    if batching.first_attempt_error is not None:
+        retry = OomRetry(
+            first_attempt_error=batching.first_attempt_error,
+            first_attempt_wall_seconds=batching.first_attempt_wall_seconds or 0.0,
+        )
+    return Batching(
+        batch_size_requested=batching.batch_size_requested,
+        batch_size_used=batching.batch_size_used,
+        attempts=batching.attempts,
+        oom_retry=retry,
     )

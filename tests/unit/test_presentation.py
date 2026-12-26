@@ -355,6 +355,15 @@ def test_humanize_error(error: str | None, expected: str | None) -> None:
             "Ask an administrator to check the media folder configuration.",
         ),
         (
+            [
+                "protocol_violation: The transcription service sent word timings that "
+                "do not line up with its segments: 1 of 2 segments carry a word count",
+            ],
+            "transcription service sent inconsistent word timings",
+            "No transcript was saved from this attempt. Check that the whisper service "
+            "runs the same Voxint release as the rest of the stack, then retry.",
+        ),
+        (
             ["inference_failed"],
             "model processing failed",
             "Retry once. If it fails again, check the model service logs for details.",
@@ -404,6 +413,25 @@ def test_humanize_error_pattern_precedence_and_boundaries(error: str, expected: 
         ("cancelled before commit", "cancelled", None),
         ("paused before commit", "paused", None),
         ("CUDA out of memory", "GPU ran out of memory",
+         "Try a shorter recording or restart the model service."),
+        # The whisper service's own text after its smaller-batch retry also
+        # ran out of memory (#838), as the run records it.
+        ("inference_failed: The GPU ran out of memory. A long vocabulary can increase "
+         "memory use; a shorter one may help. Other programs using the same GPU can "
+         "also cause this. (tried batch sizes 16 and 8: CUDA failed with error out of "
+         "memory)",
+         "GPU ran out of memory",
+         "A long vocabulary can increase memory use; a shorter one may help. "
+         "Other programs using the same GPU can also cause this."),
+        ("inference_failed: The GPU ran out of memory. Other programs using the same "
+         "GPU can cause this, and a smaller BATCH_SIZE may help. (tried batch sizes 16 "
+         "and 8: CUDA failed with error out of memory)",
+         "GPU ran out of memory",
+         "Other programs using the same GPU can cause this, and a smaller "
+         "BATCH_SIZE may help."),
+        # An older whisper service's bare CTranslate2 text.
+        ("inference_failed: Transcription failed: CUDA failed with error out of memory",
+         "GPU ran out of memory",
          "Try a shorter recording or restart the model service."),
         ("torch.cuda.CudaError: device-side assert", "GPU error",
          "Restart the model service and retry."),

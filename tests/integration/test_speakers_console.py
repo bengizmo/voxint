@@ -23,6 +23,7 @@ from voxint.api.app import create_app
 from voxint.config import Settings
 from voxint.db.models import (
     EMBEDDING_DIM,
+    AutoEnrollEvidence,
     Decision,
     DiarizationTurn,
     MediaItem,
@@ -662,7 +663,7 @@ def _seed_name_candidate(
     return cand.id
 
 
-def test_reminders_pending_names_and_unverified_high_activity(
+def test_reminders_unverified_high_activity_and_no_draft_name_reminder(
     session_factory: sessionmaker[Session], tmp_path: Path
 ) -> None:
     client = _make_client(session_factory, tmp_path, speakers_enabled=True)
@@ -683,7 +684,10 @@ def test_reminders_pending_names_and_unverified_high_activity(
         session.commit()
     page = client.get("/speakers")
     assert page.status_code == 200
-    assert "2 name suggestions to review" in page.text
+    # Stored name drafts have no review surface in the editor, so the page no
+    # longer points at them (#833): the editor's voice cards suggest heard
+    # names on their own.
+    assert "name suggestion" not in page.text
     assert "1 voice waiting for a name" in page.text
     assert "TO DO" in page.text
 
@@ -974,3 +978,121 @@ def test_rename_json_requires_csrf_and_reports_errors(
     assert refused.json()["detail"]
     with session_factory() as session:
         assert session.get(Speaker, speaker_id).display_name == "Alicia"
+
+
+# ---- UX audit P12: unused placeholder voices --------------------------------
+
+
+def _auto_enrolled_placeholder(session: Session, name: str) -> uuid.UUID:
+    """A speaker auto-enrollment created on a run a re-run has since replaced:
+    the ledger keeps its provenance, but no current recording uses it."""
+    speaker = Speaker(display_name=name)
+    session.add(speaker)
+    media = MediaItem(source_path=f"incoming/{uuid.uuid4()}.wav")
+    session.add(media)
+    session.flush()
+    old_run = PipelineRun(
+        media_item_id=media.id, status=RunStatus.COMPLETED.value, created_at=BASE
+    )
+    session.add(old_run)
+    session.flush()
+    record_decision(
+        session,
+        pipeline_run_id=old_run.id,
+        diarization_label="S0",
+        speaker_id=speaker.id,
+        decision=Decision.AUTO_ENROLL,
+        operator="system:auto_enroll",
+        idempotency_key=f"auto_enroll:{old_run.id}:S0",
+    )
+    session.add(
+        AutoEnrollEvidence(
+            pipeline_run_id=old_run.id,
+            diarization_label="S0",
+            decision="created",
+            reason="synthetic",
+        )
+    )
+    session.add(
+        PipelineRun(
+            media_item_id=media.id,
+            status=RunStatus.COMPLETED.value,
+            created_at=BASE + timedelta(days=1),
+        )
+    )
+    session.flush()
+    return speaker.id
+
+
+def test_unused_placeholder_voices_hide_behind_a_toggle(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """A "Voice N" with no current recording and no name is hidden by default,
+    counted, and shown again with ?unused=1. Nothing is deleted."""
+    client = _make_client(session_factory, tmp_path, speakers_enabled=True)
+    with session_factory() as session:
+        _seed_speaker_with_activity(session, "Voice 1", minutes_rank=1, human=False)
+        orphan_id = _auto_enrolled_placeholder(session, "Voice 2")
+        named_empty = Speaker(display_name="Dana Lopez")
+        # Added by hand and given a placeholder-shaped name: never hidden.
+        hand_made = Speaker(display_name="Voice 3")
+        session.add_all([named_empty, hand_made])
+        session.commit()
+        hand_made_id = hand_made.id
+
+    page = client.get("/speakers?view=cards")
+    assert page.status_code == 200
+    assert f'href="/speakers/{orphan_id}"' not in page.text
+    assert "Voice 1" in page.text  # still used by a recording
+    assert "Dana Lopez" in page.text  # has a real name, so it stays
+    assert f'href="/speakers/{hand_made_id}"' in page.text
+    assert 'data-unused-voices="1"' in page.text
+    assert "1 unused voice hidden" in page.text
+    assert 'href="/speakers?sort=minutes&view=cards&unused=1">Show unused voices</a>' in page.text
+
+    shown = client.get("/speakers?view=cards&unused=1")
+    assert f'href="/speakers/{orphan_id}"' in shown.text
+    assert "Hide unused voices" in shown.text
+    # Sort links keep the toggle.
+    assert "&view=cards&unused=1" in shown.text
+
+    with session_factory() as session:
+        assert session.get(Speaker, orphan_id) is not None
+
+
+def test_only_unused_voices_does_not_claim_no_speakers(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    client = _make_client(session_factory, tmp_path, speakers_enabled=True)
+    with session_factory() as session:
+        _auto_enrolled_placeholder(session, "Voice 7")
+        session.commit()
+    page = client.get("/speakers")
+    assert "No speakers yet" not in page.text
+    assert 'data-unused-voices="1"' in page.text
+
+
+def test_duplicate_reminder_marks_a_hidden_voice(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """Review of UX batch 2: a possible-duplicate pair may name a voice hidden as
+    unused; the reminder says so instead of naming a card that isn't there."""
+    client = _make_client(session_factory, tmp_path, speakers_enabled=True)
+    vector = [0.0] * EMBEDDING_DIM
+    vector[0] = 1.0
+    with session_factory() as session:
+        kept_id = _seed_speaker_with_activity(session, "Dana Lopez", minutes_rank=1, human=True)
+        hidden_id = _auto_enrolled_placeholder(session, "Voice 4")
+        for sid in (kept_id, hidden_id):
+            session.add(
+                SpeakerEmbedding(
+                    speaker_id=sid, embedding=vector, embedding_space=SPACE
+                )
+            )
+        session.commit()
+    page = client.get("/speakers?view=cards")
+    assert "pair of voices sound alike" in page.text
+    assert f'href="/speakers/{hidden_id}">Voice 4</a> <span class="oc-muted"' in page.text
+    assert "(unused, hidden below)" in page.text
+    shown = client.get("/speakers?view=cards&unused=1")
+    assert "(unused, hidden below)" not in shown.text
