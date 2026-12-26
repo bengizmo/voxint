@@ -307,6 +307,34 @@ configured `BATCH_SIZE`, while `asr_batching` says which batch produced this
 transcript. The response field is documented in
 [gpu-contracts.md](gpu-contracts.md#whisper-post-v1transcribe-port-8022).
 
+#### How word timings are placed (issue #832)
+
+The whisper service returns one flat list of words, and each segment says how
+many of them it produced (`word_count`). The transcribe stage gives each
+segment exactly those words. A whisper service older than #832 sends no
+counts, and the stage then places each word in the segment it overlaps most
+in time. That older method can put a word from an overlapping segment into its
+neighbour, which leaves both lines without usable word timings. Keep the
+whisper image on the same release as the rest of the stack.
+
+Every transcribe attempt that stored word timings records the method in its
+stage metrics, under `asr_word_partition`: `{"v": 1, "method": "service"}` or
+`{"v": 1, "method": "time_overlap"}`. To find runs placed by the older method:
+
+```bash
+docker compose exec postgres psql -U voxint -d voxint -c \
+  "SELECT pipeline_run_id, finished_at FROM stage_runs
+   WHERE stage = 'transcribe'
+     AND metrics->'asr_word_partition'->>'method' = 'time_overlap'
+   ORDER BY finished_at DESC"
+```
+
+Runs stored before #832 have no entry and kept the time placement; they are
+not rewritten. If the counts in a response do not add up, the run fails with
+**transcription service sent inconsistent word timings** and nothing from
+that attempt is stored. Retrying sends the same request to the same service,
+so check the whisper image's version first.
+
 #### What the installer applies automatically
 
 On the GPU or ROCm tier, `scripts/install.sh` inventories every GPU on the host,

@@ -10,6 +10,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+# The start of the error a run fails with when the service's per-segment word
+# counts (#832) are malformed (the ASR client) or inconsistent (the transcribe
+# stage). api.presentation matches on it to show a plain label.
+WORD_COUNT_MISMATCH_MESSAGE = (
+    "The transcription service sent word timings that do not line up with its "
+    "segments"
+)
 
 @dataclass(frozen=True)
 class TranscriptionSegment:
@@ -23,6 +30,10 @@ class TranscriptionSegment:
     # None when the provider reported none; the #53 review console flags
     # low-confidence segments and never fabricates a value for a NULL.
     confidence: float | None = None
+    # How many consecutive entries of the result's flat ``words`` this segment
+    # produced (#832), so the transcribe stage can split the list exactly.
+    # None when the service predates the field.
+    word_count: int | None = None
 
 
 @dataclass(frozen=True)
@@ -82,9 +93,10 @@ class TranscriptionResult:
     # NOT a code-switch signal.
     language_probability: float | None = None
     # Flat, provider-ordered word timings for the whole transcript (empty when
-    # the provider reports none — older services, fakes). Downstream buckets them
-    # into segments by time; never inferred when absent. Order is preserved as
-    # received, not re-sorted.
+    # the provider reports none — older services, fakes). Downstream splits them
+    # into segments by each segment's ``word_count`` (#832), or by time when the
+    # service predates that field; never inferred when absent. Order is
+    # preserved as received, not re-sorted.
     words: tuple[TranscriptionWord, ...] = ()
     # The exact vocabulary prompt the provider passed to its engine (#743):
     # the whisper service selects whole terms that fit the engine's prompt
