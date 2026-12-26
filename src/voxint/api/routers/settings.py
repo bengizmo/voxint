@@ -645,8 +645,8 @@ _FEATURE_FLAG_META: tuple[tuple[str, str, str], ...] = (
     (
         "enrichment_names_enabled",
         "Speaker name suggestions",
-        "Scan finished transcripts for likely speaker names. Runs fully offline and"
-        " needs no AI model.",
+        "When a voice introduces itself in an English recording (\"Hi, I'm Priya\"),"
+        " its card in the editor offers that name. Runs on this machine and needs no AI model.",
     ),
     (
         "enrichment_names_llm_enabled",

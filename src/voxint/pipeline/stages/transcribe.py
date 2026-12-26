@@ -28,6 +28,14 @@ ASR_WORD_PARTITION_METRICS_KEY = "asr_word_partition"
 
 WordPartitionMethod = Literal["service", "time_overlap"]
 
+# StageRun.metrics key for the whisper service's "possible missed speech"
+# check over this attempt's decode (#837). Recorded only when the service ran
+# it (a decode with a vocabulary prompt): ``{"v": 1, "status": "checked", ...,
+# "windows": [...]}``, or ``{"v": 1, "status": "malformed", "error": ...}``
+# when the service sent a result the client could not read. The review
+# console projects the flagged windows onto lines by time when it renders.
+ASR_MISSED_SPEECH_METRICS_KEY = "asr_missed_speech"
+
 
 def _overlap(a_start: float, a_end: float, b_start: float, b_end: float) -> float:
     """Length of the temporal intersection of two intervals (0 if disjoint)."""
@@ -165,6 +173,18 @@ def run(ctx: StageContext, session: Session, run_id: uuid.UUID) -> None:
     # completes. Absent when the service predates the field or did not batch.
     if result.batching is not None:
         record_stage_metric(session, ASR_BATCHING_METRICS_KEY, result.batching.as_metrics())
+    # The missed-speech check (#837) is advisory: a malformed result is stored
+    # as "malformed" (so nothing is flagged, visibly) and never fails the run.
+    if result.missed_speech is not None:
+        record_stage_metric(
+            session, ASR_MISSED_SPEECH_METRICS_KEY, result.missed_speech.as_metrics()
+        )
+    elif result.missed_speech_error is not None:
+        record_stage_metric(
+            session,
+            ASR_MISSED_SPEECH_METRICS_KEY,
+            {"v": 1, "status": "malformed", "error": result.missed_speech_error},
+        )
     # Placed before anything is deleted or written: inconsistent word counts
     # fail the attempt with the previous transcript untouched (#832).
     word_buckets, partition_method = partition_words(result.segments, result.words)

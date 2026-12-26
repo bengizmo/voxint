@@ -26,6 +26,40 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   only`), and the "cannot place the clean-up marks" refusal writes its times
   the same way (`1:05` instead of `01:05`).
 
+- **"It's Priya": naming a voice that introduced itself** (#833). When a voice
+  says its own name in one of its lines ("Hi, I'm Priya", "My name is Priya
+  Sharma", "Hello, this is Priya"), its card in the editor quotes the line and
+  offers an **It's Priya** button, with **Play that line** and **Hide**. The
+  button does exactly what typing the name and choosing **Create** does,
+  including **Undo**; nothing is named without the click. The suggestion is
+  worked out each time the cards load, from your corrections or the words as
+  first transcribed (never the LLM clean-up text), and only for voices that
+  still need you on recordings detected as English with a confident score.
+  Names said to someone else, introductions the speaker is repeating, and
+  ordinary words after "I'm" ("I'm Calling") are not suggested, and two names
+  on one voice or one name on two voices give no suggestion. When someone in
+  your people already has the name, or the voice sounds like someone else, the
+  card shows the quote without the button and says why. A suggestion goes away when its line is
+  edited, split or reassigned. The **Speaker name suggestions** setting turns
+  it off.
+
+- **"Possible missed speech" marks on vocabulary runs** (#837). With a
+  vocabulary, the transcription model sometimes skips speech in a part of the
+  recording. The whisper service now checks every part of a prompted decode and
+  reports it in an additive `missed_speech` response field, absent on
+  unprompted and sequential decodes so those responses stay byte-identical. The
+  editor marks lines that overlap a part with fewer than 1.5 words per second of
+  detected speech, with a **Listen from** button that plays the part from its
+  start; a flagged part that no line overlaps gets its own note. The run page
+  counts and lists the flagged parts. Measured through the shipped service on
+  one 12 GB GPU with one glossary, the shown rule caught 10 of 14 bad parts with
+  no false flag in 175 on the calibration clips, and 8 of 9 with no false flag
+  in 161 on 11 held-out clips. A second check (long gaps at a part's edges) is
+  recorded but not shown. The check never fails a transcription: if it breaks,
+  the service logs an error and leaves the field out. Nothing changes in the
+  text or exports. `/healthz` lists the check's version and thresholds;
+  `decode_config_hash` and contract `v1` are unchanged.
+
 - **The editor shows where the Markdown export will change speaker inside a
   line** (#742). The Markdown export and the reading view work out speakers
   word by word, so they can divide one transcribed line between two people.
@@ -43,6 +77,11 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   cleaned one. Each clean-up attempt records its counts in its stage metrics.
 
 ### Changed
+- **The Speakers page no longer shows "N name suggestions to review".** It
+  linked to the retired review workbench, which now opens the editor, where
+  those stored suggestions (from `voxint enrich names`) were not shown, so the
+  reminder pointed at nothing. The editor's voice cards now suggest heard names
+  themselves (above).
 - **The editor opens on the work, not on metadata.** The Media, Run and Notes
   cards at the top of the editor are now one line: the file name, length, size
   and run status, then **Notes**, **Other runs**, **Source** and **Run

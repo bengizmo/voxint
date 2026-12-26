@@ -62,6 +62,7 @@ from voxint.api.csrf import (
 )
 from voxint.api.export_menu import export_menu_facts
 from voxint.api.languages import LANGUAGE_NAMES, language_label
+from voxint.api.missed_speech import run_missed_speech
 from voxint.api.model_provenance import select_run_model_identity
 from voxint.api.pipeline_dashboard_query import (
     PipelineDashboardState,
@@ -1238,6 +1239,9 @@ def build_run_detail_context(
         # #769: the newest clean-up pass, when it left segments unprocessed.
         "enhancement": _incomplete_enhancement(session, run_id),
         "partial_enhance_attempts": _partial_enhance_attempts(stage_runs),
+        # "Possible missed speech" (#837): the latest transcribe attempt's
+        # check, None when it did not run (no vocabulary, older service).
+        "missed_speech": run_missed_speech(session, run_id),
         # The frozen sidecar title (issue #104), shown as the run's
         # display name above the raw path. Tolerant read: None when the
         # run has no sidecar (or a tampered one).

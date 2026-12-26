@@ -127,6 +127,7 @@ from voxint.api.csrf import (
     CSRF_CLIP_EXTRACT,
 )
 from voxint.api.export_filenames import export_disposition
+from voxint.api.heard_names_view import heard_name_payloads
 from voxint.api.languages import LANGUAGE_NAMES, language_label
 from voxint.api.model_provenance import select_run_model_identity
 from voxint.api.routers.deps import (
@@ -383,7 +384,9 @@ def _verify_annotation_claim(session: Session, run_id: uuid.UUID, token: uuid.UU
         ) from exc
 
 
-def _label_state_shape(s: LabelState) -> dict[str, Any]:
+def _label_state_shape(
+    s: LabelState, heard_name: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """One label's island/JSON shape (camelCase, matching the frontend SpeakerRail)."""
     return {
         "label": s.label,
@@ -409,6 +412,7 @@ def _label_state_shape(s: LabelState) -> dict[str, Any]:
         "matchMargin": s.match_margin,
         "matchVoteAgreement": s.match_vote_agreement,
         "matchEligibleSeconds": s.match_eligible_seconds,
+        "heardName": heard_name,
     }
 
 
@@ -424,9 +428,12 @@ def _labels_response(
     settings: Settings = request.app.state.settings
     states = label_states(session, run.id, gates=gates_from_settings(settings))
     verified_n, total = verified_progress(session, run.id)
+    # One attributed walk feeds both the island's lines and the heard-name chip.
+    lines = attributed_transcript(session, run.id, text=TranscriptText.CORRECTED)
+    heard = heard_name_payloads(session, run, states, settings, lines)
     payload: dict[str, Any] = {
-        "labels": [_label_state_shape(s) for s in states],
-        "segments": _run_island_segments(session, run.id),
+        "labels": [_label_state_shape(s, heard.get(s.label)) for s in states],
+        "segments": _run_island_segments(session, run.id, lines),
         "progress": {"verified": verified_n, "total": total},
     }
     if undo is not None:
