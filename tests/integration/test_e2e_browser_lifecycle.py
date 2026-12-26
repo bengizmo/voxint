@@ -527,6 +527,140 @@ def test_reconcile_passes_with_expected_splits(
         assert reconcile_run(session, run_id, expect) == []
 
 
+def _add_joined_cut(session_factory: sessionmaker[Session], run_id: uuid.UUID) -> None:
+    import uuid as uuid_mod
+    from datetime import UTC, datetime
+
+    with session_factory() as session:
+        segs = _segments(session, run_id)
+        session.add(
+            SegmentSplitBoundary(
+                id=uuid_mod.uuid4(),
+                pipeline_run_id=run_id,
+                parent_segment_id=segs[2].id,
+                word_index=2,
+                operator="e2e-test",
+                joined_at=datetime.now(UTC),
+                joined_by="e2e-test",
+                join_key="join:rev-1",
+            )
+        )
+        session.commit()
+
+
+def test_reconcile_ignores_a_joined_cut(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    # Split then "Join back into one line" leaves a tombstoned row: no pieces.
+    with session_factory() as session:
+        run_id, _media_id = seed_browser_run(session, tmp_path)
+    _add_joined_cut(session_factory, run_id)
+
+    expect = Expectation.from_dict(
+        {
+            "verified_segment_indexes": [],
+            "corrections": {},
+            "progress": {"verified": 0, "total": len(_SEED_SEGMENTS)},
+        }
+    )
+    with session_factory() as session:
+        assert reconcile_run(session, run_id, expect) == []
+
+
+def test_reconcile_a_joined_cut_does_not_count_as_an_expected_split(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    with session_factory() as session:
+        run_id, _media_id = seed_browser_run(session, tmp_path)
+    _add_joined_cut(session_factory, run_id)
+
+    expect = Expectation.from_dict(
+        {
+            "verified_segment_indexes": [],
+            "corrections": {},
+            "progress": {"verified": 0, "total": len(_SEED_SEGMENTS)},
+            "split_parent_indexes": [2],
+        }
+    )
+    with session_factory() as session:
+        problems = reconcile_run(session, run_id, expect)
+    assert "expected splits on segments [2] but none found" in problems
+
+
+def _add_active_cut(session_factory: sessionmaker[Session], run_id: uuid.UUID) -> None:
+    with session_factory() as session:
+        segs = _segments(session, run_id)
+        session.add(
+            SegmentSplitBoundary(
+                id=uuid.uuid4(),
+                pipeline_run_id=run_id,
+                parent_segment_id=segs[2].id,
+                word_index=1,
+                operator="e2e-test",
+            )
+        )
+        session.commit()
+
+
+def _expect(**extra: object) -> Expectation:
+    return Expectation.from_dict(
+        {
+            "verified_segment_indexes": [],
+            "corrections": {},
+            "progress": {"verified": 0, "total": len(_SEED_SEGMENTS)},
+            **extra,
+        }
+    )
+
+
+def test_reconcile_a_line_split_again_after_a_join_counts_as_split(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    with session_factory() as session:
+        run_id, _media_id = seed_browser_run(session, tmp_path)
+    _add_joined_cut(session_factory, run_id)
+    _add_active_cut(session_factory, run_id)
+
+    with session_factory() as session:
+        assert "unexpected splits on segments [2]" in reconcile_run(session, run_id, _expect())
+        assert (
+            reconcile_run(
+                session,
+                run_id,
+                _expect(split_parent_indexes=[2], joined_parent_indexes=[2]),
+            )
+            == []
+        )
+
+
+def test_reconcile_joined_parent_indexes_are_exact(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    with session_factory() as session:
+        run_id, _media_id = seed_browser_run(session, tmp_path)
+
+    with session_factory() as session:
+        # A lane that expected a split-then-join, but no cut was ever written.
+        assert "expected joined cuts on segments [2] but none found" in reconcile_run(
+            session, run_id, _expect(joined_parent_indexes=[2])
+        )
+    _add_joined_cut(session_factory, run_id)
+    with session_factory() as session:
+        assert reconcile_run(session, run_id, _expect(joined_parent_indexes=[2])) == []
+        assert "unexpected joined cuts on segments [2]" in reconcile_run(
+            session, run_id, _expect(joined_parent_indexes=[])
+        )
+        # Absent means skip.
+        assert reconcile_run(session, run_id, _expect()) == []
+
+
+def test_reconcile_rejects_a_malformed_joined_parent_indexes() -> None:
+    with pytest.raises(ValueError, match="joined_parent_indexes must be a list"):
+        _expect(joined_parent_indexes=2)
+    with pytest.raises(ValueError, match="joined_parent_indexes contains duplicates"):
+        _expect(joined_parent_indexes=[2, 2])
+
+
 def test_reconcile_flags_wrong_annotation_count(
     session_factory: sessionmaker[Session], tmp_path: Path
 ) -> None:
