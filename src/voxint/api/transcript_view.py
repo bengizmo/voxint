@@ -32,6 +32,7 @@ from voxint.adjudication.review_state import verified_progress
 from voxint.adjudication.splits import child_ranges
 from voxint.adjudication.transcript import TranscriptLine, TranscriptText, attributed_transcript
 from voxint.adjudication.turns import SegmentTurnSlice, attributed_turns, segment_turn_slices
+from voxint.api.missed_speech import island_windows, run_missed_speech
 from voxint.api.playback import PlaybackCapability
 from voxint.api.speaker_colors import run_label_universe, speaker_palette
 from voxint.config import Settings
@@ -168,6 +169,12 @@ def _transcript_island_props(
         # fallback compare against the SAME server setting, so they flag
         # identically. A segment with confidence None is never flagged.
         "lowConfidenceThreshold": settings.review_low_confidence_threshold,
+        # "Possible missed speech" (#837): the windows the whisper service's
+        # check flagged on a vocabulary run, on the original timeline. The
+        # islands mark the lines that overlap one when they render, so splits
+        # and merges keep the marks honest. Empty when nothing was flagged or
+        # the check did not run.
+        "missedSpeechWindows": island_windows(run_missed_speech(session, run_id)),
         "segments": [
             _island_segment(ln, palette, rule_index, export_turns) for ln in lines
         ],

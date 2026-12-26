@@ -58,6 +58,36 @@ VAD_PARAMS: dict[str, Any] = {
     "window_size_samples": 512,
 }
 
+# "Possible missed speech" check (#837), run per packed window on the batched
+# VAD path ONLY when a vocabulary prompt is set (app.missed_speech). It reads
+# the decode and never changes it, so these values are not part of
+# decode_config_hash. Bump MISSED_SPEECH_DETECTOR_VERSION whenever a value or
+# a rule changes; tests/contracts/test_whisper_missed_speech.py pins the pair.
+#
+# A window's "speech seconds" is the summed duration of the VAD speech chunks
+# packed into it (``chunks_metadata["duration"]``): faster-whisper's own
+# ``speech_pad_ms`` (400 ms per chunk edge) is already inside those chunks,
+# because ``get_speech_timestamps`` applies it, and the decoder's padding of
+# the window to 30 s is NOT counted. That is the denominator the 8-clip
+# measurement used, so the thresholds below are calibrated on it.
+MISSED_SPEECH_DETECTOR_VERSION = 1
+# ``low_word_rate``: fewer than this many decoded words per speech second
+# (strictly below). The lowest unprompted rate measured was 1.82.
+MISSED_SPEECH_MIN_WORDS_PER_SPEECH_SECOND = 1.5
+# ``low_word_rate`` only judges windows with at least this much speech
+# (inclusive), so a short window's rate cannot swing on one word.
+MISSED_SPEECH_MIN_SPEECH_SECONDS = 3.0
+# ``long_edge_gap``: more than this many seconds (strictly) between a window's
+# start and its first word, or its last word and its end. Recorded for later
+# scoring only; the console does not show it.
+MISSED_SPEECH_LONG_EDGE_GAP_SECONDS = 3.0
+
+MISSED_SPEECH_PARAMS: dict[str, Any] = {
+    "min_words_per_speech_second": MISSED_SPEECH_MIN_WORDS_PER_SPEECH_SECOND,
+    "min_speech_seconds": MISSED_SPEECH_MIN_SPEECH_SECONDS,
+    "long_edge_gap_seconds": MISSED_SPEECH_LONG_EDGE_GAP_SECONDS,
+}
+
 
 @dataclass(frozen=True)
 class VadPlan:
