@@ -1,4 +1,7 @@
-{%- macro tri_switch(name, label, help_text, state, effective, env_default, disabled=False, disabled_reason="", dependent=False) -%}
+{#- ``form_id``: set when the switch renders outside its <form> (the Advanced
+    disclosure at the bottom of a tab); every control then names the form. -#}
+{%- macro tri_switch(name, label, help_text, state, effective, env_default, disabled=False, disabled_reason="", dependent=False, form_id="") -%}
+{%- set form_attr = (' form="' ~ form_id ~ '"')|safe if form_id else "" -%}
 <div class="switch-row{% if disabled %} switch-disabled{% endif %}{% if dependent %} switch-dependent{% endif %}">
   <div class="switch-header">
     <label class="switch-label" for="sw-{{ name }}">{{ label }}</label>
@@ -7,7 +10,7 @@
         {% if (state == "on") != env_default %}
           <span class="switch-badge">Changed</span>
         {% endif %}
-        <button type="submit" name="reset_flag" value="{{ name }}" class="switch-reset">
+        <button type="submit" name="reset_flag" value="{{ name }}" class="switch-reset"{{ form_attr }}>
           Reset to default ({{ "On" if env_default else "Off" }})
         </button>
       {% endif %}
@@ -15,10 +18,10 @@
   </div>
   <div class="switch-control">
     {% if not disabled %}
-      <input type="hidden" name="_rendered" value="{{ name }}">
+      <input type="hidden" name="_rendered" value="{{ name }}"{{ form_attr }}>
     {% endif %}
     <input type="checkbox" id="sw-{{ name }}" name="{{ name }}" value="on"
-           role="switch"
+           role="switch"{{ form_attr }}
            {% if effective %}checked{% endif %}
            {% if disabled %}disabled{% endif %}
            aria-describedby="sw-{{ name }}-help{% if disabled and disabled_reason %} sw-{{ name }}-why{% endif %}">

@@ -204,6 +204,10 @@ class _RunsGridParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.rows: list[list[str]] = []
+        # The row's id attribute ("run-row-<uuid>"), parallel to ``rows``: the
+        # short run id is no longer visible row text, so tests match rows by it.
+        self.row_ids: list[str] = []
+        self._row_id = ""
         self._cells: list[list[str]] | None = None
         self._div_depth = 0
         self._span_depth = 0
@@ -214,6 +218,7 @@ class _RunsGridParser(HTMLParser):
             classes = dict(attrs).get("class", "") or ""
             if self._cells is None and "gt-row" in classes.split():
                 self._cells = []
+                self._row_id = dict(attrs).get("id", "") or ""
                 self._div_depth = 1
             elif self._cells is not None:
                 self._div_depth += 1
@@ -234,6 +239,7 @@ class _RunsGridParser(HTMLParser):
             self._div_depth -= 1
             if self._div_depth == 0:
                 self.rows.append([" ".join("".join(parts).split()) for parts in self._cells])
+                self.row_ids.append(self._row_id)
                 self._cells = None
 
     def handle_data(self, data: str) -> None:
@@ -245,6 +251,15 @@ def _runs_grid_rows(body: str) -> list[list[str]]:
     parser = _RunsGridParser()
     parser.feed(body)
     return parser.rows
+
+
+def _runs_grid_row(body: str, run_id: uuid.UUID) -> list[str]:
+    parser = _RunsGridParser()
+    parser.feed(body)
+    return next(
+        row for row, row_id in zip(parser.rows, parser.row_ids, strict=True)
+        if row_id == f"run-row-{run_id}"
+    )
 
 
 # --- resolver parity: the SQL classification must match label_states() --------
@@ -493,16 +508,14 @@ def test_runs_renders_took_for_completed_and_dash_for_queued(
     response = client.get("/runs")
     assert response.status_code == 200
     assert "<span>TOOK</span>" in response.text
-    rows = _runs_grid_rows(response.text)
-    completed_row = next(row for row in rows if completed.hex[:8] in row[0])
-    queued_row = next(row for row in rows if queued.hex[:8] in row[0])
+    completed_row = _runs_grid_row(response.text, completed)
+    queued_row = _runs_grid_row(response.text, queued)
     assert completed_row[4] == "3m40s"
     assert queued_row[4] == "—"
 
 
 def _status_cell(body: str, run_id: uuid.UUID) -> str:
-    row = next(row for row in _runs_grid_rows(body) if run_id.hex[:8] in row[0])
-    return row[1]
+    return _runs_grid_row(body, run_id)[1]
 
 
 def _percent(cell: str) -> int:
@@ -529,9 +542,7 @@ def test_running_status_chip_shows_stage_progress(
 
     response = client.get("/runs")
     assert response.status_code == 200
-    row = next(
-        row for row in _runs_grid_rows(response.text) if run_id.hex[:8] in row[0]
-    )
+    row = _runs_grid_row(response.text, run_id)
     assert len(row) == 7
     cell = row[1]
     assert cell.startswith("Transcribing ~")

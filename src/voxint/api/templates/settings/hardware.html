@@ -29,6 +29,11 @@
 </section>
 {% endif %}
 
+{% set models_change_elsewhere = true %}
+{% include "settings/_models.html" %}
+
+<details class="settings-advanced" data-settings-advanced{% if hardware.restart_pending %} open{% endif %}>
+  <summary>Advanced <span class="muted">(environment keys, service addresses, changing a model)</span></summary>
 <section aria-labelledby="config-heading">
 <h2 id="config-heading">Configuration</h2>
 <p class="muted">These values are read from the environment when Voxint starts. To
@@ -55,7 +60,10 @@
 </table>
 </div>
 </section>
+<section aria-labelledby="change-model-heading">
+{% include "settings/_models_change.html" %}
+</section>
+</details>
 
-{% include "settings/_models.html" %}
 </div>
 {% endblock %}
