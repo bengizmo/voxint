@@ -143,3 +143,41 @@ export function speakerGroupsKey(groups: readonly SpeakerGroup[]): string {
     ]),
   );
 }
+
+// A picker choice that stands for one of this recording's unnamed voices, not
+// a roster speaker: choosing it names the voice first (#872). Roster ids are
+// UUIDs, so the prefix never collides with one.
+const UNNAMED_VOICE_PREFIX = "voice:";
+
+/** The diarization label an unnamed-voice choice stands for, else null. */
+export function unnamedVoiceLabel(id: string): string | null {
+  return id.startsWith(UNNAMED_VOICE_PREFIX) ? id.slice(UNNAMED_VOICE_PREFIX.length) : null;
+}
+
+/**
+ * The piece pickers' groups with this recording's unnamed voices added under
+ * "In this recording", as "Voice 2 (no name yet)". A split piece can only go
+ * to a roster speaker, so picking one names the voice through the shared
+ * naming path, then gives the piece to the new speaker (#872). Only voices
+ * still waiting for a ruling are listed: one ruled "not a person" or "can't
+ * tell" was decided already.
+ */
+export function withUnnamedVoices<S extends PickerSpeaker>(
+  groups: readonly SpeakerGroup<S>[],
+  labelStates: readonly LabelStateShape[],
+): readonly SpeakerGroup<S | PickerSpeaker>[] {
+  const voices: PickerSpeaker[] = labelStates
+    .filter((state) => state.resolution === "unresolved" && state.speakerId == null)
+    .map((state) => ({
+      id: `${UNNAMED_VOICE_PREFIX}${state.label}`,
+      displayName: `${state.displayName} (no name yet)`,
+    }));
+  if (voices.length === 0) return groups;
+  const here = groups.find((group) => group.heading === "In this recording");
+  if (here) {
+    return groups.map((group) =>
+      group === here ? { heading: group.heading, speakers: [...group.speakers, ...voices] } : group,
+    );
+  }
+  return [{ heading: "In this recording", speakers: voices }, ...groups];
+}

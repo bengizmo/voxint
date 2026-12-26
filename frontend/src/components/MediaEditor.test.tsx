@@ -63,6 +63,7 @@ const player = vi.hoisted(() => ({
   splitFocus: null as TranscriptPlayerProps["splitFocus"],
   onSplitAt: undefined as TranscriptPlayerProps["onSplitAt"],
   reassignGroups: undefined as TranscriptPlayerProps["reassignGroups"],
+  onNameVoiceForPiece: undefined as TranscriptPlayerProps["onNameVoiceForPiece"],
 }));
 vi.mock("./TranscriptPlayer", async () => {
   const { useImperativeHandle } = await import("react");
@@ -77,6 +78,7 @@ vi.mock("./TranscriptPlayer", async () => {
       player.splitFocus = props.splitFocus ?? null;
       player.onSplitAt = props.onSplitAt;
       player.reassignGroups = props.reassignGroups;
+      player.onNameVoiceForPiece = props.onNameVoiceForPiece;
       useImperativeHandle(props.ref, () => ({
         pausePlayback: player.pausePlayback,
         playRange: player.playRange,
@@ -1594,6 +1596,82 @@ describe("split lines (#833)", () => {
   function respond(json: unknown) {
     vi.mocked(apiFetch).mockResolvedValueOnce({ json: async () => json } as unknown as Response);
   }
+
+  describe("giving a piece to an unnamed voice (#872)", () => {
+    const voiceB = {
+      ...defaultLabelStates[0], label: "VOICE/B", displayName: "Voice 2",
+      resolution: "unresolved", speakerId: null, speakerName: null,
+    };
+    function renderWithVoice() {
+      render(<MediaEditor
+        mediaId="media" runId="run" mediaUrl="/audio" segments={pieces}
+        capability={{ seekEnabled: true, reasons: [], mediaDuration: 2 }}
+        lowConfidenceThreshold={0.5} reviewToken="claim" claimCsrf="claim-csrf"
+        initialProgress={{ verified: 0, total: 2 }}
+        speakers={[{ id: "alice", displayName: "Alice" }]}
+        labelStates={[...defaultLabelStates, voiceB]}
+      />);
+    }
+
+    it("lists the unnamed voice under In this recording in the piece's menu", () => {
+      renderWithVoice();
+      expect(player.reassignGroups?.[0]).toEqual({ heading: "In this recording", speakers: [
+        { id: "alice", displayName: "Alice" },
+        { id: "voice:VOICE/B", displayName: "Voice 2 (no name yet)" },
+      ] });
+    });
+
+    it("names the voice through the shared path, then gives it the piece", async () => {
+      renderWithVoice();
+      const named = { ...voiceB, displayName: "Bob", resolution: "human_assign", speakerId: "bob", speakerName: "Bob" };
+      vi.mocked(apiFetch)
+        .mockResolvedValueOnce(planResponse({ label: "VOICE/B", name: "Bob" }))
+        .mockResolvedValueOnce({
+          json: async () => ({
+            labels: [defaultLabelStates[0], named], segments: pieces,
+            progress: { verified: 0, total: 2 },
+            speakers: [{ id: "alice", displayName: "Alice" }, { id: "bob", displayName: "Bob" }],
+            undo: { kind: "enroll", decisionId: "d-1", expiresAt: new Date(Date.now() + 60_000).toISOString(), speakerName: "Bob" },
+          }),
+        } as unknown as Response);
+      respond({
+        segments: [pieces[0], { ...pieces[1], speaker: "Bob", wordRangeSpeakerId: "bob" }, pieces[2]],
+        progress: { verified: 0, total: 2 },
+        undo: { kind: "relabel", decisionId: "d-2", expiresAt: new Date(Date.now() + 60_000).toISOString() },
+      });
+      let ok: boolean | undefined;
+      await act(async () => {
+        ok = await player.onNameVoiceForPiece?.(pieces[1], "VOICE/B", "Bob");
+      });
+      expect(ok).toBe(true);
+      const urls = vi.mocked(apiFetch).mock.calls.map(([url]) => String(url));
+      expect(urls).toEqual([
+        "/review/run/labels/VOICE%2FB/name-plan?token=claim&display_name=Bob",
+        "/review/run/labels/VOICE%2FB/name",
+        "/review/run/segments/seg-0/relabel",
+      ]);
+      const relabel = body(2);
+      expect(relabel.get("action")).toBe("assign");
+      expect(relabel.get("speaker_id")).toBe("bob");
+      expect([relabel.get("start_word_index"), relabel.get("end_word_index")]).toEqual(["2", "4"]);
+      expect(await screen.findByText(
+        "Bob now has this piece. Undo gives the piece back to the line's speaker; Voice 2 keeps the name Bob.",
+      )).toBeTruthy();
+    });
+
+    it("gives no piece when naming fails, and says why", async () => {
+      renderWithVoice();
+      vi.mocked(apiFetch)
+        .mockResolvedValueOnce(planResponse({ label: "VOICE/B", name: "Bob" }))
+        .mockRejectedValueOnce(new ApiError(400, "label 'VOICE/B' has no speaker audio to create an identity from"));
+      let ok: boolean | undefined;
+      await act(async () => {
+        ok = await player.onNameVoiceForPiece?.(pieces[1], "VOICE/B", "Bob");
+      });
+      expect(ok).toBe(false);
+      expect(vi.mocked(apiFetch).mock.calls.some(([url]) => String(url).endsWith("/relabel"))).toBe(false);
+    });
+  });
 
   it("keeps a piece's words read-only and says how to change them", () => {
     renderSplit();

@@ -188,7 +188,9 @@ in more than one line, the card then moves on to its next turn, for example
 
 The pickers that name a voice or a line split choices into two groups:
 
-- **In this recording** lists the people this transcript already shows.
+- **In this recording** lists the people this transcript already shows. In
+  the menu on a piece of a split line, it also lists this recording's voices
+  that have no name yet, such as "Voice 2 (no name yet)".
 - **Named people** lists everyone else on your roster that has a name.
 
 Voices Voxint saved automatically from other recordings and that still have a
@@ -614,6 +616,15 @@ speakers changed and need a fresh listen.
   piece after the note appears, its **Undo** no longer works; join the line
   from the edit box instead. If someone changed the line in another tab,
   Voxint refuses the join and reloads the line so you can try again.
+- **Giving a piece to a voice with no name yet.** A piece can only go to a
+  named person, so choosing "Voice 2 (no name yet)" in the piece's menu asks
+  you to name it first: type the name in the box that reads "Name Voice 2 to
+  give it this piece", then press **Name and give this piece**. Voxint names
+  the voice the same way the voice card's name box does, then gives it the
+  piece. These are two changes. The **Undo** note that stays on screen is the
+  piece's: it gives the piece back to the line's speaker, and the voice keeps
+  its new name. To change the name, rename the voice from its card. A voice
+  with too little clear speech can't be named, and Voxint says so.
 - **Fixing the words of a split line.** A piece's words can't be edited. Join
   the line back into one line, edit it, then split it again.
 - **A line you edited can't be split.** Split cuts a line at the words as they

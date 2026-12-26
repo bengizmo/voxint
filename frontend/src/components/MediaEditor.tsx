@@ -40,6 +40,7 @@ import {
   overrideSpeakerId,
   rosterIdForShownName,
   speakerGroupsKey,
+  withUnnamedVoices,
 } from "../lib/speaker-groups";
 import { useAnnotations } from "./AnnotationLayer";
 import { KeymapHelp } from "./KeymapHelp";
@@ -604,6 +605,12 @@ export function MediaEditor({
   const groupsKey = speakerGroupsKey(freshGroups);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const speakerGroups = useMemo(() => freshGroups, [groupsKey]);
+  // A split piece's menu also lists this recording's unnamed voices, which it
+  // names before giving them the piece (#872). Same identity rule as above.
+  const freshPieceGroups = withUnnamedVoices(speakerGroups, labelStates);
+  const pieceGroupsKey = speakerGroupsKey(freshPieceGroups);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const pieceGroups = useMemo(() => freshPieceGroups, [pieceGroupsKey]);
   const hearPopoverVoice = useCallback(() => {
     if (popoverTarget) {
       playerRef.current?.previewSegment(popoverTarget.segmentIndex);
@@ -1108,15 +1115,16 @@ export function MediaEditor({
     [postForm, runId, busyRef, setBusy, setCursor],
   );
 
+  // True when the piece's speaker was written.
   const reassignChild = useCallback(
-    async (seg: Segment, speakerId: string | null) => {
-      if (busyRef.current) return;
+    async (seg: Segment, speakerId: string | null): Promise<boolean> => {
+      if (busyRef.current) return false;
       if (
         seg.sourceSegmentId === null ||
         seg.wordStart === null ||
         seg.wordEnd === null
       )
-        return;
+        return false;
       busyRef.current = true;
       setBusy(true);
       setError(null);
@@ -1132,13 +1140,14 @@ export function MediaEditor({
           `/review/${runId}/segments/${seg.sourceSegmentId}/relabel`,
           body,
         );
-        if (!result) return;
+        if (!result) return false;
         setSegments(result.segments);
         setProgress(result.progress);
         // A replay carries no undo; keep any toast that is still valid.
         if (result.undo) setUndoInfo(result.undo);
         void reloadAnnotationsRef.current?.();
         void refreshMarksRef.current();
+        return true;
       } finally {
         busyRef.current = false;
         setBusy(false);
@@ -1314,11 +1323,13 @@ export function MediaEditor({
   // confirm that names the other recordings first.
   const naming = useNamingFlow(runId, writable ? reviewToken : null);
 
-  const runNaming = useCallback(
-    async (planPath: string, path: string, fields: Record<string, string>): Promise<boolean> => {
+  // The shared naming path: the plan, any confirm step, then the write. The
+  // adopted result on success, else null (the error is already shown).
+  const runNamingResult = useCallback(
+    async (planPath: string, path: string, fields: Record<string, string>): Promise<LabelsResult | null> => {
       if (!claimCsrf) {
         setError("Could not name this voice: reload the editor to refresh the security token.");
-        return false;
+        return null;
       }
       busyRef.current = true;
       setBusy(true);
@@ -1327,17 +1338,60 @@ export function MediaEditor({
         const outcome = await naming.submit(planPath, path, { ...fields, csrf_token: claimCsrf });
         if (outcome.kind === "done") {
           onLabelsChanged(outcome.data);
-          return true;
+          return outcome.data;
         }
         if (outcome.kind === "claim-lost") setClaimLost(true);
         if (outcome.kind === "taken" || outcome.kind === "error") setError(outcome.message);
-        return false;
+        return null;
       } finally {
         busyRef.current = false;
         setBusy(false);
       }
     },
     [claimCsrf, busyRef, setBusy, naming, onLabelsChanged],
+  );
+  const runNaming = useCallback(
+    async (planPath: string, path: string, fields: Record<string, string>): Promise<boolean> =>
+      (await runNamingResult(planPath, path, fields)) !== null,
+    [runNamingResult],
+  );
+
+  // A split piece can only go to a roster speaker, so an unnamed voice picked
+  // in the piece's menu is named first, through the same path as the card's
+  // Create (#872), and the piece then goes to the new speaker. Two writes,
+  // each with its own undo; the toast left showing is the piece's, so the
+  // status says the name stays. True once the voice is named, so the name box
+  // closes even if the piece write then fails (its error shows, and the new
+  // speaker is in the menu to pick again).
+  const nameVoiceForPiece = useCallback(
+    async (seg: Segment, label: string, name: string): Promise<boolean> => {
+      if (!writable || busyRef.current) return false;
+      const voice = labelStatesRef.current.find((state) => state.label === label)?.displayName ?? label;
+      const path = `/labels/${encodeURIComponent(label)}`;
+      const data = await runNamingResult(`${path}/name-plan`, `${path}/name`, { display_name: name });
+      if (!data) return false;
+      const named = data.labels.find((state) => state.label === label);
+      if (!named?.speakerId) {
+        setError(`${voice} was named, but this piece could not be given to it. Choose ${name} in the piece's menu.`);
+        return true;
+      }
+      // The piece as the naming result renders it, else as it was.
+      const piece =
+        data.segments.find(
+          (s) =>
+            s.sourceSegmentId === seg.sourceSegmentId &&
+            s.wordStart === seg.wordStart &&
+            s.wordEnd === seg.wordEnd,
+        ) ?? seg;
+      if (await reassignChild(piece, named.speakerId)) {
+        const shown = named.speakerName ?? name;
+        setAssignStatus(
+          `${shown} now has this piece. Undo gives the piece back to the line's speaker; ${voice} keeps the name ${shown}.`,
+        );
+      }
+      return true;
+    },
+    [writable, busyRef, runNamingResult, reassignChild],
   );
 
   const handlePopoverCreate = useCallback(async (name: string): Promise<boolean> => {
@@ -2281,8 +2335,9 @@ export function MediaEditor({
               }
               onSplitAt={writable ? splitAt : undefined}
               reassignSpeakers={writable ? speakers : undefined}
-              reassignGroups={speakerGroups}
+              reassignGroups={pieceGroups}
               onReassign={writable ? reassignChild : undefined}
+              onNameVoiceForPiece={writable ? nameVoiceForPiece : undefined}
               reassignBusy={busy}
               wordMarks={marksByLine}
               cleanupFocusKey={cleanupMode && writable ? cleanupLine : null}

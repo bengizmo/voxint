@@ -1795,7 +1795,13 @@ word-range and stored as an append-only ruling on the immutable parent. It
 survives a later whole-label decision and, because it is append-only, an
 `inherit` reset tracks later rulings live rather than freezing a copy. A
 word-range reassignment takes precedence over a whole-segment reassignment,
-which takes precedence over the label. Only active roster identities are offered (a merged or archived
+which takes precedence over the label. A piece's speaker is always a roster
+identity, so the console also lists this recording's unresolved voices in the
+piece's picker ("Voice 2 (no name yet)"). Choosing one names the voice through
+the shared naming path (`GET .../labels/{label}/name-plan`, then
+`POST .../labels/{label}/name`) and then posts the piece's `/relabel` with the
+new speaker id. These are two ledger writes with separate undos; the console's
+toast ends on the piece's relabel undo, which leaves the name in place. Only active roster identities are offered (a merged or archived
 speaker cannot attract a new ruling); a run with no roster yet shows only the
 **Follow the line's speaker** option. Like the rest of the review loop, the picker needs the browser
 island and a held claim: with JavaScript off the child lines still render with

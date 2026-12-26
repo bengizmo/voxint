@@ -30,6 +30,14 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   instead of **Split that line**. `GET /review/{run}/segments/{seg}/words`
   gains a `blockedBy` field (`"edited"` or null). A line with no usable word
   timings now gives that reason even when you also edited it.
+- **A split piece can go to a voice with no name yet** (#872). After you split
+  a line for an unnamed voice, the piece's speaker menu listed only named
+  people, so you had to leave the line and name the voice first. The menu now
+  lists this recording's unnamed voices under "In this recording", for example
+  "Voice 2 (no name yet)". Choosing one asks for its name in place, names the
+  voice the same way its card does, then gives it the piece. The Undo note
+  that stays up gives the piece back to the line's speaker; the voice keeps
+  its name.
 - **"Split that line" outlines the right word** (#872). It picked the gap
   between words nearest the voice's start, so two words that touch could win
   over the pause right before the voice, and the cut landed one word late. It
