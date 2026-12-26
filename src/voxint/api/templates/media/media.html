@@ -117,7 +117,7 @@
   <select id="{{ select_id }}" name="media_folder_id">
     <option value="">No folder: use your main settings</option>
     {% for opt in folder_options %}
-    <option value="{{ opt.id }}">{{ folder_display_name(opt.path) }}{% if shell.projects_enabled and opt.project_name %} — {{ opt.project_name }}{% if opt.project_archived %} (archived){% endif %}{% endif %}</option>
+    <option value="{{ opt.id }}">{{ folder_display_name(opt.path) }}{% if shell.projects_enabled and opt.project_name %}, {{ opt.project_name }}{% if opt.project_archived %} (archived){% endif %}{% endif %}</option>
     {% endfor %}
   </select>
   <small class="oc-muted">Transcribes this recording with that folder's vocabulary and corrections. The file stays where it is.</small>
@@ -283,7 +283,7 @@
       <select id="assign-folder" name="media_folder_id">
         <option value=""{% if not attempted_folder_id %} selected{% endif %}>No folder: use your main settings</option>
         {% for opt in folder_options %}
-        <option value="{{ opt.id }}"{% if (opt.id|string) == attempted_folder_id %} selected{% endif %}>{{ folder_display_name(opt.path) }}{% if shell.projects_enabled and opt.project_name %} — {{ opt.project_name }}{% if opt.project_archived %} (archived){% endif %}{% endif %}</option>
+        <option value="{{ opt.id }}"{% if (opt.id|string) == attempted_folder_id %} selected{% endif %}>{{ folder_display_name(opt.path) }}{% if shell.projects_enabled and opt.project_name %}, {{ opt.project_name }}{% if opt.project_archived %} (archived){% endif %}{% endif %}</option>
         {% endfor %}
       </select>
     </label>
@@ -712,6 +712,7 @@
       var folderId = folderInput.value;
       var index = 0;
       var queued = 0;
+      var waiting = 0;  // added, but the job queue was unreachable (deferred)
       var failed = 0;
       var forbidden = false;
       uploading = true;
@@ -735,7 +736,8 @@
         stopButton.hidden = true;
         var hasPending = queue.some(function (e) { return e.status === 'pending' || e.status === 'failed'; });
         if (!hasPending) window.removeEventListener('beforeunload', beforeUnload);
-        summaryBase = queued + ' of ' + batch.length + ' sent for transcription' +
+        summaryBase = (queued - waiting) + ' of ' + batch.length + ' sent for transcription' +
+          (waiting ? ', ' + waiting + ' waiting for the worker' : '') +
           (failed ? ' (' + failed + ' failed)' : '') +
           (forbidden ? '. Uploads stopped: authorization failed. Reload before retrying.' :
             stopping ? '. Stopped; remaining files are pending.' : '.');
@@ -814,6 +816,7 @@
             entry.percent = 100;
             entry.mediaId = typeof body.media_id === 'string' ? body.media_id : null;
             entry.deferred = body.enqueue === 'deferred';
+            if (entry.deferred) waiting++;
             queued++;
           } else if (xhr.status >= 200 && xhr.status < 300) {
             entry.status = 'failed';

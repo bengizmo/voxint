@@ -143,7 +143,10 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   finished upload row said "Queued for transcription" and never changed, so it
   disagreed with the library once the run started; it now says **Sent for
   transcription** and leaves the run's progress to the library row (the batch
-  summary reads "5 of 5 sent for transcription."). When two recordings in the
+  summary reads "5 of 5 sent for transcription.", and a file waiting for the
+  job queue is counted apart: "4 of 5 sent for transcription, 1 waiting for
+  the worker."). A folder that belongs to a project reads "day1, Oral
+  history" in the folder lists. When two recordings in the
   library have the same name, even on different pages, each also shows its
   folder, such as "talk.wav (in day1)", or, when that does not tell them apart,
   when it was added, such as "talk.wav (added 26 Dec 2026, 14:05 UTC)".

@@ -69,8 +69,9 @@ others keep going. Failed files show the reason and offer a **Retry** button.
 
 Each finished file gets an **Open →** link to its page, where you can follow
 the run and review the result. When the batch is done, you see a summary
-("5 of 5 sent for transcription."), and the library below the upload area
-updates to list the new recordings. Two cases work differently:
+("5 of 5 sent for transcription."; a file that is waiting for the queue counts
+apart, as in "4 of 5 sent for transcription, 1 waiting for the worker."), and
+the library below the upload area updates to list the new recordings. Two cases work differently:
 
 - If you were working in the library while the files uploaded (rows ticked, a
   folder opened, or **Move to folder...** open), the library is left alone so

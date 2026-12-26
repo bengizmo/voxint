@@ -761,6 +761,10 @@ def test_upload_panel_copy_is_plain(client: TestClient) -> None:
     # while the library row moves on to Running.
     assert "'Sent for transcription'" in page.text
     assert "Queued for transcription" not in page.text
+    # A deferred upload is not counted as sent (review L3): the summary
+    # reports it as waiting for the worker, as its row does.
+    assert "' waiting for the worker'" in page.text
+    assert "(queued - waiting) + ' of ' + batch.length + ' sent for transcription'" in page.text
 
 
 # ---- phone layout (#872) -------------------------------------------------------
@@ -842,3 +846,32 @@ def test_a_same_named_recording_on_another_page_still_qualifies(
     # earlier smoke.wav is on a later page.
     assert "smoke.wav (added 26 Dec 2026, 23:05 UTC)" in page
     assert "14:05 UTC" not in page
+
+
+def test_folder_options_name_the_project_without_an_em_dash(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """Review L6 (#872): "day1, Oral history", not "day1 \u2014 Oral history"."""
+    from voxint.db.models import Project
+
+    with session_factory() as session:
+        project = Project(name="Oral history")
+        session.add(project)
+        session.flush()
+        session.add(MediaFolder(path="day1", project_id=project.id))
+        _add_media(session, source_path="day1/a.wav")
+        session.commit()
+    settings = Settings(
+        voxint_user=CREDS[0],
+        voxint_password=CREDS[1],
+        media_root=tmp_path,
+        console_projects_enabled=True,
+    )
+    client = TestClient(create_app(settings=settings, session_factory=session_factory))
+    client.auth = CREDS
+    seed_onboarded(session_factory)
+
+    page = client.get("/media?add=upload").text
+
+    assert re.search(r"<option value=\"[^\"]+\">day1, Oral history</option>", page)
+    assert "day1 \u2014 Oral history" not in page
