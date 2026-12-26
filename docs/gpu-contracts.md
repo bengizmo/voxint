@@ -1416,6 +1416,82 @@ That triggers the browser acceptance lane and not the pipeline lane.
   browser-verified at the landing commit `af60c45`, which is the release
   content minus version pins, changelog, docs, and screenshots.
 
+#### Verdict: v0.53.0, Gates A and W run fresh (PASS), Gate E pipeline, LLM, and browser lanes run fresh (PASS), Gate M run fresh on the CI lane (PASS), Gate R carries with its reason (2026-12-26)
+
+v0.53.0 adds possible-missed-speech marks on vocabulary runs (#837), an
+out-of-memory batch retry and a token-aware prompt window in the whisper
+service (#838, #743), word timings beside overlapping segments (#832), a
+visible partial LLM clean-up (#769), split join, one review-count rule, the
+heard-name chip and one shared, undoable naming path (#833), the opt-in
+`reading` and `clock` text layouts, run progress and an easier tour, filler
+words by language (#756), clean-up prompt version 2 (#794), and native macOS
+fixes. Migrations: `0074` and `0075`.
+
+`git diff v0.52.0..main -- services/` is not empty: the whisper service code
+(prompt window, OOM retry, missed-speech windows, response fields) and the
+pyannote diarizer (embedding batch default 6, allocator release after each
+request) changed, and the whisper requirements now pin the libraries under
+faster-whisper.
+
+- **Gate A (CUDA): PASS**, run fresh on maintainer hardware (RTX 3060 12 GB),
+  whisper and pyannote built from main, titanet from the published 0.51.0
+  image (its source is unchanged since then).
+  - Diarize: byte-identical to the committed reference (3 speakers, 7 turns)
+    at the new embedding batch default of 6.
+  - Embed: 99 of 114 windows embedded, the same 15 skipped as the
+    reference; minimum cosine 0.999996382 (`gap_straddle_1`), median
+    0.999999144.
+  - Transcribe, both variants: transcript text, every segment and all 67
+    words byte-identical to the committed references. Word confidences move
+    by up to 0.053 and one word boundary by 20 ms. That comes from
+    ctranslate2, not from this release's code: 0.51.0 resolved 4.8.2 and
+    0.52.0 resolved 4.9.3 because `requirements.txt` did not pin it, so the
+    shift already shipped in 0.52.0, whose Gate A carried over on an empty
+    `services/` diff. Swapping 4.8.2 back into the new image reproduces
+    0.51.0 exactly. #859 now pins ctranslate2 4.9.3, onnxruntime, av and
+    tokenizers per image. The release image with those pins gives output
+    byte-identical to the unpinned build (4.9.5) and to a 4.9.3 swap, apart
+    from `runtime_version` and `decode_config_hash`.
+  - The new response fields are additive; `batching` reports 16/16, one
+    attempt, no out-of-memory retry. Peak VRAM on the shared card: whisper
+    5506 MiB, pyannote 3758 MiB, titanet 4298 MiB, each including another
+    stack's 3139 MiB.
+- **Gate W (prompt window): PASS** with the tokenizer from the release
+  whisper image (`WHISPER_HF_REVISION` unchanged, `f0fe815`): 114 passed,
+  0 skipped; a control run without the variable skipped 29.
+- **Gate R (ROCm): carries, with its reason.** No AMD hardware is available.
+  `Dockerfile.rocm` is unchanged and the `-rocm` image keeps its sha-pinned
+  ctranslate2 4.8.1 wheel. The whisper service code that changed is shared by
+  every flavor and was measured on CUDA above; the out-of-memory retry is
+  off on ROCm. `requirements.rocm.txt` now pins onnxruntime, av and
+  tokenizers to the versions the published 0.52.0-rocm image ships, which is
+  also what the file resolved to unpinned on the day they were added.
+- **Gate E (whole-pipeline E2E)**: everything it measures changed, so every
+  lane ran again, on the release content (`24ddc693`, the last console
+  change; the later merges touch only the whisper requirements, already in
+  the gate image, and the native macOS scripts).
+  - **Pipeline lane: PASS** on `VOXINT_E2E_LANE=cuda`, RTX 3060, serial,
+    disposable database, against the gate images (whisper with the #859
+    pins, pyannote from main, titanet 0.51.0). **2 passed** in 31.50 s,
+    zero restarts, `device: cuda` on every `/healthz`. Peak VRAM 3701 MiB.
+  - **Real-LLM sub-lane: PASS** against a 27B model on maintainer hardware:
+    the summary chain, the three malformed-reply cases and the clean-up
+    chain, **5 passed** in 22.64 s.
+  - **Browser review lane: PASS** on `24ddc693`, Chromium 159 headless, 474
+    checks: the review loop, Media library, rail, voices, clean-up and word
+    marks at 1280 px, and the release's new surfaces (split then join from the
+    toast and from the line, the shared naming flow with its confirmation and
+    undo, the heard-name chip, the `reading` and `clock` downloads, the run
+    progress card) at 1280 and 390 px. Every RECONCILE passed except the
+    split and join pass, where the lane's verifier still counted joined cuts;
+    the database held 0 active and 4 joined cuts and a reload showed no
+    pieces. The verifier fix follows the release.
+- **Gate M (Metal)**: `metal-lane.yml` and the native launchers changed
+  (#850), so the lane ran fresh on the pre-bump commit `4963930f`: **PASS**,
+  `launcher-unit` and `metal-parity` both green, MPS available, whisper 3 of
+  3, titanet 7 of 7 and pyannote 7 of 7 ran with none skipped:
+  <https://github.com/bengizmo/voxint/actions/runs/51947800446>.
+
 #### Verdict: v0.52.0, Gate E pipeline, LLM, and browser lanes run fresh (PASS), Gate M green on the nightly CI lane, Gates A/R carry (2026-12-17)
 
 v0.52.0 adds filler and repeated-word removal in the reading view and the
