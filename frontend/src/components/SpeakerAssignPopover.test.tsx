@@ -92,6 +92,26 @@ describe("SpeakerAssignPopover", () => {
     expect(props.onRename).toHaveBeenCalledWith("Mara");
   });
 
+  it("stays open when a click inside swaps its own target out", () => {
+    // In a browser, React re-renders during the click, so the Rename button is
+    // already detached when the click reaches the document listener. Model
+    // that with a node that removes itself while handling the click.
+    const { props } = setup({ resolved: true, currentSpeakerId: "alice" });
+    const panel = document.querySelector(".sp-popover")!;
+    const swapped = document.createElement("span");
+    panel.appendChild(swapped);
+    swapped.addEventListener("click", () => swapped.remove());
+    swapped.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(swapped.isConnected).toBe(false);
+    expect(props.onClose).not.toHaveBeenCalled();
+  });
+
+  it("still closes on a click outside the panel", () => {
+    const { props } = setup();
+    document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(props.onClose).toHaveBeenCalled();
+  });
+
   it("keeps failed creations open and closes after successful creation", async () => {
     const onCreate = vi
       .fn()

@@ -90,6 +90,7 @@ from voxint.adjudication.transcript import (
     TranscriptText,
     attributed_transcript,
     effective_text,
+    label_display_name,
     parse_transcript_text,
 )
 from voxint.adjudication.turns import emission_anchors, load_turn_inputs
@@ -147,6 +148,7 @@ from voxint.api.transcript_view import (
     _segment_child_ranges,
     _segment_is_corrected,
     _segment_is_split,
+    speaker_choices,
 )
 from voxint.api.word_marks_view import build_word_marks_payload
 from voxint.app_settings import (
@@ -228,7 +230,6 @@ from voxint.export.service import (
     render_run_transcript,
 )
 from voxint.speakers.matching import gates_from_settings
-from voxint.speakers.roster import active_speakers
 from voxint.speakers.roster import is_active as roster_is_active
 
 logger = logging.getLogger(__name__)
@@ -385,6 +386,7 @@ def _label_state_shape(s: LabelState) -> dict[str, Any]:
     """One label's island/JSON shape (camelCase, matching the frontend SpeakerRail)."""
     return {
         "label": s.label,
+        "displayName": label_display_name(s, s.label),
         "turnCount": s.turn_count,
         "totalSeconds": s.total_seconds,
         "resolution": s.resolution.value,
@@ -429,10 +431,7 @@ def _labels_response(
     if undo is not None:
         payload["undo"] = undo
     if include_speakers:
-        payload["speakers"] = [
-            {"id": str(sp.id), "displayName": sp.display_name}
-            for sp in active_speakers(session)
-        ]
+        payload["speakers"] = speaker_choices(session)
     return JSONResponse(payload)
 
 

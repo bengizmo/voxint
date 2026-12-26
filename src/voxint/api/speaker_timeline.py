@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.resolver import LabelState, Resolution, label_states
+from voxint.adjudication.transcript import label_display_name
 from voxint.api.speaker_colors import run_label_universe, speaker_palette
 from voxint.db.models import DiarizationTurn
 
@@ -34,6 +35,9 @@ class TimelineInterval(TypedDict):
 
 class TimelineLane(TypedDict):
     label: str
+    # This recording's name for the voice, by the transcript's own rule
+    # (label_display_name): the person's name, or "Voice N" while unnamed.
+    display_name: str
     speaker_name: str | None
     speaker_id: str | None
     resolution: str
@@ -123,6 +127,7 @@ def build_speaker_timeline(session: Session, run_id: uuid.UUID) -> SpeakerTimeli
         lanes.append(
             {
                 "label": label,
+                "display_name": label_display_name(state, label),
                 "speaker_name": state.speaker_name,
                 "speaker_id": _speaker_id_value(state.speaker_id),
                 "resolution": _resolution_value(state.resolution),

@@ -108,6 +108,27 @@ it("pausePlayback pauses the main audio and cancels its turn guard", async () =>
   play.mockRestore();
   pause.mockRestore();
 });
+it("revealSegment centres the line without playing it (audit B3)", async () => {
+  const { createRef } = await import("react");
+  const ref = createRef<import("./TranscriptPlayer").TranscriptPlayerHandle>();
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  Element.prototype.scrollIntoView ??= () => {};
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+  render(<TranscriptPlayer ref={ref}
+    runId="run" mediaUrl="/audio" segments={twoLines}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 2 }} lowConfidenceThreshold={0.5}
+  />);
+  scroll.mockClear();
+  act(() => { ref.current!.revealSegment(1); });
+  expect(scroll).toHaveBeenCalledWith({ block: "center" });
+  expect(play).not.toHaveBeenCalled();
+  // A later jump goes back to the usual "nearest".
+  act(() => { ref.current!.playSegment(0); });
+  expect(scroll).toHaveBeenLastCalledWith({ block: "nearest" });
+  play.mockRestore();
+  scroll.mockRestore();
+});
+
 it("onMainPlay listens for main audio play and removes its listener on unmount", () => {
   const onMainPlay = vi.fn();
   const { container, unmount } = render(<TranscriptPlayer onMainPlay={onMainPlay}

@@ -27,6 +27,9 @@ import type { Turn } from "../lib/peaks";
 import type { OutlineProps } from "../lib/outline";
 import type { MissedSpeechWindow } from "../lib/missed-speech";
 import { partition, type LabelStateShape } from "../lib/speaker-bands";
+import { usePointerCoarse } from "../lib/pointer";
+import { findSilentVoices, suggestedCutIndex } from "../lib/silent-voices";
+import { groupSpeakers, NAMED_RESOLUTIONS, speakerGroupsKey } from "../lib/speaker-groups";
 import { useAnnotations } from "./AnnotationLayer";
 import { KeymapHelp } from "./KeymapHelp";
 import { OutlinePanel } from "./OutlinePanel";
@@ -74,7 +77,7 @@ export interface MediaEditorProps {
   initialProgress: { verified: number; total: number };
   peaksUrl?: string | null;
   turns?: Turn[];
-  speakers: { id: string; displayName: string }[];
+  speakers: { id: string; displayName: string; placeholder?: boolean }[];
   outline?: OutlineProps;
   assetControls?: AssetControlsProps;
   annotations?: AnnotationShape[];
@@ -157,7 +160,13 @@ export function MediaEditor({
   const [walkMode, setWalkMode] = useState(
     () => initialProgress.verified < initialProgress.total,
   );
+  // Touch-first devices get no keyboard-shortcut chips (audit P5).
+  const coarsePointer = usePointerCoarse();
+  const chip = (key: string) => (coarsePointer ? null : <kbd>{key}</kbd>);
   const [splitMode, setSplitMode] = useState(false);
+  // Where a silent voice's "Split this line" asked the cut to go (seconds into
+  // the recording), for the line it named. Cleared when split mode ends.
+  const [splitTarget, setSplitTarget] = useState<{ sourceSegmentId: string; boundary: number } | null>(null);
   const [splitData, setSplitData] = useState<{
     segmentId: string;
     splittable: boolean;
@@ -528,20 +537,44 @@ export function MediaEditor({
     [goTo, play],
   );
 
+  // Voices with diarization turns but no line of their own (audit B3): their
+  // card plays the turn and points at the line they sit inside.
+  const silentVoices = useMemo(
+    () => findSilentVoices(turns ?? [], segments),
+    [turns, segments],
+  );
   const hearableLabels = useMemo(
     () =>
-      new Set(
-        segments.flatMap((segment) => (segment.label ? [segment.label] : [])),
-      ),
-    [segments],
+      new Set([
+        ...segments.flatMap((segment) => (segment.label ? [segment.label] : [])),
+        ...silentVoices.keys(),
+      ]),
+    [segments, silentVoices],
   );
   const hearVoice = useCallback(
     (label: string) => {
       const index = segments.findIndex((segment) => segment.label === label);
-      if (index >= 0) jumpTo(index);
+      if (index >= 0) {
+        jumpTo(index);
+        return;
+      }
+      const silent = silentVoices.get(label);
+      if (silent) playerRef.current?.playRange(silent.start, silent.end);
     },
-    [segments, jumpTo],
+    [segments, jumpTo, silentVoices],
   );
+  // The pickers' choices: this recording's people first, then everyone named;
+  // other recordings' unnamed placeholder voices are left out (audit P3).
+  const freshGroups = useMemo(
+    () => groupSpeakers(speakers, labelStates, segments),
+    [speakers, labelStates, segments],
+  );
+  // Every verify or edit gives `segments` a new identity; keep the groups'
+  // identity until their content changes, so the memoized transcript rows that
+  // receive them do not all re-render.
+  const groupsKey = speakerGroupsKey(freshGroups);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const speakerGroups = useMemo(() => freshGroups, [groupsKey]);
   const hearPopoverVoice = useCallback(() => {
     if (popoverTarget) {
       playerRef.current?.previewSegment(popoverTarget.segmentIndex);
@@ -670,7 +703,9 @@ export function MediaEditor({
             .filter((s) => incomingIds.has(s.id))
             .map((s) => {
               const fresh = incoming.find((i) => i.id === s.id);
-              return fresh ? { ...s, displayName: fresh.displayName } : s;
+              return fresh
+                ? { ...s, displayName: fresh.displayName, placeholder: fresh.placeholder }
+                : s;
             });
           const keptIds = new Set(kept.map((s) => s.id));
           const added = incoming.filter((s) => !keptIds.has(s.id));
@@ -752,6 +787,28 @@ export function MediaEditor({
     else setCleanupMode(true);
     setSplitMode(false);
   }, [writable, cleanupMode, exitCleanup]);
+  // A silent voice's "Split this line" (audit B3): move to the line it sits in
+  // and open split mode there, with the word nearest its boundary marked. The
+  // operator still picks the cut; nothing is written until they do.
+  const splitVoiceLine = useCallback(
+    (label: string) => {
+      const silent = silentVoices.get(label);
+      if (!writable || !silent || silent.hostIndex == null || !silent.hostSplittable) return;
+      const host = segments[silent.hostIndex];
+      if (!host?.sourceSegmentId) return;
+      if (!select(silent.hostIndex)) return;
+      exitCleanup();
+      setSplitTarget({ sourceSegmentId: host.sourceSegmentId, boundary: silent.boundary });
+      setSplitMode(true);
+      // select() moves the cursor without scrolling; bring the line on screen
+      // so the operator sees where split mode opened.
+      playerRef.current?.revealSegment(silent.hostIndex);
+    },
+    [writable, silentVoices, segments, select, exitCleanup],
+  );
+  useEffect(() => {
+    if (!splitMode) setSplitTarget(null);
+  }, [splitMode]);
   const writeWordMark = useCallback(async (segmentId: string, start: number, end: number, action: WordMarkAction) => {
     if (!writable || busyRef.current) return;
     busyRef.current = true;
@@ -788,10 +845,14 @@ export function MediaEditor({
     else if (choice.action) void writeWordMark(focusParentId, unit.start, unit.end, choice.action);
   }, [focusParentId, writeWordMark, marksSnapshot]);
   const isSplitParent = siblingCount(segments, focusParentId) > 1;
+  // Never the raw diarization label (audit P3): fall back to the voice's
+  // display name from the label states.
   const speakerDisplayName =
-    current?.speaker?.trim() || current?.label?.trim() || "Unknown speaker";
-  const rawLabel = current?.label?.trim() ?? "";
-  const showRawLabel = rawLabel !== "" && rawLabel !== speakerDisplayName;
+    current?.speaker?.trim() ||
+    (current?.label != null
+      ? labelStates.find((ls) => ls.label === current.label)?.displayName?.trim()
+      : undefined) ||
+    "Unknown speaker";
 
   // What the edit box last loaded, so a change to the current line's text
   // (a whole-run result adopted from the rail, an undo or a refetch) can tell
@@ -1180,13 +1241,22 @@ export function MediaEditor({
         body: new URLSearchParams({ display_name: newName, csrf_token: renameCsrf }).toString(),
       });
       const data = await res.json() as { id: string; displayName: string };
+      // A chosen name is no longer an unnamed placeholder (the server's rule
+      // checks the "Voice N" shape), and every voice resolved to this speaker
+      // now shows it, in the merge tool and toast as everywhere else.
       setSpeakers((prev) => prev.map((speaker) =>
-        speaker.id === data.id ? { ...speaker, displayName: data.displayName } : speaker));
+        speaker.id === data.id
+          ? { ...speaker, displayName: data.displayName, placeholder: false }
+          : speaker));
       setSegments((prev) => prev.map((seg) =>
         seg.speaker === popoverSegment.speaker
           ? { ...seg, speaker: data.displayName } : seg));
       setLabelStates((prev) => prev.map((ls) => ({
         ...ls,
+        displayName:
+          ls.speakerId === data.id && NAMED_RESOLUTIONS.has(ls.resolution)
+            ? data.displayName
+            : ls.displayName,
         speakerName: ls.speakerId === data.id ? data.displayName : ls.speakerName,
         cosineSpeakerName: ls.cosineSpeakerId === data.id ? data.displayName : ls.cosineSpeakerName,
         candidateSpeakerName: ls.candidateSpeakerId === data.id ? data.displayName : ls.candidateSpeakerName,
@@ -1665,12 +1735,14 @@ export function MediaEditor({
                 type="button"
                 onClick={() => setWalkMode((on) => !on)}
                 aria-pressed={walkMode}
+                // A fixed name: aria-pressed already announces on or off.
+                aria-label="Auto-advance"
+                title="When on, verifying a line moves you to the next unchecked line and plays it. Turn it off to stay on the line you verified."
                 className={
                   walkMode ? "me-walk-btn-active text-sm" : "text-sm"
                 }
               >
-                {walkMode ? "Exit walk mode" : "Walk mode"}{" "}
-                <kbd>{REVIEW_KEY.walkMode}</kbd>
+                Auto-advance: {walkMode ? "on" : "off"} {chip(REVIEW_KEY.walkMode)}
               </button>
               <button
                 type="button"
@@ -1681,7 +1753,7 @@ export function MediaEditor({
                 {splitMode ? "Exit split mode" : "Split"}
               </button>
               <button type="button" onClick={toggleCleanup} data-cleanup-toggle aria-pressed={cleanupMode} className="text-sm">
-                {cleanupMode ? "Exit clean-up" : "Clean up"} <kbd>{REVIEW_KEY.cleanup}</kbd>
+                {cleanupMode ? "Exit clean-up" : "Clean up"} {chip(REVIEW_KEY.cleanup)}
               </button>
               <button
                 type="button"
@@ -1689,7 +1761,7 @@ export function MediaEditor({
                 aria-haspopup="dialog"
                 className="text-sm"
               >
-                Shortcuts <kbd>{REVIEW_KEY.help}</kbd>
+                Shortcuts {chip(REVIEW_KEY.help)}
               </button>
               {annotationToolbar}
             </div>
@@ -1705,10 +1777,10 @@ export function MediaEditor({
               ? "This line has no recorded segment to mark."
               : marksLoadError ? "Could not load words. Exit and re-enter clean-up mode to try again." : "Loading words…"}</span>}
             {cleanupEmission && !cleanupEmission.markable && <span role="status">{cleanupEmission.reason}</span>}
-            <button type="button" disabled={busy || !focusedUnit} onClick={() => actOnUnit("f")}>Keep <kbd>{REVIEW_KEY.keepFiller}</kbd></button>
-            <button type="button" disabled={busy || !focusedUnit} onClick={() => actOnUnit("o")}>Omit <kbd>{REVIEW_KEY.omitWord}</kbd></button>
+            <button type="button" disabled={busy || !focusedUnit} onClick={() => actOnUnit("f")}>Keep {chip(REVIEW_KEY.keepFiller)}</button>
+            <button type="button" disabled={busy || !focusedUnit} onClick={() => actOnUnit("o")}>Omit {chip(REVIEW_KEY.omitWord)}</button>
             <button type="button" disabled={busy || !focusedUnit?.mark} onClick={() => actOnUnit("clear")}>Clear</button>
-            <button type="button" onClick={exitCleanup}>Done <kbd>Escape</kbd></button>
+            <button type="button" onClick={exitCleanup}>Done {chip("Escape")}</button>
           </div>}
           {translate &&
             (translatePhase === "idle" ? (
@@ -1834,13 +1906,9 @@ export function MediaEditor({
                     className={`me-speaker-identity${current.paletteIndex != null ? ` spk-${current.paletteIndex}` : ""}`}
                   >
                     <strong>{speakerDisplayName}</strong>
-                    {showRawLabel && (
-                      <span className="spk-badge">{rawLabel}</span>
-                    )}
                   </span>
                   <span>
-                    {walkMode ? "Walk" : "Editing"} segment at{" "}
-                    {current.start.toFixed(2)}s
+                    Segment at {current.start.toFixed(2)}s
                   </span>
                   {current.confidence != null &&
                     current.confidence < lowConfidenceThreshold && (
@@ -1943,8 +2011,7 @@ export function MediaEditor({
                     disabled={busy}
                     className="primary mr-2"
                   >
-                    {walkMode ? "Verify & next" : "Verify"}{" "}
-                    <kbd>{REVIEW_KEY.verify}</kbd>
+                    {walkMode ? "Verify & next" : "Verify"} {chip(REVIEW_KEY.verify)}
                   </button>
                   <button
                     type="button"
@@ -1952,7 +2019,7 @@ export function MediaEditor({
                     disabled={busy || isSplitParent}
                     className="mr-2"
                   >
-                    Save edit <kbd>{SAVE_EDIT_LABEL}</kbd>
+                    Save edit {chip(SAVE_EDIT_LABEL)}
                   </button>
                   {walkMode && (
                     <button
@@ -1961,7 +2028,7 @@ export function MediaEditor({
                       disabled={busy}
                       className="mr-2"
                     >
-                      Skip <kbd>{REVIEW_KEY.skip}</kbd>
+                      Skip {chip(REVIEW_KEY.skip)}
                     </button>
                   )}
                   <button
@@ -1969,13 +2036,13 @@ export function MediaEditor({
                     onClick={() => cursor >= 0 && play(cursor)}
                     disabled={busy}
                   >
-                    Replay <kbd>{REVIEW_KEY.replay}</kbd>
+                    Replay {chip(REVIEW_KEY.replay)}
                   </button>
                 </div>
                 {!isSplitParent && (
                   <div className="tp-reassign text-sm my-1">
                     Assign speaker
-                    {speakers.length > 0 && (
+                    {speakers.length > 0 && !coarsePointer && (
                       <>
                         {" "}
                         (<kbd>{ASSIGN_DIGIT_MIN}</kbd>–
@@ -2061,11 +2128,16 @@ export function MediaEditor({
                       segmentIndex: cursor,
                       sourceSegmentId: splitData.segmentId,
                       words: splitData.words,
+                      suggestedIndex:
+                        splitTarget?.sourceSegmentId === splitData.segmentId
+                          ? suggestedCutIndex(splitData.words, splitTarget.boundary)
+                          : null,
                     }
                   : null
               }
               onSplitAt={writable ? splitAt : undefined}
               reassignSpeakers={writable ? speakers : undefined}
+              reassignGroups={speakerGroups}
               onReassign={writable ? reassignChild : undefined}
               reassignBusy={busy}
               wordMarks={marksByLine}
@@ -2089,6 +2161,7 @@ export function MediaEditor({
                 resolved={popoverResolution?.resolved ?? false}
                 labelSegmentCount={popoverResolution?.segmentCount ?? 1}
                 speakers={speakers}
+                speakerGroups={speakerGroups}
                 onAssign={handlePopoverAssign}
                 onCreate={handlePopoverCreate}
                 onReset={handlePopoverReset}
@@ -2116,6 +2189,9 @@ export function MediaEditor({
             onAssignment={handleRailAssignment}
             onHearVoice={capability.seekEnabled ? hearVoice : undefined}
             hearableLabels={hearableLabels}
+            speakerGroups={speakerGroups}
+            silentVoices={silentVoices}
+            onSplitVoiceLine={writable ? splitVoiceLine : undefined}
             writeGuard={writeGuard}
           />
         </div>
@@ -2148,7 +2224,7 @@ export function MediaEditor({
             { keys: "Escape", desc: "Leave clean-up mode" },
             {
               keys: REVIEW_KEY.walkMode,
-              desc: "Toggle walk mode (auto-advance after verify)",
+              desc: "Turn auto-advance on or off (verifying a line moves to the next unchecked one)",
             },
           ]}
         />

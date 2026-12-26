@@ -6,6 +6,7 @@ import { findMergeCandidates } from "./merge-candidates";
 function make(overrides: Partial<LabelStateShape> = {}): LabelStateShape {
   return {
     label: "SPEAKER_00",
+    displayName: "Voice 1",
     paletteIndex: null,
     turnCount: 3,
     totalSeconds: 20,
@@ -47,12 +48,13 @@ describe("findMergeCandidates", () => {
   it("returns candidates for unresolved labels with matching cosineSpeakerId", () => {
     const labels = [
       make({ label: "SPEAKER_00", resolution: "human_assign", speakerId: SPEAKER_ID, speakerName: "Alice" }),
-      make({ label: "SPEAKER_01", cosineSpeakerId: SPEAKER_ID }),
-      make({ label: "SPEAKER_02", cosineSpeakerId: SPEAKER_ID }),
+      make({ label: "SPEAKER_01", displayName: "Voice 2", cosineSpeakerId: SPEAKER_ID }),
+      make({ label: "SPEAKER_02", displayName: "Voice 3", cosineSpeakerId: SPEAKER_ID }),
     ];
     const result = findMergeCandidates(labels, "SPEAKER_00", SPEAKER_ID);
     expect(result).toEqual({
       candidateLabels: ["SPEAKER_01", "SPEAKER_02"],
+      candidateNames: ["Voice 2", "Voice 3"],
       targetSpeakerId: SPEAKER_ID,
       targetSpeakerName: "Alice",
       assignedLabel: "SPEAKER_00",

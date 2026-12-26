@@ -41,6 +41,37 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   cleaned one. Each clean-up attempt records its counts in its stage metrics.
 
 ### Changed
+- **The editor opens on the work, not on metadata.** The Media, Run and Notes
+  cards at the top of the editor are now one line: the file name, length, size
+  and run status, then **Notes**, **Other runs**, **Source** and **Run
+  details**. Notes, other runs and the source open in place, one at a time;
+  Escape or a click elsewhere closes them. On a phone the
+  review controls now show without scrolling, and the keyboard-shortcut hints
+  on the buttons are hidden on touch screens (`pointer: coarse`).
+- **"Walk mode" is now "Auto-advance: on/off"**, with a tooltip saying what it
+  does. Screen readers hear "Auto-advance" with its pressed state. The
+  behaviour and the `w` key are unchanged.
+- **One name per voice in the editor.** The speaker timeline, the **Same speaker
+  across labels?** panel, the merge suggestion and the current line's heading
+  use this recording's names (the person's name, or **Voice 2** while unnamed),
+  the same names the transcript shows. Raw labels such as `SPEAKER_01` stay in
+  the RTTM export. The pickers on voice cards, in the line's speaker menu, on
+  split pieces and in the merge panel group their choices as **In this
+  recording** and **Named people**, and leave out other recordings' unnamed
+  placeholder voices. The **Assign speaker** picker keeps the whole roster so
+  the **1**-**9** keys still match it. The island payload gains a
+  `displayName` per voice, a `placeholder` flag per roster speaker, a `label`
+  per diarization turn and a `display_name` per timeline lane. No stored data
+  or matching changes.
+- **A voice with no line of its own now says so.** When diarization finds a
+  voice that the transcript gave to someone else (common on short clips), its
+  card says where it talks, for example "This voice talks from 0:00 to 0:03,
+  inside Voice 1's line. Split the line to give it its own text." **Hear this
+  voice** now plays that stretch, and **Split that line** opens split mode on
+  the line with the word nearest the boundary outlined, scrolled into view.
+  The cut still waits for your click. Once the piece has a speaker, the card
+  says who it went to and moves on to the voice's next turn.
+
 - **Calmer Runs, Settings, Explore, Home and Speakers pages** (UX audit, second
   batch). With AI clean-up switched off, the Runs page shows one quiet line
   linking to **Settings > AI** instead of two amber "paused" banners, and it now
