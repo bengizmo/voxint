@@ -7,6 +7,23 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 ## [Unreleased]
 
 ### Added
+- **"It's Priya": naming a voice that introduced itself** (#833). When a voice
+  says its own name in one of its lines ("Hi, I'm Priya", "My name is Priya
+  Sharma", "Hello, this is Priya"), its card in the editor quotes the line and
+  offers an **It's Priya** button, with **Play that line** and **Hide**. The
+  button does exactly what typing the name and choosing **Create** does,
+  including **Undo**; nothing is named without the click. The suggestion is
+  worked out each time the cards load, from your corrections or the words as
+  first transcribed (never the LLM clean-up text), and only for voices that
+  still need you on recordings detected as English with a confident score.
+  Names said to someone else, introductions the speaker is repeating, and
+  ordinary words after "I'm" ("I'm Calling") are not suggested, and two names
+  on one voice or one name on two voices give no suggestion. When someone in
+  your people already has the name, or the voice sounds like someone else, the
+  card shows the quote without the button and says why. A suggestion goes away when its line is
+  edited, split or reassigned. The **Speaker name suggestions** setting turns
+  it off.
+
 - **"Possible missed speech" marks on vocabulary runs** (#837). With a
   vocabulary, the transcription model sometimes skips speech in a part of the
   recording. The whisper service now checks every part of a prompted decode and
@@ -41,6 +58,11 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   cleaned one. Each clean-up attempt records its counts in its stage metrics.
 
 ### Changed
+- **The Speakers page no longer shows "N name suggestions to review".** It
+  linked to the retired review workbench, which now opens the editor, where
+  those stored suggestions (from `voxint enrich names`) were not shown, so the
+  reminder pointed at nothing. The editor's voice cards now suggest heard names
+  themselves (above).
 - **The editor opens on the work, not on metadata.** The Media, Run and Notes
   cards at the top of the editor are now one line: the file name, length, size
   and run status, then **Notes**, **Other runs**, **Source** and **Run

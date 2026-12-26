@@ -6,6 +6,7 @@ import type { WriteGuard } from "../lib/editor-mutations";
 import { withEnrolledName } from "../lib/enroll-undo";
 import { countNoun, formatTime } from "../lib/format";
 import type { SilentVoice } from "../lib/silent-voices";
+import { heardNameBlockedText, heardNameKey, type HeardNameView } from "../lib/heard-name";
 import type { SpeakerGroup } from "../lib/speaker-groups";
 import { makeNonce } from "../lib/nonce";
 import { SpeakerCombobox } from "./SpeakerCombobox";
@@ -56,6 +57,10 @@ interface SpeakerRailProps {
   silentVoices?: ReadonlyMap<string, SilentVoice>;
   // Open split mode on the line a silent voice sits in.
   onSplitVoiceLine?: (label: string) => void;
+  // Self-introductions heard in a voice's own lines (#833), by label.
+  heardNames?: ReadonlyMap<string, HeardNameView>;
+  // Play the transcript line at this index.
+  onPlayLine?: (index: number) => void;
   writeGuard?: WriteGuard;
 }
 
@@ -180,6 +185,95 @@ function RulingRow({
   );
 }
 
+/** A failed enroll in plain words: a name taken meanwhile (another tab, say)
+ * points at the picker instead of the API's wording. */
+export function enrollErrorText(err: unknown, displayName: string): string {
+  if (!(err instanceof ApiError)) return "Enrollment failed.";
+  if (/already exists/.test(err.detail)) {
+    return `Someone named ${displayName.trim()} is already in your people. If this is them, choose them in the list instead.`;
+  }
+  return err.detail;
+}
+
+/** The heard self-introduction on a voice card (#833): never applied unasked. */
+function HeardNameNote({
+  heard,
+  state,
+  canName,
+  busy,
+  onEnroll,
+  onPlayLine,
+  onDismiss,
+}: {
+  heard: HeardNameView;
+  state: LabelStateShape;
+  canName: boolean;
+  busy: boolean;
+  onEnroll: Enroll;
+  onPlayLine?: (index: number) => void;
+  onDismiss: (heard: HeardNameView) => void;
+}) {
+  const blockedText = heardNameBlockedText(heard, state.candidateSpeakerName);
+  const noteRef = useRef<HTMLDivElement>(null);
+  const voice = state.displayName;
+  const hide = () => {
+    // The Hide button leaves with the note: keep focus on the voice's card.
+    const card = noteRef.current?.closest<HTMLElement>(".label-card");
+    onDismiss(heard);
+    if (card) {
+      card.tabIndex = -1;
+      requestAnimationFrame(() => card.focus());
+    }
+  };
+  return (
+    <div
+      ref={noteRef}
+      className="rail-heard text-sm"
+      role="note"
+      aria-label={`Name heard for ${voice}`}
+      data-heard-name={heard.name}
+    >
+      <p>
+        At {clock(heard.start)} this voice says: &ldquo;{heard.quote.before}
+        <strong>{heard.quote.name}</strong>
+        {heard.quote.after}&rdquo;
+      </p>
+      {blockedText && <p className="muted">{blockedText}</p>}
+      <div className="card-actions">
+        {heard.blocked === null && canName && (
+          <button
+            type="button"
+            disabled={busy}
+            title={`Names this voice ${heard.name}, the same as typing the name and choosing Create. You can undo it.`}
+            onClick={() => void onEnroll(state.label, heard.name)}
+          >
+            It&rsquo;s {heard.name}
+          </button>
+        )}
+        {onPlayLine && (
+          <button
+            type="button"
+            className="text-sm secondary"
+            aria-label={`Play the line where ${voice} says its name`}
+            onClick={() => onPlayLine(heard.segmentIndex)}
+          >
+            Play that line
+          </button>
+        )}
+        <button
+          type="button"
+          className="text-sm secondary"
+          aria-label={`Hide the name heard for ${voice}`}
+          title="Hides this suggestion until you reload the page. The voice is not changed."
+          onClick={hide}
+        >
+          Hide
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function SpeakerCard({
   state,
   reviewToken,
@@ -192,6 +286,9 @@ function SpeakerCard({
   onHearVoice,
   silent,
   onSplitLine,
+  heard,
+  onPlayLine,
+  onDismissHeard,
 }: {
   state: LabelStateShape;
   reviewToken: string | null;
@@ -204,6 +301,9 @@ function SpeakerCard({
   onHearVoice?: (label: string) => void;
   silent?: SilentVoice;
   onSplitLine?: (label: string) => void;
+  heard?: HeardNameView;
+  onPlayLine?: (index: number) => void;
+  onDismissHeard?: (heard: HeardNameView) => void;
 }) {
   const copy = headline(state);
   const explanation = whyText(state);
@@ -261,6 +361,17 @@ function SpeakerCard({
             </button>
           )}
         </div>
+      )}
+      {heard && onDismissHeard && (
+        <HeardNameNote
+          heard={heard}
+          state={state}
+          canName={writable && reviewToken != null}
+          busy={busy}
+          onEnroll={onEnroll}
+          onPlayLine={onPlayLine}
+          onDismiss={onDismissHeard}
+        />
       )}
       {explanation && (
         <details className="match-why">
@@ -622,6 +733,8 @@ export function SpeakerRail({
   speakerGroups,
   silentVoices,
   onSplitVoiceLine,
+  heardNames,
+  onPlayLine,
   writeGuard,
 }: SpeakerRailProps) {
   const [labelStates, setLabelStates] =
@@ -635,6 +748,15 @@ export function SpeakerRail({
   const [reviewIndex, setReviewIndex] = useState<number>(0);
   const [reviewComplete, setReviewComplete] = useState<boolean>(false);
   const focusCardRef = useRef<HTMLDivElement | null>(null);
+  // Hidden heard-name suggestions, for this page only: nothing is written.
+  const [hiddenHeard, setHiddenHeard] = useState<ReadonlySet<string>>(new Set());
+  const hideHeard = useCallback((heard: HeardNameView) => {
+    setHiddenHeard((prev) => new Set(prev).add(heardNameKey(heard)));
+  }, []);
+  const heardFor = (label: string): HeardNameView | undefined => {
+    const heard = heardNames?.get(label);
+    return heard && !hiddenHeard.has(heardNameKey(heard)) ? heard : undefined;
+  };
 
   const paletteMap = useRef(
     new Map(initialStates.map((s) => [s.label, s.paletteIndex])),
@@ -738,7 +860,7 @@ export function SpeakerRail({
         if (err instanceof ApiError && err.conflictKind === "claim") {
           onClaimLost();
         } else {
-          setError(err instanceof ApiError ? err.detail : "Enrollment failed.");
+          setError(enrollErrorText(err, displayName));
         }
         return false;
       } finally {
@@ -871,6 +993,9 @@ export function SpeakerRail({
                 }
                 silent={silentVoices?.get(state.label)}
                 onSplitLine={onSplitVoiceLine}
+                heard={heardFor(state.label)}
+                onPlayLine={onPlayLine}
+                onDismissHeard={hideHeard}
               />
             </div>
           ))}
@@ -900,6 +1025,9 @@ export function SpeakerRail({
               }
               silent={silentVoices?.get(state.label)}
               onSplitLine={onSplitVoiceLine}
+              heard={heardFor(state.label)}
+              onPlayLine={onPlayLine}
+              onDismissHeard={hideHeard}
             />
           ))}
         </details>

@@ -16,7 +16,7 @@ __pycache__/
 .venv/
 dist/
 build/
-frontend/node_modules/
+frontend/node_modules
 
 # Natively-built review-console islands: the Dockerfile builds the Vite output
 # inside the image, but the native launcher (scripts/native/voxint-native.sh)
