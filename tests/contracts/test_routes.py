@@ -57,6 +57,7 @@ class TestWhisperRoutes:
             suspect_segment_count=0,
             initial_prompt_used="Foo, Bar",
             prompt_tokens=4,
+            batching=None,
         )
         monkeypatch.setattr(
             mod,
@@ -237,6 +238,76 @@ class TestWhisperRoutes:
         detail = response.json()["detail"]
         assert detail["code"] == "inference_failed"
         assert detail["retryable"] is False
+
+    def test_success_without_batching_reports_null(self, mod: ModuleType) -> None:
+        # The non-VAD sequential decode does not batch (#838).
+        body = _client(mod).post("/v1/transcribe", json={"path": "audio.wav"}).json()
+        assert body["batching"] is None
+
+    def test_success_reports_first_attempt_batching(
+        self, mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        output = mod.transcriber.transcribe()
+        monkeypatch.setattr(
+            output, "batching", mod.DecodeBatching(batch_size_requested=16, batch_size_used=16)
+        )
+        body = _client(mod).post("/v1/transcribe", json={"path": "audio.wav"}).json()
+        assert body["batching"] == {
+            "batch_size_requested": 16,
+            "batch_size_used": 16,
+            "attempts": 1,
+            "oom_retry": None,
+        }
+
+    def test_success_reports_the_oom_retry(
+        self, mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        output = mod.transcriber.transcribe()
+        monkeypatch.setattr(
+            output,
+            "batching",
+            mod.DecodeBatching(
+                batch_size_requested=16,
+                batch_size_used=8,
+                attempts=2,
+                first_attempt_error="CUDA failed with error out of memory",
+                first_attempt_wall_seconds=41.25,
+            ),
+        )
+        body = _client(mod).post("/v1/transcribe", json={"path": "audio.wav"}).json()
+        assert body["batching"] == {
+            "batch_size_requested": 16,
+            "batch_size_used": 8,
+            "attempts": 2,
+            "oom_retry": {
+                "first_attempt_error": "CUDA failed with error out of memory",
+                "first_attempt_wall_seconds": 41.25,
+            },
+        }
+
+    def test_gpu_out_of_memory_is_non_retryable_with_plain_message(
+        self, mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        message = (
+            "The GPU ran out of memory. A long vocabulary can increase memory use; "
+            "a shorter one may help. Other programs using the same GPU can also "
+            "cause this. "
+            "(tried batch sizes 16 and 8: CUDA failed with error out of memory)"
+        )
+
+        def boom(*a: object, **k: object) -> None:
+            raise mod.GpuOutOfMemoryError(message, batch_sizes=(16, 8))
+
+        monkeypatch.setattr(mod.transcriber, "transcribe", boom)
+        response = _client(mod).post("/v1/transcribe", json={"path": "audio.wav"})
+        assert response.status_code == 500
+        # Same error shape as any inference failure, with the message verbatim
+        # (no "Transcription failed:" prefix around it).
+        assert response.json()["detail"] == {
+            "code": "inference_failed",
+            "message": message,
+            "retryable": False,
+        }
 
     def test_pending_counter_released_after_failure(
         self, mod: ModuleType, monkeypatch: pytest.MonkeyPatch

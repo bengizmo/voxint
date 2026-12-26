@@ -1,16 +1,20 @@
 """HTTP client for the whisper service's v1 transcription contract."""
 
+import logging
 import math
 from pathlib import Path
 from typing import Any
 
 from voxint.clients._http import ServiceHttpClient, finite_interval
 from voxint.clients.base import (
+    TranscriptionBatching,
     TranscriptionResult,
     TranscriptionSegment,
     TranscriptionWord,
 )
 from voxint.clients.errors import ProtocolError
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_unit_interval(raw: Any, field: str) -> float | None:
@@ -97,6 +101,18 @@ class HttpASRClient(ServiceHttpClient):
             initial_prompt_used, prompt_tokens = _parse_prompt_provenance(
                 body, required=sent_terms
             )
+            # Absent or null = an older service, or the non-batched decode
+            # (#838). Provenance only: a malformed or newer-shaped object is
+            # logged and dropped, never allowed to fail a finished decode.
+            try:
+                batching = _parse_batching(body.get("batching"))
+            except ProtocolError as exc:
+                logger.warning(
+                    "ignoring unrecognised whisper batching provenance (%s): %r",
+                    exc.message,
+                    body.get("batching"),
+                )
+                batching = None
         except (KeyError, TypeError, ValueError) as exc:
             raise ProtocolError(f"malformed transcribe response: {exc!r}") from exc
         return TranscriptionResult(
@@ -106,6 +122,7 @@ class HttpASRClient(ServiceHttpClient):
             words=words,
             initial_prompt_used=initial_prompt_used,
             prompt_tokens=prompt_tokens,
+            batching=batching,
         )
 
 
@@ -129,6 +146,54 @@ def _parse_prompt_provenance(
     ):
         raise ProtocolError("prompt_tokens must be a non-negative integer or null")
     return used, tokens
+
+
+def _positive_int(raw: Any, field: str) -> int:
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        raise ProtocolError(f"{field} must be a positive integer")
+    return raw
+
+
+def _parse_batching(raw: Any) -> TranscriptionBatching | None:
+    """Parse the additive ``batching`` object (#838), strictly.
+
+    ``attempts`` is 1 or 2 and must agree with the rest: one attempt uses the
+    requested batch and carries no retry; two attempts used a smaller batch
+    and carry the first attempt's error text and wall time. Anything else
+    raises ProtocolError, which the caller turns into "nothing recorded".
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ProtocolError("batching must be an object or null")
+    requested = _positive_int(raw.get("batch_size_requested"), "batch_size_requested")
+    used = _positive_int(raw.get("batch_size_used"), "batch_size_used")
+    attempts = _positive_int(raw.get("attempts"), "attempts")
+    retry = raw.get("oom_retry")
+    if attempts == 1:
+        if used != requested or retry is not None:
+            raise ProtocolError("a single-attempt decode must use the requested batch")
+        return TranscriptionBatching(requested, used, attempts)
+    if attempts != 2 or used >= requested:
+        raise ProtocolError("a retried decode must use a smaller batch, once")
+    if not isinstance(retry, dict):
+        raise ProtocolError("a retried decode must report oom_retry")
+    error = retry.get("first_attempt_error")
+    wall = retry.get("first_attempt_wall_seconds")
+    if not isinstance(error, str):
+        raise ProtocolError("oom_retry.first_attempt_error must be a string")
+    if isinstance(wall, bool) or not isinstance(wall, (int, float)):
+        raise ProtocolError("oom_retry.first_attempt_wall_seconds must be a number")
+    wall_f = float(wall)
+    if not math.isfinite(wall_f) or wall_f < 0.0:
+        raise ProtocolError("oom_retry.first_attempt_wall_seconds must be finite and >= 0")
+    return TranscriptionBatching(
+        batch_size_requested=requested,
+        batch_size_used=used,
+        attempts=attempts,
+        first_attempt_error=error,
+        first_attempt_wall_seconds=wall_f,
+    )
 
 
 def _parse_words(raw: Any) -> tuple[TranscriptionWord, ...]:

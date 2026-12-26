@@ -120,6 +120,24 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   languages get built-in lists once native speakers have reviewed them.
 
 ### Fixed
+- **Long vocabularies no longer fail long recordings on small GPUs** (#838).
+  On the CUDA images, when a batched transcription runs out of GPU memory
+  (seen on a 12 GB card shared with the other model services, with a long
+  vocabulary on a 10-minute recording), the whisper service now discards that attempt and
+  transcribes the whole recording again once at half the batch size. The
+  result equals a fresh transcription at that smaller batch. Transcriptions
+  that succeed on the first try are handled exactly as before, so their
+  output is unchanged byte for byte. The service also clears a CUDA error
+  that an out-of-memory left pending, which used to fail the next request
+  with `invalid device ordinal`. If the retry also runs out of memory, the
+  run fails as before, but the console now says the GPU ran out of memory
+  and, when a vocabulary was used, that a long vocabulary can increase
+  memory use. The ROCm and CPU images keep the old behaviour (not yet
+  measured there). The whisper response gains an additive `batching` object
+  (requested and used batch size, attempts, and the first attempt's error
+  and time on a retry), stored on the transcribe attempt's stage metrics
+  under `asr_batching`. No migration.
+
 - **Adding media from Home takes one click**. Home's **+ Add media** and
   **Upload a recording** buttons (and the Runs page's **+ Add media**) open
   `/media?add=upload`, which renders the upload area already open, with or

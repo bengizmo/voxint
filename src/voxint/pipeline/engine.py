@@ -23,6 +23,7 @@ Concurrency contract:
   non-transactional effects (filesystem, GPU calls) and must be idempotent.
 """
 
+import logging
 import os
 import socket
 import uuid
@@ -42,6 +43,7 @@ from voxint.pipeline.model_identity import (
     METRICS_KEY,
     observe_stage_model_identity,
 )
+from voxint.pipeline.stage_metrics import take_stage_metrics
 from voxint.pipeline.transitions import (
     RunSnapshot,
     StaleRevisionError,
@@ -49,6 +51,8 @@ from voxint.pipeline.transitions import (
     next_stage,
     snapshot,
 )
+
+logger = logging.getLogger(__name__)
 
 # A stage body receives the session and the run id; whatever it persists is its own business.
 # A stage body may return metrics for its own attempt (e.g. the #769
@@ -202,6 +206,7 @@ def _finish_claim(
     *,
     model_identity: dict[str, Any] | None = None,
     stage_metrics: StageMetrics | None = None,
+    recorded_metrics: dict[str, Any] | None = None,
 ) -> None:
     claim = session.get(StageRun, claim_id)
     assert claim is not None
@@ -224,6 +229,26 @@ def _finish_claim(
     if model_identity is not None:
         merged = dict(claim.metrics or {})
         merged[METRICS_KEY] = model_identity
+        claim.metrics = merged
+    # Metrics the stage body recorded on its session about this attempt (see
+    # voxint.pipeline.stage_metrics; a second channel beside the returned
+    # ``stage_metrics`` above). Same rule as the identity stamp: only the
+    # successful completion passes them, in the completing transaction.
+    # Additive only: a recorded key never replaces one already on the claim
+    # (the identity stamp, a returned stage metric, or anything else the
+    # engine wrote).
+    if recorded_metrics:
+        merged = dict(claim.metrics or {})
+        for key, value in recorded_metrics.items():
+            if key in merged:
+                logger.warning(
+                    "stage %s recorded metrics key %r that is already set; "
+                    "keeping the existing value",
+                    claim.stage,
+                    key,
+                )
+                continue
+            merged[key] = value
         claim.metrics = merged
 
 
@@ -418,6 +443,9 @@ def execute_run(
                 session.flush()
             except Exception as exc:
                 session.rollback()
+                # A failed attempt's recorded metrics describe a rolled-back
+                # result; drop them rather than stamp them on the failure.
+                take_stage_metrics(session)
                 _finish_claim(session, claim_id, StageStatus.FAILED, str(exc))
                 try:
                     failed = cas_update_run(
@@ -448,6 +476,7 @@ def execute_run(
                 StageStatus.COMPLETED,
                 model_identity=identity,
                 stage_metrics=stage_metrics,
+                recorded_metrics=take_stage_metrics(session),
             )
             upcoming = next_stage(stage)
             try:
