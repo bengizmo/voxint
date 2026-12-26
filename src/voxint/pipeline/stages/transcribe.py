@@ -1,12 +1,17 @@
 """Transcribe stage: ASR over the normalized audio, raw text preserved forever."""
 
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
-from voxint.clients.base import TranscriptionSegment, TranscriptionWord
+from voxint.clients.base import (
+    WORD_COUNT_MISMATCH_MESSAGE,
+    TranscriptionSegment,
+    TranscriptionWord,
+)
+from voxint.clients.errors import ProtocolError
 from voxint.db.models import PipelineRun, TranscriptSegment
 from voxint.pipeline.stage_metrics import record_stage_metric
 from voxint.pipeline.stages.context import StageContext, normalized_audio_path
@@ -14,6 +19,14 @@ from voxint.pipeline.stages.context import StageContext, normalized_audio_path
 # StageRun.metrics key for the whisper batch sizes and out-of-memory retry of
 # this attempt's decode (#838).
 ASR_BATCHING_METRICS_KEY = "asr_batching"
+
+# StageRun.metrics key for how this attempt placed the flat word list into
+# segments (#832): "service" when the whisper service said which segment each
+# word came from, "time_overlap" when an older service did not and
+# bucket_words placed them by time.
+ASR_WORD_PARTITION_METRICS_KEY = "asr_word_partition"
+
+WordPartitionMethod = Literal["service", "time_overlap"]
 
 
 def _overlap(a_start: float, a_end: float, b_start: float, b_end: float) -> float:
@@ -56,6 +69,52 @@ def bucket_words(
                 best_index, best_overlap, best_gap = index, overlap, gap
         buckets[best_index].append(word)
     return buckets
+
+
+def partition_words(
+    segments: tuple[TranscriptionSegment, ...],
+    words: tuple[TranscriptionWord, ...],
+) -> tuple[list[list[TranscriptionWord]], WordPartitionMethod]:
+    """Split the flat word list into per-segment lists, in transcript order.
+
+    When every segment carries ``word_count`` (#832) and the counts add up to
+    ``len(words)``, the list is cut in order by those counts: each segment gets
+    exactly the words whisper produced for it, wherever their times fall. When
+    no segment carries it (a service older than #832), the words are placed by
+    time with :func:`bucket_words`, exactly as before. Anything in between
+    (counts on some segments only, or counts that do not add up) means the
+    service broke its contract, so this raises ProtocolError rather than
+    falling back: a quiet fallback would bring back the misassignment while
+    looking healthy. Negative and non-integer counts are already rejected by
+    the ASR client.
+
+    Only the total is checked here. Counts that add up but are cut in the wrong
+    places cannot be detected; per-segment alignment is the service's
+    guarantee (counted in the loop that builds ``words``), pinned by
+    tests/contracts/test_whisper_segment_word_count.py. With no segments there
+    is nothing to check against, so a current service and an older one look
+    the same; words only ever come from segments, so this is not a realistic
+    loss.
+    """
+    if not segments:
+        # Nothing to attach words to; bucket_words discards them, as before.
+        return bucket_words(segments, words), "time_overlap"
+    counts = [segment.word_count for segment in segments]
+    if all(count is None for count in counts):
+        return bucket_words(segments, words), "time_overlap"
+    present = [count for count in counts if count is not None]
+    if len(present) != len(counts) or sum(present) != len(words):
+        raise ProtocolError(
+            f"{WORD_COUNT_MISMATCH_MESSAGE}: {len(present)} of {len(counts)} "
+            f"segments carry a word count, adding up to {sum(present)}, but the "
+            f"response lists {len(words)} words. Nothing from this attempt was stored."
+        )
+    buckets: list[list[TranscriptionWord]] = []
+    offset = 0
+    for count in present:
+        buckets.append(list(words[offset : offset + count]))
+        offset += count
+    return buckets, "service"
 
 
 def _word_payload(words: list[TranscriptionWord]) -> list[dict[str, Any]]:
@@ -106,14 +165,22 @@ def run(ctx: StageContext, session: Session, run_id: uuid.UUID) -> None:
     # completes. Absent when the service predates the field or did not batch.
     if result.batching is not None:
         record_stage_metric(session, ASR_BATCHING_METRICS_KEY, result.batching.as_metrics())
-    session.execute(
-        delete(TranscriptSegment).where(TranscriptSegment.pipeline_run_id == run_id)
-    )
-    word_buckets = bucket_words(result.segments, result.words)
+    # Placed before anything is deleted or written: inconsistent word counts
+    # fail the attempt with the previous transcript untouched (#832).
+    word_buckets, partition_method = partition_words(result.segments, result.words)
     # A run either has word timing (every segment stores an array, empty if none
     # bucketed there) or it doesn't (every segment stores SQL NULL) — decided
     # once here, not per segment, so NULL never ambiguously means "empty bucket".
     run_has_words = bool(result.words)
+    if run_has_words and result.segments:
+        record_stage_metric(
+            session,
+            ASR_WORD_PARTITION_METRICS_KEY,
+            {"v": 1, "method": partition_method},
+        )
+    session.execute(
+        delete(TranscriptSegment).where(TranscriptSegment.pipeline_run_id == run_id)
+    )
     for index, segment in enumerate(result.segments):
         session.add(
             TranscriptSegment(

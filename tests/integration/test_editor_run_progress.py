@@ -6,6 +6,7 @@ failed and cancelled runs. The editor page itself renders the same card in
 place of the old "No completed runs yet" text.
 """
 
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -189,7 +190,10 @@ def test_fragment_running_mid_stage_shows_stage_and_elapsed(
     resp = _fragment(_app(session_factory), media_id, run_id)
     assert resp.status_code == 200
     body = resp.text
-    assert "Now: <strong>Separating voices</strong>, running for 4" in body
+    # The stage started 47 s before the request; allow a slow runner up to
+    # 12 s between seeding and rendering, while still pinning the format.
+    now_line = r"Now: <strong>Separating voices</strong>, running for (4[7-9]|5[0-9]) s\."
+    assert re.search(now_line, body), body
     assert body.count("run-step-done") == 3
     assert body.count('aria-current="step"') == 1
     assert body.count("run-step-waiting") == 2
