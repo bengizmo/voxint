@@ -657,9 +657,13 @@ each one, and the bar's **Keep**, **Omit** and **Clear** buttons do the same as
 the keys for mouse users. Moving to another line (`j`, `k`, or a click) keeps you
 in clean-up mode on the new line.
 
-Your choices apply only where filler words are removed: the reading view with
-**Remove filler words** on, and the Markdown and plain-text reading copies made
-with it. Every other download keeps every word.
+Words you leave out are left out of every download in the editor's
+**Download transcript** menu: the reading copies, the timed transcript, the
+subtitles and the data file. The menu says how many, for example "Downloads
+leave out 1 word you marked." Nothing else changes: filler words you did not
+mark stay in those files. The **Other text variants** downloads (enhanced and
+raw) keep every word. In the reading view, your choices apply when **Remove
+filler words** is on, together with the filler list.
 
 > ⚠️ **Leaving out a word is not redaction.** The word is still in the saved
 > transcript, in the audio, in the other text versions and in every download
@@ -677,8 +681,9 @@ A few honest limits:
   mark was cleared because the text changed."
 - **You can't split inside a marked word.** Clear the mark first, then split.
 - **A mark that no longer fits** shows a short note on its line with a
-  **Clear** button. Until you clear it, a reading copy with filler words removed
-  can't be made for that text version, and Voxint says which lines to fix.
+  **Clear** button. Until you clear it, the editor's downloads and a reading
+  copy with filler words removed can't be made for that text version. The
+  download menu says so, and Voxint says which lines to fix.
 
 ### Reassign a segment (or half of one) to another speaker
 

@@ -1026,7 +1026,9 @@ raw variant, `?timestamps=false` on `txt`/`md` for the reading copy, or
 `?style=blocks` on `md` for the older layout, `?style=turns` on `txt` for
 plain-text paragraphs, `?style=reading` or `?style=clock` on `txt` for the
 named profiles, or `?fillers=drop` and `?repeats=drop` to remove fillers
-and repeated words from a turns export). The
+and repeated words from a turns export, or `?marks=apply` to leave out only
+the words marked Omit, in any of the five transcript formats; see "Word
+marks" below). The
 `/api/v1/runs/{run_id}/transcript` route takes the same `style`, `fillers` and
 `repeats` parameters with `format=md` or `format=txt`. `keep` is the default
 for both filters. For an existing run, on either route, these return 422:
@@ -1040,6 +1042,9 @@ for both filters. For an existing run, on either route, these return 422:
 | `fillers=drop` or `repeats=drop` with `lang` | `fillers cannot be combined with a translation` (or `repeats ...`) |
 | `text=cleaned` with `lang` (console routes only) | `a translation cannot be combined with the cleaned variant` |
 | `text=cleaned` with `fillers=drop` or `repeats=drop` (console routes only) | `fillers cannot be combined with the cleaned variant` (or `repeats ...`) |
+| a `marks` value other than `ignore` or `apply` (console routes only) | `unknown marks value 'yes'; valid: ignore, apply` |
+| `marks=apply` on `rttm` (console routes only) | `marks apply to the transcript formats only, not rttm` |
+| `marks=apply` with `lang` or `text=cleaned` (console routes only) | `marks cannot be combined with a translation` (or `with the cleaned variant`) |
 
 Releases up to 0.51 worded the first and third messages as `style applies to
 the md format only` and `fillers applies to the md turns style only`. Before
@@ -1208,11 +1213,23 @@ How it is built:
   or the `blocks` style. It works on `md` turns, `txt` with `style=turns` or
   `style=reading`, and read mode.
 - **Word marks.** The review console's clean-up mode (#757) records two
-  per-word rulings that apply only where fillers are dropped (`md` turns, `txt`
-  with `style=turns` or `style=reading`, read mode, each with `fillers=drop`). **keep** protects a
-  word the filler list would remove; **omit** leaves out any word. Every other
-  format and every export without `fillers=drop` is unchanged, and the stored
-  text never changes. Marks live in the append-only `segment_word_marks` table
+  per-word rulings. **keep** protects a word the filler list would remove;
+  **omit** leaves out any word. Both apply where fillers are dropped (`md`
+  turns, `txt` with `style=turns` or `style=reading`, read mode, each with
+  `fillers=drop`). The console export routes also take `marks=apply` (#872),
+  which applies the omit marks alone, with no filler list, in every transcript
+  format: the turns layouts run the filler pass with every filler kept, and
+  the segment layouts (timed `txt`, `style=clock`, `md` blocks, `srt`, `vtt`,
+  `json`) remove the marked words from each line under the same punctuation
+  and capitalisation rules. A line or turn left with no words is dropped, and
+  `srt` cues are numbered again. Keep marks change nothing without a filler
+  list. With `fillers=drop` the marks apply already, so adding `marks=apply`
+  changes nothing. A run with no omit mark gives the same bytes with or without
+  it. The editor's download menu adds `marks=apply` to its reviewed text links
+  and says how many words they leave out; the enhanced and raw variants, RTTM
+  and translations take no marks. `/api/v1` and `voxint export` do not take
+  the option. Every export without `fillers=drop` or `marks=apply` is
+  unchanged, and the stored text never changes. Marks live in the append-only `segment_word_marks` table
   (keep, omit, clear and undo rows, each naming its operator; the database
   refuses updates and deletions other than the cascade from a deleted
   segment). A mark is anchored to the parent segment's word-token range, so a
@@ -1233,7 +1250,9 @@ How it is built:
     the clean-up marks on segments at 1:05. Clear the marks in the review
     console, or export with fillers kept." The times read like the console's
     (`m:ss`, or `h:mm:ss` from an hour). The console lists such a stale mark
-    on its line with **Clear**.
+    on its line with **Clear**. `marks=apply` refuses an omit mark it cannot
+    place the same way (409), ending "or export without your marks.", and the
+    editor's download menu says how many such marks there are.
   - Effective marks count as editorial work in every restart warning.
 
   | Route | Purpose |

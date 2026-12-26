@@ -89,6 +89,27 @@ export function marksClearedNotice(count: number): string | null {
   return `${count} clean-up ${count === 1 ? "mark was" : "marks were"} cleared because the text changed.`;
 }
 
+/** How many words the editor's downloads leave out (placed Omit marks) and how
+ *  many Omit marks the reviewed text can no longer place, which stop them (#872). */
+export function markedWordCounts(payload: WordMarksPayload): { omitted: number; stale: number } {
+  return {
+    omitted: payload.emissions.reduce(
+      (total, e) => total + e.units.filter((u) => u.mark === "omit").length, 0),
+    stale: payload.stale.filter((m) => m.action === "omit").length,
+  };
+}
+// The download menu's two notes, worded as fragments/export_menu.html renders them.
+export function downloadMarksNote(omitted: number): string | null {
+  if (omitted <= 0) return null;
+  return `Downloads leave out ${omitted} ${omitted === 1 ? "word" : "words"} you marked.`;
+}
+export function staleMarksNote(stale: number): string | null {
+  if (stale <= 0) return null;
+  return stale === 1
+    ? "1 word you marked no longer matches its line. Clear the mark in Clean up before you download."
+    : `${stale} words you marked no longer match their lines. Clear the marks in Clean up before you download.`;
+}
+
 // Request order, not lexicographic version order, governs adoption. Versions are
 // opaque state hashes and focus-independent; the same version at a NEW focus
 // must still land because that response includes additional ordinary units.

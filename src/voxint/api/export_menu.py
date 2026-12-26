@@ -22,6 +22,10 @@ Two facts, computed from attribution walks the page already ran:
   deliberate, and a segment with no diarization label prints ``(no speaker)``
   for no voice at all, so neither is counted. Voices are counted by identity,
   so two voices that both print "Voice 2" count as two.
+* **Marked words** (#872). How many words the operator marked Omit, and how
+  many of those the reviewed text can no longer place. The editor's menu
+  applies them (``marks=apply``) and says how many words its downloads leave
+  out.
 """
 
 from __future__ import annotations
@@ -36,7 +40,13 @@ from sqlalchemy.orm import Session
 from voxint.adjudication.attribution import Emission
 from voxint.adjudication.naming import placeholder_speaker_ids
 from voxint.adjudication.resolver import Resolution
-from voxint.adjudication.turns import IdentityKey, SpeakerTurn, emission_identity
+from voxint.adjudication.transcript import TranscriptText
+from voxint.adjudication.turns import (
+    IdentityKey,
+    SpeakerTurn,
+    emission_anchors,
+    emission_identity,
+)
 from voxint.db.models import (
     PipelineRun,
     RunStatus,
@@ -46,6 +56,7 @@ from voxint.db.models import (
     StageStatus,
     TranscriptSegment,
 )
+from voxint.export.service import omit_marks
 
 # Label rulings that say on purpose who (or what) a voice is not.
 _DELIBERATE = frozenset({Resolution.HUMAN_EXCLUDE.value, Resolution.HUMAN_UNKNOWN.value})
@@ -66,6 +77,9 @@ class ExportMenuFacts:
     # "No enhanced text" is final rather than "not yet": the run has stopped
     # (completed, failed or cancelled), or its enhance step already ran.
     finished: bool
+    # Effective Omit marks the reviewed text places, and those it cannot (#872).
+    marked_omits: int = 0
+    stale_omits: int = 0
 
 
 def run_has_enhanced_text(session: Session, run_id: uuid.UUID) -> bool:
@@ -147,9 +161,20 @@ def export_menu_facts(
     attribution every corrected download prints.
     """
     voices = unnamed_voices(session, export_identities(emissions, corrected_turns))
+    omits = omit_marks(session, run.id)
+    marked = {key[0] for key in omits}
+    placed = {
+        (anchor.segment_id, anchor.token_start, anchor.token_end)
+        for emission in emissions
+        if emission.seg.id in marked
+        for anchor in emission_anchors(emission, text=TranscriptText.CORRECTED).anchors
+    }
+    marked_omits = sum(key in placed for key in omits)
     return ExportMenuFacts(
         has_enhanced=run_has_enhanced_text(session, run.id),
         unnamed_voices=tuple(dict.fromkeys(name for _key, name in voices)),
         unnamed_count=len(voices),
         finished=enhancement_is_final(session, run),
+        marked_omits=marked_omits,
+        stale_omits=len(omits) - marked_omits,
     )

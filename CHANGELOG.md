@@ -20,6 +20,18 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   `docs/operations.md`.
 
 ### Fixed
+- **The editor's downloads now leave out the words you marked** (#872). A
+  word you set to Omit in Clean up mode was still in every file from the
+  editor's Download transcript menu; the marks only applied from the reading
+  view with "Remove filler words" on, which also drops every filler word you
+  never marked. Now the editor's reviewed downloads (both reading copies, the
+  timed transcript, both Markdown files, the subtitles and the data file)
+  leave out your marked words and nothing else, and the menu says how many:
+  "Downloads leave out 1 word you marked." A line you left out entirely is
+  dropped. If a mark no longer fits its line, the menu says so and the
+  downloads stop until you clear it. The console export routes gain
+  `marks=apply` for this; without it every export, from the console, the API
+  or the command line, is unchanged. Details in `docs/operations.md`.
 - **A suggested match from another recording no longer reads as this
   recording's voice** (#872). A card could say "Possibly Voice 3" in a
   recording with its own Voice 3, when the match was an unnamed voice saved

@@ -9,8 +9,19 @@ from typing import Literal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from voxint.adjudication.transcript import TranscriptText, attributed_transcript
-from voxint.adjudication.turns import WordMarkKey, attributed_turns, translated_turns
+from voxint.adjudication.attribution import Emission, walk_attributions
+from voxint.adjudication.transcript import (
+    TranscriptLine,
+    TranscriptText,
+    attributed_transcript,
+    transcript_lines,
+)
+from voxint.adjudication.turns import (
+    WordMarkKey,
+    attributed_turns,
+    emission_anchors,
+    translated_turns,
+)
 from voxint.adjudication.word_marks import effective_marks
 from voxint.api.presentation import (
     format_recorded_date,
@@ -30,7 +41,7 @@ from voxint.export import (
     to_txt_turns,
 )
 from voxint.export.filler_lists import NO_FILLER_LIST, FillerList
-from voxint.export.fillers import UnplaceableWordMarkError
+from voxint.export.fillers import UnplaceableWordMarkError, delete_spans
 from voxint.export.reading import layout_turns
 from voxint.export.turn_filters import apply_turn_filters
 
@@ -88,9 +99,19 @@ class CleanedVariant:
 
 
 class WordMarkPlacementError(Exception):
-    """The requested text cannot place effective marks, safe to show to the operator."""
+    """The requested text cannot place effective marks, safe to show to the operator.
 
-    def __init__(self, session: Session, error: UnplaceableWordMarkError) -> None:
+    ``remedy`` names the export that still works: fillers kept (``fillers=drop``)
+    or the marks left off (``marks=apply``, #872).
+    """
+
+    def __init__(
+        self,
+        session: Session,
+        error: UnplaceableWordMarkError,
+        *,
+        remedy: str = "export with fillers kept",
+    ) -> None:
         self.segment_ids = {mark[0] for mark in error.marks}
         starts = session.scalars(select(TranscriptSegment.start_seconds).where(
             TranscriptSegment.id.in_(self.segment_ids),
@@ -100,8 +121,12 @@ class WordMarkPlacementError(Exception):
         location = f"segments at {clocks}" if clocks else "some segments"
         super().__init__(
             f"The requested text cannot place the clean-up marks on {location}."
-            " Clear the marks in the review console, or export with fillers kept."
+            f" Clear the marks in the review console, or {remedy}."
         )
+
+
+# The remedy a refused ``marks=apply`` export names (#872).
+MARKS_REMEDY = "export without your marks"
 
 
 def parse_style(raw: str | None, fmt: TranscriptFormat | None) -> ExportStyle | None:
@@ -133,6 +158,66 @@ def parse_filter_value(name: str, raw: str | None) -> bool:
     if raw == "drop":
         return True
     raise ExportOptionError(f"unknown {name} value {raw!r}; valid: keep, drop")
+
+
+def parse_marks(raw: str | None, fmt: TranscriptFormat | None) -> bool:
+    """Validate ``marks`` (#872): ``apply`` leaves out the words marked Omit.
+
+    The default (absent, empty or ``ignore``) keeps every export as it was. The
+    marks apply to every transcript format, never to RTTM, which has no words.
+    """
+    if raw in (None, "", "ignore"):
+        return False
+    if raw != "apply":
+        raise ExportOptionError(f"unknown marks value {raw!r}; valid: ignore, apply")
+    if fmt is None:
+        raise ExportOptionError("marks apply to the transcript formats only, not rttm")
+    return True
+
+
+def omit_marks(session: Session, run_id: uuid.UUID) -> dict[WordMarkKey, Literal["omit"]]:
+    """The run's effective Omit marks: all ``marks=apply`` uses.
+
+    Keep marks only protect words a filler list would remove, so without one
+    they change nothing and are left out.
+    """
+    return {key: "omit" for key, action in effective_marks(session, run_id).items()
+            if action == "omit"}
+
+
+def _lines_without_omits(
+    session: Session,
+    emissions: Sequence[Emission],
+    omits: Mapping[WordMarkKey, Literal["omit"]],
+    text: TranscriptText,
+) -> list[TranscriptLine]:
+    """Each emission's line with its Omit-marked words removed under the omit rules.
+
+    The same F2-F4 punctuation and capitalisation as the speaker-turn exports
+    (:func:`~voxint.export.fillers.delete_spans`), one line at a time; a line
+    left with no words is dropped, as the turn exports drop an empty turn. A
+    mark the selected text cannot place refuses the export.
+    """
+    lines = transcript_lines(emissions, text=text)
+    placed: set[WordMarkKey] = set()
+    out: list[TranscriptLine] = []
+    for line, emission in zip(lines, emissions, strict=True):
+        anchors = emission_anchors(emission, text=text).anchors
+        keys = {(a.segment_id, a.token_start, a.token_end) for a in anchors}
+        mine = [key for key in omits if key in keys]
+        if not mine:
+            out.append(line)
+            continue
+        placed.update(mine)
+        body = delete_spans(line.text, anchors, mine)
+        if any(char.isalnum() for char in body):
+            out.append(replace(line, text=body))
+    missing = {key: action for key, action in omits.items() if key not in placed}
+    if missing:
+        raise WordMarkPlacementError(
+            session, UnplaceableWordMarkError(missing), remedy=MARKS_REMEDY,
+        )
+    return out
 
 
 def _parse_turn_filter(
@@ -247,12 +332,13 @@ def render_run_transcript(
     fillers: FillerList | None = None,
     drop_repeats: bool = False,
     cleaned: CleanedVariant | None = None,
+    apply_marks: bool = False,
 ) -> str:
     """Render through the shared report without repeating attribution or filtering."""
     return render_run_transcript_report(
         session, run_id, fmt, text=text, timestamps=timestamps, style=style,
         translated_texts=translated_texts, fillers=fillers, drop_repeats=drop_repeats,
-        cleaned=cleaned,
+        cleaned=cleaned, apply_marks=apply_marks,
     ).content
 
 
@@ -268,6 +354,7 @@ def render_run_transcript_report(
     fillers: FillerList | None = None,
     drop_repeats: bool = False,
     cleaned: CleanedVariant | None = None,
+    apply_marks: bool = False,
 ) -> RenderedTranscript:
     """Load one attributed view and report its render-time filter counts.
 
@@ -278,8 +365,18 @@ def render_run_transcript_report(
     The txt ``reading`` profile takes the turns path (so the turn filters,
     translations and the cleaned variant work as for ``turns``) and the
     ``clock`` profile the segment path; both ignore ``timestamps``.
+
+    ``apply_marks`` (#872) leaves out the words marked Omit and nothing else:
+    the turn layouts run the filler pass with every filler kept, the segment
+    layouts rewrite each line. With ``fillers`` the marks apply already. A run
+    with no Omit mark renders exactly as without it.
     """
     resolved = parse_style(style, fmt)
+    if apply_marks and translated_texts is not None:
+        raise ExportOptionError("marks cannot be combined with a translation")
+    if apply_marks and cleaned is not None:
+        raise ExportOptionError("marks cannot be combined with the cleaned variant")
+    omits = omit_marks(session, run_id) if apply_marks and fillers is None else {}
     if cleaned is not None and (
         text is not TranscriptText.CORRECTED
         or translated_texts is not None
@@ -328,10 +425,15 @@ def render_run_transcript_report(
                 raise TranslationMismatchError from exc
         try:
             filtered = apply_turn_filters(
-                turns, fillers=fillers, drop_repeats=drop_repeats,
-                marks=effective_marks(session, run_id) if fillers is not None else None,
+                turns,
+                # Marks alone: the filler pass with every filler kept applies them.
+                fillers=NO_FILLER_LIST if omits else fillers,
+                drop_repeats=drop_repeats,
+                marks=effective_marks(session, run_id) if fillers is not None else omits or None,
             )
         except UnplaceableWordMarkError as exc:
+            if omits:
+                raise WordMarkPlacementError(session, exc, remedy=MARKS_REMEDY) from exc
             raise WordMarkPlacementError(session, exc) from exc
         paragraphs = layout_turns(filtered.turns)
         if resolved is TxtProfile.READING:
@@ -355,7 +457,12 @@ def render_run_transcript_report(
             content, filtered.fillers_removed, filtered.repeats_removed,
             filtered.omitted, filtered.kept,
         )
-    lines = attributed_transcript(session, run_id, text=text)
+    if omits:
+        lines = _lines_without_omits(
+            session, list(walk_attributions(session, run_id)), omits, text,
+        )
+    else:
+        lines = attributed_transcript(session, run_id, text=text)
     if cleaned is not None:
         translated_texts = cleaned.texts
     if translated_texts is not None:

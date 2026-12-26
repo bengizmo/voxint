@@ -22,8 +22,8 @@ import {
 } from "../lib/editor-mutations";
 import { useEnrichmentPolling } from "../lib/enrichment-polling";
 import { useWordMarks } from "../lib/use-word-marks";
-import { emissionKey, marksClearedNotice, staleMarksByLine, toggleWordMark, wordMarksByLine,
-  type WordMarkAction, type WordMarkUnit, type WordMarksResult } from "../lib/word-marks";
+import { downloadMarksNote, emissionKey, markedWordCounts, marksClearedNotice, staleMarksByLine,
+  staleMarksNote, toggleWordMark, wordMarksByLine, type WordMarkAction, type WordMarkUnit, type WordMarksResult } from "../lib/word-marks";
 import { makeNonce } from "../lib/nonce";
 import type { PlaybackCapability } from "../lib/playback";
 import type { Turn } from "../lib/peaks";
@@ -74,6 +74,14 @@ const UNDO_REFETCH_TIMEOUT_MS = 10_000;
 // The whole-run reconcile a segment relabel returns; a fresh ruling carries
 // its undo (issue #573).
 type RelabelResult = Pick<LabelsResult, "segments" | "progress" | "undo">;
+
+/** Rewrite one of the download menu's server-rendered notes; absent off the editor page. */
+function syncMenuNote(id: string, text: string | null): void {
+  const note = document.getElementById(id);
+  if (!note) return;
+  note.textContent = text ?? "";
+  note.hidden = text === null;
+}
 
 export interface MediaEditorProps {
   mediaId: string;
@@ -795,6 +803,14 @@ export function MediaEditor({
     ? wordMarksByLine(segments, marksSnapshot.payload) : undefined, [segments, marksSnapshot]);
   const staleByLine = useMemo(() => marksSnapshot
     ? staleMarksByLine(segments, marksSnapshot.payload) : undefined, [segments, marksSnapshot]);
+  useEffect(() => {
+    // The server-rendered download menu (#872) says how many marked words its
+    // downloads leave out; keep that note current as marks change here.
+    if (!marksSnapshot) return;
+    const { omitted, stale } = markedWordCounts(marksSnapshot.payload);
+    syncMenuNote("export-marks-note", downloadMarksNote(omitted));
+    syncMenuNote("export-marks-stale", staleMarksNote(stale));
+  }, [marksSnapshot]);
   const cleanupEmission = marksSnapshot?.focus === focusParentId ? marksByLine?.get(cursor) : undefined;
   const cleanupLine = emissionKey(focusParentId, current?.wordStart ?? null);
   const focusedUnit = selectedUnit?.line === cleanupLine

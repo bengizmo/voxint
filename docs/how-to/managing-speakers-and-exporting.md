@@ -230,7 +230,10 @@ hidden on this page. While they are hidden, the reading copies in the
 copy) leave out the same words. The main download links always give you the
 reviewed text. If you are reading the **enhanced** or **raw** tab and want that
 version, open **Other text variants** in the menu and pick it there. The timed
-transcript, subtitles and data files always keep every word.
+transcript, subtitles and data files keep every word here. The editor's
+menu works differently: its downloads leave out the words you marked in
+clean-up mode, and only those (see
+[Keep a filler word, or leave out a word](reviewing-and-adjudicating.md#keep-a-filler-word-or-leave-out-a-word-clean-up-mode)).
 
 - **Exit reading view** returns you to the audio-synced player.
 
