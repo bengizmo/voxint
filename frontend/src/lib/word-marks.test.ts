@@ -76,3 +76,13 @@ describe("the download menu's clean-up notes (#872)", () => {
     );
   });
 });
+
+describe("the notes for someone who cannot edit marks (#872)", () => {
+  it("says what the files hold, with no Clear advice and no 'you marked'", () => {
+    expect(downloadMarksNote(1, false)).toBe("Downloads leave out 1 marked word.");
+    expect(downloadMarksNote(2, false)).toBe("Downloads leave out 2 marked words.");
+    expect(staleMarksNote(1, false)).toBe("1 marked word no longer matches its line, so it is left in.");
+    expect(staleMarksNote(3, false)).toBe("3 marked words no longer match their lines, so they are left in.");
+    expect(staleMarksNote(0, false)).toBeNull();
+  });
+});

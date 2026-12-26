@@ -181,6 +181,24 @@ def placed_keys(emissions: Sequence[Emission], text: TranscriptText) -> set[Word
     }
 
 
+def kept_word_time(
+    times: Mapping[tuple[int, int], tuple[float, float]], tokens: tuple[int, int],
+) -> tuple[float, float]:
+    """A kept word's (start, end) by its token range.
+
+    Anchors and word units both come from ``_word_units`` over the same words,
+    so every anchor has a unit (pinned by a test). A miss is a projection bug:
+    raise it plainly rather than guess a time.
+    """
+    span = times.get(tokens)
+    if span is None:
+        raise RuntimeError(
+            f"no word timing for tokens {tokens[0]}-{tokens[1]}: the word anchors and"
+            " word units of this line disagree"
+        )
+    return span
+
+
 def _lines_without_omits(
     emissions: Sequence[Emission],
     omits: Mapping[WordMarkKey, Literal["omit"]],
@@ -212,9 +230,9 @@ def _lines_without_omits(
         kept = [key for key in keys if key not in omits]
         if times and kept:
             if keys[0] in omits:
-                start = times[kept[0][1:]][0]
+                start = kept_word_time(times, kept[0][1:])[0]
             if keys[-1] in omits:
-                end = times[kept[-1][1:]][1]
+                end = kept_word_time(times, kept[-1][1:])[1]
         out.append(replace(line, text=body, start_seconds=start, end_seconds=end))
     return out
 

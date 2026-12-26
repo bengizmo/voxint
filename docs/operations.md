@@ -1230,7 +1230,8 @@ How it is built:
   list. With `fillers=drop` the marks apply already, so adding `marks=apply`
   changes nothing. A run with no omit mark gives the same bytes with or without
   it. The editor's download menu adds `marks=apply` to its reviewed text links
-  and says how many words they leave out; the enhanced and raw variants, RTTM
+  and says how many words they leave out (a read-only viewer gets the counts
+  without the editing advice); the enhanced and raw variants, RTTM
   and translations take no marks. `/api/v1` and `voxint export` do not take
   the option. Every export without `fillers=drop` or `marks=apply` is
   unchanged, and the stored text never changes. Marks live in the append-only `segment_word_marks` table

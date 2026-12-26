@@ -75,12 +75,14 @@ const UNDO_REFETCH_TIMEOUT_MS = 10_000;
 // its undo (issue #573).
 type RelabelResult = Pick<LabelsResult, "segments" | "progress" | "undo">;
 
-/** Rewrite one of the download menu's server-rendered notes; absent off the editor page. */
-function syncMenuNote(id: string, text: string | null): void {
+/** Rewrite one of the download menu's server-rendered notes; absent off the editor page.
+ *  The note's ``data-can-edit`` (the server's role check) picks the wording. */
+function syncMenuNote(id: string, text: (canEdit: boolean) => string | null): void {
   const note = document.getElementById(id);
   if (!note) return;
-  note.textContent = text ?? "";
-  note.hidden = text === null;
+  const body = text(note.dataset.canEdit !== "false");
+  note.textContent = body ?? "";
+  note.hidden = body === null;
 }
 
 export interface MediaEditorProps {
@@ -808,8 +810,8 @@ export function MediaEditor({
     // downloads leave out; keep that note current as marks change here.
     if (!marksSnapshot) return;
     const { omitted, stale } = markedWordCounts(marksSnapshot.payload);
-    syncMenuNote("export-marks-note", downloadMarksNote(omitted));
-    syncMenuNote("export-marks-stale", staleMarksNote(stale));
+    syncMenuNote("export-marks-note", (canEdit) => downloadMarksNote(omitted, canEdit));
+    syncMenuNote("export-marks-stale", (canEdit) => staleMarksNote(stale, canEdit));
   }, [marksSnapshot]);
   const cleanupEmission = marksSnapshot?.focus === focusParentId ? marksByLine?.get(cursor) : undefined;
   const cleanupLine = emissionKey(focusParentId, current?.wordStart ?? null);

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tests.integration.test_export_menu_polish import _client, _editor, _menu, _menu_links, _read
@@ -365,8 +365,9 @@ def test_no_marks_means_no_note_and_the_same_files(
     html = _editor(client, media_id)
     menu = _menu(html)
     assert "you marked" not in menu
-    assert '<p class="text-sm" id="export-marks-note" role="note" hidden></p>' in menu
-    assert '<p class="text-sm" id="export-marks-stale" role="note" hidden></p>' in menu
+    for note in ("export-marks-note", "export-marks-stale"):
+        tag = f'<p class="text-sm" id="{note}" data-can-edit="true" role="note" hidden></p>'
+        assert tag in menu
     links = [link.replace("&amp;", "&") for link in _menu_links(html)]
     for fmt, query in MENU_TEXT_LINKS:
         href = f"/review/{run_id}/export.{fmt}?{query}&marks=apply"
@@ -571,3 +572,108 @@ def test_a_line_left_with_only_punctuation_drops_in_every_layout(
         body = client.get(f"/review/{run_id}/export.{fmt}?{query}&marks=apply").text
         assert "..." not in body and "Voice 2" not in body, (fmt, query)
         assert "Hello there." in body
+
+
+# ------------------------------------------------------------------ invariants (delta review)
+
+
+def _seed_variants(session: Session, variant: str) -> uuid.UUID:
+    """The stale fixture, plus a split piece or a whole-line speaker ruling."""
+    from voxint.adjudication.ledger import record_decision
+    from voxint.adjudication.splits import record_split
+    from voxint.db.models import Decision, Speaker
+
+    _media, run_id = _fitting_and_stale(session)
+    first = session.scalars(
+        select(TranscriptSegment).where(TranscriptSegment.pipeline_run_id == run_id)
+        .order_by(TranscriptSegment.segment_index)
+    ).first()
+    assert first is not None
+    if variant == "split":
+        record_split(session, parent=first, word_index=3, operator="test")
+    elif variant == "override":
+        ada = Speaker(display_name="Ada")
+        session.add(ada)
+        session.flush()
+        record_decision(
+            session, pipeline_run_id=run_id, diarization_label="SPEAKER_00",
+            transcript_segment_id=first.id, decision=Decision.ASSIGN, speaker_id=ada.id,
+            operator="test", idempotency_key=str(uuid.uuid4()),
+        )
+    session.commit()
+    return run_id
+
+
+@pytest.mark.parametrize("variant", ["plain", "split", "override"])
+def test_the_menu_and_every_download_agree_on_which_marks_fit(
+    session_factory: sessionmaker[Session], variant: str,
+) -> None:
+    """D1: the turn layouts decide placement from the projected pieces, the
+    segment layouts and the menu's stale count from the emission anchors. The
+    two sets must be the same, or a download would leave out a word the menu
+    calls "left in"."""
+    from voxint.adjudication.turns import load_turn_inputs, project_turns
+    from voxint.api.export_menu import export_menu_facts
+    from voxint.export.service import omit_marks, placed_keys
+
+    with session_factory() as session:
+        run_id = _seed_variants(session, variant)
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        states, spans, emissions = load_turn_inputs(session, run_id)
+        turns = project_turns(emissions, spans, states, text=TranscriptText.CORRECTED)
+        in_pieces = {
+            (a.segment_id, a.token_start, a.token_end)
+            for turn in turns for piece in turn.pieces for a in piece.anchors
+        }
+        assert in_pieces == placed_keys(emissions, TranscriptText.CORRECTED)
+        omits = omit_marks(session, run_id)
+        facts = export_menu_facts(session, run, emissions, turns, count_marks=True)
+        assert facts.stale_omits == len(omits.keys() - in_pieces) == 1
+        assert facts.marked_omits == len(omits.keys() & in_pieces)
+
+
+@pytest.mark.parametrize("variant", ["plain", "split", "override"])
+def test_every_word_anchor_has_its_word_unit_time(
+    session_factory: sessionmaker[Session], variant: str,
+) -> None:
+    """D3: the edge-time narrowing reads a word unit's time by the anchor's
+    token range. Pin that every anchor of a word-timed line has one."""
+    from voxint.adjudication.attribution import walk_attributions
+    from voxint.adjudication.turns import emission_anchors, word_unit_times
+
+    with session_factory() as session:
+        run_id = _seed_variants(session, variant)
+        timed = 0
+        for emission in walk_attributions(session, run_id):
+            times = word_unit_times(emission)
+            if not times:
+                continue
+            timed += 1
+            for text in TranscriptText:
+                for anchor in emission_anchors(emission, text=text).anchors:
+                    assert (anchor.token_start, anchor.token_end) in times
+        assert timed >= 1
+
+
+def test_a_missing_word_time_is_a_clear_error() -> None:
+    from voxint.export.service import kept_word_time
+
+    with pytest.raises(RuntimeError, match="no word timing for tokens 2-3"):
+        kept_word_time({(0, 1): (0.0, 1.0)}, (2, 3))
+
+
+def test_a_viewer_menu_gives_no_editing_advice(
+    session_factory: sessionmaker[Session], tmp_path: Path,
+) -> None:
+    """D2: a read-only viewer has no Clear button and marks nothing, so the
+    notes say what the files hold and nothing else."""
+    from tests.integration.test_editor_ux_batch3 import _viewer_client
+
+    with session_factory() as session:
+        media_id, _run_id = _fitting_and_stale(session)
+    menu = " ".join(_menu(_editor(_viewer_client(session_factory, tmp_path), media_id)).split())
+    assert "Downloads leave out 1 marked word." in menu
+    assert "1 marked word no longer matches its line, so it is left in." in menu
+    assert "Press Clear" not in menu and "you marked" not in menu
+    assert 'data-can-edit="false"' in menu

@@ -99,12 +99,21 @@ export function markedWordCounts(payload: WordMarksPayload): { omitted: number; 
   };
 }
 // The download menu's two notes, worded as fragments/export_menu.html renders them.
-export function downloadMarksNote(omitted: number): string | null {
+// ``canEdit`` false (a read-only viewer) drops "you marked" and the Clear advice.
+export function downloadMarksNote(omitted: number, canEdit = true): string | null {
   if (omitted <= 0) return null;
-  return `Downloads leave out ${omitted} ${omitted === 1 ? "word" : "words"} you marked.`;
+  const words = omitted === 1 ? "word" : "words";
+  return canEdit
+    ? `Downloads leave out ${omitted} ${words} you marked.`
+    : `Downloads leave out ${omitted} marked ${words}.`;
 }
-export function staleMarksNote(stale: number): string | null {
+export function staleMarksNote(stale: number, canEdit = true): string | null {
   if (stale <= 0) return null;
+  if (!canEdit) {
+    return stale === 1
+      ? "1 marked word no longer matches its line, so it is left in."
+      : `${stale} marked words no longer match their lines, so they are left in.`;
+  }
   return stale === 1
     ? "1 word you marked no longer matches its line, so it is left in. Press Clear on that line, then mark the word again."
     : `${stale} words you marked no longer match their lines, so they are left in. Press Clear on those lines, then mark the words again.`;
