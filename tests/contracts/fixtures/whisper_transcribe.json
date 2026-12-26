@@ -19,7 +19,8 @@
         "confidence": 0.95,
         "suspect": false,
         "suspect_score": null,
-        "suspect_span": null
+        "suspect_span": null,
+        "word_count": 1
       },
       {
         "start_seconds": 7.4,
@@ -28,7 +29,8 @@
         "confidence": 0.41,
         "suspect": true,
         "suspect_score": 1.0,
-        "suspect_span": "class class class class class"
+        "suspect_span": "class class class class class",
+        "word_count": 0
       }
     ],
     "words": [

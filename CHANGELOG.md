@@ -168,6 +168,24 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   (requested and used batch size, attempts, and the first attempt's error
   and time on a retry), stored on the transcribe attempt's stage metrics
   under `asr_batching`. No migration.
+- **Lines next to an overlapping segment keep their word timings** (#832).
+  On the batched path, whisper segments can overlap in time, and a word in the
+  overlap could be placed in the wrong segment. Neither line then had usable
+  word timings, which blocked clean-up anchoring, word marks and word-level
+  splits on 10 of 359 lines (about 3%) across 20 English test recordings, all
+  of them next to an overlap. Each segment in the
+  whisper response now carries an additive `word_count`, the number of entries
+  it added to the flat `words` list, and the transcribe stage cuts the list by
+  those counts, so every segment gets exactly the words whisper produced for
+  it. Nothing else in the response changes (words, text, timings, contract
+  `v1`, `decode_config_hash`). This applies to every new transcription; on the
+  same recordings no other line's words changed.
+  With a whisper service older than this release, words are placed by time
+  as before. Counts that do not add up fail the transcribe stage with
+  **transcription service sent inconsistent word timings** instead of
+  quietly falling back. The method used is stored on the transcribe attempt's
+  stage metrics under `asr_word_partition`. Stored runs are not changed. No
+  migration.
 
 - **Adding media from Home takes one click**. Home's **+ Add media** and
   **Upload a recording** buttons (and the Runs page's **+ Add media**) open

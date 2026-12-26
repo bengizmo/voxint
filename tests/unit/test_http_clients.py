@@ -796,3 +796,61 @@ def test_transcribe_malformed_batching_is_dropped_not_fatal(
     assert result.batching is None
     assert result.segments[0].text == "hi"
     assert "ignoring unrecognised whisper batching provenance" in caplog.text
+
+
+# ------------------------------------------- segment word counts (#832)
+
+
+def _word_count_body(*counts: object) -> dict[str, object]:
+    segments: list[dict[str, object]] = []
+    for i, count in enumerate(counts):
+        segment: dict[str, object] = {
+            "start_seconds": float(i),
+            "end_seconds": float(i + 1),
+            "text": "hi",
+        }
+        if count != "absent":
+            segment["word_count"] = count
+        segments.append(segment)
+    return {"language": "en", "segments": segments, "words": []}
+
+
+def test_transcribe_maps_segment_word_counts() -> None:
+    client = make_client(
+        HttpASRClient, lambda r: httpx.Response(200, json=_word_count_body(2, 0, 5))
+    )
+    assert [s.word_count for s in client.transcribe(AUDIO).segments] == [2, 0, 5]
+
+
+@pytest.mark.parametrize("shape", ["absent", None])
+def test_transcribe_missing_word_count_maps_to_none(shape: object) -> None:
+    # Absent: a service older than #832. The stage decides what a partial set
+    # of counts means; the client only reports what each segment carried.
+    client = make_client(
+        HttpASRClient, lambda r: httpx.Response(200, json=_word_count_body(shape, 3))
+    )
+    assert [s.word_count for s in client.transcribe(AUDIO).segments] == [None, 3]
+
+
+@pytest.mark.parametrize("bad", [-1, 1.0, 2.5, "3", True, False, [1], {"n": 1}])
+def test_transcribe_malformed_word_count_raises_protocol_error(bad: object) -> None:
+    # Loud, never dropped: dropping a count would quietly send the run back to
+    # time-based word placement.
+    client = make_client(
+        HttpASRClient, lambda r: httpx.Response(200, json=_word_count_body(bad))
+    )
+    with pytest.raises(ProtocolError, match="word_count"):
+        client.transcribe(AUDIO)
+
+
+def test_malformed_word_count_error_gets_the_plain_console_label() -> None:
+    from voxint.api.presentation import normalize_error
+
+    client = make_client(
+        HttpASRClient, lambda r: httpx.Response(200, json=_word_count_body(2.5))
+    )
+    with pytest.raises(ProtocolError) as caught:
+        client.transcribe(AUDIO)
+    shown = normalize_error(f"protocol_violation: {caught.value}")
+    assert shown is not None
+    assert shown.label == "transcription service sent inconsistent word timings"
