@@ -186,11 +186,26 @@ describe("withUnnamedVoices (#872)", () => {
     expect(unnamedVoiceLabel("jordan")).toBeNull();
   });
 
-  it("leaves out a voice with too little speech to save as a person (review M2)", () => {
-    const short = state({ label: "SPEAKER_05", displayName: "Voice 6", matchDecision: "ineligible" });
-    const result = withUnnamedVoices(groups, [...states, short]);
-    expect(result[0].speakers.map((s) => s.id)).toEqual(["jordan", "voice:SPEAKER_01"]);
+  // Only the reasons naming would refuse hide a voice (delta H1): the matcher
+  // marks a voice ineligible for other reasons that naming never checks.
+  it.each([
+    ["no_roster", "a fresh install with nobody saved yet"],
+    ["too_few_turns", "one short turn inside another voice's line"],
+    ["too_little_speech", "under the matcher's minimum seconds"],
+  ])("lists an ineligible voice whose reason is %s (%s)", (matchReason) => {
+    const voice = state({ label: "SPEAKER_05", displayName: "Voice 6", matchDecision: "ineligible", matchReason });
+    const result = withUnnamedVoices(groups, [voice]);
+    expect(result[0].speakers.map((s) => s.id)).toEqual(["jordan", "voice:SPEAKER_05"]);
   });
+
+  it.each(["no_eligible_turns", "degenerate_centroid"])(
+    "leaves out a voice naming would refuse (%s)",
+    (matchReason) => {
+      const voice = state({ label: "SPEAKER_05", displayName: "Voice 6", matchDecision: "ineligible", matchReason });
+      expect(withUnnamedVoices(groups, [...states, voice])[0].speakers.map((s) => s.id))
+        .toEqual(["jordan", "voice:SPEAKER_01"]);
+    },
+  );
 
   it("adds the heading when the recording has no named people yet", () => {
     const result = withUnnamedVoices([groups[1]], [states[1]]);

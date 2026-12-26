@@ -109,3 +109,23 @@ describe("PiecePicker keyboard focus (review M3)", () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger()));
   });
 });
+
+describe("PiecePicker while a name is being saved (delta L1)", () => {
+  it("keeps the form open: Escape is ignored and Cancel is off until the write ends", async () => {
+    let finish: (ok: boolean) => void = () => {};
+    renderPicker(vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; })));
+    fireEvent.click(screen.getByRole("option", { name: "Voice 2 (no name yet)" }));
+    const box = () => screen.getByLabelText("Name Voice 2 to give it this piece");
+    fireEvent.change(box(), { target: { value: "Bob" } });
+    fireEvent.click(screen.getByRole("button", { name: "Name and give this piece" }));
+    fireEvent.keyDown(box(), { key: "Escape" });
+    expect(box()).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(true);
+    finish(false);
+    await waitFor(() => expect(
+      (screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled,
+    ).toBe(false));
+    fireEvent.keyDown(box(), { key: "Escape" });
+    expect(screen.queryByLabelText("Name Voice 2 to give it this piece")).toBeNull();
+  });
+});

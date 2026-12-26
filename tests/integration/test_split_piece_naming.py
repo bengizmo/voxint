@@ -153,3 +153,55 @@ def test_naming_a_voice_with_too_little_speech_says_what_to_do(
         "This voice has too little clear speech to save as a new person. "
         "Choose someone already named instead."
     )
+
+
+def test_only_voices_naming_refuses_carry_those_reasons_on_a_fresh_install(
+    client: TestClient,  # noqa: F811
+    session_factory: sessionmaker[Session],
+) -> None:
+    # The piece menu hides a voice when its match reason is no_eligible_turns
+    # or degenerate_centroid, and lists every other unnamed voice (delta H1).
+    # Pin that split against the real matcher and the real naming path: with
+    # an empty roster, a voice ruled ineligible for no_roster or too_few_turns
+    # can still be named; a voice with no eligible turns can't.
+    from voxint.speakers.matching import (
+        MatchingGates,
+        evaluate_run,
+        replace_run_match_candidates,
+    )
+
+    run, _seg = _seed(session_factory)
+    with session_factory() as s:
+        # SPEAKER_01 gets a second turn: two turns, 8 s, so only the empty
+        # roster stops the match. SPEAKER_02 has one short turn. SPEAKER_03
+        # has only a skipped turn, so no voice sample at all.
+        extra = [
+            ("SPEAKER_01", 13.0, 17.0, unit(1)),
+            ("SPEAKER_02", 17.0, 18.0, unit(2)),
+            ("SPEAKER_03", 18.0, 18.5, None),
+        ]
+        for index, (label, start, end, vector) in enumerate(extra, start=2):
+            s.add(DiarizationTurn(
+                pipeline_run_id=run, turn_index=index, start_seconds=start, end_seconds=end,
+                label=label, embedding=vector, embedding_space=SPACE if vector else None,
+                skip_reason=None if vector else "too_short",
+            ))
+        s.flush()
+        replace_run_match_candidates(s, run, tuple(evaluate_run(s, run, MatchingGates())))
+        s.commit()
+    token = claim_token(client, run)
+    labels = client.get(f"/review/{run}/labels", params={"token": token}, headers=JSON).json()
+    reasons = {ls["label"]: (ls["matchDecision"], ls["matchReason"]) for ls in labels["labels"]}
+    assert reasons["SPEAKER_01"] == ("ineligible", "no_roster")
+    assert reasons["SPEAKER_02"] == ("ineligible", "too_few_turns")
+    assert reasons["SPEAKER_03"] == ("ineligible", "no_eligible_turns")
+    for label, name in [("SPEAKER_01", "Bob"), ("SPEAKER_02", "Cara")]:
+        named = client.post(
+            f"/review/{run}/labels/{label}/name", data=_form(token, display_name=name), headers=JSON
+        )
+        assert named.status_code == 200, (label, named.text)
+    refused = client.post(
+        f"/review/{run}/labels/SPEAKER_03/name", data=_form(token, display_name="Dee"), headers=JSON
+    )
+    assert refused.status_code == 400
+    assert refused.json()["detail"].startswith("This voice has too little clear speech")

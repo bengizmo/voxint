@@ -1031,9 +1031,10 @@ export function MediaEditor({
   // Write the line's text: `submitted` is the new correction ("" reverts to
   // the words as first heard). The box takes the saved text only while it
   // still shows `shown`, so typing that went on during the write is kept.
-  const writeText = useCallback(async (submitted: string, shown: string) => {
-    if (current?.segmentId == null || busyRef.current) return;
-    if (siblingCount(segments, current.sourceSegmentId) > 1) return;
+  // True when the text was written.
+  const writeText = useCallback(async (submitted: string, shown: string): Promise<boolean> => {
+    if (current?.segmentId == null || busyRef.current) return false;
+    if (siblingCount(segments, current.sourceSegmentId) > 1) return false;
     busyRef.current = true;
     setBusy(true);
     setError(null);
@@ -1044,7 +1045,7 @@ export function MediaEditor({
         `/review/${runId}/segments/${segmentId}/text`,
         { text: submitted },
       );
-      if (!result) return;
+      if (!result) return false;
       // Navigation stays live during a save, so touch the box only if it still
       // shows this line. Show what was saved unless the operator typed on: the
       // server can return other text than was typed (an empty box reverts to
@@ -1062,23 +1063,23 @@ export function MediaEditor({
       applyResult(index, result, { supersedeProvenance: true });
       void reloadAnnotationsRef.current?.();
       void refreshMarksRef.current();
+      return true;
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
   }, [current, cursor, postJson, runId, applyResult, segments, busyRef, setBusy]);
-  const saveEdit = useCallback(
-    () => writeText(editText, editText),
-    [writeText, editText],
-  );
+  const saveEdit = useCallback(async () => {
+    await writeText(editText, editText);
+  }, [writeText, editText]);
   // "Undo my edit so I can split" (#872): clear only the line's correction,
   // the same revert as saving an empty box. Split mode then reloads the words.
   // The button goes once the edit is undone, so focus moves to the split
   // status line instead of dropping to the page (review M3).
   const splitStatusRef = useRef<HTMLParagraphElement>(null);
   const undoEditForSplit = useCallback(async () => {
-    await writeText("", current?.text ?? "");
-    splitStatusRef.current?.focus();
+    // Only after a write: a refusal keeps the button, and focus on it.
+    if (await writeText("", current?.text ?? "")) splitStatusRef.current?.focus();
   }, [writeText, current?.text]);
 
   const splitAt = useCallback(

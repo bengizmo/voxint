@@ -1586,6 +1586,19 @@ describe("a line whose words were edited (#872)", () => {
     expect(await screen.findByText(/A clean-up mark on a word that changes back is cleared too\./)).toBeTruthy();
   });
 
+  it("leaves focus on the button when the undo wrote nothing (delta L2)", async () => {
+    setup({ turns, segments: edited });
+    apiFetch
+      .mockResolvedValueOnce({ json: async () => blocked } as unknown as Response)
+      .mockRejectedValueOnce(new ApiError(500, "the server could not save"));
+    act(() => rail.props?.onSplitVoiceLine?.("VOICE/B"));
+    const undo = await screen.findByRole("button", { name: "Undo my edit so I can split" });
+    undo.focus();
+    fireEvent.click(undo);
+    expect(await screen.findByText(/could not save/)).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Undo my edit so I can split" }));
+  });
+
   it("does not offer the undo when something else blocks the split", async () => {
     setup({ turns, segments: edited });
     apiFetch.mockResolvedValueOnce({

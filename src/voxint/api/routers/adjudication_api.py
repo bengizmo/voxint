@@ -275,9 +275,6 @@ router = APIRouter(dependencies=[Depends(require_onboarded)])
 # the claim. The value is opaque; only presence + "claim" matters to the client.
 _CLAIM_CONFLICT_HEADERS = {"X-Voxint-Conflict": "claim"}
 
-# Why an edited line can't be split, in the console's words (#872). Split cuts
-# at the stored word timings, which match the words as first heard; an edit's
-# free-form text can't be divided across them.
 # Why a voice can't be named as a new person, in the console's words (#872):
 # naming needs a voice sample, and short or overlapped turns give none.
 TOO_LITTLE_SPEECH_REASON = (
@@ -285,6 +282,9 @@ TOO_LITTLE_SPEECH_REASON = (
     "Choose someone already named instead."
 )
 
+# Why an edited line can't be split, in the console's words (#872). Split cuts
+# at the stored word timings, which match the words as first heard; an edit's
+# free-form text can't be divided across them.
 EDITED_LINE_SPLIT_REASON = (
     "You changed the words in this line. Split cuts the line at the words as "
     "they were first heard, so undo your edit before you split it."

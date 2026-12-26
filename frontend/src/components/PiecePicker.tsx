@@ -89,14 +89,15 @@ export function PiecePicker({ seg, speakers, groups, busy, onReassign, onNameVoi
             event.stopPropagation();
             if (event.key === "Escape") {
               event.preventDefault();
-              close();
+              // A name being saved still lands; closing now would hide it.
+              if (!sending) close();
             }
           }}
         />{" "}
         <button type="submit" className="text-sm" disabled={sending || busy || !name.trim()}>
           Name and give this piece
         </button>{" "}
-        <button type="button" className="text-sm secondary" onClick={close}>
+        <button type="button" className="text-sm secondary" onClick={close} disabled={sending}>
           Cancel
         </button>
       </form>

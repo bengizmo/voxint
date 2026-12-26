@@ -1797,8 +1797,11 @@ survives a later whole-label decision and, because it is append-only, an
 word-range reassignment takes precedence over a whole-segment reassignment,
 which takes precedence over the label. A piece's speaker is always a roster
 identity, so the console also lists this recording's unresolved voices in the
-piece's picker ("Voice 2 (no name yet)"), except a voice whose match decision
-was `ineligible`, which has no voice sample to save. Choosing one names the voice through
+piece's picker ("Voice 2 (no name yet)"), except a voice whose `matchReason` is
+`no_eligible_turns` or `degenerate_centroid`: it has no voice sample to save, so
+naming would be refused. The matcher's other ineligible reasons (`no_roster`,
+`too_few_turns`, `too_little_speech`) are its own gates and do not block naming,
+so those voices are listed, including every voice on a fresh install. Choosing one names the voice through
 the shared naming path (`GET .../labels/{label}/name-plan`, then
 `POST .../labels/{label}/name`) and then posts the piece's `/relabel` with the
 new speaker id. These are two ledger writes with separate undos; the console's
