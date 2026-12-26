@@ -605,8 +605,11 @@ def test_agent_loader_exports_the_env_file_verbatim(
         assert seen["VOXINT_PASSWORD"] == "p$w'd\"x`y`\\z"
     # Nothing beyond the env file except what sh itself sets, plus the
     # LC_CTYPE that Python's own PEP 538 locale coercion adds to its environ
-    # when it starts under the C locale (the printer, not the loader).
-    assert set(seen) - set(expected) <= {"PWD", "SHLVL", "_", "OLDPWD", "LC_CTYPE"}
+    # when it starts under the C locale (the printer, not the loader), and
+    # the __CF_USER_TEXT_ENCODING that macOS gives every process.
+    assert set(seen) - set(expected) <= {
+        "PWD", "SHLVL", "_", "OLDPWD", "LC_CTYPE", "__CF_USER_TEXT_ENCODING"
+    }
 
 
 @pytest.mark.parametrize("shell", SHELLS, ids=["sh", "bash-posix"])
