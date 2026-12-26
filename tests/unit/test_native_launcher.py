@@ -3683,3 +3683,50 @@ def test_restart_state_reports_unmigrated_code(tmp_path: Path, stamp: str) -> No
     proc = run_lib(tmp_path, 'restart_state "" postgres api worker beat')
     assert proc.stdout == "ok\n"
     assert run_lib(tmp_path, "migrations_current").returncode == 0
+
+
+# --------------------------------------------------------------------------- #
+# The model tier's macOS floor is checked before any Homebrew work (#860)
+# --------------------------------------------------------------------------- #
+def _model_tier_check(
+    home: Path, version: str, with_models: str
+) -> subprocess.CompletedProcess[str]:
+    # The check runs the metal launcher in a child bash, so the sw_vers stub
+    # must be an exported function to reach it.
+    script = (
+        f'sw_vers() {{ printf "{version}\\n"; }}\n'
+        "export -f sw_vers\n"
+        f"NATIVE_WITH_MODELS={with_models}\n"
+        "require_model_tier_macos && echo OK"
+    )
+    return run_lib(home, script)
+
+
+def test_native_refuses_an_old_macos_before_setup_when_models_are_delegated(
+    tmp_path: Path,
+) -> None:
+    proc = _model_tier_check(tmp_path, "13.7.8", "1")
+    assert proc.returncode == 1
+    assert "OK" not in proc.stdout
+    assert "the metal tier needs macOS 14 or later (this Mac runs macOS 13.7.8)" in proc.stderr
+
+
+def test_native_accepts_a_supported_macos(tmp_path: Path) -> None:
+    proc = _model_tier_check(tmp_path, "15.1", "1")
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "OK"
+
+
+def test_native_skips_the_model_tier_check_with_no_models(tmp_path: Path) -> None:
+    proc = _model_tier_check(tmp_path, "13.7.8", "0")
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "OK"
+
+
+def test_native_require_macos_calls_the_model_tier_check() -> None:
+    # require_macos returns early in library mode, so pin the call itself.
+    text = (REAL_REPO / "scripts" / "native" / "voxint-native.sh").read_text()
+    body = text.split("require_macos() {", 1)[1].split("\n}\n", 1)[0]
+    lines = [line.strip() for line in body.splitlines()]
+    assert lines[-1] == "require_model_tier_macos"
+    assert lines.index('[ "${VOXINT_NATIVE_LIB:-}" = "1" ] && return 0') < len(lines) - 1

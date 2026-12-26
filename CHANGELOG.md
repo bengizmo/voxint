@@ -37,6 +37,27 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   takes its fingerprint as `naming_expected`; a stale or missing one is a 409
   marked `X-Voxint-Conflict: naming-plan` carrying the fresh plan, or a null
   plan when the merge would rename no voice now.
+
+- **The Mac (metal tier) whisper install pins its speech-detection, decode
+  and tokenizer libraries** (#860). Its environment now pins onnxruntime
+  1.32.0, av 18.1.1 and tokenizers 0.23.3 beside ctranslate2, the versions the
+  macOS test lane measured. They used to resolve on your Mac at install time, so
+  two installs a week apart could get different builds. The metal tier now
+  says up front that it needs macOS 14 or later: on macOS 13, setup used to stop
+  partway through, trying to build av from source.
+- **`voxint speakers name` refuses a name that would mean two voices** (#846).
+  An unnamed voice shows a `Voice N` name from its label number, and Voxint
+  also numbers the voices it saves, so one recording can show `Voice 2` twice.
+  Naming a voice the `Voice 2` it already showed joined it to the unrelated
+  saved `Voice 2` from another recording; naming a voice what another unnamed
+  voice showed, or another voice's label, made two voices read the same; a
+  placeholder rename with `--everywhere` could do the same in another
+  recording; a name that differed only in letter case split a voice off from
+  its person; and a label such as `SPEAKER_01` was taken as the label even
+  when another voice was shown under that name. Each is now refused with
+  nothing written, and the message says what to type instead. Naming a voice
+  after a person another voice already shows still assigns it to that person,
+  and naming a voice with the name it already shows still changes nothing.
 - **The Speakers page and the editor now agree on which voices are unnamed.**
   The Speakers page put any voice called "Voice" plus a number under
   **Waiting for a name**, even one a person created or renamed to that name,

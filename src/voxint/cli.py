@@ -1734,6 +1734,7 @@ def _speakers_name(args: argparse.Namespace) -> int:
         list_voices,
         name_label,
         plan_naming,
+        refuse_ambiguous_name,
         resolve_voice,
     )
     from voxint.adjudication.resolver import label_states
@@ -1776,8 +1777,10 @@ def _speakers_name(args: argparse.Namespace) -> int:
                 require_unclaimed(session, args.run_id)
             except ClaimUnavailableError as exc:
                 raise NamingError(str(exc)) from exc
-            state = resolve_voice(label_states(session, args.run_id), args.voice)
+            states = label_states(session, args.run_id)
+            state = resolve_voice(states, args.voice)
             plan = plan_naming(session, args.run_id, state.label, args.name, existing="assign")
+            refuse_ambiguous_name(session, states, state, plan)
             if plan.needs_confirmation and not args.everywhere:
                 session.rollback()
                 if as_json:

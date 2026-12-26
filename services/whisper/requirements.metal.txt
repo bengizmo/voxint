@@ -20,6 +20,17 @@ pydantic==2.5.0
 # faster-whisper 1.2.x: BatchedInferencePipeline + built-in Silero VAD
 faster-whisper==1.2.1
 ctranslate2==4.8.1
+# The other libraries under faster-whisper that produce numbers: onnxruntime
+# runs the Silero VAD, av decodes and resamples, tokenizers builds the prompt.
+# This venv resolves on the user's Mac at install time, so unpinned they moved
+# with the install date (#860). These are the versions Gate M measured on
+# macOS 15, and the CPU image's Python 3.11 set. onnxruntime 1.24+ and av 16+
+# ship arm64 wheels for macOS 14 and later only, so the launcher refuses an
+# older macOS up front. A change here is a numerics change: run Gate M
+# (docs/gpu-contracts.md) first.
+onnxruntime==1.32.0
+av==18.1.1
+tokenizers==0.23.3
 # Same numpy as the CUDA/CPU images — the rocm flavor's 1.26.4 exemption is
 # py3.12-only and does not apply to this py3.11 venv.
 numpy==1.24.3

@@ -226,7 +226,9 @@ speaker separation can use the Apple GPU. This tier needs **Docker Desktop**
 specifically: Colima, OrbStack, and plain `dockerd` can't route the containers to
 the native services (they break the `host.docker.internal` loopback). It also needs
 **[Homebrew](https://brew.sh) and [`uv`](https://docs.astral.sh/uv/)**
-(`brew install uv`) for the native model environments.
+(`brew install uv`) for the native model environments, and **macOS 14 or
+later**: the speech-detection and audio-decode libraries it installs have no
+builds for older versions.
 
 ```bash
 ./scripts/install.sh                   # choose the [M]etal tier

@@ -56,6 +56,7 @@ from voxint.adjudication.ledger import (
 )
 from voxint.adjudication.resolver import (
     LabelState,
+    Resolution,
     effective_decisions,
     label_states,
     newest_in_scope,
@@ -134,22 +135,122 @@ def resolve_voice(states: list[LabelState], voice: str) -> LabelState:
 
     Exact case never short-circuits: "Voice 7" and "voice 7" both refuse when
     two voices read "Voice 7" in any casing, and the refusal lists every voice
-    by label so the operator can name one unambiguously.
+    by label so the operator can name one unambiguously. Neither does a label:
+    "SPEAKER_01" refuses when another voice is shown under that name.
     """
-    for state in states:
-        if state.label == voice:
-            return state
     folded = voice.casefold()
-    matches = [s for s in states if label_display_name(s, s.label).casefold() == folded]
+    matches = [s for s in states if s.label == voice]
+    matches += [
+        s
+        for s in states
+        if s.label != voice and label_display_name(s, s.label).casefold() == folded
+    ]
     if len(matches) == 1:
         return matches[0]
     voices = ", ".join(f'{s.label} "{label_display_name(s, s.label)}"' for s in states)
+    if matches and any(s.label == voice for s in matches):
+        others = ", ".join(s.label for s in matches if s.label != voice)
+        raise NamingError(
+            f"ambiguous voice {voice!r}: it is a label, and {others} is shown under "
+            f"that name too; rename {others} first, then name {voice}; voices: {voices}"
+        )
     if matches:
         raise NamingError(
             f"ambiguous voice {voice!r}: {len(matches)} voices are called that; "
             f"name one by its label instead; voices: {voices}"
         )
     raise NamingError(f"unknown voice {voice!r}; voices: {voices}")
+
+
+def _shown_speaker_id(state: LabelState) -> uuid.UUID | None:
+    """The roster speaker whose name ``state`` shows, or None when it shows a
+    name built from its label number (see ``label_display_name``)."""
+    if state.speaker_name and state.resolution in (
+        Resolution.HUMAN_ASSIGN,
+        Resolution.GROUNDED_COSINE,
+        Resolution.AUTO_ENROLL,
+    ):
+        return state.speaker_id
+    return None
+
+
+def refuse_ambiguous_name(
+    session: Session, states: list[LabelState], target: LabelState, plan: "NamingPlan"
+) -> None:
+    """Refuse a naming that would leave two voices reading the same while
+    meaning different ones (#846). Call it with the plan the write will apply.
+
+    A no-op passes untouched, and naming a voice after a person another voice
+    already shows still joins them (two labels can be one person). Refused:
+    a name that is another voice's label; a name another voice shows without
+    being that saved speaker, such as an unnamed voice's label-number name; a
+    name that matches another voice's only in letter case; a name the target
+    shows only from its label number (that is not a name yet, and a saved
+    voice from another recording may already be called that); and a rename
+    that would clash in any other recording it reaches.
+    """
+    if plan.action == "noop":
+        return
+    name = plan.name
+    folded = name.casefold()
+    owner = _owner(session, name, lock=False)
+    owner_id = owner.id if owner is not None and is_active(owner) else None
+    for state in states:
+        if state.label != target.label and state.label.casefold() == folded:
+            raise NamingError(
+                f'"{name}" is the label of another voice in this recording; '
+                "give this voice a different name"
+            )
+    for state in states:
+        shown_name = label_display_name(state, state.label)
+        if shown_name.casefold() != folded:
+            continue
+        shown = _shown_speaker_id(state)
+        if state.label == target.label:
+            if shown is None:
+                joined = (
+                    f'; a saved voice is already called "{name}", so naming it that '
+                    "would join the two"
+                    if owner_id is not None
+                    else ""
+                )
+                raise NamingError(
+                    f'{target.label} only shows "{shown_name}" from its label number, '
+                    f"which is not a name yet{joined}. Give this voice a person's name"
+                )
+            raise NamingError(
+                f'{target.label} already shows "{shown_name}"; type it exactly as shown '
+                "to keep it, or give this voice a different name"
+            )
+        if shown is not None and shown == owner_id and shown_name == name:
+            continue
+        if shown is not None and shown_name != name:
+            raise NamingError(
+                f'{state.label} shows "{shown_name}"; to name this voice the same '
+                "person, type the name exactly as shown"
+            )
+        raise NamingError(
+            f'"{name}" already means another voice in this recording '
+            f"({state.label}); give this voice a different name"
+        )
+    if plan.action == "rename" and plan.speaker_id is not None:
+        renamed = alias_ids(session, plan.speaker_id)
+        for other in plan.others:
+            for state in label_states(session, other.run_id):
+                if state.label.casefold() == folded:
+                    raise NamingError(
+                        f'"{name}" is the label of a voice in "{other.title}" '
+                        f"({other.run_id}), which this rename reaches; give this voice "
+                        "a different name"
+                    )
+                if label_display_name(state, state.label).casefold() != folded:
+                    continue
+                if _shown_speaker_id(state) in renamed:
+                    continue
+                raise NamingError(
+                    f'renaming it "{name}" would make two voices read "{name}" in '
+                    f'"{other.title}" ({other.run_id}); give this voice a different name'
+                )
 
 
 def _other_runs(session: Session, run_id: uuid.UUID, speaker_id: uuid.UUID) -> int:
