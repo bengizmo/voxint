@@ -572,7 +572,7 @@ it("keeps the download menu's marked-words note current (#872)", async () => {
     const stale = document.getElementById("export-marks-stale")!;
     await waitFor(() => expect(stale.hidden).toBe(false));
     expect(stale.textContent).toBe(
-      "1 word you marked no longer matches its line. Clear the mark in Clean up before you download.",
+      "1 word you marked no longer matches its line, so it is left in. Open the line to mark it again.",
     );
     expect(note.hidden).toBe(true);
     await enter();

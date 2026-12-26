@@ -34,8 +34,8 @@
    which leaves out the words marked Omit and nothing else (auto-detected
    fillers stay); with no Omit mark the file is the same as without it, so a
    mark made after the page loaded still applies. The two notes say how many
-   words that is, and that a mark the reviewed text can no longer place stops
-   those downloads (409) until it is cleared. They are rendered from `facts`
+   words that is, and that a mark the reviewed text can no longer place is
+   skipped, so its word stays in the files. They are rendered from `facts`
    and kept current by the editor island (`#export-marks-note`,
    `#export-marks-stale`; frontend/src/lib/word-marks.ts writes the same
    words). The raw and enhanced variants, RTTM and translations take no marks.
@@ -79,9 +79,9 @@
       </p>
       <p class="text-sm" id="export-marks-stale" role="note"{% if not stale %} hidden{% endif %}>
         {%- if stale == 1 -%}
-        1 word you marked no longer matches its line. Clear the mark in Clean up before you download.
+        1 word you marked no longer matches its line, so it is left in. Open the line to mark it again.
         {%- elif stale -%}
-        {{ stale }} words you marked no longer match their lines. Clear the marks in Clean up before you download.
+        {{ stale }} words you marked no longer match their lines, so they are left in. Open the lines to mark them again.
         {%- endif -%}
       </p>
       {% endif %}<p class="my-1">

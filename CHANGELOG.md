@@ -28,8 +28,8 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   timed transcript, both Markdown files, the subtitles and the data file)
   leave out your marked words and nothing else, and the menu says how many:
   "Downloads leave out 1 word you marked." A line you left out entirely is
-  dropped. If a mark no longer fits its line, the menu says so and the
-  downloads stop until you clear it. The console export routes gain
+  dropped. A mark that no longer fits its line is skipped, so that word stays
+  in, and the menu says so. The console export routes gain
   `marks=apply` for this; without it every export, from the console, the API
   or the command line, is unchanged. Details in `docs/operations.md`.
 - **A suggested match from another recording no longer reads as this

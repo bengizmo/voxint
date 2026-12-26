@@ -1250,9 +1250,10 @@ How it is built:
     the clean-up marks on segments at 1:05. Clear the marks in the review
     console, or export with fillers kept." The times read like the console's
     (`m:ss`, or `h:mm:ss` from an hour). The console lists such a stale mark
-    on its line with **Clear**. `marks=apply` refuses an omit mark it cannot
-    place the same way (409), ending "or export without your marks.", and the
-    editor's download menu says how many such marks there are.
+    on its line with **Clear**. `marks=apply` never refuses: it skips an omit
+    mark the requested text cannot place, so that word stays in the file, and
+    applies the marks that still fit. The editor's download menu says how many
+    marks were skipped.
   - Effective marks count as editorial work in every restart warning.
 
   | Route | Purpose |

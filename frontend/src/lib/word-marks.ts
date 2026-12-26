@@ -90,7 +90,7 @@ export function marksClearedNotice(count: number): string | null {
 }
 
 /** How many words the editor's downloads leave out (placed Omit marks) and how
- *  many Omit marks the reviewed text can no longer place, which stop them (#872). */
+ *  many Omit marks the reviewed text can no longer place, which they skip (#872). */
 export function markedWordCounts(payload: WordMarksPayload): { omitted: number; stale: number } {
   return {
     omitted: payload.emissions.reduce(
@@ -106,8 +106,8 @@ export function downloadMarksNote(omitted: number): string | null {
 export function staleMarksNote(stale: number): string | null {
   if (stale <= 0) return null;
   return stale === 1
-    ? "1 word you marked no longer matches its line. Clear the mark in Clean up before you download."
-    : `${stale} words you marked no longer match their lines. Clear the marks in Clean up before you download.`;
+    ? "1 word you marked no longer matches its line, so it is left in. Open the line to mark it again."
+    : `${stale} words you marked no longer match their lines, so they are left in. Open the lines to mark them again.`;
 }
 
 // Request order, not lexicographic version order, governs adoption. Versions are

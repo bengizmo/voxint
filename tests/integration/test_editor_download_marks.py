@@ -8,7 +8,6 @@ parameter every export is byte-identical to before, on the console, the public
 API and the CLI.
 """
 
-import re
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -32,6 +31,7 @@ from voxint.db.models import (
     WordMarkAction,
 )
 from voxint.export import TranscriptFormat
+from voxint.export.filler_lists import DEFAULT_FILLER_LIST
 from voxint.export.service import (
     TxtProfile,
     WordMarkPlacementError,
@@ -244,30 +244,63 @@ def test_marks_option_refusals(
     assert response.json()["detail"] == detail
 
 
+STALE_SECOND = "Right then, folks, see you all next week."
+
+
+def _fitting_and_stale(session: Session) -> tuple[uuid.UUID, uuid.UUID]:
+    """One Omit mark that fits ("basically," in the first line) and one that no
+    longer does: the second line was rewritten after "Right" was marked."""
+    media_id, run_id, (first, second) = _seed(session)
+    mark(session, run_id, first, 1, WordMarkAction.OMIT)
+    mark(session, run_id, second, 0, WordMarkAction.OMIT)
+    segment = session.get(TranscriptSegment, second)
+    assert segment is not None
+    segment.enhanced_text = STALE_SECOND
+    session.commit()
+    return media_id, run_id
+
+
+@pytest.mark.parametrize(("fmt", "query"), MENU_TEXT_LINKS)
+def test_a_stale_omit_mark_is_skipped_and_the_fitting_one_applies(
+    session_factory: sessionmaker[Session], fmt: str, query: str,
+) -> None:
+    """A mark that no longer fits its line never stops a ``marks=apply``
+    download: its word stays, and the marks that still fit apply."""
+    with session_factory() as session:
+        _media, run_id = _fitting_and_stale(session)
+    client = _client(session_factory)
+    plain = client.get(f"/review/{run_id}/export.{fmt}?{query}")
+    marked = client.get(f"/review/{run_id}/export.{fmt}?{query}&marks=apply")
+    assert plain.status_code == marked.status_code == 200
+    assert STALE_SECOND in plain.text
+    assert marked.text == plain.text.replace(FIRST, "Um, we start now.")
+
+
 @pytest.mark.parametrize("fmt", [TranscriptFormat.SRT, TranscriptFormat.MARKDOWN])
-def test_an_omit_mark_the_text_cannot_place_is_refused(
+def test_the_renderer_skips_marks_the_text_cannot_place(
     session_factory: sessionmaker[Session], fmt: TranscriptFormat,
 ) -> None:
-    """Fail closed, as ``fillers=drop`` does: a download never silently keeps a
-    word the operator left out."""
     with session_factory() as session:
-        _media, run_id, (first, _second) = _seed(session)
-        mark(session, run_id, first, 1, WordMarkAction.OMIT)
-        segment = session.get(TranscriptSegment, first)
-        assert segment is not None
-        segment.enhanced_text = "A rewritten sentence."
-        session.commit()
-        with pytest.raises(WordMarkPlacementError) as caught:
+        _media, run_id = _fitting_and_stale(session)
+        content = render_run_transcript(
+            session, run_id, fmt, text=TranscriptText.CORRECTED, apply_marks=True,
+        )
+    assert "Um, we start now." in content and "basically" not in content
+    assert STALE_SECOND in content
+
+
+def test_fillers_drop_still_refuses_a_stale_mark(session_factory: sessionmaker[Session]) -> None:
+    """``fillers=drop`` keeps failing closed on a mark it cannot place."""
+    with session_factory() as session:
+        _media, run_id = _fitting_and_stale(session)
+        with pytest.raises(WordMarkPlacementError):
             render_run_transcript(
-                session, run_id, fmt, text=TranscriptText.ENHANCED, apply_marks=True,
+                session, run_id, TranscriptFormat.MARKDOWN, text=TranscriptText.CORRECTED,
+                fillers=DEFAULT_FILLER_LIST,
             )
-    message = str(caught.value)
-    assert "cannot place the clean-up marks on segments at 0:00" in message
-    assert "export without your marks" in message
-    response = _client(session_factory).get(
-        f"/review/{run_id}/export.{fmt.value}?text=enhanced&marks=apply",
-    )
-    assert response.status_code == 409 and response.json()["detail"] == message
+    response = _client(session_factory).get(f"/review/{run_id}/export.md?fillers=drop")
+    assert response.status_code == 409
+    assert "export with fillers kept" in response.json()["detail"]
 
 
 def test_the_renderer_applies_marks_to_the_clock_profile(
@@ -358,16 +391,16 @@ def test_the_reading_view_menu_is_unchanged(session_factory: sessionmaker[Sessio
 
 def test_a_stale_omit_mark_is_named_in_the_menu(session_factory: sessionmaker[Session]) -> None:
     with session_factory() as session:
-        media_id, run_id, (first, _second) = _seed(session)
-        mark(session, run_id, first, 1, WordMarkAction.OMIT)
-        segment = session.get(TranscriptSegment, first)
-        assert segment is not None
-        # A later enhancement replaced the words under the mark.
-        segment.enhanced_text = "A rewritten sentence."
-        session.commit()
-    menu = _menu(_editor(_client(session_factory), media_id))
-    assert re.search(
-        r"1 word you marked no longer matches its line\. Clear the mark in Clean up"
-        r" before you download\.",
-        " ".join(menu.split()),
-    )
+        media_id, _run_id = _fitting_and_stale(session)
+    client = _client(session_factory)
+    html = _editor(client, media_id)
+    menu = " ".join(_menu(html).split())
+    assert "Downloads leave out 1 word you marked." in menu
+    assert (
+        "1 word you marked no longer matches its line, so it is left in."
+        " Open the line to mark it again."
+    ) in menu
+    # The menu's own links download without a 409.
+    for link in _menu_links(html):
+        if "marks=apply" in link:
+            assert client.get(link.replace("&amp;", "&")).status_code == 200

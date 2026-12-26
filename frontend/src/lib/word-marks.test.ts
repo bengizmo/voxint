@@ -69,10 +69,10 @@ describe("the download menu's clean-up notes (#872)", () => {
     expect(downloadMarksNote(3)).toBe("Downloads leave out 3 words you marked.");
     expect(staleMarksNote(0)).toBeNull();
     expect(staleMarksNote(1)).toBe(
-      "1 word you marked no longer matches its line. Clear the mark in Clean up before you download.",
+      "1 word you marked no longer matches its line, so it is left in. Open the line to mark it again.",
     );
     expect(staleMarksNote(2)).toBe(
-      "2 words you marked no longer match their lines. Clear the marks in Clean up before you download.",
+      "2 words you marked no longer match their lines, so they are left in. Open the lines to mark them again.",
     );
   });
 });
