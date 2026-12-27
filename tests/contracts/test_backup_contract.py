@@ -9,8 +9,11 @@
 * Every command Settings > Database shows parses with the real CLI parser.
 """
 
+import json
 import re
 import shlex
+import subprocess
+import sys
 
 import pytest
 import yaml
@@ -97,10 +100,20 @@ def test_restore_knows_voxints_workers_by_their_task_names() -> None:
     # Restore refuses while a worker running a voxint.* task is up. Every task
     # Voxint's worker registers must carry the prefix, or a worker running
     # only unprefixed tasks would go unseen.
+    # Loading every module the worker loads also registers plugin tasks on the
+    # shared app, which would leak into later tests in this process (the task
+    # inventory golden), so the check runs in a fresh interpreter.
     from voxint.backup.queue import VOXINT_TASK_PREFIX
-    from voxint.worker.app import app
 
-    app.loader.import_default_modules()
-    own = [t for t in app.tasks if not t.startswith("celery.")]
+    script = (
+        "import json\n"
+        "from voxint.worker.app import app\n"
+        "app.loader.import_default_modules()\n"
+        "print(json.dumps(sorted(t for t in app.tasks if not t.startswith('celery.'))))\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=True, timeout=120
+    )
+    own = json.loads(done.stdout.strip().splitlines()[-1])
     assert own, "the worker app registered no tasks"
     assert all(t.startswith(VOXINT_TASK_PREFIX) for t in own), own
