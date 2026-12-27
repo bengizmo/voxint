@@ -205,12 +205,13 @@ including the auto-saved `Voice 1`). Open `/runs/<RUN_ID>` and click **Open in e
 it claims the run and lands on `/media/<MEDIA_ID>/editor?run=…&token=…`, where
 the rail mounts as `[aria-label="Speaker rail"]`. Assert, in order:
 
-- **Initial partition.** `.rail-summary` reads exactly "5 voices need you, 1
-  with very little speech. 1 matched automatically."; the `Needs you (4)`
-  section lists S1, S5, S2, S3 in that order (confirmable unresolved, confirmable
-  auto-saved, ambiguous, unmatched); `Too little speech to identify (1)` (S4)
-  and `Matched automatically (1)` (S0) are closed `<details>`; no `Your rulings`
-  group yet.
+- **Initial partition.** `.rail-summary` reads exactly "5 voices need you. 1
+  matched automatically."; the `Needs you (5)` section lists S1, S5, S2, S3, S4
+  in that order (confirmable unresolved, confirmable auto-saved, ambiguous,
+  unmatched, then S4, which has too little speech to compare but owns two
+  lines, so it is never filed under `Too little speech to identify`, #872);
+  `Matched automatically (1)` (S0) is a closed `<details>`; there is no
+  `Too little speech to identify` and no `Your rulings` group yet.
 - **Card copy.** S1: "Possibly Blair Roster" + `button "Confirm Blair Roster"`,
   pill `needs you`. S5: same headline, pill `saved automatically`, detail "Saved
   as Voice 1 for now. Confirm if this is Blair Roster." S2: "Similar voices
@@ -226,8 +227,7 @@ the rail mounts as `[aria-label="Speaker rail"]`. Assert, in order:
   (200); S1 moves to `Your rulings`, the summary drops to "4 voices need you…",
   and the transcript lines for S1 now read "Blair Roster:". Repeat on S5 (the
   auto-saved path) → `POST …/labels/S5/decision`.
-- **Rulings.** `Can't tell` on S3 and, after opening the too-short group,
-  `Not a person` on S4 → one decision POST each; S4's row reads "Left out".
+- **Rulings.** `Can't tell` on S3 and `Not a person` on S4 → one decision POST each; S4's row reads "Left out".
 - **Add a new person.** On S2 open the picker (the **Name this voice (S2)**
   button) and type a name that is not on the roster → the listbox offers a
   `Create "<name>"` row. Choosing it fires exactly one `POST …/labels/S2/name`

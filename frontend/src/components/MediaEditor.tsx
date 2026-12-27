@@ -29,7 +29,14 @@ import type { PlaybackCapability } from "../lib/playback";
 import type { Turn } from "../lib/peaks";
 import type { OutlineProps } from "../lib/outline";
 import type { MissedSpeechWindow } from "../lib/missed-speech";
-import { partition, type LabelStateShape } from "../lib/speaker-bands";
+import {
+  allLinesChecked,
+  lineOwners,
+  needsYouText,
+  partition,
+  voiceCardId,
+  type LabelStateShape,
+} from "../lib/speaker-bands";
 import { usePointerCoarse } from "../lib/pointer";
 import { findSilentVoices, suggestedCutIndex } from "../lib/silent-voices";
 import { heardNameViews } from "../lib/heard-name";
@@ -461,17 +468,27 @@ export function MediaEditor({
       segmentCount: counts.get(ls.label) ?? 0,
     }]));
   }, [labelStates, segments]);
-  const { needsYouLabels, unresolvedCount, affectedSegmentCount } = useMemo(() => {
-    const { needsYou } = partition(labelStates);
+  // The editor's one count of voices that need the operator (#872): the
+  // banner, the rail and the all-lines-checked message read this partition.
+  // A voice a line shows is never filed under "Too little speech".
+  const owners = useMemo(() => lineOwners(segments, labelStates), [segments, labelStates]);
+  const { needsYou, ownedLineIndexes } = useMemo(() => {
+    const { needsYou } = partition(labelStates, owners);
     const needsYouLabels = new Set(needsYou.map((state) => state.label));
-    let affectedSegmentCount = 0;
-    for (const [label, resolution] of labelResolutions) {
-      if (needsYouLabels.has(label)) {
-        affectedSegmentCount += resolution.segmentCount;
+    // The lines and pieces that show a voice that needs you, in order.
+    const ownedLineIndexes: number[] = [];
+    segments.forEach((segment, index) => {
+      for (const label of lineOwners([segment], labelStates)) {
+        if (needsYouLabels.has(label)) {
+          ownedLineIndexes.push(index);
+          return;
+        }
       }
-    }
-    return { needsYouLabels, unresolvedCount: needsYou.length, affectedSegmentCount };
-  }, [labelStates, labelResolutions]);
+    });
+    return { needsYou, ownedLineIndexes };
+  }, [labelStates, owners, segments]);
+  const unresolvedCount = needsYou.length;
+  const affectedLineCount = ownedLineIndexes.length;
   const [popoverTarget, setPopoverTarget] = useState<{
     segmentIndex: number;
     anchorRect: DOMRect;
@@ -1831,6 +1848,18 @@ export function MediaEditor({
   }, []);
 
   const done = progress.total > 0 && remaining === 0;
+  // Bring a voice that needs you into view: its card in the rail, where it
+  // can be heard and named (#872).
+  const showVoiceCard = useCallback((label: string) => {
+    const card = document.getElementById(voiceCardId(label));
+    if (!card) return;
+    card.scrollIntoView({
+      behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+      block: "nearest",
+    });
+    card.focus({ preventScroll: true });
+  }, []);
+  const firstVoiceNeedingYou = needsYou[0] ?? null;
   // Shown with the lost-claim notice, since the edit box needs the claim.
   const lostClaimEdit =
     claimLost && current !== null && editText !== (current.text ?? "");
@@ -1910,7 +1939,7 @@ export function MediaEditor({
             <p aria-live="polite" aria-atomic="true">
               <strong>{progress.verified}</strong> of{" "}
               <strong>{progress.total}</strong> segments verified
-              {done ? ". You have checked every line." : ` · ${remaining} left`}
+              {done ? `. ${allLinesChecked(unresolvedCount)}` : ` · ${remaining} left`}
             </p>
             <span className="progress-track" aria-hidden="true">
               <span
@@ -2040,7 +2069,7 @@ export function MediaEditor({
             ))}
         </section>
 
-        {writable && unresolvedCount > 0 && (
+        {writable && unresolvedCount > 0 && !done && (
           <div
             className="me-unresolved-banner"
             role="region"
@@ -2053,18 +2082,22 @@ export function MediaEditor({
             }}
           >
             <span aria-live="polite">
-              {unresolvedCount} unidentified {unresolvedCount === 1 ? "voice" : "voices"},{" "}
-              {affectedSegmentCount} {affectedSegmentCount === 1 ? "segment" : "segments"} affected
+              {needsYouText(unresolvedCount)}
+              {affectedLineCount > 0 &&
+                `, in ${affectedLineCount} ${affectedLineCount === 1 ? "line" : "lines"}`}
             </span>{" · "}
             <button
               type="button"
               disabled={busy}
               onClick={() => {
                 if (busyRef.current) return;
-                const index = segments.findIndex(
-                  (segment) => segment.label != null && needsYouLabels.has(segment.label),
-                );
-                if (index < 0) return;
+                // The first line that shows such a voice; a voice with no line
+                // of its own is reached through its card.
+                const index = ownedLineIndexes[0];
+                if (index === undefined) {
+                  if (firstVoiceNeedingYou) showVoiceCard(firstVoiceNeedingYou.label);
+                  return;
+                }
                 if (goTo(index)) setPendingPopoverIndex(index);
               }}
               style={{
@@ -2084,7 +2117,19 @@ export function MediaEditor({
 
         {done && (
           <div className="review-done card-actions">
-            <a className="btn-primary" href="#export-menu">
+            {firstVoiceNeedingYou && (
+              <button
+                type="button"
+                className="primary"
+                onClick={() => showVoiceCard(firstVoiceNeedingYou.label)}
+              >
+                Go to {firstVoiceNeedingYou.displayName}
+              </button>
+            )}
+            <a
+              className={firstVoiceNeedingYou ? undefined : "btn-primary"}
+              href="#export-menu"
+            >
               Download transcript
             </a>
             <a href="/media">Back to the library</a>
@@ -2422,6 +2467,7 @@ export function MediaEditor({
             reviewToken={reviewToken}
             writable={writable}
             labelStates={labelStates}
+            lineOwners={owners}
             speakers={speakers}
             onClaimLost={onAnnotationClaimLost}
             onLabelsChanged={onLabelsChanged}

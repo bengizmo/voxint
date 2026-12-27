@@ -1983,3 +1983,64 @@ describe("split lines after review (#833)", () => {
     expect(editBox().disabled).toBe(false);
   });
 });
+
+describe("one count of the voices that need you (#872)", () => {
+  // Voice 2 speaks a whole line but too little for the matcher to compare.
+  const shortVoice = {
+    ...labelState("VOICE/B", "unresolved", null, null),
+    displayName: "Voice 2", matchDecision: "ineligible", matchReason: "too_little_speech",
+  };
+  const states = [labelState("VOICE/A", "human_assign", "alice", "Alice"), shortVoice];
+  function render2(verified: boolean) {
+    const lines = [
+      line(0, "VOICE/A", "Alice", 1, { verified }),
+      line(1, "VOICE/B", "Voice 2", 9, { verified }),
+    ];
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio" segments={lines}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 20 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim"
+      initialProgress={{ verified: verified ? 2 : 0, total: 2 }}
+      speakers={roster} labelStates={states} claimCsrf="claim-csrf"
+    />);
+  }
+
+  it("counts a voice that owns a line in the banner and hands the rail its lines", () => {
+    render2(false);
+    const banner = screen.getByRole("region", { name: "Unresolved voices" });
+    expect(banner.textContent).toContain("1 voice needs you, in 1 line");
+    expect(banner.textContent).not.toMatch(/unidentified|segments? affected/);
+    expect([...(rail.props?.lineOwners ?? [])].sort()).toEqual(["VOICE/A", "VOICE/B"]);
+  });
+
+  it("ends with the voice still unnamed and a jump to its card", () => {
+    render2(true);
+    expect(screen.getByText(/All lines checked\. 1 voice still has no name\./)).toBeTruthy();
+    expect(screen.queryByText(/You have checked every line/)).toBeNull();
+    // The banner would repeat the message; the completion line replaces it.
+    expect(screen.queryByRole("region", { name: "Unresolved voices" })).toBeNull();
+    const card = document.createElement("div");
+    card.id = "rail-voice-VOICE/B";
+    card.tabIndex = -1;
+    document.body.append(card);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Go to Voice 2" }));
+      expect(document.activeElement).toBe(card);
+    } finally {
+      card.remove();
+    }
+  });
+
+  it("keeps the plain finish when every voice has a name", () => {
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio"
+      segments={segments.map((segment) => ({ ...segment, verified: true }))}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 2 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim"
+      initialProgress={{ verified: 2, total: 2 }}
+      speakers={roster} labelStates={defaultLabelStates} claimCsrf="claim-csrf"
+    />);
+    expect(screen.getByText(/You have checked every line\./)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Go to / })).toBeNull();
+  });
+});

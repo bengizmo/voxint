@@ -27,6 +27,7 @@ import {
   partition,
   suggestionName,
   summary,
+  voiceCardId,
   whyExplanation,
   type LabelStateShape,
 } from "../lib/speaker-bands";
@@ -60,6 +61,9 @@ interface SpeakerRailProps {
   reviewToken: string | null;
   writable: boolean;
   labelStates: LabelStateShape[];
+  // The voices a line or split piece shows (lineOwners): such a voice is never
+  // filed under "Too little speech to identify" (#872).
+  lineOwners: ReadonlySet<string>;
   speakers: Speaker[];
   onClaimLost: () => void;
   onLabelsChanged: (result: LabelsResult) => void;
@@ -833,6 +837,7 @@ export function SpeakerRail({
   reviewToken,
   writable,
   labelStates: initialStates,
+  lineOwners,
   speakers,
   onClaimLost,
   onLabelsChanged,
@@ -989,7 +994,7 @@ export function SpeakerRail({
     [reviewToken, claimCsrf, naming, onClaimLost, adoptResult, busyRef, writeGuard],
   );
 
-  const groups = partition(labelStates);
+  const groups = partition(labelStates, lineOwners);
   const reviewContext = useRef({
     needsYou: groups.needsYou,
     reviewIndex,
@@ -1042,7 +1047,7 @@ export function SpeakerRail({
     return () => window.clearTimeout(timeout);
   }, [reviewComplete]);
 
-  const settled = groups.needsYou.length + groups.tooShort.length === 0;
+  const settled = groups.needsYou.length === 0;
   const decideFromRow: Decide = (label, action, speakerId) => {
     void decide(label, action, speakerId);
   };
@@ -1084,6 +1089,7 @@ export function SpeakerRail({
           {groups.needsYou.map((state, index) => (
             <div
               key={state.label}
+              id={voiceCardId(state.label)}
               ref={
                 reviewMode && index === reviewIndex ? focusCardRef : undefined
               }

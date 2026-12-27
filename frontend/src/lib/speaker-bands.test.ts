@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  allLinesChecked,
   coverage,
   groupOf,
   headline,
   isAmbiguous,
   isConfirmable,
   isHumanRuling,
+  lineOwners,
+  needsYouText,
   partition,
   suggestionName,
   summary,
@@ -153,7 +156,7 @@ describe("partition", () => {
       make({ label: "Echo", resolution: "auto_enroll" }),
       make({ label: "Alpha", resolution: "human_unknown" }),
       make({ label: "Able", matchReason: "no_eligible_turns" }),
-    ]);
+    ], new Set());
 
     expect(result.needsYou.map((state) => state.label)).toEqual([
       "Able",
@@ -164,6 +167,66 @@ describe("partition", () => {
     expect(result.tooShort.map((state) => state.label)).toEqual(["Able", "Charlie"]);
     expect(result.matchedAutomatically.map((state) => state.label)).toEqual(["Alpha", "Echo"]);
     expect(result.yourRulings.map((state) => state.label)).toEqual(["Alpha", "Zulu"]);
+  });
+
+  it("never files a voice that owns a line under too little speech (#872)", () => {
+    // Voice 3 speaks a whole 9 s line but is under the matcher's speech gate:
+    // its line downloads as "Voice 3", so it needs the operator.
+    const states = [
+      make({ label: "SPEAKER_02", matchReason: "too_little_speech" }),
+      make({ label: "SPEAKER_03", matchReason: "too_few_turns" }),
+    ];
+    const result = partition(states, new Set(["SPEAKER_02"]));
+    expect(result.needsYou.map((state) => state.label)).toEqual(["SPEAKER_02"]);
+    expect(result.tooShort.map((state) => state.label)).toEqual(["SPEAKER_03"]);
+  });
+});
+
+describe("lineOwners", () => {
+  const states = [
+    make({ label: "SPEAKER_00", resolution: "human_assign", speakerId: "alice" }),
+    make({ label: "SPEAKER_01" }),
+    make({ label: "SPEAKER_02", resolution: "auto_enroll", speakerId: "voice-3" }),
+  ];
+  const line = (overrides: {
+    label?: string | null;
+    wordRangeSpeakerId?: string | null;
+    segmentSpeakerId?: string | null;
+  }) => ({ label: null, wordRangeSpeakerId: null, segmentSpeakerId: null, ...overrides });
+
+  it("credits a line to its label while it follows the label", () => {
+    expect([...lineOwners([line({ label: "SPEAKER_01" })], states)]).toEqual(["SPEAKER_01"]);
+    // A payload older than segmentSpeakerId has only the label to go on.
+    expect([...lineOwners([{ label: "SPEAKER_01", wordRangeSpeakerId: null }], states)]).toEqual([
+      "SPEAKER_01",
+    ]);
+  });
+
+  it("credits a line given to someone else to that voice, not its label", () => {
+    expect([
+      ...lineOwners([line({ label: "SPEAKER_01", segmentSpeakerId: "alice" })], states),
+    ]).toEqual(["SPEAKER_00"]);
+  });
+
+  it("credits a split piece to the voice it was given to", () => {
+    expect([
+      ...lineOwners([line({ label: "SPEAKER_00", wordRangeSpeakerId: "voice-3" })], states),
+    ]).toEqual(["SPEAKER_02"]);
+  });
+
+  it("credits no voice of this recording for a person from elsewhere", () => {
+    expect(lineOwners([line({ label: "SPEAKER_01", segmentSpeakerId: "bob" })], states).size).toBe(0);
+    expect(lineOwners([line({ label: null })], states).size).toBe(0);
+  });
+});
+
+describe("needsYouText and allLinesChecked", () => {
+  it("count the same voices in the same words", () => {
+    expect(needsYouText(1)).toBe("1 voice needs you");
+    expect(needsYouText(3)).toBe("3 voices need you");
+    expect(allLinesChecked(0)).toBe("You have checked every line.");
+    expect(allLinesChecked(1)).toBe("All lines checked. 1 voice still has no name.");
+    expect(allLinesChecked(2)).toBe("All lines checked. 2 voices still have no name.");
   });
 });
 
@@ -321,7 +384,7 @@ describe("summary", () => {
     ).toBe("2 voices need you. 3 matched automatically.");
   });
 
-  it("includes voices with very little speech", () => {
+  it("counts voices with too little speech apart from the ones that need you", () => {
     expect(
       summary(
         emptyPartition({
@@ -331,7 +394,12 @@ describe("summary", () => {
         }),
         { kind: "ok" },
       ),
-    ).toBe("2 voices need you, 1 with very little speech. 3 matched automatically.");
+    ).toBe(
+      "1 voice needs you. 1 more voice speaks too little to identify. 3 matched automatically.",
+    );
+    expect(
+      summary(emptyPartition({ tooShort: [make(), make()], yourRulings: [make()] }), { kind: "ok" }),
+    ).toBe("No voice needs you. 2 voices speak too little to identify. 0 matched automatically.");
   });
 
   it("reports the finish line", () => {
@@ -381,7 +449,7 @@ describe("summary", () => {
         }),
       ),
     ];
-    expect(summary(partition(states), coverage(states))).toBe(
+    expect(summary(partition(states, new Set()), coverage(states))).toBe(
       "2 voices need you. 1 matched automatically.",
     );
   });
