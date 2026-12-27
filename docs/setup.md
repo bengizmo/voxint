@@ -326,3 +326,18 @@ tutorial.
 Something not working? See
 [Settings & troubleshooting](how-to/settings-and-troubleshooting.md) and the
 troubleshooting notes in [onboarding.md](onboarding.md#troubleshooting).
+
+## 6. Back up your data
+
+Once you have transcripts you care about, make a backup now and then. In your
+Voxint folder, run:
+
+```bash
+docker compose exec api voxint backup
+```
+
+This saves your transcripts, edits, speaker names, voice library and settings
+to one file in the `backups` folder inside your media folder. It does not copy
+your recordings, so keep a copy of the media folder too. The file holds any API
+keys you saved, so keep it private. To restore a backup, or to move Voxint to a
+new computer, see [Back up and restore](operations.md#back-up-and-restore).
