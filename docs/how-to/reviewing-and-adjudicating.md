@@ -323,7 +323,9 @@ download. Its card says **"Voice 1" in your speakers list**, and the download
 menu counts it among the voices with no name yet. In the speaker pickers its
 row reads **Voice 6 · saved as "Voice 1"**. If another row reads Voice 6 too,
 such as a voice from another recording saved as "Voice 6", that row adds
-**in your speakers list**, and so does the picker once you choose it. When
+**in your speakers list**, and so do the picker, the merge preview and the
+message after you choose it. Typing **Voice 1** also finds the voice saved as
+"Voice 1". A voice's own card does not offer the voice itself. When
 what you type matches two such rows, Enter picks neither and the picker says
 **Two voices are called Voice 6. Choose one.** Click the one you mean, or move
 to it with the arrow keys and press Enter. Once you name it, the name shows

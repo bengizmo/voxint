@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, apiFetch } from "../lib/api-client";
 import { SpeakerRail, type LabelsResult } from "./SpeakerRail";
 import type { SilentVoice } from "../lib/silent-voices";
 import type { HeardNameView } from "../lib/heard-name";
+import type { LabelStateShape } from "../lib/speaker-bands";
 
 vi.mock("../lib/api-client", async (original) => ({
   ...await original<typeof import("../lib/api-client")>(),
@@ -963,5 +964,105 @@ describe("an auto-saved voice with no voice sample (browser lane bug 1)", () => 
   it("still blocks Create when the saved voice is a real person's", () => {
     renderSaved(false);
     expect(document.querySelector(".rail-no-sample")).not.toBeNull();
+  });
+});
+
+describe("a speakers-list voice that reads like a voice here (#880 browser lane)", () => {
+  // SPEAKER_05 is this recording's Voice 6, saved as "Voice 1"; "q" is
+  // another recording's unnamed voice stored as "Voice 6".
+  const voice6 = {
+    ...labels[0], label: "SPEAKER_05", displayName: "Voice 6", resolution: "auto_enroll",
+    speakerId: "p", speakerName: "Voice 1", savedAsName: "Voice 1",
+  };
+  const states: LabelStateShape[] = [...labels, voice6];
+  const roster = [
+    { id: "p", displayName: "Voice 1", placeholder: true },
+    { id: "q", displayName: "Voice 6", placeholder: true },
+    { id: "alice", displayName: "Alice" },
+  ];
+  const groups = [
+    {
+      heading: "In this recording",
+      speakers: [{
+        id: "p", displayName: "Voice 6", placeholder: true,
+        hint: "saved as \u201cVoice 1\u201d", alias: "Voice 1",
+      }],
+    },
+    { heading: "Named people", speakers: [{ id: "alice", displayName: "Alice" }] },
+  ];
+  function mount(labelStates: LabelStateShape[] = states) {
+    const writeGuard = { busy: false, busyRef: { current: false }, setBusy: vi.fn() };
+    const props: ComponentProps<typeof SpeakerRail> = {
+      runId: "run", reviewToken: "token", writable: true, labelStates, lineOwners: new Set<string>(),
+      speakers: roster, speakerGroups: groups,
+      onClaimLost: vi.fn(), writeGuard, claimCsrf: "csrf", onLabelsChanged: vi.fn(),
+    };
+    render(<SpeakerRail {...props} />);
+    return props;
+  }
+  const otherRow = () =>
+    screen.getAllByRole("option").find((o) => o.textContent === "Voice 6 · in your speakers list")!;
+
+  it("the assign toast names the target as its row read (B)", async () => {
+    const undo = { kind: "decide" as const, decisionId: "dec-1", expiresAt: "2099-01-01T00:00:00Z" };
+    const after = states.map((s) =>
+      s.label === "SPEAKER_00"
+        ? { ...s, resolution: "human_assign", speakerId: "q", speakerName: "Voice 6", savedAsName: "Voice 6" }
+        : s);
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({ ...data, labels: after, undo }));
+    const props = mount();
+    fireEvent.click(screen.getByRole("button", { name: "Name this voice (Voice 1)" }));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Voice 6" } });
+    fireEvent.click(otherRow());
+    await act(async () => {});
+    const adopted = vi.mocked(props.onLabelsChanged).mock.calls[0][0];
+    expect(adopted.undo).toMatchObject({ summary: "Voice 1 is now Voice 6, in your speakers list." });
+  });
+
+  it("the merge toast names the target as the preview did (B)", async () => {
+    const props = mount();
+    fireEvent.click(screen.getByText("Are two of these voices the same person?"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 1/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 2/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Who they are" }));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Voice 6" } });
+    fireEvent.click(otherRow());
+    expect(screen.getByRole("button", { name: "Who they are" }).textContent).toBe(
+      "Voice 6 · in your speakers list",
+    );
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({
+      labels: ["SPEAKER_00", "SPEAKER_01"], speakerId: "q", speakerName: "Voice 6",
+      turnsMoved: 2, linesMoved: 2, expected: { SPEAKER_00: null, SPEAKER_01: null },
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge…" }));
+    const confirm = await screen.findByRole("button", { name: "Confirm merge" });
+    expect(screen.getByText(/Voice 6, in your speakers list/)).toBeTruthy();
+    const undo = { kind: "merge" as const, mergeNonce: "n", expiresAt: "2099-01-01T00:00:00Z", speakerName: "Voice 6" };
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({ ...data, labels: states, undo }));
+    fireEvent.click(confirm);
+    await act(async () => {});
+    const adopted = vi.mocked(props.onLabelsChanged).mock.calls[0][0];
+    expect(adopted.undo).toMatchObject({ speakerName: "Voice 6, in your speakers list" });
+  });
+
+  it("the settled row marks it too (B)", () => {
+    const settled = {
+      ...labels[0], resolution: "human_assign", speakerId: "q", speakerName: "Voice 6", displayName: "Voice 6",
+    };
+    mount([settled, labels[1], voice6]);
+    const marks = screen.getAllByText(", in your speakers list");
+    expect(marks).toHaveLength(1);
+    expect(marks[0].parentElement?.textContent).toBe("Voice 6, in your speakers list");
+  });
+
+  it("a voice's own card does not offer the voice itself (C)", () => {
+    const alice = { ...labels[0], resolution: "human_assign", speakerId: "alice", speakerName: "Alice", displayName: "Alice" };
+    mount([alice, labels[1], voice6]);
+    const card = screen.getByRole("heading", { name: /^Voice 1/ }).closest(".label-card") as HTMLElement;
+    fireEvent.click(within(card).getByRole("button", { name: "Change" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reassign Voice 1" }));
+    const options = screen.getAllByRole("option").map((o) => o.textContent);
+    expect(options).not.toContain("Alice");
+    expect(options).toContain("Voice 6 · saved as \u201cVoice 1\u201d");
   });
 });

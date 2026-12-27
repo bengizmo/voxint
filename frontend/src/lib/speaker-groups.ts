@@ -23,6 +23,9 @@ export interface PickerSpeaker {
   // the same (#880): where an auto-saved voice is saved, or that a row is a
   // speakers-list name and not this recording's voice.
   hint?: string;
+  // Another name the row answers to when typed: an auto-saved voice's
+  // speakers-list name, which its hint shows (#880).
+  alias?: string;
 }
 
 // The hint a speakers-list row carries when a voice here reads the same.
@@ -127,7 +130,9 @@ function asShownHere<S extends PickerSpeaker>(person: S, state: LabelStateShape)
   return {
     ...person,
     displayName: state.displayName,
-    ...(state.savedAsName ? { hint: `saved as \u201c${state.savedAsName}\u201d` } : {}),
+    ...(state.savedAsName
+      ? { hint: `saved as \u201c${state.savedAsName}\u201d`, alias: state.savedAsName }
+      : {}),
   };
 }
 
@@ -221,6 +226,7 @@ export function speakerGroupsKey(groups: readonly SpeakerGroup[]): string {
         Boolean(speaker.placeholder),
         speaker.unavailable ?? null,
         speaker.hint ?? null,
+        speaker.alias ?? null,
       ]),
     ]),
   );
@@ -479,4 +485,30 @@ export function numberedChoices<S extends PickerSpeaker>(
   groups: readonly SpeakerGroup<S>[],
 ): readonly S[] {
   return groups.flatMap((group) => group.speakers);
+}
+
+/**
+ * How a picked speaker reads in a toast or a confirm, the way its picker row
+ * read (#880): the row's name, "(saved voice)" mark included, and ", in your
+ * speakers list" when it is a speakers-list name that reads like a voice
+ * here. A speaker no row lists (another recording's voice) gets the same
+ * mark when a row here reads like it.
+ */
+export function pickedName(
+  groups: readonly SpeakerGroup<PickerSpeaker>[] | undefined,
+  speakers: readonly PickerSpeaker[],
+  id: string,
+  separator = ", ",
+): string | null {
+  const rows = groups?.flatMap((group) => group.speakers) ?? [];
+  const row = rows.find((s) => s.id === id);
+  if (row) {
+    return row.hint === SPEAKERS_LIST_HINT ? `${row.displayName}${separator}${SPEAKERS_LIST_HINT}` : row.displayName;
+  }
+  const stored = speakers.find((s) => s.id === id)?.displayName;
+  if (stored === undefined) return null;
+  const key = rowNameKey(stored);
+  return rows.some((s) => rowNameKey(s.displayName) === key)
+    ? `${stored}${separator}${SPEAKERS_LIST_HINT}`
+    : stored;
 }

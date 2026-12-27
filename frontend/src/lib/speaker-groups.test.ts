@@ -375,7 +375,10 @@ describe("an auto-saved voice in the merge picker (#880)", () => {
     expect(groups[0]).toEqual({
       heading: "In this recording",
       speakers: [
-        { id: "v2", displayName: "Voice 6", placeholder: true, hint: "saved as \u201cVoice 2\u201d" },
+        {
+          id: "v2", displayName: "Voice 6", placeholder: true,
+          hint: "saved as \u201cVoice 2\u201d", alias: "Voice 2",
+        },
       ],
     });
   });

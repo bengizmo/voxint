@@ -158,7 +158,7 @@ describe("merge names beside a person really called Voice 2 (review High 2)", ()
 
   it("marks a speakers-list target that reads like a voice here (delta review L1)", () => {
     expect(mergeTargetName(labels, "another-recordings-voice-2", "Voice 2")).toBe(
-      "Voice 2 · in your speakers list",
+      "Voice 2, in your speakers list",
     );
   });
 });

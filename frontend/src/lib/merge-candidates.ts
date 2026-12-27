@@ -66,7 +66,7 @@ export function mergeTargetName(
   // preview could not tell the two apart (#880).
   const key = rowNameKey(fallback);
   return labels.some((ls) => rowNameKey(ls.displayName) === key)
-    ? `${fallback} · ${SPEAKERS_LIST_HINT}`
+    ? `${fallback}, ${SPEAKERS_LIST_HINT}`
     : fallback;
 }
 
