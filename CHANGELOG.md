@@ -67,7 +67,8 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   its row for the whole session: giving a line to someone, ruling a voice
   out, or giving a voice to someone moves no one. A voice ruled out stays as
   a row you can't choose ("Voice 2, can't tell"), and its key only says why.
-  New people go at the end.
+  New people go at the end. The note goes away once that voice's ruling
+  changes.
 - **Naming refusals show in the voice card, and say the real reason** (#880).
   A refused name used to leave the card stuck on Create "Name", with the
   message at the foot of the rail, often off screen. The message now shows
@@ -93,7 +94,9 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 - **Naming a voice from its card with the keyboard keeps your place** (#880).
   Focus dropped to the page once the card left **Needs you**. It now moves to
   the next voice that needs you, or to the line above the cards when none is
-  left.
+  left, also after an earlier mouse click in the rail. Choosing a person by
+  keyboard in a line's **Assign speaker** menu or a split piece's picker also
+  keeps focus on that menu, where it used to drop to the page.
 
 - **The editor counts the voices that need you one way** (#872). The line
   above the transcript, the rail's sentence and its **Needs you** heading used

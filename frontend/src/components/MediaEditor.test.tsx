@@ -2442,6 +2442,31 @@ describe("the 1-9 keys keep their person across lines (#880 review H1)", () => {
     );
   });
 
+  it("keeps focus on the line menu after a keyboard pick (browser lane bug 3)", async () => {
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio" segments={lines}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 4 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim" claimCsrf="claim-csrf"
+      initialProgress={{ verified: 0, total: 4 }}
+      speakers={[{ id: "ada", displayName: "Ada" }]}
+      labelStates={states}
+    />);
+    let finish: (value: Response) => void = () => {};
+    vi.mocked(apiFetch).mockReturnValueOnce(new Promise<Response>((resolve) => { finish = resolve; }));
+    const trigger = screen.getByRole("button", { name: "Assign a speaker to this whole line" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Ada" } });
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      finish({ json: async () => ({ segments: relabelled(0), progress: { verified: 0, total: 4 } }) } as unknown as Response);
+    });
+    await waitFor(() => expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Assign a speaker to this whole line" }),
+    ));
+  });
+
   it("keeps every number when a voice is ruled out or given to someone (delta D2)", async () => {
     render(<MediaEditor
       mediaId="media" runId="run" mediaUrl="/audio" segments={lines}
@@ -2476,6 +2501,31 @@ describe("the 1-9 keys keep their person across lines (#880 review H1)", () => {
     fireEvent.keyDown(window, { key: "4" });
     await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(1));
     expect(body(0).get("speaker_id")).toBe("ada");
+  });
+
+  it("drops the held key's note once the voice's ruling changes (browser lane bug 4)", async () => {
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio" segments={lines}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 4 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim" claimCsrf="claim-csrf"
+      initialProgress={{ verified: 0, total: 4 }}
+      speakers={[{ id: "ada", displayName: "Ada" }]}
+      labelStates={states}
+    />);
+    const rule = (resolution: string) => act(() => rail.onLabelsChanged?.({
+      labels: [states[0], { ...states[1], resolution }, states[2]],
+      segments: lines, progress: { verified: 0, total: 4 },
+    }));
+    rule("human_unknown");
+    fireEvent.keyDown(window, { key: "2" });
+    expect(await screen.findByText(/S1 is marked Can't tell/)).toBeTruthy();
+    // Undo, then Not a person.
+    rule("unresolved");
+    await waitFor(() => expect(screen.queryByText(/S1 is marked Can't tell/)).toBeNull());
+    rule("human_exclude");
+    fireEvent.keyDown(window, { key: "2" });
+    expect(await screen.findByText(/S1 is marked Not a person/)).toBeTruthy();
+    expect(screen.queryByText(/S1 is marked Can't tell/)).toBeNull();
   });
 
   it("gives the line to its own voice's new name when the line has a speaker of its own (review L2)", async () => {

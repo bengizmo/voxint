@@ -22,8 +22,17 @@ from tests.integration.test_speaker_enrollment import (
     make_completed_run,
     unit,
 )
+from tests.integration.test_speakers_name_cli import rule
 from voxint.adjudication.enrollment import NoSpeakerAudioError, enroll_new_speaker
-from voxint.db.models import DiarizationTurn, MediaItem, PipelineRun, Speaker, TranscriptSegment
+from voxint.api.transcript_view import speaker_choices
+from voxint.db.models import (
+    Decision,
+    DiarizationTurn,
+    MediaItem,
+    PipelineRun,
+    Speaker,
+    TranscriptSegment,
+)
 from voxint.speakers.sample_problems import voice_sample_problems
 
 JSON = {"accept": "application/json"}
@@ -214,3 +223,46 @@ def test_a_merged_name_says_who_it_went_to(
     assert resp.json()["detail"] == (
         "Sam was merged into Ada. Choose Ada instead, or choose another name."
     )
+
+
+def test_an_auto_saved_voice_with_no_sample_is_renamed_in_place(
+    client: TestClient,  # noqa: F811
+    session_factory: sessionmaker[Session],
+) -> None:
+    # Browser lane bug 1: naming an auto-saved "Voice 7" renames that speaker,
+    # so it needs no voice sample even when the voice has none to give.
+    with session_factory() as s:
+        run = make_completed_run(s)
+        _skipped(s, run, 0, "SPEAKER_00", "too_short")
+        voice = Speaker(display_name="Voice 7")
+        s.add(voice)
+        s.flush()
+        rule(s, run, voice, Decision.AUTO_ENROLL, label="SPEAKER_00")
+        voice_id = voice.id
+        assert voice_sample_problems(s, run, GATES) == {"SPEAKER_00": "too_short"}
+        # The pickers mark it a placeholder, which is what lets the card offer naming.
+        assert {"id": str(voice_id), "displayName": "Voice 7", "placeholder": True} in (
+            speaker_choices(s)
+        )
+        s.commit()
+    token = claim_token(client, run)
+    unconfirmed = client.post(
+        f"/review/{run}/labels/SPEAKER_00/name",
+        data=_form(token, display_name="Sam"),
+        headers=JSON,
+    )
+    # A rename plan, not a sample refusal.
+    assert unconfirmed.status_code == 409, unconfirmed.text
+    plan = unconfirmed.json()["plan"]
+    assert plan["action"] == "rename" and plan["placeholder"] is True
+    resp = client.post(
+        f"/review/{run}/labels/SPEAKER_00/name",
+        data=_form(token, display_name="Sam", expected=plan["fingerprint"]),
+        headers=JSON,
+    )
+    assert resp.status_code == 200, resp.text
+    with session_factory() as s:
+        renamed = s.get(Speaker, voice_id)
+        assert renamed is not None and renamed.display_name == "Sam"
+        named = select(func.count()).select_from(Speaker).where(Speaker.display_name == "Sam")
+        assert s.scalar(named) == 1

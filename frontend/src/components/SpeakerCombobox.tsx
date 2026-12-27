@@ -138,12 +138,15 @@ export function SpeakerCombobox({
   );
 
   // [H1] Effect: when open becomes false and returnFocus is flagged, focus trigger.
+  // A pick usually starts the host's write, which disables the trigger, and a
+  // disabled button can't hold focus: keep the flag until it is enabled again,
+  // so a keyboard pick doesn't leave focus on the page (browser lane bug 3).
   useEffect(() => {
-    if (!open && returnFocusRef.current) {
-      returnFocusRef.current = false;
-      triggerRef.current?.focus();
-    }
-  }, [open]);
+    if (open || !returnFocusRef.current) return;
+    if (disabled) return;
+    returnFocusRef.current = false;
+    triggerRef.current?.focus();
+  }, [open, disabled]);
 
   // [#772] The input is disabled while a create is in flight, so the browser
   // drops focus to <body>. After a failed create, hand focus back once the

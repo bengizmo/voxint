@@ -201,7 +201,10 @@ on its accessibility tree, only `data-*` attributes, the canvas, and network.
 ### Speaker rail (#115)
 
 Seed with `--fixture rail` (12 segments, labels S0..S5, a four-person roster
-including the auto-saved `Voice 1`). Open `/runs/<RUN_ID>` and click **Open in editor**:
+including the auto-saved `Voice 1`, seeded the way auto-enrollment writes a
+created voice, so it is a real placeholder and naming S5 renames it in place
+with no voice sample needed; a prep step that renames the labels must also
+rewrite that decision's `auto_enroll:<run>:S5` idempotency key). Open `/runs/<RUN_ID>` and click **Open in editor**:
 it claims the run and lands on `/media/<MEDIA_ID>/editor?run=…&token=…`, where
 the rail mounts as `[aria-label="Speaker rail"]`. Assert, in order:
 

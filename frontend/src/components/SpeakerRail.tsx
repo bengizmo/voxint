@@ -1238,10 +1238,13 @@ export function SpeakerRail({
       className="lib-sidebar"
       role="complementary"
       aria-label="Speaker rail"
-      onPointerDown={() => {
+      // Capture phase: the pickers stop their keys from bubbling, so a
+      // bubbling handler never saw the keys of a keyboard naming that
+      // followed a click, and the click's flag stuck (browser lane bug 2).
+      onPointerDownCapture={() => {
         pointerActionRef.current = true;
       }}
-      onKeyDown={() => {
+      onKeyDownCapture={() => {
         pointerActionRef.current = false;
       }}
     >

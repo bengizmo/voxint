@@ -805,6 +805,28 @@ describe("refusals show in the card that caused them (#880)", () => {
     await waitFor(() => expect(document.activeElement).toBe(card("SPEAKER_01")));
   });
 
+  it("moves focus to the next voice when naming by keyboard follows a mouse click (browser lane bug 2)", async () => {
+    const named = {
+      ...labels[0], resolution: "human_assign", speakerId: "bob", speakerName: "Bob", displayName: "Bob",
+    };
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse(enrollPlan))
+      .mockResolvedValueOnce(jsonResponse({ ...data, labels: [named, labels[1]] }));
+    setup();
+    // Any earlier mouse press in the rail.
+    const opener = screen.getByText("Are two of these voices the same person?");
+    fireEvent.pointerDown(opener);
+    fireEvent.click(opener);
+    // Then the naming itself, by keyboard only.
+    const trigger = screen.getByRole("button", { name: "Name this voice (Voice 1)" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    const box = await screen.findByRole("combobox");
+    fireEvent.change(box, { target: { value: "Bob" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(document.activeElement).toBe(card("SPEAKER_01")));
+  });
+
   it("moves focus to the summary when no voice is left", async () => {
     const ruled = labels.map((s) => ({ ...s, resolution: "human_unknown" }));
     vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({ ...data, labels: ruled }));
@@ -882,4 +904,37 @@ it("leaves focus alone after a mouse decision (#880 review L5)", async () => {
   await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
   await act(async () => {});
   expect(document.activeElement).toBe(document.body);
+});
+
+describe("an auto-saved voice with no voice sample (browser lane bug 1)", () => {
+  // Naming a placeholder renames it in place, so no sample is needed.
+  const saved = {
+    ...labels[0], resolution: "auto_enroll", speakerId: "v1", speakerName: "Voice 1",
+    displayName: "Voice 1", sampleProblem: "no_sample",
+    candidateSpeakerId: "b", candidateSpeakerName: "Blair", candidatePromptAllowed: true,
+  };
+  function renderSaved(placeholder: boolean) {
+    render(
+      <SpeakerRail
+        runId="run" reviewToken="token" writable lineOwners={new Set<string>()} labelStates={[saved, labels[1]]}
+        speakers={[{ id: "v1", displayName: "Voice 1", placeholder }, { id: "b", displayName: "Blair" }]}
+        onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} claimCsrf="csrf"
+      />,
+    );
+  }
+
+  it("offers a new name, with no no-sample note", () => {
+    renderSaved(true);
+    expect(document.querySelector(".rail-no-sample")).toBeNull();
+    const card = document.getElementById("rail-voice-SPEAKER_00") ?? document.body;
+    const trigger = Array.from(card.querySelectorAll<HTMLButtonElement>(".speaker-combobox-trigger"))[0];
+    fireEvent.click(trigger);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Priya" } });
+    expect(screen.getByRole("option", { name: 'Create "Priya"' })).toBeTruthy();
+  });
+
+  it("still blocks Create when the saved voice is a real person's", () => {
+    renderSaved(false);
+    expect(document.querySelector(".rail-no-sample")).not.toBeNull();
+  });
 });

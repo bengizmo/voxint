@@ -180,6 +180,9 @@ export function MediaEditor({
   // The current line got new text while the edit box held an unsaved edit.
   const [editOvertaken, setEditOvertaken] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  // Why a held line-menu row's key did nothing (delta D2). It describes the
+  // voice's ruling, so any change to the voices clears it (browser lane bug 4).
+  const [heldKeyNote, setHeldKeyNote] = useState<string | null>(null);
   const { busy, busyRef, setBusy } = useBusyGuard();
   const [reviewToken, setReviewToken] = useState<string | null>(
     initialReviewToken,
@@ -463,6 +466,10 @@ export function MediaEditor({
   const [undoInfo, setUndoInfo] = useState<LabelsResult["undo"] | null>(null);
   const [mergeSuggestion, setMergeSuggestion] = useState<MergeSuggestion | null>(null);
   const [labelStates, setLabelStates] = useState(initialLabelStates);
+  // A held row's key note goes stale with any change to the voices.
+  useEffect(() => {
+    setHeldKeyNote(null);
+  }, [labelStates]);
   const [highlightLabels, setHighlightLabels] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     if (highlightLabels.size === 0) return;
@@ -999,6 +1006,7 @@ export function MediaEditor({
     setAssignStatus(lineStatusRef.current);
     lineStatusRef.current = null;
     setVoiceNotice(null);
+    setHeldKeyNote(null);
     setMergeSuggestion(null);
     setProvOpen(false);
   }, [current?.segmentId, current?.text]);
@@ -1977,7 +1985,7 @@ export function MediaEditor({
             if (choice) {
               event.preventDefault();
               // A row that only holds its number says why (delta D2).
-              if (choice.unavailable) setVoiceNotice(choice.unavailable);
+              if (choice.unavailable) setHeldKeyNote(choice.unavailable);
               else chooseForLine(choice.id);
             }
           }
@@ -2601,6 +2609,11 @@ export function MediaEditor({
                 {voiceNotice && (
                   <p role="status" className="text-sm">
                     {voiceNotice}
+                  </p>
+                )}
+                {heldKeyNote && (
+                  <p role="status" className="text-sm">
+                    {heldKeyNote}
                   </p>
                 )}
                 {editOvertaken && (

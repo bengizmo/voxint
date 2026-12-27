@@ -292,3 +292,33 @@ describe("SpeakerCombobox digit prefixes (#880)", () => {
     ]);
   });
 });
+
+describe("SpeakerCombobox focus after a keyboard pick (browser lane bug 3)", () => {
+  it("puts focus back on the trigger once the host's write ends", () => {
+    function Host({ busy, onSelect }: { busy: boolean; onSelect: (id: string) => void }) {
+      return (
+        <SpeakerCombobox
+          speakers={speakers} mode="command" label="Assign a speaker to this whole line"
+          disabled={busy} onSelect={onSelect}
+        />
+      );
+    }
+    const { rerender } = render(<Host busy={false} onSelect={vi.fn()} />);
+    const trigger = screen.getByRole("button", { name: "Assign a speaker to this whole line" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    const box = screen.getByRole("combobox");
+    fireEvent.change(box, { target: { value: "Alice" } });
+    // The host disables the picker while its write is out, as the editor does.
+    const onSelect = vi.fn(() => rerender(<Host busy onSelect={onSelect} />));
+    rerender(<Host busy={false} onSelect={onSelect} />);
+    act(() => {
+      fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+    });
+    expect(onSelect).toHaveBeenCalledWith("alice");
+    rerender(<Host busy={false} onSelect={onSelect} />);
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Assign a speaker to this whole line" }),
+    );
+  });
+});
