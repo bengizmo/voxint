@@ -1972,18 +1972,118 @@ def test_plain_restore_rejects_invalid_archive(tmp_path: Path) -> None:
     assert not (tmp_path / "stublog" / "pg_restore.log").exists()
 
 
-def test_backup_excludes_vector_extension(tmp_path: Path) -> None:
-    # New dumps must omit the pgvector EXTENSION (+ its COMMENT) so a later
-    # restore never has to strip them: pg_dump is invoked with
-    # --exclude-extension=vector AND the custom format (-Fc) restore expects.
+def _stub_voxint_cli(tmp_path: Path, rc: int = 0) -> Path:
+    """A stand-in for the venv's `voxint` that logs its argv, cwd and env."""
+    log = tmp_path / "stublog" / "voxint.log"
+    cli = tmp_path / "venv" / "bin" / "voxint"
+    cli.write_text(
+        "#!/usr/bin/env bash\n"
+        f'{{ printf "argv=%s\\n" "$*"; printf "cwd=%s\\n" "$PWD";'
+        ' printf "path=%s\\n" "$PATH"; printf "kind=%s\\n" "$VOXINT_INSTALL_KIND";'
+        ' printf "db=%s\\n" "$DATABASE_URL"; printf "redis=%s\\n" "$REDIS_URL";'
+        f' printf "media=%s\\n" "$MEDIA_ROOT"; }} >> "{log}"\n'
+        f"exit {rc}\n"
+    )
+    cli.chmod(0o755)
+    return log
+
+
+def _hermetic_brew(tmp_path: Path) -> dict[str, str]:
+    """A brew prefix whose redis-cli answers PONG, so no host Redis is probed."""
+    brew = tmp_path / "brew" / "bin"
+    brew.mkdir(parents=True)
+    (brew / "redis-cli").write_text("#!/usr/bin/env bash\necho PONG\n")
+    (brew / "redis-cli").chmod(0o755)
+    return {"VOXINT_NATIVE_BREW_PREFIX": str(tmp_path / "brew")}
+
+
+def test_backup_wraps_the_voxint_cli(tmp_path: Path) -> None:
+    # `backup` is now a thin wrapper over `voxint backup` (#872): the keg-only
+    # postgresql@17 client first on PATH, the managed DATABASE_URL, the native
+    # install-kind marker, run from the checkout so Settings reads its .env.
     _prime_install(tmp_path)
     bindir = _make_stub_bindir(tmp_path)
-    (tmp_path / "backups").mkdir()
+    log = _stub_voxint_cli(tmp_path)
     proc = run_lib(tmp_path, "cmd_backup", extra_env=_stub_env(bindir))
     assert proc.returncode == 0, proc.stderr
-    pg_dump_argv = (tmp_path / "stublog" / "pg_dump.log").read_text()
-    assert "--exclude-extension=vector" in pg_dump_argv
-    assert "-Fc" in pg_dump_argv  # custom format -- plain SQL would break restore
+    body = log.read_text()
+    assert "argv=backup\n" in body
+    assert f"cwd={REAL_REPO}" in body
+    assert f"path={bindir}:" in body
+    assert "kind=native" in body
+    assert "db=postgresql+psycopg://voxint:" in body
+    assert not (tmp_path / "stublog" / "pg_dump.log").exists()  # no direct pg_dump
+
+
+def test_backup_passes_an_absolute_output_folder(tmp_path: Path) -> None:
+    _prime_install(tmp_path)
+    bindir = _make_stub_bindir(tmp_path)
+    log = _stub_voxint_cli(tmp_path)
+    proc = run_lib(
+        tmp_path,
+        f'cd "{tmp_path}" && cmd_backup --output somewhere',
+        extra_env=_stub_env(bindir),
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert f"argv=backup --output {tmp_path}/somewhere\n" in log.read_text()
+    proc = run_lib(tmp_path, "cmd_backup --bogus", extra_env=_stub_env(bindir))
+    assert proc.returncode != 0 and "unknown backup option" in proc.stderr
+
+
+def test_backup_returns_the_cli_exit_code(tmp_path: Path) -> None:
+    _prime_install(tmp_path)
+    bindir = _make_stub_bindir(tmp_path)
+    _stub_voxint_cli(tmp_path, rc=2)
+    proc = run_lib(tmp_path, "cmd_backup", extra_env=_stub_env(bindir))
+    assert proc.returncode == 2
+
+
+def test_tar_restore_runs_voxint_restore_after_the_gates(tmp_path: Path) -> None:
+    _prime_install(tmp_path)
+    bindir = _make_stub_bindir(tmp_path)
+    log = _stub_voxint_cli(tmp_path)
+    backup = tmp_path / "voxint-backup-2026-12-26-120000.tar"
+    backup.write_bytes(b"tar")
+    env = {**_stub_env(bindir), **_hermetic_brew(tmp_path)}
+    proc = run_lib(
+        tmp_path, f'cd "{tmp_path}" && cmd_restore {backup.name} --replace', extra_env=env
+    )
+    assert proc.returncode == 0, proc.stderr
+    body = log.read_text()
+    assert f"argv=restore {backup} --replace\n" in body
+    assert "redis=redis://127.0.0.1:" in body
+    # The legacy pg_restore path never ran, and no .dump safety copy was made.
+    assert not (tmp_path / "stublog" / "pg_restore.log").exists()
+    assert not (tmp_path / "stublog" / "pg_dump.log").exists()
+    # The managed-cluster identity check did.
+    assert "SHOW data_directory" in (tmp_path / "stublog" / "psql.log").read_text()
+
+
+def test_tar_restore_refuses_while_services_run(tmp_path: Path) -> None:
+    _prime_install(tmp_path)
+    bindir = _make_stub_bindir(tmp_path, running_labels=("com.voxint.native.worker",))
+    log = _stub_voxint_cli(tmp_path)
+    backup = tmp_path / "b.tar"
+    backup.write_bytes(b"tar")
+    env = {**_stub_env(bindir), **_hermetic_brew(tmp_path)}
+    proc = run_lib(tmp_path, f"cmd_restore {backup}", extra_env=env)
+    assert proc.returncode != 0
+    assert "core services still running: worker" in proc.stderr
+    assert not log.exists()
+
+
+def test_tar_restore_rejects_fresh_and_dump_rejects_replace(tmp_path: Path) -> None:
+    _prime_install(tmp_path)
+    bindir = _make_stub_bindir(tmp_path)
+    _stub_voxint_cli(tmp_path)
+    tar = tmp_path / "b.tar"
+    tar.write_bytes(b"tar")
+    dump = tmp_path / "b.dump"
+    dump.write_bytes(b"dump")
+    proc = run_lib(tmp_path, f"cmd_restore --fresh {tar}", extra_env=_stub_env(bindir))
+    assert proc.returncode != 0 and "--fresh is for legacy .dump files" in proc.stderr
+    proc = run_lib(tmp_path, f"cmd_restore --replace {dump}", extra_env=_stub_env(bindir))
+    assert proc.returncode != 0 and "--replace is for .tar backups" in proc.stderr
 
 
 def test_plain_restore_L_file_is_vector_free(tmp_path: Path) -> None:
