@@ -8,7 +8,7 @@
   "services": "Readiness",
   "finish": "Finish",
 } %}
-{% block title %}Voxint setup — {{ labels[step.value] }}{% endblock %}
+{% block title %}Voxint setup: {{ labels[step.value] }}{% endblock %}
 {# The wizard runs before onboarding, so the app shell's protected links would
    only bounce the operator back here. Render shellless: no sidebar, no topbar
    (#152), a step indicator in place of the nav. #}
@@ -41,14 +41,13 @@
 {% elif step.value == "media" %}
   <h1>Media folders</h1>
   <p>Voxint reads media from under <code>{{ media_root }}</code>. Browse to the folders
-     you want it to watch and add them; optionally choose a domain pack per folder to
-     tune transcription and enrichment. You can skip this and submit files individually
+     you want it to watch and add them. You can skip this and add files one at a time
      later.</p>
   {% include "settings/folder_panel.html" %}
 
   <h2>Scan for existing media</h2>
-  <p class="muted">Optionally look through your registered folders for audio/video that
-     isn't in Voxint yet, and queue it for transcription.</p>
+  <p class="muted">Look through the folders you added for audio and video that isn't
+     in Voxint yet, and queue it for transcription. This is optional.</p>
   <form hx-post="/setup/scan" hx-target="#setup-scan" hx-swap="innerHTML" method="post" action="/setup/scan">
     <input type="hidden" name="csrf_token" value="{{ csrf_setup }}">
     <button type="submit">Scan now</button>
@@ -61,9 +60,9 @@
 
 {% elif step.value == "vocabulary" %}
   <h1>Custom vocabulary</h1>
-  <p>Add names, jargon, acronyms, and preferred spellings — one per line. Voxint feeds
-     these to transcription and to name attribution, so unusual terms come out right.
-     They apply to your next run with no restart needed.</p>
+  <p>Add names, jargon, acronyms and preferred spellings, one per line. Voxint gives
+     these to transcription and to its name suggestions, so unusual words come out
+     right. They apply to the next recording you add, with no restart needed.</p>
   <form method="post" action="/setup/vocabulary">
     <input type="hidden" name="csrf_token" value="{{ csrf_setup }}">
     <div class="field">
@@ -79,27 +78,36 @@
 
 {% elif step.value == "llm" %}
   <h1>Text clean-up and name hints <span class="muted">(optional)</span></h1>
-  <p>When enabled, Voxint sends transcript segments to an OpenAI-compatible model to
-     clean them up and surface likely speaker names. It's best-effort. A slow or failing
-     model never blocks a run; enhancement is simply skipped.</p>
+  <p>When this is on, Voxint sends the transcript's lines to an AI language model you
+     choose, which tidies the wording and suggests who is speaking. The lines leave this
+     computer unless the model runs on it. If the model is slow or fails, your
+     recordings are still transcribed and the clean-up is skipped.</p>
   {% if llm_key_present %}
     {% if llm_key_source == "stored" %}
-      <p class="muted">An API key is saved here. ✓ <span class="muted">(stored)</span></p>
+      <p class="muted">An API key is saved here. ✓</p>
     {% else %}
-      <p class="muted">An <code>LLM_API_KEY</code> is set in the environment. ✓
-         <span class="muted">(environment)</span></p>
+      <p class="muted">An API key is already set for this installation. ✓</p>
     {% endif %}
   {% elif byo_keyless %}
-    <p class="muted">No API key is needed; a keyless endpoint is configured. &#10003;</p>
+    <p class="muted">No API key is needed: the model set for this installation doesn't use one. &#10003;</p>
   {% else %}
-    <p class="notice">No API key is configured. Enter one below (or set
-       <code>LLM_API_KEY</code> in the environment), or point
-       <code>LLM_BASE_URL</code> at a keyless endpoint, before enabling.</p>
+    <p class="notice">No API key is set yet. Enter one below before you turn this on,
+       unless your model doesn't need one.</p>
   {% endif %}
   {% if not llm_budget_ok %}
-    <p class="notice">The configured LLM run budget doesn't fit the transcription stage
-       lease, so enhancement can't be enabled until that's adjusted.</p>
+    <p class="notice">This installation gives the AI model more time per recording than
+       Voxint allows, so it can't be turned on until an administrator changes that
+       setting.</p>
   {% endif %}
+  <details class="setup-advanced">
+    <summary>Advanced details</summary>
+    <p class="muted">Voxint talks to any OpenAI-compatible endpoint. The key can also
+       come from <code>LLM_API_KEY</code> in the environment
+       {%- if llm_key_present and llm_key_source != "stored" %} (where the current one is set){% endif %},
+       and <code>LLM_BASE_URL</code> can point at a keyless endpoint instead.
+       {%- if not llm_budget_ok %} The configured LLM run budget doesn't fit the
+       transcription stage lease; lower the LLM budget or raise the stage lease.{% endif %}</p>
+  </details>
   <form method="post" action="/setup/llm" autocomplete="off">
     <input type="hidden" name="csrf_token" value="{{ csrf_setup }}">
     <div class="field">
@@ -121,16 +129,16 @@
         <span class="muted">(blank = keep {{ "the saved key" if llm_key_source == "stored" else "current setting" }})</span></label>
       <input type="password" id="llm_api_key" name="llm_api_key" value=""
              autocomplete="new-password" maxlength="512" placeholder="sk-…">
-      <p class="muted">Stored in Voxint's database and used for all LLM features. Never
-         shown again after saving.</p>
+      <p class="muted">Stored in Voxint's database and used for every AI feature. It is
+         never shown again after you save it.</p>
     </div>
     {% if llm_key_source == "stored" %}
     <div class="field">
       <label><input type="checkbox" name="remove_llm_api_key" value="true">
-        Remove saved key (revert to environment)</label>
+        Remove the saved key (use the installation's key instead)</label>
     </div>
     {% endif %}
-    <button type="submit">Save LLM settings</button>
+    <button type="submit">Save AI settings</button>
   </form>
   <div class="actions">
     <a href="/setup?step=services" class="btn-primary">Continue →</a>
@@ -138,28 +146,40 @@
 
 {% elif step.value == "services" %}
   <h1>Readiness checks</h1>
-  <p>Voxint's transcription, voice separation, and speaker-embedding run as separate model
-     services (GPU or CPU tier), backed by Postgres and Redis. Here's whether each
-     dependency is reachable right now: <strong>ready</strong> means good to go,
-     <strong>failed</strong> means the pipeline can't run until you fix it, and
-     <strong>unverified</strong> means an optional feature couldn't be confirmed:</p>
-  {% for check in doctor_checks %}
+  <p>Voxint needs a few parts running before it can work on your recordings. Here is how
+     each one looks right now. You can finish setup either way.</p>
+  {% for check in doctor_checks if check.plain_row %}
   <div class="svc">
-    {{ chip(check.state) }}
-    <strong>{{ check.name }}</strong>
-    <span class="muted">{{ check.detail }}</span>
+    <strong>{{ check.label }}:</strong>
+    <span class="chip {{ 'chip-ok' if check.state == 'ready' else ('chip-danger' if check.state == 'failed' else 'chip-warn') }}">{{ check.state_text }}</span>
   </div>
   {% if check.state != "ready" %}
-  <p class="muted svc-fix">{{ check.remediation }}</p>
+  <p class="muted svc-fix">{{ check.plain_fix }}</p>
   {% endif %}
   {% endfor %}
-  <p class="muted">If a service is down, start the model services — the GPU overlay
-     (<code>compose.gpu.yaml</code>) or, with no NVIDIA GPU, the CPU overlay
-     (<code>compose.cpu.yaml</code>); see the README's quickstart. This check is advisory —
-     you can finish setup regardless. But a run submitted while a service it needs is down
-     will retry with backoff (about five attempts over roughly an hour and a half) and then
-     land <strong>failed</strong>; once the services are up, requeue it from the run's
-     page.</p>
+  <p class="muted">A recording you add while a part it needs is not running waits and
+     tries again for about an hour and a half, then shows as failed. Once everything is
+     running, you can start it again from its page.</p>
+  <details class="setup-advanced">
+    <summary>Advanced details</summary>
+    {% for check in doctor_checks %}
+    <div class="svc">
+      {{ chip(check.state) }}
+      <strong>{{ check.name }}</strong>
+      <span class="muted">{{ check.detail }}</span>
+    </div>
+    {% if check.state != "ready" %}
+    <p class="muted svc-fix">{{ check.remediation }}</p>
+    {% endif %}
+    {% endfor %}
+    <p class="muted">The model services (transcription, diarization and speaker
+       embedding) run as separate containers backed by Postgres and Redis. To start them,
+       use the GPU overlay (<code>compose.gpu.yaml</code>) or, with no NVIDIA GPU, the CPU
+       overlay (<code>compose.cpu.yaml</code>); see the README's quickstart. A run
+       submitted while a service it needs is down retries with backoff (about five
+       attempts over roughly an hour and a half) and then lands <strong>failed</strong>;
+       requeue it from the run's page once the services are up.</p>
+  </details>
   <div class="actions">
     <a href="/setup?step=services">Re-check</a>
     <a href="/setup?step=finish" class="btn-primary">Continue →</a>
@@ -170,12 +190,12 @@
   <ul>
     <li>{{ media_folders|length }} media folder{{ "" if media_folders|length == 1 else "s" }} registered</li>
     <li>{{ vocabulary|length }} vocabulary term{{ "" if vocabulary|length == 1 else "s" }}</li>
-    <li>LLM enhancement {{ "enabled" if llm_enabled else "off" }}</li>
+    <li>Text clean-up and name hints {{ "on" if llm_enabled else "off" }}</li>
   </ul>
   {% if tutorial_error %}<p class="notice error" role="alert">{{ tutorial_error }}</p>{% endif %}
-  <p class="muted">The guided tutorial is a short, hands-on walkthrough of one full
-     run on a bundled three-speaker sample — the quickest way to learn the console.
-     You can re-run this setup, or the tutorial, any time from Settings.</p>
+  <p class="muted">The guided tutorial is a short, hands-on walkthrough of one review
+     on a bundled sample with three speakers. It is the quickest way to learn Voxint.
+     You can run this setup or the tutorial again any time from Settings.</p>
   <div class="actions">
     <form method="post" action="/setup/finish" class="inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_setup }}">
@@ -188,8 +208,8 @@
     </form>
   </div>
   {% if not tutorial_available %}
-  <p class="muted">The tutorial's bundled sample is set up the first time you start
-     it — no command line needed.</p>
+  <p class="muted">The tutorial's sample is set up the first time you start it. You
+     don't need the command line.</p>
   {% endif %}
 {% endif %}
 </div>

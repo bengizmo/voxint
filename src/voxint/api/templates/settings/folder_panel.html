@@ -20,6 +20,11 @@
         {% if is_media_root_path(f.rel) %}{{ folder_display_name(f.rel) }}{% else %}<code>{{ f.rel }}</code>{% endif %}
         {% if f.missing %}<span class="muted">(no longer on disk)</span>{% endif %}
 
+        {#- #880: in the setup wizard the domain-pack picker sits behind a
+            disclosure; a new operator rarely needs it on day one. #}
+        {% if folders_wizard %}<details class="setup-advanced"><summary>Advanced details</summary>
+        <p class="muted">A domain pack is a set of names, terms and correction rules for
+           one subject. Default suits most recordings.</p>{% endif %}
         <form method="post" action="{{ folders_mutate_action }}"
               hx-post="{{ folders_mutate_action }}" hx-target="#folder-panel"
               hx-swap="outerHTML" hx-trigger="change, submit" class="pack-picker">
@@ -45,6 +50,7 @@
              stored mapping. #}
           <button type="submit"{% if not folder_packs_available %} disabled{% endif %}>Set</button>
         </form>
+        {% if folders_wizard %}</details>{% endif %}
 
         <form method="post" action="{{ folders_mutate_action }}"
               hx-post="{{ folders_mutate_action }}" hx-target="#folder-panel"
@@ -59,9 +65,11 @@
       {% endfor %}
     </ul>
     {% if not folder_packs_available %}
+    {% if folders_wizard %}<details class="setup-advanced"><summary>Advanced details</summary>{% endif %}
     <p class="muted">Domain packs can't be listed right now, so domain pack selection
        is turned off. Check the <code>DOMAIN_PACKS_DIR</code> and
        <code>DOMAIN_PACK_PATH</code> settings in your <code>.env</code>.</p>
+    {% if folders_wizard %}</details>{% endif %}
     {% endif %}
   {% endif %}
 

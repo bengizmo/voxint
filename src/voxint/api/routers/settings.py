@@ -169,6 +169,7 @@ from voxint.media.registration import (
     unregister_folder,
 )
 from voxint.plugins import PluginRegistry
+from voxint.tutorial.progress import tutorial_voice_summary
 from voxint.tutorial.seed import seed_tutorial_run
 
 logger = logging.getLogger(__name__)
@@ -909,6 +910,83 @@ def _doctor_category(name: str) -> str:
     return "other"
 
 
+# Issue #880: the wizard's readiness rows in plain words. The check names,
+# details and the technical fixes above move under "Advanced details"; the
+# first thing a new operator reads is what each part does and whether it runs.
+_WIZARD_LABELS: dict[str, str] = {
+    "postgres": "Database",
+    "redis": "Task queue",
+    "transcription": "Transcription",
+    "diarization": "Voice separation",
+    "speaker embedding": "Voice identity",
+    "voice embedding spaces": "Saved voices",
+    "llm bundled": "Bundled AI model",
+    "llm endpoint": "Your own AI model",
+    "yt-dlp JS runtime": "Downloads from web links",
+    GPU_SHARING_CHECK: "GPU sharing",
+}
+
+# Advisory rows a new operator only needs to see when something is wrong: a
+# ready one says nothing they can act on, and stays in Advanced details.
+_WIZARD_ONLY_WHEN_NOT_READY = frozenset({"voice embedding spaces", "yt-dlp JS runtime"})
+
+_WIZARD_FIX: dict[str, str] = {
+    "database": (
+        "Nothing can be saved or submitted until the database runs. Start it, then"
+        " check again. Advanced details below says how."
+    ),
+    "redis": (
+        "Recordings can't be processed until the task queue runs. Start it, then"
+        " check again. Advanced details below says how."
+    ),
+    "models": (
+        "Recordings can't be processed until this runs. If Voxint has just started,"
+        " it may still be loading: wait a minute, then check again. Advanced details"
+        " below says how to start it."
+    ),
+    "llm": (
+        "Text clean-up is skipped until your AI model answers. Transcription still"
+        " works. Check its address and key on the Text clean-up step of this setup."
+    ),
+    "llm bundled": (
+        "Text clean-up is skipped until the bundled AI model runs. Transcription"
+        " still works."
+    ),
+    "gpu sharing": "This is expected while GPU sharing is on.",
+    "embedding spaces": (
+        "Some saved voices were made by a different version of the voice model, so"
+        " matching them may be unreliable until they are updated. Advanced details"
+        " below says how."
+    ),
+    "url downloads": (
+        "Downloads from YouTube and similar sites may fail on this install."
+        " Uploading files and watching folders are not affected."
+    ),
+    "other": "This part isn't ready. Advanced details below says more.",
+}
+
+
+def _wizard_category(name: str) -> str:
+    """``_WIZARD_FIX`` key for a check: the doctor categories plus the two
+    advisory rows the wizard words on their own."""
+    if name == "voice embedding spaces":
+        return "embedding spaces"
+    if name == "yt-dlp JS runtime":
+        return "url downloads"
+    return _doctor_category(name)
+
+
+def _wizard_state_text(state: str, *, not_running: bool, expected_stop: bool) -> str:
+    """A readiness row's state in plain words (#880)."""
+    if state == "ready":
+        return "ready"
+    if expected_stop:
+        return "paused while the GPU does other work"
+    if not_running:
+        return "not running yet"
+    return "not working" if state == "failed" else "not confirmed"
+
+
 def _doctor_checks(request: Request, session: Session) -> list[dict[str, Any]]:
     """Run the wizard SERVICES readiness checks (issue #61) and shape them for the
     template. Self-contains every dependency failure (DB / redis / model / LLM), so
@@ -926,6 +1004,15 @@ def _doctor_checks(request: Request, session: Session) -> list[dict[str, Any]]:
                 "gpu sharing" if r.expected_stop else _doctor_category(r.name)
             ],
             "expected_stop": r.expected_stop,
+            # The wizard's plain-words row (#880).
+            "label": _WIZARD_LABELS.get(r.name, r.name),
+            "state_text": _wizard_state_text(
+                check_state(r), not_running=r.not_running, expected_stop=r.expected_stop
+            ),
+            "plain_fix": _WIZARD_FIX[
+                "gpu sharing" if r.expected_stop else _wizard_category(r.name)
+            ],
+            "plain_row": r.name not in _WIZARD_ONLY_WHEN_NOT_READY or check_state(r) != "ready",
         }
         for r in results
     ]
@@ -2187,6 +2274,15 @@ def _settings_context(
     settings: Settings = request.app.state.settings
     tutorial_run = ready_tutorial_run_id(session)
     row = get_app_settings(session)
+    # Completion celebration after POST /settings/tutorial/complete: shown ONLY
+    # when the tutorial is genuinely completed, so a spoofed or bookmarked
+    # ?tutorial=done on an unseeded/incomplete tutorial does not falsely claim
+    # completion.
+    tutorial_done = (
+        request.query_params.get("tutorial") == "done"
+        and row is not None
+        and row.tutorial_completed_at is not None
+    )
     base_value, base_default, model_value, model_default = llm_endpoint_form_fields(row, settings)
     # Features section (issue #62): one tri-state row per live-read flag. On an
     # invariant-rejected save, render the operator's submitted choices back
@@ -2308,14 +2404,13 @@ def _settings_context(
         "byo_keyless": llm_endpoint_explicitly_set(
             resolve_effective_llm_endpoint(row, settings)[0]
         ),
-        # Completion celebration after POST /settings/tutorial/complete —
-        # shown ONLY when the tutorial is genuinely completed, so a spoofed
-        # or bookmarked ?tutorial=done on an unseeded/incomplete tutorial
-        # does not falsely claim completion.
-        "tutorial_done": (
-            request.query_params.get("tutorial") == "done"
-            and row is not None
-            and row.tutorial_completed_at is not None
+        "tutorial_done": tutorial_done,
+        # What the operator actually did on the tutorial run (#880), so the
+        # celebration never claims work that was skipped.
+        "tutorial_summary": (
+            tutorial_voice_summary(session, tutorial_run)
+            if tutorial_done and tutorial_run is not None
+            else None
         ),
         "csrf_settings": mint_csrf_token(request.app.state.csrf_secret, CSRF_SETTINGS),
         "active_nav": "settings",

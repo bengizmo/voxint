@@ -705,3 +705,51 @@ def test_cli_tutorial_seed_is_idempotent(
     assert first == second
     with session_factory() as session:
         assert _count(session, PipelineRun) == 1
+
+
+def test_tutorial_run_offers_the_heard_name_button(
+    session_factory: sessionmaker[Session],
+    client_and_run: tuple[TestClient, uuid.UUID],
+) -> None:
+    # #880: the heard-name rule runs only on English recordings, so the seed
+    # records English; Voice 2's "I'm Priya" then offers "It's Priya" (an
+    # unblocked heardName), and the other two voices offer none.
+    client, run_id = client_and_run
+    with session_factory() as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        assert run.detected_language == "en"
+        assert run.detected_language_probability == pytest.approx(0.99)
+        media_id = run.media_item_id
+    layout = resources.load_layout()
+    states = {s["label"]: s for s in _editor_props(client, media_id)["labelStates"]}
+    heard = states[layout["heard_name"]["label"]]["heardName"]
+    assert heard is not None
+    assert heard["name"] == "Priya"
+    assert heard["blocked"] is None
+    assert states[layout["unresolved_label"]]["heardName"] is None
+    assert states[layout["roster_speaker"]["label"]]["heardName"] is None
+
+
+def test_reseed_records_english_on_an_older_tutorial(
+    session_factory: sessionmaker[Session], settings: Settings
+) -> None:
+    # A tutorial seeded before #880 has no detected language; re-seeding
+    # repairs it in place, and a recorded language is never overwritten.
+    run_id = _seed(session_factory, settings)
+    with session_scope(session_factory) as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        run.detected_language = None
+        run.detected_language_probability = None
+    assert _seed(session_factory, settings) == run_id
+    with session_scope(session_factory) as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        assert (run.detected_language, run.detected_language_probability) == ("en", 0.99)
+        run.detected_language_probability = 0.85
+    assert _seed(session_factory, settings) == run_id
+    with session_factory() as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        assert run.detected_language_probability == pytest.approx(0.85)
