@@ -16,17 +16,23 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from sqlalchemy import func, select, text
+from sqlalchemy import ColumnElement, ColumnExpressionArgument, func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from voxint.adjudication.ledger import record_decision
-from voxint.adjudication.resolver import Resolution, label_states
+from voxint.adjudication.resolver import (
+    Resolution,
+    RunIdRef,
+    active_label_ruling,
+    label_states,
+)
 from voxint.db.models import (
     AdjudicationDecision,
     AutoEnrollEvidence,
     Decision,
+    DiarizationTurn,
     PipelineRun,
     Speaker,
     SpeakerEmbedding,
@@ -233,17 +239,78 @@ def _lock_speaker(session: Session, speaker_id: uuid.UUID) -> Speaker | None:
     return speaker
 
 
-def _label_has_decision(session: Session, run_id: uuid.UUID, label: str) -> bool:
-    """Re-check: did a decision appear for this label since we started?"""
+def voided_auto_enroll_exists(
+    run_id: RunIdRef, label: ColumnExpressionArgument[str]
+) -> ColumnElement[bool]:
+    """EXISTS a label-scope AUTO_ENROLL row for (run, label) that a REVOKE voids.
+
+    Auto-enroll's idempotency key is ``auto_enroll:{run_id}:{label}``, so such a
+    label cannot be enrolled again: the key is taken by the voided row, and a
+    retry fails on it (ConflictingReplayError, or a replay of the voided row).
+    A restart from transcription voids every ruling in place on the same run
+    (``_void_run_decisions``), and re-diarization can reuse the label names.
+    Until the key is reworked (see issue #881), the
+    backfill and :func:`auto_enroll_run` leave these labels alone, as they
+    effectively did before #880, instead of failing on them on every pass.
+    """
+    ae = aliased(AdjudicationDecision)
+    revoke = aliased(AdjudicationDecision)
     return (
-        session.execute(
-            select(AdjudicationDecision.id).where(
-                AdjudicationDecision.pipeline_run_id == run_id,
-                AdjudicationDecision.diarization_label == label,
-                AdjudicationDecision.transcript_segment_id.is_(None),
+        select(1)
+        .select_from(ae)
+        .where(
+            ae.pipeline_run_id == run_id,
+            ae.diarization_label == label,
+            ae.decision == Decision.AUTO_ENROLL.value,
+            ae.transcript_segment_id.is_(None),
+            select(1)
+            .where(
+                revoke.pipeline_run_id == ae.pipeline_run_id,
+                revoke.voids_decision_id == ae.id,
+                revoke.decision == Decision.REVOKE.value,
             )
-        ).scalar_one_or_none()
-        is not None
+            .correlate(ae)
+            .exists(),
+        )
+        .correlate(PipelineRun, DiarizationTurn)
+        .exists()
+    )
+
+
+def _voided_auto_enroll_labels(session: Session, run_id: uuid.UUID) -> set[str]:
+    """The labels of ``run_id`` that :func:`voided_auto_enroll_exists` holds for."""
+    return set(
+        session.scalars(
+            select(DiarizationTurn.label)
+            .where(
+                DiarizationTurn.pipeline_run_id == run_id,
+                voided_auto_enroll_exists(run_id, DiarizationTurn.label),
+            )
+            .distinct()
+        )
+    )
+
+
+def _label_has_decision(session: Session, run_id: uuid.UUID, label: str) -> bool:
+    """Re-check: does this label have an effective ruling since we started?
+
+    The same semantics as ``effective_decisions``: REVOKE rows and the rulings
+    they void do not count, so a label whose ruling was undone is unresolved
+    and is auto-enrolled like any other (issue #880). An undone label holds
+    several label-scope rows, so this is an existence check.
+    """
+    return bool(
+        session.execute(
+            select(
+                select(AdjudicationDecision.id)
+                .where(
+                    AdjudicationDecision.pipeline_run_id == run_id,
+                    AdjudicationDecision.diarization_label == label,
+                    active_label_ruling(AdjudicationDecision),
+                )
+                .exists()
+            )
+        ).scalar_one()
     )
 
 
@@ -298,6 +365,11 @@ def auto_enroll_run(
     """
     states = label_states(session, run_id)
     unresolved = [s for s in states if s.resolution is Resolution.UNRESOLVED]
+    if unresolved:
+        # Not re-enrollable until the key follow-up lands; see
+        # voided_auto_enroll_exists. Left out silently, not counted as skipped.
+        voided = _voided_auto_enroll_labels(session, run_id)
+        unresolved = [s for s in unresolved if s.label not in voided]
     if not unresolved:
         return AutoEnrollResult(created=0, matched=0, skipped=0)
 
