@@ -324,3 +324,37 @@ def test_a_zero_length_voice_part_shares_time_with_the_next_caption() -> None:
     cues = captions([divided])
     _assert_playable(cues)
     assert [(c.start_seconds, c.end_seconds) for c in cues] == [(0.0, 1.0), (1.0, 2.0)]
+
+
+def test_a_caption_shown_under_a_second_joins_its_neighbour() -> None:
+    # Delta review Low: cut starts 0.5 s apart gave a 0.5 s caption. The
+    # short piece ("Right,") now joins the next caption, which still fits.
+    words = (
+        TimedWord(" Right,", 0.0, 0.4),
+        *timed("so the first thing we did when we got to the site was walk", 0.5, 0.3),
+        *timed("the whole perimeter before anyone else arrived there.", 5.0, 0.3),
+    )
+    text = "".join(w.text for w in words)
+    line_ = line(text, 0.0, 9.0, words=words)
+    cues = captions([line_])
+    _assert_playable(cues)
+    assert all(b.start_seconds - a.start_seconds >= MIN_CAPTION_SECONDS
+               for a, b in itertools.pairwise(cues))
+    assert " ".join(" ".join(c.lines) for c in cues) == f"Alex: {clean_caption_text(text)}"
+
+
+def test_cut_starts_under_a_second_apart_never_survive() -> None:
+    # Over random fast speech, any two cut captions of one line start at
+    # least a second apart, or the line is kept as one caption.
+    import random
+
+    rng = random.Random(7)
+    for _ in range(500):
+        t, words = 0.0, []
+        for _ in range(rng.randint(2, 60)):
+            words.append(TimedWord(f" {rng.choice(['a', 'quick,', 'fox.', 'word'])}", t, t + 0.05))
+            t += rng.choice([0.02, 0.05, 0.05, 0.3, 2.0])
+        cues = captions([line("".join(w.text for w in words), 0.0, t + 0.2, words=tuple(words))])
+        _assert_playable(cues)
+        assert all(b.start_seconds - a.start_seconds >= MIN_CAPTION_SECONDS - 1e-9
+                   for a, b in itertools.pairwise(cues))

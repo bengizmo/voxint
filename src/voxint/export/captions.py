@@ -27,9 +27,11 @@ Rules, in order:
   the last) when that is within :data:`MAX_CAPTION_SECONDS`; otherwise it ends
   at its last word, held for at least :data:`MIN_CAPTION_SECONDS` when the gap
   allows and capped at 7 s. Captions never overlap.
-* **Playable intervals.** Cut captions must start at least
-  :data:`MIN_CAPTION_SECONDS` apart; word times that do not move forward
-  (many words on one instant, times running backwards) keep the line whole.
+* **Playable intervals.** Cut captions start at least
+  :data:`MIN_CAPTION_SECONDS` apart. A caption the next would follow sooner
+  joins the caption before it, else the one after, when the joined words
+  still fit every limit; when no join fits (dense or backwards word times, a
+  word too long to share a caption) the line stays whole.
   A zero-length cue is held for :data:`MIN_CAPTION_SECONDS`, never past the
   next cue's start.
 * **Minimum length.** A last caption shorter than :data:`MIN_CAPTION_SECONDS`
@@ -234,6 +236,47 @@ def _whole(line: TranscriptLine, text: str, lead: str) -> list[Caption]:
     return [Caption(line.start_seconds, line.end_seconds, line.speaker, break_lines(text, lead))]
 
 
+def _starts(line: TranscriptLine, chunks: Sequence[Sequence[TimedWord]]) -> list[float]:
+    """Each caption's start: the line's opening, then each first word, clamped."""
+    starts = [_first_start(line)]
+    for chunk in chunks[1:]:
+        starts.append(min(max(chunk[0].start_seconds, starts[-1]), line.end_seconds))
+    return starts
+
+
+def _join_brief(
+    line: TranscriptLine, lead: str, chunks: list[list[TimedWord]],
+) -> tuple[list[list[TimedWord]], list[float]] | None:
+    """Give every cut caption at least :data:`MIN_CAPTION_SECONDS` on screen.
+
+    A caption that the next one would follow in under a second joins the
+    caption before it, else the one after, when the joined words still fit
+    every limit. When neither fits, there is no readable cut and the caller
+    keeps the line whole (``None``). The last caption must also end after it
+    starts.
+    """
+    while True:
+        starts = _starts(line, chunks)
+        brief = next(
+            (index for index in range(len(chunks) - 1)
+             if starts[index + 1] - starts[index] < MIN_CAPTION_SECONDS),
+            None,
+        )
+        if brief is None:
+            return (chunks, starts) if line.end_seconds > starts[-1] else None
+        for into in (brief - 1, brief + 1):
+            if not 0 <= into < len(chunks):
+                continue
+            first, second = sorted((brief, into))
+            merged = [*chunks[first], *chunks[second]]
+            opening = starts[0] if first == 0 else merged[0].start_seconds
+            if _within_limits(merged, opening, lead if first == 0 else ""):
+                chunks = [*chunks[:first], merged, *chunks[second + 1:]]
+                break
+        else:
+            return None
+
+
 def _cut(line: TranscriptLine, lead: str) -> list[Caption]:
     text = clean_caption_text(line.text)
     span = line.end_seconds - line.start_seconds
@@ -241,17 +284,13 @@ def _cut(line: TranscriptLine, lead: str) -> list[Caption]:
         _fits(text, lead) and span <= MAX_CAPTION_SECONDS
     ):
         return _whole(line, text, lead)
-    chunks = _chunks(line, lead)
-    starts = [_first_start(line)]
-    for chunk in chunks[1:]:
-        starts.append(min(max(chunk[0].start_seconds, starts[-1]), line.end_seconds))
-    # Word timings that do not move forward (many words on one instant, or
-    # times running backwards) cannot place a caption: cutting at them would
-    # give cues players never show. Keep the line whole instead.
-    if any(b <= a for a, b in pairwise(starts)) or (
-        line.end_seconds <= starts[-1]
-    ):
+    joined = _join_brief(line, lead, _chunks(line, lead))
+    # Word timings too dense to read at (many words on one instant, times
+    # running backwards, or a full caption's words inside a second) cannot
+    # place a cut: keep the line whole instead.
+    if joined is None:
         return _whole(line, text, lead)
+    chunks, starts = joined
     captions: list[Caption] = []
     for index, chunk in enumerate(chunks):
         start = starts[index]

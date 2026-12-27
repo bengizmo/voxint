@@ -731,6 +731,7 @@ def _remap_words(text: str, kept: Sequence[TimedWord]) -> tuple[TimedWord, ...]:
     return tuple(
         TimedWord(body, unit.start, unit.end, (unit.token_start, unit.token_end))
         for unit, body in zip(units, texts, strict=True)
+        if body.strip()
     )
 
 

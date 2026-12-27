@@ -169,3 +169,25 @@ def test_text_that_no_longer_maps_keeps_the_line_whole() -> None:
     line = _keyed(DIVIDED)
     out = filter_export_line(replace(line, text=" Something else entirely."), omitted={(1, 2)})
     assert out.voice_parts == () and out.words == ()
+
+
+def test_a_part_left_with_only_whitespace_drops() -> None:
+    # Delta review Medium: a kept word whose mapped body is only whitespace
+    # must not keep an empty voice part alive.
+    from voxint.adjudication.turns import filter_export_line
+
+    hi, gap = TimedWord(" Hi", 0.0, 0.5, (0, 1)), TimedWord(" ", 0.5, 0.6, (1, 2))
+    bye = TimedWord(" bye", 0.6, 1.0, (2, 3))
+    line = TranscriptLine(
+        start_seconds=0.0, end_seconds=1.0, speaker="Alex", text=" Hi  bye",
+        words=(hi, gap, bye),
+        voice_parts=(
+            VoicePart(0.0, 0.5, "Alex", "Hi", (hi,)),
+            VoicePart(0.5, 0.6, "Sam", "", (gap,)),
+            VoicePart(0.6, 1.0, "Alex", "bye", (bye,)),
+        ),
+    )
+    out = filter_export_line(line, omitted=set())
+    assert all(p.text for p in out.voice_parts)
+    assert out.voice_parts == ()  # only Alex is left, so it is an ordinary line
+    assert [w.text for w in out.words] == [" Hi", " bye"]

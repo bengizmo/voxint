@@ -1163,9 +1163,11 @@ Rules:
   ones at their first word's start. A caption runs until the next one starts (the line's end for the
   last) when that is within 7 s; otherwise it ends at its last word, held to at
   least 1 s when the gap allows and capped at 7 s. Captions never overlap.
-- Cuts need word times that move forward: when two cut captions would start
-  less than 1 s apart (many words on one instant, or times running
-  backwards), the line stays one caption instead. A cue whose start equals
+- Every cut caption gets at least 1 s before the next one starts. A caption
+  that would get less joins the caption before it (else the one after) when
+  the joined words still fit 2 rows of 42 characters and 7 s. When no join
+  fits (fast speech, many words on one instant, times running backwards, or a
+  word too long to share a caption), the line stays one caption instead. A cue whose start equals
   its end (a zero-length line) is held for 1 s, never past the next cue's
   start. Every cue therefore has a positive, non-decreasing interval.
 - A last caption shorter than 1 s takes words from the one before while they
