@@ -2,7 +2,14 @@ import { Fragment, useState, useCallback, useEffect, useRef } from "react";
 import { MeaningMap } from "./MeaningMap";
 import { TermBarChart } from "./TermBarChart";
 import { WordCloud, type TermDatum } from "./WordCloud";
-import { audioTileParts } from "../lib/format";
+import { audioTileParts, formatTime } from "../lib/format";
+
+/** The words after a hit, with a joining space unless they open with
+ * punctuation ("everybody, thanks", not "everybody , thanks"). */
+function joinRight(right: string): string {
+  if (!right) return "";
+  return /^[.,;:!?\u2026)\]}"'\u2019\u201d%-]/.test(right) ? right : ` ${right}`;
+}
 
 export interface KWICRow {
   left_context: string;
@@ -168,7 +175,7 @@ function SimilarPanel({
                 href={item.jump_url}
               >
                 {item.title ?? "Untitled recording"} ·{" "}
-                {item.start_seconds.toFixed(1)}s
+                {formatTime(item.start_seconds)}
               </a>
             </span>
             <span className="block text-[var(--ink-2)]">{item.preview}</span>
@@ -179,8 +186,11 @@ function SimilarPanel({
   }
 
   return (
-    <tr id={panelId} className="border-b border-[var(--line)] bg-[var(--surface-2)]">
-      <td className="px-3 py-2" colSpan={colSpan}>
+    <tr
+      id={panelId}
+      className="border-b border-[var(--line)] bg-[var(--surface-2)] max-[600px]:block"
+    >
+      <td className="px-3 py-2 max-[600px]:block" colSpan={colSpan}>
         <p className="mb-1 mt-0 text-[length:var(--t-micro)] uppercase tracking-wide text-[var(--ink-3)]">
           More like this passage
         </p>
@@ -376,12 +386,17 @@ export function ExploreIsland({
       ) : (
         <>
           <div className="relative max-w-full overflow-x-auto">
+            {/* Below 600 px each row stacks as a card (#880): the quote in one
+                cell, then "Recording · 0:15" with More like this and Save
+                beside it. The quote cell and the three KWIC cells are never
+                shown together (display: none drops the hidden ones from the
+                accessibility tree too). */}
             <table
-              className="w-full border-collapse text-sm"
+              className="w-full border-collapse text-sm max-[600px]:block"
               role="grid"
               aria-label="Concordance matches"
             >
-              <thead>
+              <thead className="max-[600px]:hidden">
                 <tr className="border-b-2 border-[var(--line)] text-[length:var(--t-micro)] uppercase tracking-wide text-[var(--ink-3)]">
                   <th
                     className="px-2 py-1 text-right font-semibold"
@@ -408,27 +423,41 @@ export function ExploreIsland({
                   ) : null}
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="max-[600px]:block">
                 {rows.map((row) => {
                   const rowKey = `${row.segment_id}-${row.start_seconds}`;
                   const isExpanded = expandedSimilar === rowKey;
                   return (
                     <Fragment key={rowKey}>
                     <tr
-                      className="border-b border-[var(--line)] hover:bg-[var(--surface-2)]"
+                      className="border-b border-[var(--line)] hover:bg-[var(--surface-2)] max-[600px]:grid max-[600px]:grid-cols-[minmax(0,1fr)_auto_auto] max-[600px]:items-center max-[600px]:gap-x-1 max-[600px]:py-2"
+                      data-testid="kwic-row"
                     >
-                      <td className="max-w-[25ch] overflow-hidden text-ellipsis whitespace-nowrap px-2 py-1 text-right text-[var(--ink-2)] opacity-70">
-                        {row.left_context}
+                      {/* rtl clips the far end of the left context, so the
+                          words nearest the hit stay visible; the inner ltr
+                          span keeps their reading order. */}
+                      <td className="max-w-[25ch] overflow-hidden text-ellipsis whitespace-nowrap px-2 py-1 text-right text-[var(--ink-2)] opacity-70 [direction:rtl] max-[600px]:hidden">
+                        <span dir="ltr">{row.left_context}</span>
                       </td>
-                      <td className="whitespace-nowrap px-2 py-1 font-semibold">
+                      <td className="whitespace-nowrap px-2 py-1 font-semibold max-[600px]:hidden">
                         <mark className="rounded-sm bg-[var(--accent-soft)] px-0.5 text-[var(--accent)]">
                           {row.hit}
                         </mark>
                       </td>
-                      <td className="max-w-[25ch] overflow-hidden text-ellipsis whitespace-nowrap px-2 py-1 text-[var(--ink-2)] opacity-70">
+                      <td className="max-w-[25ch] overflow-hidden text-ellipsis whitespace-nowrap px-2 py-1 text-[var(--ink-2)] opacity-70 max-[600px]:hidden">
                         {row.right_context}
                       </td>
-                      <td className="whitespace-nowrap px-2 py-1 text-[length:var(--t-micro)]">
+                      <td
+                        className="hidden px-2 pb-1 text-[var(--ink-2)] max-[600px]:col-span-3 max-[600px]:block"
+                        data-testid="kwic-card-quote"
+                      >
+                        {row.left_context ? `${row.left_context} ` : ""}
+                        <mark className="rounded-sm bg-[var(--accent-soft)] px-0.5 font-semibold text-[var(--accent)]">
+                          {row.hit}
+                        </mark>
+                        {joinRight(row.right_context)}
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-1 text-[length:var(--t-micro)] max-[600px]:min-w-0 max-[600px]:whitespace-normal">
                         {row.speaker_name ? (
                           <span
                             className="mr-1 inline-block rounded-[var(--r-sm)] border border-[var(--ink-3)] px-1 text-[var(--ink-2)]"
@@ -440,7 +469,7 @@ export function ExploreIsland({
                           className="text-[var(--accent)] no-underline hover:underline"
                           href={`/runs/${row.run_id}/transcript?t=${row.start_seconds}`}
                         >
-                          {row.media_title} · {row.start_seconds.toFixed(1)}s
+                          {row.media_title} · {formatTime(row.start_seconds)}
                         </a>
                         {row.suspect ? (
                           <span className="ml-1 inline-block rounded-[var(--r-sm)] bg-[var(--warn-soft)] px-1 text-[var(--warn)]">

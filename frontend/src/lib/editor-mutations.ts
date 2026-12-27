@@ -38,6 +38,20 @@ export function lineIndex(segments: Segment[], sourceSegmentId: string): number 
   return segments.findIndex((s) => s.sourceSegmentId === sourceSegmentId);
 }
 
+// How many lines the segments at `indexes` belong to. The pieces of a split
+// line count once, as the "N of M lines verified" counter counts them, so a
+// count of lines never runs past that total (issue #880). A segment with no
+// parent id (a synthetic line) counts on its own.
+export function linesAt(segments: readonly Segment[], indexes: readonly number[]): number {
+  const lines = new Set<string | number>();
+  for (const index of indexes) {
+    const seg = segments[index];
+    if (!seg) continue;
+    lines.add(seg.sourceSegmentId ?? index);
+  }
+  return lines.size;
+}
+
 export function siblingCount(
   segments: Segment[],
   sourceSegmentId: string | null,

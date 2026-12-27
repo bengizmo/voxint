@@ -45,7 +45,7 @@ def _engine_or_report(
     the multi-minute OS default). Returns ``(engine, 0)`` or ``(None, 2)``.
     """
     from voxint.config import SettingsError, get_settings
-    from voxint.db.session import build_engine
+    from voxint.db.session import APPLICATION_NAME, build_engine
 
     try:
         if connect_timeout is None:
@@ -56,7 +56,10 @@ def _engine_or_report(
             create_engine(
                 get_settings().database_url,
                 pool_pre_ping=True,
-                connect_args={"connect_timeout": connect_timeout},
+                connect_args={
+                    "connect_timeout": connect_timeout,
+                    "application_name": APPLICATION_NAME,
+                },
             ),
             0,
         )
@@ -1940,7 +1943,7 @@ def _speakers_auto_enroll_backfill(args: argparse.Namespace) -> int:
     from voxint.config import SettingsError, get_settings
     from voxint.db.models import DiarizationTurn, PipelineRun, RunStatus
     from voxint.db.session import build_session_factory
-    from voxint.speakers.auto_enroll import auto_enroll_run
+    from voxint.speakers.auto_enroll import auto_enroll_run, voided_auto_enroll_exists
     from voxint.speakers.matching import gates_from_settings
 
     try:
@@ -1969,6 +1972,9 @@ def _speakers_auto_enroll_backfill(args: argparse.Namespace) -> int:
                 .where(
                     DiarizationTurn.pipeline_run_id == PipelineRun.id,
                     _label_unresolved(PipelineRun.id, DiarizationTurn.label),
+                    # Not re-enrollable yet (see voided_auto_enroll_exists): a
+                    # run whose only open voices are these has nothing to do.
+                    ~voided_auto_enroll_exists(PipelineRun.id, DiarizationTurn.label),
                 )
                 .correlate(PipelineRun)
                 .exists(),
@@ -2739,6 +2745,162 @@ def _doctor(args: argparse.Namespace) -> int:
         verdict = "a plugin failed to load"
     print(f"\ndoctor: {verdict}")
     return code
+
+
+_BACKUP_LEAVES_OUT = (
+    "Not in the backup: your recordings and the other files in your media folder,\n"
+    "the files Voxint makes from them (such as voice sample clips), your .env file,\n"
+    "cookie files and domain packs, the job queue, and the model files.\n"
+    "Copy your media folder separately."
+)
+
+
+def _backup_settings() -> "tuple[Settings | None, str]":
+    from voxint.api.settings_view import install_kind
+    from voxint.config import SettingsError, get_settings
+
+    try:
+        settings = get_settings()
+    except SettingsError as exc:
+        print(f"error: {exc}", file=sys.stderr)  # already sanitized of credentials
+        return None, "unknown"
+    return settings, install_kind(settings)
+
+
+def _backup(args: argparse.Namespace) -> int:
+    """``voxint backup``: save the whole database to one file (#872)."""
+    from voxint.backup.checks import human_bytes
+    from voxint.backup.commands import DOCKER_BACKUPS
+    from voxint.backup.errors import BackupError
+    from voxint.backup.run import Reporter, create_backup, describe_result_counts
+
+    settings, kind = _backup_settings()
+    if settings is None:
+        return 2
+    output = args.output if args.output is not None else settings.media_root / "backups"
+    from voxint.backup.run import sigterm_as_interrupt
+
+    try:
+        # SIGTERM (docker stop, launchd) unwinds like Ctrl-C, so the partial file
+        # is deleted rather than left behind.
+        with sigterm_as_interrupt():
+            result = create_backup(
+                database_url=settings.database_url, output_dir=output, reporter=Reporter()
+            )
+    except BackupError as exc:
+        print(str(exc), file=sys.stderr)
+        return exc.exit_code
+    except KeyboardInterrupt:
+        print("Stopped. No backup was saved.", file=sys.stderr)
+        return 130
+    print(f"Backup saved: {result.path} ({human_bytes(result.size)})")
+    if kind == "docker" and str(result.path.parent) == DOCKER_BACKUPS:
+        print("On this computer it is in the backups folder inside your media folder.")
+    counts = describe_result_counts(result.manifest)
+    print()
+    print(
+        f"It holds {counts},\nwith their transcripts, your edits and decisions, "
+        "the voice library, and your settings."
+    )
+    print(_BACKUP_LEAVES_OUT)
+    if result.left_out_schemas:
+        print(
+            "Also not in the backup: the database's other schemas "
+            f"({', '.join(result.left_out_schemas)}), which Voxint does not use."
+        )
+    if result.left_out_extensions:
+        print(
+            "Also not in the backup: the Postgres extension(s) "
+            f"{', '.join(result.left_out_extensions)}, which Voxint does not use. "
+            "Anything that depends on them restores only into a database that has them."
+        )
+    print("The file includes any API keys saved in Settings, so keep it private.")
+    return 0
+
+
+def _restore(args: argparse.Namespace) -> int:
+    """``voxint restore FILE [--replace]``: replace the database from a backup (#872)."""
+    import voxint
+    from voxint.backup import queue as backup_queue
+    from voxint.backup.checks import find_alembic_root
+    from voxint.backup.commands import commands_for
+    from voxint.backup.errors import BackupError, Refused
+    from voxint.backup.run import (
+        Reporter,
+        describe_result_counts,
+        friendly_time,
+        restore_backup,
+        sigterm_as_interrupt,
+    )
+
+    settings, kind = _backup_settings()
+    if settings is None:
+        return 2
+    reporter = Reporter()
+    try:
+        root = find_alembic_root([Path.cwd(), Path(voxint.__file__).resolve().parents[2]])
+
+        def migrate() -> None:
+            from alembic import command
+
+            from voxint.backup.checks import alembic_config
+
+            command.upgrade(alembic_config(root), "head")
+
+        with sigterm_as_interrupt():
+            result = restore_backup(
+                database_url=settings.database_url,
+                file=args.file,
+                replace=args.replace,
+                backups_dir=settings.media_root / "backups",
+                media_root=settings.media_root,
+                alembic_root=root,
+                install_kind=kind,
+                queue=backup_queue.CeleryQueue(),
+                migrate=migrate,
+                reporter=reporter,
+            )
+    except Refused as exc:
+        message = str(exc)
+        if "changed" not in message:
+            message += "\nNothing was changed."
+        print(message, file=sys.stderr)
+        return exc.exit_code
+    except BackupError as exc:
+        print(str(exc), file=sys.stderr)
+        return exc.exit_code
+    except KeyboardInterrupt:
+        print("Stopped. Nothing was changed.", file=sys.stderr)
+        return 130
+    for warning in result.warnings:
+        reporter.stage(f"Note: {warning}")
+    m = result.manifest
+    print(
+        f"Restore finished: {describe_result_counts(m)} from the backup made\n"
+        f"{friendly_time(m.created_at)} by Voxint {m.voxint_version}."
+    )
+    if result.safety_backup is not None:
+        print(
+            f"The data that was here before is saved in {result.safety_backup}.\n"
+            "Keep that file until you are sure the restore is right."
+        )
+    if result.report_complete and result.missing_recordings:
+        print(
+            f"{result.missing_recordings} of {result.recordings} recordings point to files "
+            "that are not in your media folder yet.\nCopy your media folder from the old "
+            "computer to bring them back."
+        )
+    if result.report_complete and result.voices_without_sample:
+        n = result.voices_without_sample
+        print(
+            f"{n} {'voice has' if n == 1 else 'voices have'} no sample to play until the "
+            "recordings they came from are back.\nThey still match new recordings."
+        )
+    if result.queue_cleared:
+        print("Jobs that were waiting in this Voxint's queue were cleared.")
+    print("Jobs that were waiting when the backup was made start again when Voxint starts.")
+    print(f"Start Voxint again with:\n  {commands_for(kind).start}")
+    return 0
 
 
 def _stats(args: argparse.Namespace) -> int:
@@ -3560,6 +3722,40 @@ def build_parser() -> argparse.ArgumentParser:
     fillers_sub = fillers_p.add_subparsers(dest="fillers_command", required=True)
     fillers_show_p = fillers_sub.add_parser("show", help="show the effective filler list")
     fillers_show_p.set_defaults(fn=_fillers_show)
+
+    backup_p = sub.add_parser(
+        "backup",
+        help="save the whole database (transcripts, decisions, voices, settings) to one file",
+        description=(
+            "Save everything Voxint keeps in its database to one .tar file, without "
+            "stopping Voxint. Recordings are not included: copy your media folder "
+            "separately. The file holds any API keys saved in Settings."
+        ),
+    )
+    backup_p.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="folder to save into (default: the backups folder inside MEDIA_ROOT)",
+    )
+    backup_p.set_defaults(fn=_backup)
+    restore_p = sub.add_parser(
+        "restore",
+        help="replace the database with a backup made by `voxint backup`",
+        description=(
+            "Restore a backup made by `voxint backup`. Stop Voxint first. Every check "
+            "runs before anything changes, and the restore is all or nothing. Only "
+            "restore backup files you made or trust: a backup file can run commands "
+            "on the database server."
+        ),
+    )
+    restore_p.add_argument("file", type=Path, help="the backup .tar file")
+    restore_p.add_argument(
+        "--replace",
+        action="store_true",
+        help="allow replacing a database that already holds data (a safety backup is made first)",
+    )
+    restore_p.set_defaults(fn=_restore)
 
     doctor_p = sub.add_parser("doctor", help="preflight diagnostics for every dependency")
     doctor_p.set_defaults(fn=_doctor)

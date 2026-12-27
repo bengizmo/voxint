@@ -1,0 +1,33 @@
+{
+  "alembic_revision": "0075",
+  "counts": {
+    "adjudication_decisions": 0,
+    "media_items": 3,
+    "pipeline_runs": 3,
+    "speaker_embeddings": 2,
+    "speakers": 2,
+    "transcript_segments": 6,
+    "users": 1
+  },
+  "created_at": "2026-12-26T21:05:54+00:00",
+  "datcollate": "en_US.utf8",
+  "datcollversion": "2.41",
+  "datctype": "en_US.utf8",
+  "embedding_spaces": {
+    "titanet-large-v2": 2
+  },
+  "encoding": "UTF8",
+  "format": "voxint-backup",
+  "format_version": 1,
+  "parts": {
+    "database.dump": {
+      "bytes": 245321,
+      "sha256": "3f1c0a5e9b7d4c2a8e6f0b1d3c5a7e9f2b4d6c8a0e1f3b5d7c9a2e4f6b8d0c1e"
+    }
+  },
+  "pg_dump_version": "17.12",
+  "purpose": "backup",
+  "server_version_num": 170012,
+  "vector_version": "0.8.1",
+  "voxint_version": "0.54.0"
+}

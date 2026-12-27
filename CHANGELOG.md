@@ -6,6 +6,39 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Added
+
+- **`voxint backup` and `voxint restore`** (#872). `voxint backup` saves
+  everything Voxint keeps in its database (transcripts, edits and decisions,
+  speaker names, the voice library, settings and accounts) to one `.tar` file
+  in the `backups` folder inside your media folder, without stopping Voxint.
+  Recordings, the files made from them, `.env`, cookie files, domain packs,
+  the job queue and model files are not included, and the command says so.
+  The file is `0600`, in a `0700` folder, because it holds any API keys saved
+  in Settings. Its name carries the time in UTC.
+  `voxint restore <file>` runs every check before it changes anything (a
+  damaged file, a backup from a newer Voxint, a database that already holds
+  data without `--replace`, a running Voxint worker or another program
+  connected to the database, which it names, too little space, and a file
+  whose database commands include kinds Voxint's own backups never contain,
+  such as their own `COMMIT`, a `DO` block or a `psql` command). Those checks
+  catch mistakes and obvious tampering; they cannot make a hostile file safe,
+  since a backup file can run commands on the database server, so restore is
+  only for backups you made or trust. It saves a safety backup before
+  replacing data and restores in one transaction (clearing the job queue only
+  once that is saved), so a failure before the
+  commit leaves your data as it was. After the commit it asks the database
+  how the transaction ended rather than guessing, and says plainly when it
+  cannot tell. Exit codes: 0 done, 1 started and stopped, 2 refused before any
+  change, 130 stopped by Ctrl-C. Voxint's own database connections now name
+  themselves `voxint`, so restore can tell them from other programs. Restore
+  needs `pg_restore` and `psql` 17.6 or newer. Settings > Database shows the backup
+  command for your install. The app image now ships the Postgres 17 client
+  (about 15 MB). On native macOS, `scripts/native/voxint-native.sh backup`
+  runs the same command and `restore <file>.tar` restores it; older `.dump`
+  files still restore as before. See
+  [Back up and restore](docs/operations.md#back-up-and-restore).
+
 ### Changed
 - **Subtitle files now come out in shorter captions** (#872). `.srt` and
   `.vtt` used to give each transcript line one caption, which could run 17
@@ -51,6 +84,24 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   line, the downloads print it whole and the note goes away.
 
 ### Fixed
+- **Undo no longer files a recording as reviewed** (#880). After a voice
+  ruling and its Undo, Media and Runs showed the recording as reviewed, the
+  Runs row offered "View" instead of "Review", and the **Needs review** filter
+  dropped it, while the editor and Home still counted the voice as open. The
+  counts behind Media, Runs, their review filters and speaker search now
+  ignore an undone ruling the way the editor does. This covers a name, "Not a
+  person", "Can't tell", a saved voice, a confirmed suggestion and a merge.
+  An undone voice counts as never decided, so `voxint speakers
+  auto-enroll-backfill` now gives it a "Voice N" placeholder like any other
+  unnamed voice. Before, the backfill skipped that voice, and logged an error
+  for it when the recording had other open voices. A voice whose auto-saved
+  placeholder was cleared by restarting a recording from transcription is
+  still left alone for now: it can't be saved again yet.
+- **A split line counts once above the transcript** (#880). After a split, the
+  line above the transcript counted each piece, so it could read "5 voices
+  need you, in 31 lines" under "2 of 30 lines verified". It now counts lines
+  the way the verified counter does. "Assigned N lines to ..." and "All lines
+  with this voice (N)" count lines the same way.
 
 - **A whole line can go to a voice with no name yet** (#880). The line's
   **Assign speaker** menu, the menu that opens from a line's speaker name,
@@ -98,7 +149,23 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   keyboard in a line's **Assign speaker** menu or a split piece's picker also
   keeps focus on that menu, where it used to drop to the page. An open menu
   no longer loses its keys while a write is out: Escape still closes it.
-
+- **Explore finds common words and phrases** (#880). Word search skips very
+  common words such as "the", "I" and "had", so searching "the" or "I had"
+  said "No matches" even when a line said exactly that. When a search is
+  made only of such words, when a quoted phrase contains one, or when word
+  search finds nothing for two or more words, Explore now looks for the
+  exact words in that order, and says so above the results. That exact-words
+  search reads at most 2,000 matching lines and then says there are 2,000 or
+  more; add a word or a filter to narrow it. A search for several words now highlights the whole phrase,
+  such as "had one question", instead of one word of it, and the words
+  before it show in the left column, ending next to the match. Other
+  searches find the same lines in the same order as before.
+- **Explore results fit a phone and name the recording** (#880). Below 600
+  px each result is a card: the quote first, then the recording and the time,
+  with **More like this** and **Save** beside them, so nothing sits off to the
+  right of a sideways-scrolling table. At every width the source reads
+  "Council meeting · 0:15", the recording's name and minutes:seconds, instead
+  of its folder path and "15.0s". **More like this** shows times the same way.
 - **The editor counts the voices that need you one way** (#872). The line
   above the transcript, the rail's sentence and its **Needs you** heading used
   three rules, so one screen could say "1 unidentified voice", "3 voices need

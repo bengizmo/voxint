@@ -187,7 +187,7 @@ text), so real ASR sampling noise never trips them.
 Then check backup + **restart-survival** persistence:
 
 ```bash
-scripts/native/voxint-native.sh backup       # pg_dump -Fc into ~/.voxint-native/backups/
+scripts/native/voxint-native.sh backup       # voxint backup -> MEDIA_ROOT/backups/voxint-backup-<stamp>.tar
 scripts/native/voxint-native.sh down
 scripts/native/voxint-native.sh up
 uv run python tools/native_e2e_lifecycle.py env   # wait for /healthz 200
@@ -222,10 +222,34 @@ source; the vendored pgvector extension is preinstalled by the superuser and
 excluded from the restore — never recreated as the unprivileged `voxint` role).
 The unchanged Python `verify` then proves the same run survived a full rebuild.
 
+First the `.tar` backup that `backup` writes (#872), restored over the live
+database with `--replace`:
+
 ```bash
-scripts/native/voxint-native.sh backup     # capture the EXACT printed dump path
+scripts/native/voxint-native.sh backup     # capture the EXACT printed path ("Backup saved: <path> ...")
+scripts/native/voxint-native.sh down        # services down (required for every restore)
+scripts/native/voxint-native.sh restore "<that-tar-path>"
+#   → exit 2: "This Voxint already holds ... run the same command with --replace."
+scripts/native/voxint-native.sh restore "<that-tar-path>" --replace
+#   → "Safety backup saved: <media>/backups/pre-restore-<stamp>.tar" (0600), then
+#     "Restore finished: ..." and "Start Voxint again with: scripts/native/voxint-native.sh up"
+scripts/native/voxint-native.sh status      # postgres + redis NOT loaded (restore stopped what it started)
+scripts/native/voxint-native.sh up
+uv run python tools/native_e2e_lifecycle.py env      # wait /healthz 200
+uv run python tools/native_e2e_lifecycle.py verify --run-id "<RUN_ID>"
+#   → VERIFY PASS: the run survived a one-transaction replace from the .tar
+scripts/native/voxint-native.sh down
+```
+
+The legacy `.dump` rungs below need a `.dump`, which `backup` no longer writes.
+Make one with the command the old `backup` ran (stack up, `<port>` from
+`state.env`), then bring the stack down:
+
+```bash
+"$(brew --prefix postgresql@17)/bin/pg_dump" -Fc --exclude-extension=vector \
+  -h 127.0.0.1 -p <port> -U voxint voxint > ~/.voxint-native/backups/legacy.dump
 scripts/native/voxint-native.sh down        # services down (required for --fresh)
-scripts/native/voxint-native.sh restore --fresh "<that-dump-path>"
+scripts/native/voxint-native.sh restore --fresh ~/.voxint-native/backups/legacy.dump
 #   → prints `SAFETY_BACKUP <path>` (automatic pre-drop 0600 backup) then
 #     `EMPTY_DB PASS (old_oid=… new_oid=…, 0 public tables)` then rebuilds
 scripts/native/voxint-native.sh up          # alembic no-ops at head; app starts
@@ -241,7 +265,7 @@ path:
 
 ```bash
 scripts/native/voxint-native.sh down          # services down (required for restore)
-scripts/native/voxint-native.sh restore "<that-dump-path>"   # in-place replace
+scripts/native/voxint-native.sh restore ~/.voxint-native/backups/legacy.dump   # in-place replace
 #   → prints `SAFETY_BACKUP <path>` where <path> is backups/pre-restore-<stamp>.dump
 #     — an automatic pre-image taken BEFORE any mutation; aborts before touching
 #     anything if that dump fails. Assert the file exists and is mode 0600.
@@ -257,7 +281,7 @@ scripts/native/voxint-native.sh down
   `pre-fresh-restore-<stamp>.dump`), and is `0600`. Restart survival + the
   unchanged `verify` PASS prove the pre-image was taken without disturbing the
   restored data.
-- **Capture the dump path from `backup`'s own output** (`backup complete: …`),
+- **Capture the backup path from `backup`'s own output** (`Backup saved: …`),
   not a newest-file heuristic.
 - `restore --fresh` refuses to run while api/worker/beat are supervised (the flag
   is destructive consent, not license to force past a live app). **Before dropping

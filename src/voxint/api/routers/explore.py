@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from voxint.api.csrf import CSRF_QUOTE_SAVE, mint_csrf_token
 from voxint.api.explore_query import (
+    PHRASE_SCAN_CAP,
     KWICFilters,
     KWICRow,
     corpus_stats,
@@ -174,6 +175,9 @@ def explore(
         "active_nav": "explore",
         "query": results.query,
         "total": results.total,
+        "total_capped": results.total_capped,
+        "match_mode": results.match_mode,
+        "phrase_scan_cap": PHRASE_SCAN_CAP,
         "rows": results.rows,
         "stats": stats,
         "filters": filters,

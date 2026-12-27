@@ -740,6 +740,9 @@
                       box-shadow: var(--shadow-1); padding: var(--card-pad); margin: var(--space-5) 0; }
     .settings > section:not(.tutorial-banner) > h2:first-child,
     .settings-advanced > section > h2:first-child { margin-top: 0; }
+    /* A command the operator copies into a terminal (Settings > Database backups,
+       #872): one click selects the whole command, no island needed. */
+    .copyable-command { user-select: all; -webkit-user-select: all; }
     /* Advanced disclosure (UX audit P10): the expert sections of each settings
        tab sit in one closed <details> at the bottom, still in the DOM (and in
        their form) so nothing becomes unreachable. */

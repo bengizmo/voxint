@@ -26,6 +26,21 @@ the transcript scrolled to that passage. Exact word lookup is Explore's
 concordance (and the `/runs` transcript filter); Explore also reads the index for
 its meaning map and similar passages.
 
+Explore's concordance is Postgres full-text search with the `english`
+dictionary: stemmed, relevance-ordered, and blind to stop words. When a query
+is made only of stop words (`the`, `I had`), when a single quoted phrase holds
+one, or when a phrase of two or more words finds nothing, it switches to an exact
+phrase match (the query's words in order, whole words, any spacing or
+punctuation between them) over each line's effective text, and the page says
+so. Queries using the search syntax outside one quoted phrase (`-word`, `or`,
+more than one quoted part) never switch. The zero-hit retry costs one
+regular-expression scan of the lines in scope, about 0.2 s per 200,000 lines on
+maintainer hardware, on top of the word search. The exact-phrase-only path is a regular-expression scan with no
+index behind it, so it stops at 2,000 matching lines (`PHRASE_SCAN_CAP` in
+`src/voxint/api/explore_query.py`). Each row's hit is the exact phrase when the
+line contains it, otherwise the run of neighbouring full-text matches, with up
+to eight words of context cut from the whole line on each side.
+
 A Meaning query fuses three signals over the index in one snapshot:
 
 - a **vector** arm, the cosine nearest passages to the query's own embedding, so

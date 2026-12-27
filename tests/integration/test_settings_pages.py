@@ -244,6 +244,39 @@ def test_database_page_shows_size_or_honest_failure(
     assert "Retention and cleanup" in body
 
 
+@pytest.mark.parametrize(
+    ("kind", "shown", "hidden"),
+    [
+        ("docker", ["docker compose exec api voxint backup"], ["voxint-native.sh backup"]),
+        ("native", ["scripts/native/voxint-native.sh backup"], ["docker compose exec"]),
+        (
+            None,
+            [
+                "docker compose exec api voxint backup",
+                "scripts/native/voxint-native.sh backup",
+                "uv run voxint backup",
+            ],
+            [],
+        ),
+    ],
+)
+def test_database_page_shows_the_backup_command_for_this_install(
+    session_factory: sessionmaker[Session],
+    kind: str | None,
+    shown: list[str],
+    hidden: list[str],
+) -> None:
+    client = _client(session_factory, voxint_install_kind=kind)
+    body = client.get("/settings/database").text
+    for command in shown:
+        assert f'<code class="copyable-command">{command}</code>' in body
+    for command in hidden:
+        assert command not in body
+    assert "It does not include your recordings" in body
+    assert "keep it private" in body
+    assert "pg_dump" not in body  # the old hand-rolled advice is gone
+
+
 # --------------------------------------------------------------------------- #
 # Restart-pending is the honest configured-vs-environment comparison. Proven at
 # the builder with two Settings so it is deterministic (a fresh Settings() would
