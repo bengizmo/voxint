@@ -27,8 +27,26 @@
    would still print without a name. `naming_href` points at where to name them;
    callers pass none to someone who cannot (a read-only viewer). Without
    `facts` the menu shows every variant and no note. RTTM prints raw labels,
-   so the note speaks of the transcript and subtitle files. #}
-{% macro export_menu(run, text_variant=none, translations=none, filters=none, cleanup=false, facts=none, naming_href=none) %}
+   so the note speaks of the transcript and subtitle files.
+
+   `honour_marks` (the editor, #872) applies the operator's clean-up marks to
+   the reviewed downloads. Every reviewed text link asks for `marks=apply`,
+   which leaves out the words marked Omit and nothing else (auto-detected
+   fillers stay); with no Omit mark the file is the same as without it, so a
+   mark made after the page loaded still applies. The two notes say how many
+   words that is, and that a mark the reviewed text can no longer place is
+   skipped, so its word stays in the files. They are rendered from `facts`
+   and kept current by the editor island (`#export-marks-note`,
+   `#export-marks-stale`; frontend/src/lib/word-marks.ts writes the same
+   words). The raw and enhanced variants, RTTM and translations take no marks.
+   The reading view passes no `honour_marks`: its "Remove filler words"
+   switch applies the marks with the filler list. `can_edit_marks` false (a
+   read-only viewer) words both notes without "you marked" or the Clear
+   advice; `data-can-edit` tells the island which wording to keep. #}
+{% macro export_menu(run, text_variant=none, translations=none, filters=none, cleanup=false, facts=none, naming_href=none, honour_marks=false, can_edit_marks=true) %}
+{%- set marked = facts.marked_omits if honour_marks and facts is not none else 0 %}
+{%- set stale = facts.stale_omits if honour_marks and facts is not none else 0 %}
+{%- set marks_suffix %}{% if honour_marks %}&amp;marks=apply{% endif %}{% endset %}
 {%- set filter_suffix %}{% if filters and filters.fillers %}&amp;fillers=drop{% endif %}{% if filters and filters.repeats %}&amp;repeats=drop{% endif %}{% endset %}
 {% set read_variant = "&text=" ~ text_variant.value if text_variant else "" %}
 {% set has_enhanced = facts is none or facts.has_enhanced %}
@@ -58,48 +76,62 @@
         {%- endif %}
       </p>
       {% endif %}{% if filter_suffix %}<p class="muted text-sm">Reading copies leave out the same words as this page.</p>
+      {% endif %}{% if honour_marks %}{% set can_edit = "true" if can_edit_marks else "false" %}<p class="text-sm" id="export-marks-note" data-can-edit="{{ can_edit }}" role="note"{% if not marked %} hidden{% endif %}>
+        {%- if marked and can_edit_marks %}Downloads leave out {{ marked }} {{ "word" if marked == 1 else "words" }} you marked.
+        {%- elif marked %}Downloads leave out {{ marked }} marked {{ "word" if marked == 1 else "words" }}.{% endif -%}
+      </p>
+      <p class="text-sm" id="export-marks-stale" data-can-edit="{{ can_edit }}" role="note"{% if not stale %} hidden{% endif %}>
+        {%- if stale and not can_edit_marks -%}
+        {%- if stale == 1 %}1 marked word no longer matches its line, so it is left in.
+        {%- else %}{{ stale }} marked words no longer match their lines, so they are left in.{% endif -%}
+        {%- elif stale == 1 -%}
+        1 word you marked no longer matches its line, so it is left in. Press Clear on that line, then mark the word again.
+        {%- elif stale -%}
+        {{ stale }} words you marked no longer match their lines, so they are left in. Press Clear on those lines, then mark the words again.
+        {%- endif -%}
+      </p>
       {% endif %}<p class="my-1">
         <a href="/runs/{{ run.id }}/transcript?read=1&amp;timestamps=false{{ read_variant }}{{ filter_suffix }}">Read on screen</a>
       </p>
       <ul class="export-format-list" aria-label="Export formats">
         <li>
-          <a href="/review/{{ run.id }}/export.txt?text=corrected&amp;style=reading{{ filter_suffix }}" download>
+          <a href="/review/{{ run.id }}/export.txt?text=corrected&amp;style=reading{{ filter_suffix }}{{ marks_suffix }}" download>
             Reading copy <code>.txt</code>
           </a>
           <span class="muted text-sm">The recording's name, then clean prose with no times</span>
         </li>
         <li>
-          <a href="/review/{{ run.id }}/export.txt?text=corrected&amp;style=clock" download>
+          <a href="/review/{{ run.id }}/export.txt?text=corrected&amp;style=clock{{ marks_suffix }}" download>
             Timed transcript <code>.txt</code>
           </a>
           <span class="muted text-sm">Each line starts with its time, such as [1:05]</span>
         </li>
         <li>
-          <a href="/review/{{ run.id }}/export.md?text=corrected&amp;timestamps=false{{ filter_suffix }}" download>
+          <a href="/review/{{ run.id }}/export.md?text=corrected&amp;timestamps=false{{ filter_suffix }}{{ marks_suffix }}" download>
             Markdown reading copy <code>.md</code>
           </a>
           <span class="muted text-sm">Speaker turns in readable paragraphs</span>
         </li>
         <li>
-          <a href="/review/{{ run.id }}/export.md?text=corrected{{ filter_suffix }}" download>
+          <a href="/review/{{ run.id }}/export.md?text=corrected{{ filter_suffix }}{{ marks_suffix }}" download>
             Markdown with times <code>.md</code>
           </a>
           <span class="muted text-sm">Turn timestamps and minute markers</span>
         </li>
         <li>
-          <a href="/review/{{ run.id }}/export.srt?text=corrected" download>
+          <a href="/review/{{ run.id }}/export.srt?text=corrected{{ marks_suffix }}" download>
             Subtitles <code>.srt</code>
           </a>
           <span class="muted text-sm">SubRip captions for video players</span>
         </li>
         <li>
-          <a href="/review/{{ run.id }}/export.vtt?text=corrected" download>
+          <a href="/review/{{ run.id }}/export.vtt?text=corrected{{ marks_suffix }}" download>
             Subtitles <code>.vtt</code>
           </a>
           <span class="muted text-sm">WebVTT captions for web video</span>
         </li>
         <li>
-          <a href="/review/{{ run.id }}/export.json?text=corrected" download>
+          <a href="/review/{{ run.id }}/export.json?text=corrected{{ marks_suffix }}" download>
             Data <code>.json</code>
           </a>
           <span class="muted text-sm">Structured segments for other tools</span>

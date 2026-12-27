@@ -269,7 +269,7 @@ describe("a voice with no line of its own (audit B3)", () => {
   const silent: SilentVoice = {
     label: "SPEAKER_01", start: 0, end: 3.2, turnCount: 1, turnNumber: 1, hostIndex: 0,
     hostSpeaker: "Voice 1", status: "splittable", hostSplittable: true, assignedTo: null,
-    midLine: false, boundary: 3.2,
+    midLine: false, boundary: 3.2, hostEdited: false,
   };
   function renderSilent(over: Partial<SilentVoice> = {}) {
     const onHearVoice = vi.fn();
@@ -293,6 +293,16 @@ describe("a voice with no line of its own (audit B3)", () => {
       "This voice talks from 0:00 to 0:03, inside Voice 1's line. Split the line to give it its own text.",
     )).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Split that line" }));
+    expect(onSplitVoiceLine).toHaveBeenCalledWith("SPEAKER_01");
+  });
+
+  it("explains that an edited line must be undone first, and goes to it (#872)", () => {
+    const { onSplitVoiceLine } = renderSilent({ hostEdited: true });
+    expect(screen.getByText(
+      "This voice talks from 0:00 to 0:03, inside Voice 1's line. You changed the words in that line, so it can't be split until you undo your edit.",
+    )).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Split that line" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Go to that line" }));
     expect(onSplitVoiceLine).toHaveBeenCalledWith("SPEAKER_01");
   });
 
@@ -692,4 +702,24 @@ it("counts the lines a merge moves, singular included (#872)", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Preview merge…" }));
   expect(await screen.findByText(/\(\s*1 line changes speaker\s*\)/)).toBeTruthy();
   expect(document.body.textContent).not.toMatch(/turns? moved/);
+});
+
+describe("a suggestion that is another recording's unnamed saved voice (#872)", () => {
+  it("names the recording, not a bare Voice N that reads as this recording's", () => {
+    const { props } = setup();
+    cleanup();
+    const suggested = {
+      ...labels[0], candidatePromptAllowed: true, candidateSpeakerId: "placeholder-3",
+      candidateSpeakerName: "Voice 3", candidateFromRecording: "e-5min.wav",
+      band: "review", matchDecision: "accepted", matchSimilarity: 0.7,
+    };
+    render(<SpeakerRail {...props} labelStates={[suggested, labels[1]]} />);
+    expect(screen.getByText("Possibly an unnamed voice from e-5min.wav")).toBeTruthy();
+    const confirm = screen.getByRole("button", {
+      name: "Confirm this match: an unnamed voice from e-5min.wav",
+    });
+    expect(confirm.textContent).toBe("Confirm this match");
+    expect(screen.queryByRole("button", { name: "Confirm Voice 3" })).toBeNull();
+    expect(screen.queryByText("Possibly Voice 3")).toBeNull();
+  });
 });

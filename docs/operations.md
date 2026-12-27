@@ -1026,7 +1026,9 @@ raw variant, `?timestamps=false` on `txt`/`md` for the reading copy, or
 `?style=blocks` on `md` for the older layout, `?style=turns` on `txt` for
 plain-text paragraphs, `?style=reading` or `?style=clock` on `txt` for the
 named profiles, or `?fillers=drop` and `?repeats=drop` to remove fillers
-and repeated words from a turns export). The
+and repeated words from a turns export, or `?marks=apply` to leave out only
+the words marked Omit, in any of the five transcript formats; see "Word
+marks" below). The
 `/api/v1/runs/{run_id}/transcript` route takes the same `style`, `fillers` and
 `repeats` parameters with `format=md` or `format=txt`. `keep` is the default
 for both filters. For an existing run, on either route, these return 422:
@@ -1040,6 +1042,9 @@ for both filters. For an existing run, on either route, these return 422:
 | `fillers=drop` or `repeats=drop` with `lang` | `fillers cannot be combined with a translation` (or `repeats ...`) |
 | `text=cleaned` with `lang` (console routes only) | `a translation cannot be combined with the cleaned variant` |
 | `text=cleaned` with `fillers=drop` or `repeats=drop` (console routes only) | `fillers cannot be combined with the cleaned variant` (or `repeats ...`) |
+| a `marks` value other than `ignore` or `apply` (console routes only) | `unknown marks value 'yes'; valid: ignore, apply` |
+| `marks=apply` on `rttm` (console routes only) | `marks apply to the transcript formats only, not rttm` |
+| `marks=apply` with `lang` or `text=cleaned` (console routes only) | `marks cannot be combined with a translation` (or `with the cleaned variant`) |
 
 Releases up to 0.51 worded the first and third messages as `style applies to
 the md format only` and `fillers applies to the md turns style only`. Before
@@ -1208,11 +1213,28 @@ How it is built:
   or the `blocks` style. It works on `md` turns, `txt` with `style=turns` or
   `style=reading`, and read mode.
 - **Word marks.** The review console's clean-up mode (#757) records two
-  per-word rulings that apply only where fillers are dropped (`md` turns, `txt`
-  with `style=turns` or `style=reading`, read mode, each with `fillers=drop`). **keep** protects a
-  word the filler list would remove; **omit** leaves out any word. Every other
-  format and every export without `fillers=drop` is unchanged, and the stored
-  text never changes. Marks live in the append-only `segment_word_marks` table
+  per-word rulings. **keep** protects a word the filler list would remove;
+  **omit** leaves out any word. Both apply where fillers are dropped (`md`
+  turns, `txt` with `style=turns` or `style=reading`, read mode, each with
+  `fillers=drop`). The console export routes also take `marks=apply` (#872),
+  which applies the omit marks alone, with no filler list, in every transcript
+  format: the turns layouts run the filler pass with every filler kept, and
+  the segment layouts (timed `txt`, `style=clock`, `md` blocks, `srt`, `vtt`,
+  `json`) remove the marked words from each line under the same punctuation
+  and capitalisation rules. When a line's first or last words go, its times
+  move to the kept words' timings, as the turns layouts time a turn by its
+  words, so a subtitle cue, a timed line and the JSON `start_seconds` and
+  `end_seconds` match "Markdown with times". A split piece or a line with its
+  own speaker ruling keeps its interval in every layout. A line or turn left
+  with no words is dropped, and `srt` cues are numbered again. Keep marks change nothing without a filler
+  list. With `fillers=drop` the marks apply already, so adding `marks=apply`
+  changes nothing. A run with no omit mark gives the same bytes with or without
+  it. The editor's download menu adds `marks=apply` to its reviewed text links
+  and says how many words they leave out (a read-only viewer gets the counts
+  without the editing advice); the enhanced and raw variants, RTTM
+  and translations take no marks. `/api/v1` and `voxint export` do not take
+  the option. Every export without `fillers=drop` or `marks=apply` is
+  unchanged, and the stored text never changes. Marks live in the append-only `segment_word_marks` table
   (keep, omit, clear and undo rows, each naming its operator; the database
   refuses updates and deletions other than the cascade from a deleted
   segment). A mark is anchored to the parent segment's word-token range, so a
@@ -1233,7 +1255,10 @@ How it is built:
     the clean-up marks on segments at 1:05. Clear the marks in the review
     console, or export with fillers kept." The times read like the console's
     (`m:ss`, or `h:mm:ss` from an hour). The console lists such a stale mark
-    on its line with **Clear**.
+    on its line with **Clear**. `marks=apply` never refuses: it skips an omit
+    mark the requested text cannot place, so that word stays in the file, and
+    applies the marks that still fit. The editor's download menu says how many
+    marks were skipped.
   - Effective marks count as editorial work in every restart warning.
 
   | Route | Purpose |
@@ -1724,7 +1749,14 @@ be split rather than guessing at boundaries. Splitting and inline editing are
 **mutually exclusive**: a segment that has been split cannot then be edited (and a
 segment with an operator correction cannot be split): the box is disabled with a
 note to join the line back, edit it, then split it again, because a split's text
-is word-derived and a free-form edit would have nowhere faithful to live. A
+is word-derived and a free-form edit would have nowhere faithful to live. On an
+edited line, `GET /review/{run}/segments/{seg}/words` answers `splittable: false`
+with `blockedBy: "edited"` (null otherwise) and a plain reason, and the console
+offers **Undo my edit so I can split**, which posts an empty text to
+`/segments/{seg}/text`: the same revert as saving an empty box. It clears the
+verified mark, because the restored words are not the ones the operator checked
+(and a new cut clears the mark anyway). `blockedBy` is only set when the edit is
+the sole obstacle, so a line with no usable word timings never offers the undo. A
 segment can have one active cut (two children); a second, different cut is
 refused until the line is joined back.
 
@@ -1796,7 +1828,21 @@ word-range and stored as an append-only ruling on the immutable parent. It
 survives a later whole-label decision and, because it is append-only, an
 `inherit` reset tracks later rulings live rather than freezing a copy. A
 word-range reassignment takes precedence over a whole-segment reassignment,
-which takes precedence over the label. Only active roster identities are offered (a merged or archived
+which takes precedence over the label. A piece's speaker is always a roster
+identity, so the console also lists this recording's unresolved voices in the
+piece's picker ("Voice 2 (no name yet)"), except a voice whose `matchReason` is
+`no_eligible_turns` or `degenerate_centroid`: it has no voice sample to save, so
+naming would be refused. The matcher's other ineligible reasons (`no_roster`,
+`too_few_turns`, `too_little_speech`) are its own gates and do not block naming,
+so those voices are listed, including every voice on a fresh install. Choosing one names the voice through
+the shared naming path (`GET .../labels/{label}/name-plan`, then
+`POST .../labels/{label}/name`) and then posts the piece's `/relabel` with the
+new speaker id. These are two ledger writes with separate undos; the console's
+toast ends on the piece's relabel undo, which restores the piece's earlier
+ruling and leaves the name in place. When the voice has no eligible speech,
+`POST .../labels/{label}/name` answers 400 with the plain detail "This voice
+has too little clear speech to save as a new person. Choose someone already
+named instead." (the CLI keeps the technical cause). Only active roster identities are offered (a merged or archived
 speaker cannot attract a new ruling); a run with no roster yet shows only the
 **Follow the line's speaker** option. Like the rest of the review loop, the picker needs the browser
 island and a held claim: with JavaScript off the child lines still render with

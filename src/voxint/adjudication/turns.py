@@ -389,6 +389,27 @@ def selected_text(emission: Emission, text: TranscriptText) -> str:
     )
 
 
+def word_unit_times(emission: Emission) -> dict[tuple[int, int], tuple[float, float]]:
+    """Each word unit's (start, end), keyed by its token range, for an emission
+    the turn projection times word by word (#872).
+
+    Empty for the emissions it keeps as one coarse piece (a split child, an
+    operator override, no usable word timings): there, as in the turns
+    exports, the line's own interval stands.
+    """
+    if (
+        emission.child is not None or emission.seg_override is not None
+        or emission.range_override is not None
+    ):
+        return {}
+    words = validated_words(emission.seg, min_words=1)
+    if words is None or not _usable_words(words, emission.seg.raw_text):
+        return {}
+    return {
+        (unit.token_start, unit.token_end): (unit.start, unit.end) for unit in _word_units(words)
+    }
+
+
 def emission_anchors(emission: Emission, *, text: TranscriptText) -> EmissionAnchors:
     """Mirror projection provenance, with offsets in the whole shown emission."""
     selected = selected_text(emission, text)

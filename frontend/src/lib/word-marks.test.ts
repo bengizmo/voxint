@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emissionKey, indexEmissions, marksClearedNotice, toggleWordMark, WordMarksRequestGuard,
+import { downloadMarksNote, emissionKey, indexEmissions, markedWordCounts, marksClearedNotice, staleMarksNote, toggleWordMark, WordMarksRequestGuard,
   type WordMarksPayload, type WordMarkUnit } from "./word-marks";
 
 const unit: WordMarkUnit = { start: 1, end: 2, from: 2, to: 4, removed: null, protected: false, mark: null, listRemoves: false };
@@ -53,4 +53,42 @@ it("announces cleared marks with singular/plural and no zero notice", () => {
   expect(marksClearedNotice(0)).toBeNull();
   expect(marksClearedNotice(1)).toBe("1 clean-up mark was cleared because the text changed.");
   expect(marksClearedNotice(2)).toBe("2 clean-up marks were cleared because the text changed.");
+});
+
+describe("the download menu's clean-up notes (#872)", () => {
+  const emission = { segmentId: "seg", wordStart: null, wordEnd: null, markable: true, reason: null };
+  const stale = { segmentId: "seg", start: 4, end: 5, segmentStart: 0 };
+  it("counts the placed Omit marks and the stale ones, never keeps or detections", () => {
+    const counts = markedWordCounts({
+      ...payload,
+      emissions: [
+        { ...emission, units: [{ ...unit, mark: "omit" }, { ...unit, mark: "keep" }, { ...unit, removed: "filler" }] },
+        { ...emission, wordStart: 3, units: [{ ...unit, mark: "omit" }] },
+      ],
+      stale: [{ ...stale, action: "omit" }, { ...stale, action: "keep" }],
+    });
+    expect(counts).toEqual({ omitted: 2, stale: 1 });
+  });
+  it("words the notes as the server menu does", () => {
+    expect(downloadMarksNote(0)).toBeNull();
+    expect(downloadMarksNote(1)).toBe("Downloads leave out 1 word you marked.");
+    expect(downloadMarksNote(3)).toBe("Downloads leave out 3 words you marked.");
+    expect(staleMarksNote(0)).toBeNull();
+    expect(staleMarksNote(1)).toBe(
+      "1 word you marked no longer matches its line, so it is left in. Press Clear on that line, then mark the word again.",
+    );
+    expect(staleMarksNote(2)).toBe(
+      "2 words you marked no longer match their lines, so they are left in. Press Clear on those lines, then mark the words again.",
+    );
+  });
+});
+
+describe("the notes for someone who cannot edit marks (#872)", () => {
+  it("says what the files hold, with no Clear advice and no 'you marked'", () => {
+    expect(downloadMarksNote(1, false)).toBe("Downloads leave out 1 marked word.");
+    expect(downloadMarksNote(2, false)).toBe("Downloads leave out 2 marked words.");
+    expect(staleMarksNote(1, false)).toBe("1 marked word no longer matches its line, so it is left in.");
+    expect(staleMarksNote(3, false)).toBe("3 marked words no longer match their lines, so they are left in.");
+    expect(staleMarksNote(0, false)).toBeNull();
+  });
 });

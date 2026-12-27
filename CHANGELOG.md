@@ -6,6 +6,59 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Fixed
+
+- **A line you edited now says how to split it** (#872). Split mode used to
+  answer "this segment has an operator correction; clear it to split", with no
+  way to clear it short of emptying the box and saving. It now says that Split
+  works from the words as first heard, and offers **Undo my edit so I can
+  split**, which puts those words back. Your changes to the line are lost, and
+  a checked line loses its check mark, since the words you checked are gone.
+  A voice card whose line you edited says so and offers **Go to that line**
+  instead of **Split that line**. `GET /review/{run}/segments/{seg}/words`
+  gains a `blockedBy` field (`"edited"` or null). A line with no usable word
+  timings now gives that reason even when you also edited it.
+- **A split piece can go to a voice with no name yet** (#872). After you split
+  a line for an unnamed voice, the piece's speaker menu listed only named
+  people, so you had to leave the line and name the voice first. The menu now
+  lists this recording's unnamed voices under "In this recording", for example
+  "Voice 2 (no name yet)". Choosing one asks for its name in place, names the
+  voice the same way its card does, then gives it the piece. The Undo note
+  that stays up puts back the piece's earlier speaker; the voice keeps its
+  name. A voice with too little speech to save as a person is not listed, and
+  naming one, here or on its card, now says "This voice has too little clear
+  speech to save as a new person. Choose someone already named instead."
+  instead of "label 'SPEAKER_01' has no speaker audio to create an identity
+  from".
+- **"Split that line" outlines the right word** (#872). It picked the gap
+  between words nearest the voice's start, so two words that touch could win
+  over the pause right before the voice, and the cut landed one word late. It
+  now prefers the pause the voice starts or stops in, and the nearest pause
+  over a wider one further on, so a short first word such as "Yeah" stays
+  with the voice that says it.
+- **The editor's downloads now leave out the words you marked** (#872). A
+  word you set to Omit in Clean up mode was still in every file from the
+  editor's Download transcript menu; the marks only applied from the reading
+  view with "Remove filler words" on, which also drops every filler word you
+  never marked. Now the editor's reviewed downloads (both reading copies, the
+  timed transcript, both Markdown files, the subtitles and the data file)
+  leave out your marked words and nothing else, and the menu says how many:
+  "Downloads leave out 1 word you marked." A line you left out entirely is
+  dropped, and when you leave out a line's first or last words, its subtitle
+  and timed times start and end with the words that are left.
+  A mark that no longer fits its line is skipped, so that word stays in, and
+  the menu says so. The console export routes gain
+  `marks=apply` for this; without it every export, from the console, the API
+  or the command line, is unchanged. Details in `docs/operations.md`.
+- **A suggested match from another recording no longer reads as this
+  recording's voice** (#872). A card could say "Possibly Voice 3" in a
+  recording with its own Voice 3, when the match was an unnamed voice saved
+  from a different recording. It now says "Possibly an unnamed voice from
+  interview.wav", its button reads "Confirm this match", and "Why no match?"
+  names it the same way.
+
+## [0.54.0] - 2026-12-26
+
 ### Added
 - **The run API says whether the LLM clean-up finished** (#830).
   `GET /api/v1/runs/{id}`, `GET /api/v1/runs` and the cancel, pause and
@@ -5877,7 +5930,8 @@ First public release.
   build-from-source overlays (`compose.build.yaml`, `compose.gpu.build.yaml`),
   one-shot `migrate` gate, swappable domain pack.
 
-[Unreleased]: https://github.com/bengizmo/voxint/compare/v0.53.0...HEAD
+[Unreleased]: https://github.com/bengizmo/voxint/compare/v0.54.0...HEAD
+[0.54.0]: https://github.com/bengizmo/voxint/compare/v0.53.0...v0.54.0
 [0.53.0]: https://github.com/bengizmo/voxint/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/bengizmo/voxint/compare/v0.51.0...v0.52.0
 [0.51.0]: https://github.com/bengizmo/voxint/compare/v0.50.0...v0.51.0

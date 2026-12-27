@@ -143,3 +143,56 @@ export function speakerGroupsKey(groups: readonly SpeakerGroup[]): string {
     ]),
   );
 }
+
+// Match reasons that mean naming the voice would be refused: it has no voice
+// sample to save (every turn skipped or overlapped, or the sample cancels to
+// zero). The matcher's other "ineligible" reasons (no_roster, too_few_turns,
+// too_little_speech) are its own gates, which naming never checks (#872).
+const UNNAMEABLE_REASONS: ReadonlySet<string> = new Set([
+  "no_eligible_turns",
+  "degenerate_centroid",
+]);
+
+// A picker choice that stands for one of this recording's unnamed voices, not
+// a roster speaker: choosing it names the voice first (#872). Roster ids are
+// UUIDs, so the prefix never collides with one.
+const UNNAMED_VOICE_PREFIX = "voice:";
+
+/** The diarization label an unnamed-voice choice stands for, else null. */
+export function unnamedVoiceLabel(id: string): string | null {
+  return id.startsWith(UNNAMED_VOICE_PREFIX) ? id.slice(UNNAMED_VOICE_PREFIX.length) : null;
+}
+
+/**
+ * The piece pickers' groups with this recording's unnamed voices added under
+ * "In this recording", as "Voice 2 (no name yet)". A split piece can only go
+ * to a roster speaker, so picking one names the voice through the shared
+ * naming path, then gives the piece to the new speaker (#872). Only voices
+ * still waiting for a ruling are listed: one ruled "not a person" or "can't
+ * tell" was decided already. A voice with no voice sample to save
+ * (UNNAMEABLE_REASONS) is left out too, because naming it would be refused.
+ */
+export function withUnnamedVoices<S extends PickerSpeaker>(
+  groups: readonly SpeakerGroup<S>[],
+  labelStates: readonly LabelStateShape[],
+): readonly SpeakerGroup<S | PickerSpeaker>[] {
+  const voices: PickerSpeaker[] = labelStates
+    .filter(
+      (state) =>
+        state.resolution === "unresolved" &&
+        state.speakerId == null &&
+        !(state.matchReason != null && UNNAMEABLE_REASONS.has(state.matchReason)),
+    )
+    .map((state) => ({
+      id: `${UNNAMED_VOICE_PREFIX}${state.label}`,
+      displayName: `${state.displayName} (no name yet)`,
+    }));
+  if (voices.length === 0) return groups;
+  const here = groups.find((group) => group.heading === "In this recording");
+  if (here) {
+    return groups.map((group) =>
+      group === here ? { heading: group.heading, speakers: [...group.speakers, ...voices] } : group,
+    );
+  }
+  return [{ heading: "In this recording", speakers: voices }, ...groups];
+}

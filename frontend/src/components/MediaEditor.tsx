@@ -22,8 +22,8 @@ import {
 } from "../lib/editor-mutations";
 import { useEnrichmentPolling } from "../lib/enrichment-polling";
 import { useWordMarks } from "../lib/use-word-marks";
-import { emissionKey, marksClearedNotice, staleMarksByLine, toggleWordMark, wordMarksByLine,
-  type WordMarkAction, type WordMarkUnit, type WordMarksResult } from "../lib/word-marks";
+import { downloadMarksNote, emissionKey, markedWordCounts, marksClearedNotice, staleMarksByLine,
+  staleMarksNote, toggleWordMark, wordMarksByLine, type WordMarkAction, type WordMarkUnit, type WordMarksResult } from "../lib/word-marks";
 import { makeNonce } from "../lib/nonce";
 import type { PlaybackCapability } from "../lib/playback";
 import type { Turn } from "../lib/peaks";
@@ -40,6 +40,7 @@ import {
   overrideSpeakerId,
   rosterIdForShownName,
   speakerGroupsKey,
+  withUnnamedVoices,
 } from "../lib/speaker-groups";
 import { useAnnotations } from "./AnnotationLayer";
 import { KeymapHelp } from "./KeymapHelp";
@@ -74,6 +75,16 @@ const UNDO_REFETCH_TIMEOUT_MS = 10_000;
 // The whole-run reconcile a segment relabel returns; a fresh ruling carries
 // its undo (issue #573).
 type RelabelResult = Pick<LabelsResult, "segments" | "progress" | "undo">;
+
+/** Rewrite one of the download menu's server-rendered notes; absent off the editor page.
+ *  The note's ``data-can-edit`` (the server's role check) picks the wording. */
+function syncMenuNote(id: string, text: (canEdit: boolean) => string | null): void {
+  const note = document.getElementById(id);
+  if (!note) return;
+  const body = text(note.dataset.canEdit !== "false");
+  note.textContent = body ?? "";
+  note.hidden = body === null;
+}
 
 export interface MediaEditorProps {
   mediaId: string;
@@ -180,6 +191,8 @@ export function MediaEditor({
     segmentId: string;
     splittable: boolean;
     reason: string | null;
+    // "edited" when only the operator's own edit blocks the split (#872).
+    blockedBy: string | null;
     words: SplitWord[];
   } | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -602,6 +615,12 @@ export function MediaEditor({
   const groupsKey = speakerGroupsKey(freshGroups);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const speakerGroups = useMemo(() => freshGroups, [groupsKey]);
+  // A split piece's menu also lists this recording's unnamed voices, which it
+  // names before giving them the piece (#872). Same identity rule as above.
+  const freshPieceGroups = withUnnamedVoices(speakerGroups, labelStates);
+  const pieceGroupsKey = speakerGroupsKey(freshPieceGroups);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const pieceGroups = useMemo(() => freshPieceGroups, [pieceGroupsKey]);
   const hearPopoverVoice = useCallback(() => {
     if (popoverTarget) {
       playerRef.current?.previewSegment(popoverTarget.segmentIndex);
@@ -687,12 +706,10 @@ export function MediaEditor({
     [comparisons],
   );
 
-  const postForm = useFormPost(
-    reviewToken,
-    writable,
-    () => setClaimLost(true),
-    setError,
-  );
+  // Stable, so postForm and the row handlers built on it keep their identity
+  // and memoized transcript rows skip re-rendering (review L5).
+  const markClaimLost = useCallback(() => setClaimLost(true), []);
+  const postForm = useFormPost(reviewToken, writable, markClaimLost, setError);
   const applyResult = useSegmentPatch(segments, setSegments, setProgress);
 
   // Counts whole-run adoptions, so a refetch can tell that a newer result landed
@@ -795,7 +812,20 @@ export function MediaEditor({
     ? wordMarksByLine(segments, marksSnapshot.payload) : undefined, [segments, marksSnapshot]);
   const staleByLine = useMemo(() => marksSnapshot
     ? staleMarksByLine(segments, marksSnapshot.payload) : undefined, [segments, marksSnapshot]);
+  useEffect(() => {
+    // The server-rendered download menu (#872) says how many marked words its
+    // downloads leave out; keep that note current as marks change here.
+    if (!marksSnapshot) return;
+    const { omitted, stale } = markedWordCounts(marksSnapshot.payload);
+    syncMenuNote("export-marks-note", (canEdit) => downloadMarksNote(omitted, canEdit));
+    syncMenuNote("export-marks-stale", (canEdit) => staleMarksNote(stale, canEdit));
+  }, [marksSnapshot]);
   const cleanupEmission = marksSnapshot?.focus === focusParentId ? marksByLine?.get(cursor) : undefined;
+  // The current line carries clean-up marks (current or stale), which undoing
+  // an edit can clear (review L3).
+  const lineHasMarks =
+    (marksByLine?.get(cursor)?.units.some((unit) => unit.mark != null) ?? false) ||
+    (staleByLine?.get(cursor)?.length ?? 0) > 0;
   const cleanupLine = emissionKey(focusParentId, current?.wordStart ?? null);
   const focusedUnit = selectedUnit?.line === cleanupLine
     ? cleanupEmission?.units.find((u) => u.start === selectedUnit.start && u.end === selectedUnit.end) : undefined;
@@ -1031,28 +1061,31 @@ export function MediaEditor({
     refocusIfLost,
   ]);
 
-  const saveEdit = useCallback(async () => {
-    if (current?.segmentId == null || busyRef.current) return;
-    if (siblingCount(segments, current.sourceSegmentId) > 1) return;
+  // Write the line's text: `submitted` is the new correction ("" reverts to
+  // the words as first heard). The box takes the saved text only while it
+  // still shows `shown`, so typing that went on during the write is kept.
+  // True when the text was written.
+  const writeText = useCallback(async (submitted: string, shown: string): Promise<boolean> => {
+    if (current?.segmentId == null || busyRef.current) return false;
+    if (siblingCount(segments, current.sourceSegmentId) > 1) return false;
     busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
       const index = cursor;
       const segmentId = current.segmentId;
-      const submitted = editText;
       const result = await postJson(
         `/review/${runId}/segments/${segmentId}/text`,
         { text: submitted },
       );
-      if (!result) return;
+      if (!result) return false;
       // Navigation stays live during a save, so touch the box only if it still
       // shows this line. Show what was saved unless the operator typed on: the
       // server can return other text than was typed (an empty box reverts to
       // the pipeline text).
       if (currentRef.current?.segmentId === segmentId) {
         loadedRef.current = { segmentId, text: result.text };
-        if (editTextRef.current === submitted) setEditText(result.text);
+        if (editTextRef.current === shown) setEditText(result.text);
         // A save that leaves the line's text as it was never reruns the sync
         // effect, so clear the overtaken note here.
         setEditOvertaken(false);
@@ -1063,6 +1096,7 @@ export function MediaEditor({
       applyResult(index, result, { supersedeProvenance: true });
       void reloadAnnotationsRef.current?.();
       void refreshMarksRef.current();
+      return true;
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -1073,13 +1107,24 @@ export function MediaEditor({
     cursor,
     postJson,
     runId,
-    editText,
     applyResult,
     segments,
     busyRef,
     setBusy,
     refocusIfLost,
   ]);
+  const saveEdit = useCallback(async () => {
+    await writeText(editText, editText);
+  }, [writeText, editText]);
+  // "Undo my edit so I can split" (#872): clear only the line's correction,
+  // the same revert as saving an empty box. Split mode then reloads the words.
+  // The button goes once the edit is undone, so focus moves to the split
+  // status line instead of dropping to the page (review M3).
+  const splitStatusRef = useRef<HTMLParagraphElement>(null);
+  const undoEditForSplit = useCallback(async () => {
+    // Only after a write: a refusal keeps the button, and focus on it.
+    if (await writeText("", current?.text ?? "")) splitStatusRef.current?.focus();
+  }, [writeText, current?.text]);
 
   const splitAt = useCallback(
     async (sourceSegmentId: string, wordIndex: number) => {
@@ -1121,15 +1166,16 @@ export function MediaEditor({
     [postForm, runId, busyRef, setBusy, setCursor],
   );
 
+  // True when the piece's speaker was written.
   const reassignChild = useCallback(
-    async (seg: Segment, speakerId: string | null) => {
-      if (busyRef.current) return;
+    async (seg: Segment, speakerId: string | null): Promise<boolean> => {
+      if (busyRef.current) return false;
       if (
         seg.sourceSegmentId === null ||
         seg.wordStart === null ||
         seg.wordEnd === null
       )
-        return;
+        return false;
       busyRef.current = true;
       setBusy(true);
       setError(null);
@@ -1145,13 +1191,14 @@ export function MediaEditor({
           `/review/${runId}/segments/${seg.sourceSegmentId}/relabel`,
           body,
         );
-        if (!result) return;
+        if (!result) return false;
         setSegments(result.segments);
         setProgress(result.progress);
         // A replay carries no undo; keep any toast that is still valid.
         if (result.undo) setUndoInfo(result.undo);
         void reloadAnnotationsRef.current?.();
         void refreshMarksRef.current();
+        return true;
       } finally {
         busyRef.current = false;
         setBusy(false);
@@ -1326,31 +1373,88 @@ export function MediaEditor({
   // The shared naming path (card, chip, popover): a "Voice N" rename shows a
   // confirm that names the other recordings first.
   const naming = useNamingFlow(runId, writable ? reviewToken : null);
+  const namingSubmit = naming.submit;
 
-  const runNaming = useCallback(
-    async (planPath: string, path: string, fields: Record<string, string>): Promise<boolean> => {
+  // The shared naming path: the plan, any confirm step, then the write. The
+  // adopted result on success, else null (the error is already shown).
+  const runNamingResult = useCallback(
+    async (
+      planPath: string,
+      path: string,
+      fields: Record<string, string>,
+    ): Promise<LabelsResult | "taken" | null> => {
       if (!claimCsrf) {
         setError("Could not name this voice: reload the editor to refresh the security token.");
-        return false;
+        return null;
       }
       busyRef.current = true;
       setBusy(true);
       setError(null);
       try {
-        const outcome = await naming.submit(planPath, path, { ...fields, csrf_token: claimCsrf });
+        const outcome = await namingSubmit(planPath, path, { ...fields, csrf_token: claimCsrf });
         if (outcome.kind === "done") {
           onLabelsChanged(outcome.data);
-          return true;
+          return outcome.data;
         }
         if (outcome.kind === "claim-lost") setClaimLost(true);
         if (outcome.kind === "taken" || outcome.kind === "error") setError(outcome.message);
-        return false;
+        return outcome.kind === "taken" ? "taken" : null;
       } finally {
         busyRef.current = false;
         setBusy(false);
       }
     },
-    [claimCsrf, busyRef, setBusy, naming, onLabelsChanged],
+    // naming.submit, not naming: the hook returns a new object every render,
+    // which would re-render every memoized transcript row (review L5).
+    [claimCsrf, busyRef, setBusy, namingSubmit, onLabelsChanged],
+  );
+  const runNaming = useCallback(
+    async (planPath: string, path: string, fields: Record<string, string>): Promise<boolean> => {
+      const result = await runNamingResult(planPath, path, fields);
+      return result !== null && result !== "taken";
+    },
+    [runNamingResult],
+  );
+
+  // A split piece can only go to a roster speaker, so an unnamed voice picked
+  // in the piece's menu is named first, through the same path as the card's
+  // Create (#872), and the piece then goes to the new speaker. Two writes,
+  // each with its own undo; the toast left showing is the piece's, so the
+  // status says the name stays. True once the voice is named, so the name box
+  // closes even if the piece write then fails (its error shows, and the new
+  // speaker is in the menu to pick again).
+  const nameVoiceForPiece = useCallback(
+    async (seg: Segment, label: string, name: string): Promise<boolean> => {
+      if (!writable || busyRef.current) return false;
+      const voice = labelStatesRef.current.find((state) => state.label === label)?.displayName ?? label;
+      const path = `/labels/${encodeURIComponent(label)}`;
+      const data = await runNamingResult(`${path}/name-plan`, `${path}/name`, { display_name: name });
+      // A taken name closes the box: its message points at that person, whom
+      // the piece's menu lists (review L2).
+      if (data === "taken") return true;
+      if (!data) return false;
+      const named = data.labels.find((state) => state.label === label);
+      if (!named?.speakerId) {
+        setError(`${voice} was named, but this piece could not be given to it. Choose ${name} in the piece's menu.`);
+        return true;
+      }
+      // The piece as the naming result renders it, else as it was.
+      const piece =
+        data.segments.find(
+          (s) =>
+            s.sourceSegmentId === seg.sourceSegmentId &&
+            s.wordStart === seg.wordStart &&
+            s.wordEnd === seg.wordEnd,
+        ) ?? seg;
+      if (await reassignChild(piece, named.speakerId)) {
+        const shown = named.speakerName ?? name;
+        setAssignStatus(
+          `${shown} now has this piece. Undo puts back the piece's earlier speaker; ${voice} keeps the name ${shown}.`,
+        );
+      }
+      return true;
+    },
+    [writable, busyRef, runNamingResult, reassignChild],
   );
 
   const handlePopoverCreate = useCallback(async (name: string): Promise<boolean> => {
@@ -1401,6 +1505,7 @@ export function MediaEditor({
         const data = (await res.json()) as {
           splittable: boolean;
           reason: string | null;
+          blockedBy?: string | null;
           words: SplitWord[];
         };
         if (!controller.signal.aborted) {
@@ -1408,6 +1513,7 @@ export function MediaEditor({
             segmentId: parentId,
             splittable: data.splittable,
             reason: data.reason,
+            blockedBy: data.blockedBy ?? null,
             words: data.words,
           });
         }
@@ -1419,6 +1525,7 @@ export function MediaEditor({
           segmentId: parentId,
           splittable: false,
           reason: "Could not load words for splitting.",
+          blockedBy: null,
           words: [],
         });
       }
@@ -2132,7 +2239,7 @@ export function MediaEditor({
                   </div>
                 )}
                 {splitMode && !splitLine && (
-                  <p className="text-sm" role="status">
+                  <p className="text-sm" role="status" ref={splitStatusRef} tabIndex={-1}>
                     {splitData == null
                       ? "Loading words…"
                       : splitData.splittable
@@ -2141,6 +2248,30 @@ export function MediaEditor({
                           "This line can't be split at a word boundary.")}
                   </p>
                 )}
+                {splitMode &&
+                  !splitLine &&
+                  splitData?.blockedBy === "edited" &&
+                  splitData.segmentId === focusParentId &&
+                  current.corrected && (
+                    <div className="text-sm my-1">
+                      <p className="muted" role="note">
+                        Undoing it puts back the words as first heard. Your
+                        changes to this line are lost
+                        {current.verified
+                          ? ", and its check mark goes, so check it again after you split."
+                          : "."}
+                        {lineHasMarks &&
+                          " A clean-up mark on a word that changes back is cleared too."}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void undoEditForSplit()}
+                        disabled={busy}
+                      >
+                        Undo my edit so I can split
+                      </button>
+                    </div>
+                  )}
                 <div className="flex items-center my-1">
                   <button
                     type="button"
@@ -2285,8 +2416,9 @@ export function MediaEditor({
               }
               onSplitAt={writable ? splitAt : undefined}
               reassignSpeakers={writable ? speakers : undefined}
-              reassignGroups={speakerGroups}
+              reassignGroups={pieceGroups}
               onReassign={writable ? reassignChild : undefined}
+              onNameVoiceForPiece={writable ? nameVoiceForPiece : undefined}
               reassignBusy={busy}
               wordMarks={marksByLine}
               cleanupFocusKey={cleanupMode && writable ? cleanupLine : null}

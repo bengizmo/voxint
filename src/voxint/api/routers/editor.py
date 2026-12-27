@@ -73,6 +73,7 @@ from voxint.api.transcript_view import (
     speaker_choices,
 )
 from voxint.api.tutorial_view import _tutorial_banner
+from voxint.api.voice_suggestions import unnamed_suggestion_sources
 from voxint.app_settings import get_app_settings, resolve_effective_translation_target_language
 from voxint.config import Settings
 from voxint.db.models import MediaItem, PipelineRun, RunStatus, UserRole
@@ -209,7 +210,9 @@ def media_detail_page(
                 session, run_id, lines, palette, capability, settings,
                 export_turns=segment_turn_slices(turns),
             )
-            menu_facts = export_menu_facts(session, selected_run_obj, emissions, turns)
+            menu_facts = export_menu_facts(
+                session, selected_run_obj, emissions, turns, count_marks=True,
+            )
             island_props["mediaId"] = str(media_id)
             island_props["reviewToken"] = str(token) if claim_valid else None
             island_props["initialProgress"] = {
@@ -225,6 +228,7 @@ def media_detail_page(
             states = label_states(session, run_id, gates=gates_from_settings(settings))
             names = run_voice_names(session, run_id, states=states)
             heard = heard_name_payloads(session, selected_run_obj, states, settings, lines, names)
+            suggestion_sources = unnamed_suggestion_sources(session, selected_run_obj, states)
             island_props["labelStates"] = [
                 {
                     "label": s.label,
@@ -247,6 +251,10 @@ def media_detail_page(
                         str(s.candidate_speaker_id) if s.candidate_speaker_id else None
                     ),
                     "candidateSpeakerName": s.candidate_speaker_name,
+                    "candidateFromRecording": (
+                        suggestion_sources.get(s.candidate_speaker_id)
+                        if s.candidate_speaker_id else None
+                    ),
                     "matchDecision": s.match_decision,
                     "matchReason": s.match_reason,
                     "matchSimilarity": s.match_similarity,

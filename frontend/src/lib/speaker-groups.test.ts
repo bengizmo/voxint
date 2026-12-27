@@ -6,6 +6,8 @@ import {
   labelLineName,
   rosterIdForShownName,
   speakerGroupsKey,
+  unnamedVoiceLabel,
+  withUnnamedVoices,
 } from "./speaker-groups";
 
 function state(over: Partial<LabelStateShape>): LabelStateShape {
@@ -158,5 +160,59 @@ describe("two voices that read the same (#846)", () => {
     expect(groups[0]).toEqual({ heading: "In this recording", speakers: [
       { id: "v2", displayName: "Voice 2", placeholder: true },
     ] });
+  });
+});
+
+describe("withUnnamedVoices (#872)", () => {
+  const groups = [
+    { heading: "In this recording", speakers: [{ id: "jordan", displayName: "Jordan Rivera" }] },
+    { heading: "Named people", speakers: [{ id: "sam", displayName: "Sam" }] },
+  ];
+  const states = [
+    state({ label: "SPEAKER_00", displayName: "Jordan Rivera", resolution: "grounded_cosine", speakerId: "jordan" }),
+    state({ label: "SPEAKER_01", displayName: "Voice 2" }),
+    state({ label: "SPEAKER_02", displayName: "Voice 3", resolution: "human_exclude" }),
+    state({ label: "SPEAKER_03", displayName: "Voice 4", resolution: "auto_enroll", speakerId: "v4" }),
+  ];
+
+  it("lists this recording's unnamed voices under In this recording", () => {
+    const result = withUnnamedVoices(groups, states);
+    expect(result[0]).toEqual({ heading: "In this recording", speakers: [
+      { id: "jordan", displayName: "Jordan Rivera" },
+      { id: "voice:SPEAKER_01", displayName: "Voice 2 (no name yet)" },
+    ] });
+    expect(result[1]).toBe(groups[1]);
+    expect(unnamedVoiceLabel("voice:SPEAKER_01")).toBe("SPEAKER_01");
+    expect(unnamedVoiceLabel("jordan")).toBeNull();
+  });
+
+  // Only the reasons naming would refuse hide a voice (delta H1): the matcher
+  // marks a voice ineligible for other reasons that naming never checks.
+  it.each([
+    ["no_roster", "a fresh install with nobody saved yet"],
+    ["too_few_turns", "one short turn inside another voice's line"],
+    ["too_little_speech", "under the matcher's minimum seconds"],
+  ])("lists an ineligible voice whose reason is %s (%s)", (matchReason) => {
+    const voice = state({ label: "SPEAKER_05", displayName: "Voice 6", matchDecision: "ineligible", matchReason });
+    const result = withUnnamedVoices(groups, [voice]);
+    expect(result[0].speakers.map((s) => s.id)).toEqual(["jordan", "voice:SPEAKER_05"]);
+  });
+
+  it.each(["no_eligible_turns", "degenerate_centroid"])(
+    "leaves out a voice naming would refuse (%s)",
+    (matchReason) => {
+      const voice = state({ label: "SPEAKER_05", displayName: "Voice 6", matchDecision: "ineligible", matchReason });
+      expect(withUnnamedVoices(groups, [...states, voice])[0].speakers.map((s) => s.id))
+        .toEqual(["jordan", "voice:SPEAKER_01"]);
+    },
+  );
+
+  it("adds the heading when the recording has no named people yet", () => {
+    const result = withUnnamedVoices([groups[1]], [states[1]]);
+    expect(result.map((group) => group.heading)).toEqual(["In this recording", "Named people"]);
+  });
+
+  it("changes nothing when every voice has a speaker", () => {
+    expect(withUnnamedVoices(groups, [states[0], states[3]])).toBe(groups);
   });
 });
