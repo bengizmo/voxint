@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from tests.integration.conftest import seed_onboarded
@@ -822,3 +822,41 @@ def test_media_step_keeps_domain_packs_in_advanced(
     body = client.get("/setup?step=media").text
     assert "domain pack" not in _before_advanced(body).lower()
     assert "Domain pack:" in body  # the picker itself is still there
+
+
+def _plain_row(body: str, label: str) -> str:
+    """The text of one plain readiness row, label to the end of its fix line."""
+    match = re.search(rf"<strong>{re.escape(label)}:</strong>.*?</p>", body, re.S)
+    assert match is not None, label
+    return match.group(0)
+
+
+def test_services_step_right_after_install_with_gpu_sharing_reads_starting(
+    session_factory: sessionmaker[Session], media_root: Path
+) -> None:
+    """#880 browser F2: the migration's gpu_phase row looks fresh for a couple of
+    minutes before the GPU sharing task first ticks. In that window the wizard
+    said the model services were "expected" to be stopped while GPU sharing
+    "has stopped working". It must say GPU sharing is starting, and the model
+    services are not running yet, with no "expected"."""
+    with session_factory.begin() as session:
+        session.execute(text("DELETE FROM gpu_phase"))
+        # Exactly what alembic 0068 inserts: phase llm, timestamps now, never checked.
+        session.execute(text("INSERT INTO gpu_phase (id, phase) VALUES (1, 'llm')"))
+    client = _services_down_client(
+        session_factory,
+        media_root,
+        gpu_phase_enabled=True,
+        gpu_lease_acquire_url="http://127.0.0.1:1/acquire",
+        gpu_lease_release_url="http://127.0.0.1:1/release",
+        gpu_lease_status_url="http://127.0.0.1:1/status",
+    )
+    body = client.get("/setup?step=services").text
+    sharing = _plain_row(body, "GPU sharing")
+    assert "starting" in sharing
+    assert "stopped working" not in body
+    for label in ("Transcription", "Voice separation", "Voice identity"):
+        row = _plain_row(body, label)
+        assert "not running yet" in row
+        assert "expected" not in row
+        assert "paused while the GPU" not in row

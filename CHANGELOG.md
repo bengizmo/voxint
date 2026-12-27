@@ -156,8 +156,11 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   per-folder domain-pack picker sit under **Advanced details**. The saved
   voices check and the web-link download check appear only when something is
   wrong with them. A GPU sharing check that fails reads "GPU sharing: not
-  working" and says recordings may wait without being processed; only a
-  service GPU sharing stopped on purpose reads as expected. The download
+  working" and says recordings may wait without being processed. Right after
+  an install, before the GPU sharing task has checked in, it reads
+  "GPU sharing: starting". A model service reads "paused while the GPU does
+  other work" only while GPU sharing is confirmed working; otherwise it reads
+  "not running yet" and points at the GPU sharing row. The download
   check, which looks for Deno, still appears only when downloads from a URL
   are turned on. The wizard's copy has no em dashes.
 - **Smaller wording fixes** (#880). The reading view's header names the

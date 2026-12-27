@@ -426,7 +426,7 @@ def word_unit_times(emission: Emission) -> dict[tuple[int, int], tuple[float, fl
 # Marks sit on the words as first heard, so a line whose shown text no longer
 # lines up with them is refused, and the reason names who changed the text.
 UNMARKABLE_NO_TIMINGS = (
-    "This line has no recorded word timings, so its words cannot be marked. "
+    "This line has no recorded word timings, so its words can't be marked. "
     "You can still edit or verify the line."
 )
 UNMARKABLE_EDITED = (

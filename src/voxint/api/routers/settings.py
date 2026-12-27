@@ -16,6 +16,7 @@ import json
 import logging
 import uuid
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -133,6 +134,7 @@ from voxint.config import Settings, llm_budget_fits_stage_lease, llm_endpoint_ex
 from voxint.db.models import AppSettings
 from voxint.diagnostics import (
     GPU_SHARING_CHECK,
+    GPU_SHARING_STARTING_NOTE,
     LLM_NOT_CONFIGURED_DETAIL,
     CheckResult,
     check_state,
@@ -960,6 +962,18 @@ _WIZARD_FIX: dict[str, str] = {
         "GPU sharing has stopped working, so recordings may wait without being"
         " processed. Advanced details below says how to fix it."
     ),
+    # The phase row exists but the GPU sharing task has not checked in yet, as
+    # in the first minutes after an install (#880 browser F2).
+    "gpu sharing starting": (
+        "GPU sharing is starting. Check again in a minute or two. If it still"
+        " says starting after that, Advanced details below says what to check."
+    ),
+    # A service GPU sharing would stop on purpose, while GPU sharing itself is
+    # not confirmed working: not "expected", and not the generic model fix.
+    "gpu sharing unconfirmed": (
+        "This runs only when GPU sharing hands the GPU to audio work, and GPU"
+        " sharing is not working yet. See the GPU sharing row."
+    ),
     "embedding spaces": (
         "Some saved voices were made by a different version of the voice model, so"
         " they won't match new recordings until they are updated. Advanced details"
@@ -1004,8 +1018,43 @@ def _wizard_state_text(state: str, *, not_running: bool, expected_stop: bool) ->
     return "not working" if state == "failed" else "not confirmed"
 
 
+def wizard_rows(results: list[CheckResult]) -> list[dict[str, Any]]:
+    """The wizard rows for a whole readiness run, so they agree with each other.
+
+    A service is called "paused, expected" only when the GPU sharing check is
+    ok. While GPU sharing is starting or failing, nothing has confirmed the stop
+    was on purpose, so the row says the service is not running and points at the
+    GPU sharing row (#880 browser F2)."""
+    sharing = next((r for r in results if r.name == GPU_SHARING_CHECK), None)
+    confirmed = sharing is None or sharing.ok
+    rows: list[dict[str, Any]] = []
+    for r in results:
+        if r.expected_stop and not confirmed:
+            row = wizard_row(replace(r, expected_stop=False))
+            row["plain_fix"] = _WIZARD_FIX["gpu sharing unconfirmed"]
+        else:
+            row = wizard_row(r)
+        rows.append({"name": r.name, **row})
+    return rows
+
+
+def _gpu_sharing_starting(r: CheckResult) -> bool:
+    return r.name == GPU_SHARING_CHECK and not r.ok and GPU_SHARING_STARTING_NOTE in r.detail
+
+
 def wizard_row(r: CheckResult) -> dict[str, Any]:
-    """The setup wizard's plain-words row for one readiness check (#880)."""
+    """The setup wizard's plain-words row for one readiness check (#880).
+
+    Use :func:`wizard_rows` for a full run: only it knows whether GPU sharing is
+    confirmed working."""
+    if _gpu_sharing_starting(r):
+        return {
+            "label": _WIZARD_LABELS[GPU_SHARING_CHECK],
+            "state_text": "starting",
+            "plain_fix": _WIZARD_FIX["gpu sharing starting"],
+            "plain_row": True,
+            "chip": "chip-warn",
+        }
     return {
         "label": _WIZARD_LABELS.get(r.name, r.name),
         "state_text": (
@@ -1052,9 +1101,9 @@ def _doctor_checks(request: Request, session: Session) -> list[dict[str, Any]]:
                 "gpu sharing" if r.expected_stop else _doctor_category(r.name)
             ],
             "expected_stop": r.expected_stop,
-            **wizard_row(r),
+            **wizard,
         }
-        for r in results
+        for r, wizard in zip(results, wizard_rows(results), strict=True)
     ]
 
 

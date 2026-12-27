@@ -21,7 +21,7 @@
   {% endfor %}
 </nav>
 {#- #880: say what the version tabs mean, in the words the tabs use. #}
-<p class="muted text-sm">corrected: the text with your edits.
+<p class="muted text-sm">corrected: the automatic corrections plus your edits.
   {%- if text.value == "enhanced" or menu_facts is not defined or menu_facts.has_enhanced %}
   enhanced: the text after Voxint's automatic corrections, before your edits.{% endif %}
   raw: the words exactly as first transcribed.</p>
