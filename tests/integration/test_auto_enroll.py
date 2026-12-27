@@ -934,3 +934,98 @@ def test_evidence_check_constraints_reject_bad_decision(
         )
         with pytest.raises(SAIntegrityError, match="auto_enroll_evidence_decision_check"):
             session.flush()
+
+
+# -- An undone ruling (issue #880) ---------------------------------------------
+
+
+def _assign_then_undo(
+    session_factory: sessionmaker[Session], run_id: uuid.UUID, label: str
+) -> None:
+    """A human assign on ``label`` and its Undo, committed apart so the two
+    rows never share ``created_at`` (newest-wins would fall to the uuid)."""
+    from voxint.adjudication.undo import undo_decision
+
+    with session_factory() as session:
+        speaker = Speaker(display_name="Mis-click")
+        session.add(speaker)
+        session.flush()
+        row = record_decision(
+            session,
+            pipeline_run_id=run_id,
+            diarization_label=label,
+            decision=Decision.ASSIGN,
+            operator="ben",
+            idempotency_key=f"misclick-{label}",
+            speaker_id=speaker.id,
+        )
+        session.commit()
+        undo_decision(
+            session,
+            run_id=run_id,
+            decision_id=row.id,
+            operator="ben",
+            idempotency_key=f"undo-misclick-{label}",
+            grace_seconds=600.0,
+        )
+        session.commit()
+
+
+def test_auto_enroll_treats_an_undone_label_as_never_decided(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Undo restores "as if never decided" (effective_decisions), so the
+    per-label re-check must not see the voided assign or its REVOKE. It used
+    to read them with scalar_one_or_none and raise MultipleResultsFound."""
+    with session_factory() as session:
+        run_id = _make_run(session)
+        _add_turns(session, run_id, "S0", vector=_unit(0), start_index=0)
+        session.commit()
+    _assign_then_undo(session_factory, run_id, "S0")
+
+    with session_factory() as session:
+        result = auto_enroll_run(session, run_id, GATES)
+        session.commit()
+
+    assert (result.created, result.matched, result.skipped) == (1, 0, 0)
+    with session_factory() as session:
+        assert _evidence_for(session, run_id)["S0"].decision == AE_DECISION_CREATED
+        (state,) = label_states(session, run_id)
+        assert state.resolution is Resolution.AUTO_ENROLL
+
+
+def test_backfill_cli_enrolls_an_undone_label_without_a_traceback(
+    session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """`voxint speakers auto-enroll-backfill` selects a run whose only open
+    voice was undone (the SQL mirror now agrees it is open), and enrolls it
+    like any other unresolved voice. A second pass finds nothing to do."""
+    from sqlalchemy import create_engine
+
+    from voxint.cli import main
+
+    monkeypatch.setattr(
+        "voxint.cli._engine_or_report",
+        lambda **_kwargs: (create_engine(session_factory.kw["bind"].url), 0),
+    )
+    with session_factory() as session:
+        run_id = _make_run(session)
+        _add_turns(session, run_id, "S0", vector=_unit(0), start_index=0)
+        session.commit()
+    _assign_then_undo(session_factory, run_id, "S0")
+
+    assert main(["speakers", "auto-enroll-backfill"]) == 0
+    out = capsys.readouterr().out
+    assert f"{run_id}: 1 created, 0 matched, 0 skipped" in out
+    assert "0 failed" in out
+    assert not [r for r in caplog.records if r.exc_info], "a label raised"
+    with session_factory() as session:
+        assert _evidence_for(session, run_id)["S0"].decision == AE_DECISION_CREATED
+        (state,) = label_states(session, run_id)
+        assert state.resolution is Resolution.AUTO_ENROLL
+
+    assert main(["speakers", "auto-enroll-backfill"]) == 0
+    assert "summary: 0 run(s)" in capsys.readouterr().out

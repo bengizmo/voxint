@@ -69,7 +69,7 @@ RunIdRef: TypeAlias = "ColumnExpressionArgument[uuid.UUID] | uuid.UUID"
 _K = TypeVar("_K")
 
 
-def _active_label_ruling(row: type[AdjudicationDecision]) -> ColumnElement[bool]:
+def active_label_ruling(row: type[AdjudicationDecision]) -> ColumnElement[bool]:
     """SQL mirror of :func:`effective_decisions`' filter for one ledger row.
 
     True when ``row`` is a LABEL-scope ruling that still counts: not a REVOKE,
@@ -107,20 +107,20 @@ def _effective_label_ruling(
 ) -> ColumnElement[bool]:
     """True when ``row`` is THE effective ruling of (run, label).
 
-    It is active (:func:`_active_label_ruling`) and no other active label-scope
+    It is active (:func:`active_label_ruling`) and no other active label-scope
     ruling of the same label is newer, "newer" being the exact
     ``(created_at DESC, id DESC)`` order :func:`effective_decisions` reduces by.
     ``row`` must be bound to the run and label by the caller.
     """
     newer = aliased(AdjudicationDecision)
     return and_(
-        _active_label_ruling(row),
+        active_label_ruling(row),
         ~(
             select(1)
             .where(
                 newer.pipeline_run_id == run_id,
                 newer.diarization_label == label,
-                _active_label_ruling(newer),
+                active_label_ruling(newer),
                 or_(
                     newer.created_at > row.created_at,
                     and_(newer.created_at == row.created_at, newer.id > row.id),
@@ -144,7 +144,7 @@ def _label_unresolved(
     grounded cosine proposal. *Any* active decision kind (assign/exclude/
     unknown/auto_enroll) resolves the label, so the newest-wins precedence is
     irrelevant to this binary -- presence of a single active row is enough.
-    "Active" is :func:`_active_label_ruling`: REVOKE rows and the rulings they
+    "Active" is :func:`active_label_ruling`: REVOKE rows and the rulings they
     void are ignored, exactly as :func:`effective_decisions` drops them, so an
     undone decision reopens the label here too (issue #880). Kept beside the
     Python resolver so the two definitions move together.
@@ -167,7 +167,7 @@ def _label_unresolved(
             # LABEL scope only (inside the helper): a segment-scope override
             # (issue #54 Phase B) rules one segment, not the label, so it must
             # NOT mark the label resolved.
-            _active_label_ruling(AdjudicationDecision),
+            active_label_ruling(AdjudicationDecision),
         )
         .correlate(PipelineRun, DiarizationTurn)
         .exists()
@@ -327,7 +327,7 @@ def speaker_attributed_exists(
     ``effective_decisions`` uses. The cosine branch counts only when NO
     active decision of any kind exists (any decision suppresses machine
     evidence) and the proposal is grounded. Both branches ignore REVOKE rows
-    and the rulings they void (:func:`_active_label_ruling`), so an undone
+    and the rulings they void (:func:`active_label_ruling`), so an undone
     assign stops matching (issue #880).
 
     ``speaker_ids`` must be pre-expanded through the merge map
@@ -360,7 +360,7 @@ def speaker_attributed_exists(
         .where(
             AdjudicationDecision.pipeline_run_id == run_id,
             AdjudicationDecision.diarization_label == DiarizationTurn.label,
-            _active_label_ruling(AdjudicationDecision),
+            active_label_ruling(AdjudicationDecision),
         )
         .correlate(PipelineRun, DiarizationTurn)
         .exists()

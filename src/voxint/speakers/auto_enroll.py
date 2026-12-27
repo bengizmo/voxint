@@ -22,7 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.ledger import record_decision
-from voxint.adjudication.resolver import Resolution, label_states
+from voxint.adjudication.resolver import Resolution, active_label_ruling, label_states
 from voxint.db.models import (
     AdjudicationDecision,
     AutoEnrollEvidence,
@@ -234,16 +234,25 @@ def _lock_speaker(session: Session, speaker_id: uuid.UUID) -> Speaker | None:
 
 
 def _label_has_decision(session: Session, run_id: uuid.UUID, label: str) -> bool:
-    """Re-check: did a decision appear for this label since we started?"""
-    return (
+    """Re-check: does this label have an effective ruling since we started?
+
+    The same semantics as ``effective_decisions``: REVOKE rows and the rulings
+    they void do not count, so a label whose ruling was undone is unresolved
+    and is auto-enrolled like any other (issue #880). An undone label holds
+    several label-scope rows, so this is an existence check.
+    """
+    return bool(
         session.execute(
-            select(AdjudicationDecision.id).where(
-                AdjudicationDecision.pipeline_run_id == run_id,
-                AdjudicationDecision.diarization_label == label,
-                AdjudicationDecision.transcript_segment_id.is_(None),
+            select(
+                select(AdjudicationDecision.id)
+                .where(
+                    AdjudicationDecision.pipeline_run_id == run_id,
+                    AdjudicationDecision.diarization_label == label,
+                    active_label_ruling(AdjudicationDecision),
+                )
+                .exists()
             )
-        ).scalar_one_or_none()
-        is not None
+        ).scalar_one()
     )
 
 
