@@ -18,6 +18,7 @@ import { heardNameBlockedText, heardNameKey, type HeardNameView } from "../lib/h
 import { humanizeLabel, nameableVoice, type SpeakerGroup } from "../lib/speaker-groups";
 import { canSaveAsNewPerson, noSampleNote, sampleProblemOf } from "../lib/sample-problems";
 import { makeNonce } from "../lib/nonce";
+import { mergeTargetName } from "../lib/merge-candidates";
 import { SpeakerCombobox } from "./SpeakerCombobox";
 import {
   coverage,
@@ -908,8 +909,7 @@ function MergePanel({
           <div className="my-1" aria-live="polite">
             <p className="text-sm">
               Merge {preview.labels.map((label) => nameOf(label)).join(", ")} →{" "}
-              {labelStates.find((s) => s.savedAsName && s.speakerId === preview.speakerId)
-                ?.displayName ?? preview.speakerName} (
+              {mergeTargetName(labelStates, preview.speakerId, preview.speakerName)} (
               {preview.linesMoved === 0
                 ? "no line changes speaker"
                 : `${countNoun(preview.linesMoved, "line")} ${preview.linesMoved === 1 ? "changes" : "change"} speaker`}

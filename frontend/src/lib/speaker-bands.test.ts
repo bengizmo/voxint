@@ -296,9 +296,11 @@ describe("unfinishedVoices", () => {
 describe("shownName", () => {
   it("keeps the saved-voice mark the card shows (#846)", () => {
     expect(shownName(make({ displayName: "Voice 3" }))).toBe("Voice 3");
-    expect(shownName(make({ displayName: "Voice 3", displayQualifier: "saved voice" }))).toBe(
-      "Voice 3 (saved voice)",
-    );
+    // The server sends displayName already qualified; the mark is not
+    // added twice (review L3).
+    expect(
+      shownName(make({ displayName: "Voice 3 (saved voice)", displayQualifier: "saved voice" })),
+    ).toBe("Voice 3 (saved voice)");
   });
 });
 
@@ -772,15 +774,20 @@ describe("an auto-saved voice shown by this recording's own number (#880)", () =
     );
   });
 
-  it("names the speakers list for an automatic save, a voice match and a ruling", () => {
-    expect(headline(make({ ...saved, resolution: "auto_enroll" })).title).toBe(
-      "Saved as \u201cVoice 1\u201d in your speakers list",
+  it("headlines Voice 6 and names the speakers list second, for every ruling", () => {
+    const auto = headline(make({ ...saved, resolution: "auto_enroll" }));
+    expect(auto.title).toBe("Shown as Voice 6");
+    expect(auto.detail).toBe(
+      "Saved automatically as \u201cVoice 1\u201d in your speakers list so Voxint can recognise this voice later. To name them, choose Change and type their name.",
     );
-    expect(headline(make({ ...saved, resolution: "grounded_cosine" })).title).toBe(
-      "Matches \u201cVoice 1\u201d in your speakers list",
-    );
+    const matched = headline(make({ ...saved, resolution: "grounded_cosine" }));
+    expect(matched.title).toBe("Shown as Voice 6");
+    expect(matched.detail).toMatch(/^Matched by voice to \u201cVoice 1\u201d in your speakers list/);
     const ruled = headline(make({ ...saved, resolution: "human_assign" }));
-    expect(ruled.title).toBe("Same voice as \u201cVoice 1\u201d in your speakers list");
+    expect(ruled.title).toBe("Voice 6");
+    expect(ruled.detail).toBe(
+      "Your ruling: the voice saved as \u201cVoice 1\u201d in your speakers list, which has no name yet.",
+    );
     expect(ruled.linkSpeakerId).toBe("spk-auto");
   });
 

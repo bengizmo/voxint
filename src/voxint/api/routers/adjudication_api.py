@@ -988,6 +988,8 @@ def merge_apply(
             "expiresAt": expires_at.isoformat(),
             "speakerName": result.survivor_name,
             "oldName": result.renamed_from,
+            # The renamed voice as this recording showed it (#880).
+            "shownName": result.renamed_shown,
             "otherRecordings": result.other_recordings,
         }
     return _labels_response(
@@ -1729,6 +1731,7 @@ def _name_undo_payload(outcome: NamingOutcome) -> dict[str, Any] | None:
         "expiresAt": outcome.undo_expires_at.isoformat(),
         "speakerName": outcome.speaker_name,
         "oldName": outcome.plan.old_name,
+        "shownName": outcome.plan.shown_name,
         "otherRecordings": len(outcome.plan.others),
     }
 

@@ -15,6 +15,9 @@ import type { SpeakerGroup } from "../lib/speaker-groups";
 // chosen, and the text says why.
 export type Speaker = { id: string; displayName: string; placeholder?: boolean; unavailable?: string };
 
+// The tail an unnamed voice's row carries ("Voice 2 (no name yet)").
+const NO_NAME_YET = / \(no name yet\)$/;
+
 type CreateAction = "create";
 type InheritAction = "inherit";
 type SpecialRow = CreateAction | InheritAction;
@@ -86,14 +89,23 @@ export function SpeakerCombobox({
   }, [autoFocus]);
 
   const trimmed = query.trim();
-  // Grouped pickers leave out other recordings' placeholder voices. Typing one's
-  // exact name still finds it (it exists, so the picker offers no Create row).
-  const listedIds = groups
-    ? new Set(groups.flatMap((group) => group.speakers.map((s) => s.id)))
+  const typed = trimmed.toLowerCase();
+  // What each listed row reads as in this recording (#880): an auto-saved voice
+  // is listed by its own "Voice N", not its speakers-list name, and a clashing
+  // name carries its "(saved voice)" mark.
+  const listedName = groups
+    ? new Map(groups.flatMap((group) => group.speakers.map((s) => [s.id, s.displayName] as const)))
     : null;
-  const hiddenExact = listedIds && trimmed
+  const shownHere = new Set(
+    [...(listedName?.values() ?? [])].map((name) => name.replace(NO_NAME_YET, "").toLowerCase()),
+  );
+  // Grouped pickers leave out other recordings' placeholder voices. Typing one's
+  // exact name still finds it (it exists, so the picker offers no Create row),
+  // unless a voice here already reads that way: two rows with one name would
+  // stand for different people.
+  const hiddenExact = listedName && trimmed && !shownHere.has(typed)
     ? speakers.filter(
-        (s) => !listedIds.has(s.id) && s.displayName.toLowerCase() === trimmed.toLowerCase(),
+        (s) => !listedName.has(s.id) && s.displayName.toLowerCase() === typed,
       )
     : [];
   const sections = [
@@ -108,9 +120,7 @@ export function SpeakerCombobox({
   const filtered = sections.flatMap((group) => group.speakers);
 
   const exactMatch = trimmed
-    ? speakers.some(
-        (s) => s.displayName.toLowerCase() === trimmed.toLowerCase(),
-      )
+    ? shownHere.has(typed) || speakers.some((s) => s.displayName.toLowerCase() === typed)
     : true;
   const showCreate = onCreate != null && trimmed.length > 0 && !exactMatch;
 
@@ -123,7 +133,7 @@ export function SpeakerCombobox({
 
   const selectedLabel =
     mode === "controlled" && value
-      ? speakers.find((s) => s.id === value)?.displayName
+      ? listedName?.get(value) ?? speakers.find((s) => s.id === value)?.displayName
       : undefined;
 
   // [H1] Restore focus to trigger on keyboard-initiated close.

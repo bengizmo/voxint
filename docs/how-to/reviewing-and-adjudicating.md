@@ -298,10 +298,13 @@ needs you, or to the line above the cards when none is left.
 Open **Matched automatically** to see voices already shown as a known person.
 A voice match has a **voice match** pill and reads **Shown as Jordan**, with the
 reason **Matched by voice.** An automatically saved voice has a **saved
-automatically** pill and reads **Saved as "Voice 4" in your speakers list**.
-Its reason is **Saved automatically so Voxint can recognise this voice later.
-To name them, choose Change and type their name.** A voice matched to a saved
-voice nobody has named yet reads **Matches "Voice 4" in your speakers list**. The **Speakers page** link takes you to the
+automatically** pill and reads **Saved as Voice 4**. Its reason is **Saved
+automatically so Voxint can recognise this voice later. To name them, choose
+Change and type their name.** When the speakers list numbers that voice
+differently, the card reads **Shown as Voice 6** and the reason starts **Saved
+automatically as "Voice 1" in your speakers list**. A voice matched to a saved
+voice nobody has named yet reads the same way, with **Matched by voice to
+"Voice 1" in your speakers list**. The **Speakers page** link takes you to the
 roster.
 
 ### Name a saved voice

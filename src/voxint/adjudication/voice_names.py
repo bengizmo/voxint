@@ -6,9 +6,10 @@ when a ruling names one, otherwise "Voice N" from its own label number
 per-line override shows its speaker's name (:func:`segment_speaker`).
 
 Plain names can collide inside one recording. An unnamed label reads "Voice 7"
-from its label number while another label resolves to a roster speaker that
-auto-enrollment saved as "Voice 7" for a different recording. :class:`VoiceNames`
-holds the run's qualifiers, and every reader (the transcript, the editor and
+from its label number while another label resolves to a roster speaker a person
+named "Voice 7", or a per-line override names an auto-saved "Voice 7" from a
+different recording. :class:`VoiceNames` holds the run's qualifiers and the
+placeholders it shows by their own labels (below), and every reader (the transcript, the editor and
 its islands, every export, the run assets, the search index, the API and
 ``voxint speakers list``) names voices through it, so they all show the same
 string.
@@ -18,14 +19,14 @@ The rule, comparing names with ``str.casefold`` as the CLI does:
 - The voices of a recording are its label states, less excluded and unknown
   ones, plus every speaker an active per-line override names. Labels that
   resolve to the same speaker are one voice.
-- A voice that shows its own label's "Voice N" (an unnamed label) never gets
-  a qualifier.
-- When a roster speaker's name reads the same as an unnamed label's, every
-  roster speaker with that name gets "(saved voice)".
+- A voice that shows its own label's "Voice N" (an unnamed label, or an
+  unnamed placeholder shown by its label) never gets a qualifier.
+- When a roster speaker's name reads the same as one of those "Voice N"
+  names, every roster speaker with that name gets "(saved voice)".
 - When only roster speakers share a name (names are unique as stored, so they
-  differ in case, like a person named "voice 2" and the placeholder
-  "Voice 2"), the unnamed auto-saved placeholders get "(saved voice)" and a
-  name a person chose stays as it is.
+  differ in case, like a person named "voice 2" and a placeholder "Voice 2"
+  that only an override names), the unnamed auto-saved placeholders get
+  "(saved voice)" and a name a person chose stays as it is.
 
 An unnamed auto-saved placeholder is a voice with no name yet, so in a
 recording it shows that recording's own "Voice N" rather than the number
@@ -33,7 +34,9 @@ auto-enrollment gave it in the speakers list (#880): a voice saved as "Voice 1"
 from this recording's ``SPEAKER_05`` reads "Voice 6" on its card, its lines, the
 merge list and every export, and the card adds where it is saved. When several
 labels resolve to the same placeholder they are one voice and share one name:
-the label auto-enrollment ruled on, else the lowest-numbered one. Once a person
+the label auto-enrollment recorded for that speaker in this recording (created
+or linked), even if a later ruling on it replaced the auto-enroll one, else the
+lowest-numbered one. Once a person
 renames the placeholder it is no longer one and shows its name. A placeholder
 that only a per-line override names has no label here, so it keeps its stored
 name and the clash rule below.
@@ -187,16 +190,19 @@ def build_voice_names(
     states: Iterable[LabelState],
     overrides: Iterable[SegmentOverride],
     segment_labels: Iterable[str | None] = (),
+    *,
+    run_id: uuid.UUID | None = None,
 ) -> VoiceNames:
     """Apply the module's clash rule to one recording's voices.
 
     ``overrides`` are the per-line overrides somebody can see (see
     :func:`visible_overrides`). ``segment_labels`` are the labels the run's
     lines carry: one with no resolver state still prints its "Voice N", so it
-    counts as an unnamed voice.
+    counts as an unnamed voice. ``run_id`` lets a placeholder several labels
+    resolve to keep the label auto-enrollment recorded for it.
     """
     rows = list(states)
-    placeholder_labels = _placeholder_labels(session, rows)
+    placeholder_labels = _placeholder_labels(session, rows, run_id)
     unnamed_labels: set[str] = {
         humanize_label(label).casefold() for label in placeholder_labels.values()
     }
@@ -252,10 +258,31 @@ def _label_order(label: str) -> tuple[float, str]:
     return (int(m.group(1)) if m else float("inf"), label)
 
 
-def _placeholder_labels(session: Session, rows: list[LabelState]) -> dict[uuid.UUID, str]:
+def _auto_enrolled_labels(
+    session: Session, run_id: uuid.UUID, speaker_ids: Iterable[uuid.UUID]
+) -> set[tuple[uuid.UUID, str]]:
+    """(speaker, label) pairs auto-enrollment recorded in ``run_id``: the
+    system's own auto-enroll decision, which stays in the ledger when a later
+    ruling replaces it, so the pick does not move with later edits."""
+    rows = session.execute(
+        select(AdjudicationDecision.speaker_id, AdjudicationDecision.diarization_label).where(
+            AdjudicationDecision.pipeline_run_id == run_id,
+            AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
+            AdjudicationDecision.operator == "system:auto_enroll",
+            AdjudicationDecision.speaker_id.in_(list(speaker_ids)),
+        )
+    ).all()
+    return {(sid, label) for sid, label in rows if sid is not None and label is not None}
+
+
+def _placeholder_labels(
+    session: Session, rows: list[LabelState], run_id: uuid.UUID | None
+) -> dict[uuid.UUID, str]:
     """Each unnamed placeholder a label of this recording resolves to, with
-    the label whose "Voice N" it shows: the one auto-enrollment ruled on
-    (the voice it was saved from, or matched), else the lowest-numbered."""
+    the label whose "Voice N" it shows: the one auto-enrollment recorded for
+    it here (the voice it was saved from, or matched), else the
+    lowest-numbered. Without ``run_id``, a label whose current ruling is the
+    auto-enroll one stands in for that record."""
     by_speaker: dict[uuid.UUID, list[LabelState]] = {}
     for state in rows:
         speaker_id = _named_speaker(state)
@@ -264,10 +291,22 @@ def _placeholder_labels(session: Session, rows: list[LabelState]) -> dict[uuid.U
     if not by_speaker:
         return {}
     unnamed = unnamed_placeholder_ids(session, by_speaker)
+    shared = [sid for sid in unnamed if len(by_speaker[sid]) > 1]
+    # Only a placeholder several labels share needs the ledger, so most
+    # recordings pay no extra query.
+    recorded = (
+        _auto_enrolled_labels(session, run_id, shared) if run_id is not None and shared else set()
+    )
+
+    def preferred(speaker_id: uuid.UUID, state: LabelState) -> bool:
+        if run_id is not None:
+            return (speaker_id, state.label) in recorded
+        return state.resolution is Resolution.AUTO_ENROLL
+
     return {
         speaker_id: min(
             states,
-            key=lambda s: (s.resolution is not Resolution.AUTO_ENROLL, *_label_order(s.label)),
+            key=lambda s: (not preferred(speaker_id, s), *_label_order(s.label)),
         ).label
         for speaker_id, states in by_speaker.items()
         if speaker_id in unnamed
@@ -350,7 +389,11 @@ def run_voice_names(
         .distinct()
     ).all()
     return build_voice_names(
-        session, rows, visible_overrides(overrides, range_overrides, children), labels
+        session,
+        rows,
+        visible_overrides(overrides, range_overrides, children),
+        labels,
+        run_id=run_id,
     )
 
 

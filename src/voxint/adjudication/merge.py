@@ -68,6 +68,7 @@ from voxint.adjudication.resolver import (
     label_states,
 )
 from voxint.adjudication.undo import UndoDriftError, UndoExpiredError, undo_merge
+from voxint.adjudication.voice_names import run_voice_names
 from voxint.db.models import (
     AdjudicationDecision,
     Decision,
@@ -156,6 +157,9 @@ class MergeResult:
     # replaced, how many other recordings the rename reached, and the undo
     # deadline the rename stamped, which the merge undo also uses.
     renamed_from: str | None = None
+    # What the renamed voice read as in this recording when that was not
+    # ``renamed_from`` (#880); None on a replay, which shows ``renamed_from``.
+    renamed_shown: str | None = None
     other_recordings: int = 0
     undo_expires_at: datetime | None = None
 
@@ -325,8 +329,11 @@ def _merge_naming_plan(
     if not found:
         return None
     if len(found) > 1:
+        # As the recording shows them: an unnamed auto-saved voice reads as
+        # its own label's "Voice N" here, not its speakers-list name (#880).
+        shown = run_voice_names(session, run_id, states=states)
         names = sorted(
-            {states[group[0]].speaker_name or group[0] for group in found.values()}
+            {shown.plain(states[group[0]], group[0]) for group in found.values()}
         )
         listed = ", ".join(names[:-1]) + f" and {names[-1]}"
         raise MergeError(
@@ -451,6 +458,7 @@ def apply_merge(
     created_speaker = False
     decision_ids: dict[str, uuid.UUID] = {}
     renamed: SpeakerNameEvent | None = None
+    renamed_shown: str | None = None
     rename_label: str | None = None
 
     if target_name is not None:
@@ -509,6 +517,7 @@ def apply_merge(
             raise MergeNamingChanged(None)
         if renamed is None:
             renamed = session.get(SpeakerNameEvent, outcome.event_id)
+            renamed_shown = outcome.plan.shown_name
         survivor = session.get(Speaker, outcome.speaker_id)
         assert survivor is not None and outcome.decision_id is not None
         decision_ids[rename_label] = outcome.decision_id
@@ -580,6 +589,7 @@ def apply_merge(
         total_segments=sum(i.segment_count for i in impacts),
         is_replay=is_replay,
         renamed_from=renamed.old_name if renamed is not None else None,
+        renamed_shown=renamed_shown,
         other_recordings=len(renamed.affected_run_ids) if renamed is not None else 0,
         undo_expires_at=renamed.undo_expires_at if renamed is not None else None,
     )

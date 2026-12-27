@@ -20,9 +20,10 @@ export function findMergeCandidates(
 
   for (const ls of labels) {
     if (ls.label === assignedLabel) {
-      // This recording's name for the speaker: an unnamed auto-saved voice
-      // reads as its own "Voice N", not its speakers-list number (#880).
-      speakerName = ls.savedAsName ? ls.displayName : ls.speakerName;
+      // This recording's name for the speaker, as its card and lines show
+      // it: an unnamed auto-saved voice reads as its own "Voice N" (#880),
+      // and a clashing name keeps its "(saved voice)" mark (#846).
+      speakerName = ls.speakerName != null ? ls.displayName : null;
       continue;
     }
     if (isHumanRuling(ls)) continue;
@@ -42,3 +43,24 @@ export function findMergeCandidates(
     assignedLabel,
   };
 }
+
+/**
+ * The merge preview's name for its target, as this recording shows it: a
+ * voice that resolves to the target supplies its displayName, so an
+ * auto-saved voice reads as its own "Voice N" (#880) and a clashing name
+ * keeps its "(saved voice)" mark (#846). A target no voice here shows (a new
+ * name, or someone from the roster) keeps the server's name.
+ */
+export function mergeTargetName(
+  labels: readonly LabelStateShape[],
+  speakerId: string | null,
+  fallback: string,
+): string {
+  if (speakerId == null) return fallback;
+  const shown = labels.find(
+    (ls) => ls.speakerId === speakerId && ls.speakerName != null && NAMED.has(ls.resolution),
+  );
+  return shown?.displayName ?? fallback;
+}
+
+const NAMED: ReadonlySet<string> = new Set(["human_assign", "grounded_cosine", "auto_enroll"]);

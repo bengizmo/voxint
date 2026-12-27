@@ -51,7 +51,9 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   use. Your speakers list and saved names do not change, and once you name
   the voice, its name shows as before. Because the name in their text
   changed, summaries and topic lists already made for such recordings show as
-  out of date until you make them again.
+  out of date until you make them again. Search results keep the old name
+  until the search index is rebuilt: run `voxint embed backfill`, which
+  re-indexes only the recordings whose text changed.
 - **Subtitle files now come out in shorter captions** (#872). `.srt` and
   `.vtt` used to give each transcript line one caption, which could run 17
   seconds and 230 characters on a single line. Each line is now cut at the

@@ -1780,7 +1780,17 @@ def _speakers_name(args: argparse.Namespace) -> int:
                 print(_json.dumps([r.__dict__ for r in rows], indent=2))
                 return 0
             table = [("Label", "Name", "Resolution", "Talk time")]
-            table.extend((r.label, r.name, r.resolution, r.talk_time) for r in rows)
+            # An auto-saved voice lists by this recording's "Voice N" and says
+            # where it is saved (#880).
+            table.extend(
+                (
+                    r.label,
+                    f'{r.name}, saved as "{r.saved_as}"' if r.saved_as else r.name,
+                    r.resolution,
+                    r.talk_time,
+                )
+                for r in rows
+            )
             widths = [max(len(row[i]) for row in table) for i in range(4)]
             for row in table:
                 print("  ".join(

@@ -268,10 +268,12 @@ export function headline(state: LabelStateShape): Headline {
       linkSpeakerId: null,
     };
   }
+  // An unnamed auto-saved voice: the headline is this recording's name for
+  // it, and where it is saved comes second (#880).
   if (state.resolution === "grounded_cosine" && state.savedAsName) {
     return {
-      title: `Matches ${savedAs(state.savedAsName)}`,
-      detail: "Matched by voice. It has no name yet. To name them, choose Change and type their name.",
+      title: `Shown as ${state.displayName}`,
+      detail: `Matched by voice to ${savedAs(state.savedAsName)}, which has no name yet. To name them, choose Change and type their name.`,
       linkSpeakerId: state.speakerId,
     };
   }
@@ -285,8 +287,8 @@ export function headline(state: LabelStateShape): Headline {
   }
   if (state.resolution === "auto_enroll" && state.savedAsName) {
     return {
-      title: `Saved as ${savedAs(state.savedAsName)}`,
-      detail: "Saved automatically so Voxint can recognise this voice later. To name them, choose Change and type their name.",
+      title: `Shown as ${state.displayName}`,
+      detail: `Saved automatically as ${savedAs(state.savedAsName)} so Voxint can recognise this voice later. To name them, choose Change and type their name.`,
       linkSpeakerId: state.speakerId,
     };
   }
@@ -300,8 +302,8 @@ export function headline(state: LabelStateShape): Headline {
   }
   if (state.resolution === "human_assign" && state.savedAsName) {
     return {
-      title: `Same voice as ${savedAs(state.savedAsName)}`,
-      detail: "Your ruling. It has no name yet.",
+      title: state.displayName,
+      detail: `Your ruling: the voice saved as ${savedAs(state.savedAsName)}, which has no name yet.`,
       linkSpeakerId: state.speakerId,
     };
   }
@@ -381,9 +383,8 @@ export function allLinesChecked(
 /** A voice's name as its card and lines show it, "(saved voice)" mark
  *  included when two voices in the recording read the same (#846). */
 export function shownName(state: LabelStateShape): string {
-  return state.displayQualifier
-    ? `${state.displayName} (${state.displayQualifier})`
-    : state.displayName;
+  // The server's displayName already carries the qualifier.
+  return state.displayName;
 }
 
 // Voices in "Too little speech to identify": none owns a line, so they are

@@ -322,3 +322,40 @@ describe("SpeakerCombobox focus after a keyboard pick (browser lane bug 3)", () 
     );
   });
 });
+
+describe("an auto-saved voice listed by this recording's number (#880 review M1)", () => {
+  // "v1" is saved as "Voice 1" and shows "Voice 6" here; "v6" is another
+  // recording's placeholder stored as "Voice 6".
+  const roster = [
+    { id: "v1", displayName: "Voice 1", placeholder: true },
+    { id: "v6", displayName: "Voice 6", placeholder: true },
+    { id: "ada", displayName: "Ada" },
+  ];
+  const groups = [
+    { heading: "In this recording", speakers: [{ id: "v1", displayName: "Voice 6", placeholder: true }] },
+    { heading: "Named people", speakers: [{ id: "ada", displayName: "Ada" }] },
+  ];
+
+  it("names the picked voice as it is listed, not by its speakers-list name", () => {
+    render(
+      <SpeakerCombobox
+        speakers={roster} groups={groups} mode="controlled" value="v1"
+        label="Who they are" onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Who they are" }).textContent).toBe("Voice 6");
+  });
+
+  it("offers one Voice 6 and no Create row when typing the name shown here", () => {
+    render(
+      <SpeakerCombobox
+        speakers={roster} groups={groups} mode="command" label="Name this voice"
+        onSelect={vi.fn()} onCreate={vi.fn(async () => true)} autoFocus
+      />,
+    );
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Voice 6" } });
+    expect(screen.queryByRole("group", { name: "Other recordings" })).toBeNull();
+    expect(screen.queryByRole("option", { name: 'Create "Voice 6"' })).toBeNull();
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Voice 6"]);
+  });
+});

@@ -244,6 +244,8 @@ def test_merge_into_new_name_renames_the_placeholder(
         assert result.survivor_speaker_id == voice_id
         assert result.created_speaker is False
         assert result.renamed_from == "Voice 7" and result.survivor_name == "Alice"
+        # The undo toast names it as the recording showed it (#880 review M3).
+        assert result.renamed_shown == "Voice 1"
         assert {st.speaker_name for st in label_states(s, run)} == {"Alice"}
         assert sorted(sp.display_name for sp in active_speakers(s)) == ["Alice"]
         rows = embeddings(s, voice_id)
@@ -307,7 +309,10 @@ def test_two_placeholders_are_refused_and_nothing_is_written(
         labels = ("SPEAKER_00", "SPEAKER_01", "SPEAKER_02")
         with pytest.raises(MergeError, match="Name one of these voices first, then merge"):
             plan_merge_naming(s, run, list(labels), "Alice")
-        with pytest.raises(MergeError, match="Voice 7 and Voice 9"):
+        # Named as the recording shows them (#880 review M3): "Voice 7" and
+        # "Voice 9" are their speakers-list names, SPEAKER_00 and SPEAKER_02
+        # read "Voice 1" and "Voice 3" here.
+        with pytest.raises(MergeError, match="Voice 1 and Voice 3 are each"):
             merge(s, run, labels=labels, confirm=False)
         s.rollback()
         assert counts(s) == before

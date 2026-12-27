@@ -144,7 +144,8 @@ describe("two voices that read the same (#846)", () => {
       ],
     );
     expect(groups[0]).toEqual({ heading: "In this recording", speakers: [
-      { id: "v2", displayName: "Voice 2", placeholder: true }, person,
+      // Listed as the recording shows it, mark included (review High 1).
+      { id: "v2", displayName: "Voice 2 (saved voice)", placeholder: true }, person,
     ] });
   });
 
@@ -162,7 +163,7 @@ describe("two voices that read the same (#846)", () => {
       ],
     );
     expect(groups[0]).toEqual({ heading: "In this recording", speakers: [
-      { id: "v2", displayName: "Voice 2", placeholder: true },
+      { id: "v2", displayName: "Voice 2 (saved voice)", placeholder: true },
     ] });
   });
 });
@@ -377,3 +378,36 @@ describe("an auto-saved voice in the merge picker (#880)", () => {
     });
   });
 });
+
+describe("a person really named Voice 2 beside an auto-saved voice shown as Voice 2 (review High 1)", () => {
+  const roster = [
+    { id: "person", displayName: "Voice 2" },
+    { id: "v9", displayName: "Voice 9", placeholder: true },
+  ];
+  const voices = [
+    state({
+      label: "SPEAKER_00", displayName: "Voice 2 (saved voice)", resolution: "human_assign",
+      speakerId: "person", speakerName: "Voice 2", displayQualifier: "saved voice",
+    }),
+    state({
+      label: "SPEAKER_01", displayName: "Voice 2", resolution: "auto_enroll",
+      speakerId: "v9", speakerName: "Voice 9", savedAsName: "Voice 9",
+    }),
+  ];
+  const lines = [
+    { label: "SPEAKER_00", speaker: "Voice 2 (saved voice)", wordRangeSpeakerId: null, segmentSpeakerId: null },
+    { label: "SPEAKER_01", speaker: "Voice 2", wordRangeSpeakerId: null, segmentSpeakerId: null },
+  ];
+  const names = (rows: readonly { displayName: string }[]) => rows.map((r) => r.displayName);
+
+  it("lists two different names in the merge picker", () => {
+    const groups = groupSpeakers(roster, voices, lines);
+    expect(names(groups[0].speakers)).toEqual(["Voice 2 (saved voice)", "Voice 2"]);
+  });
+
+  it("lists two different names in the line menu", () => {
+    const rows = lineMenuGroups(roster, voices, lines).flatMap((g) => g.speakers);
+    expect(names(rows)).toEqual(["Voice 2 (saved voice)", "Voice 2"]);
+  });
+});
+

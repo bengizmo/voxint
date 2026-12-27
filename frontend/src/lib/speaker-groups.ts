@@ -86,6 +86,32 @@ export function overrideSpeakerId(line: LineSpeakerIds): string | null | undefin
   return line.segmentSpeakerId;
 }
 
+/** Whether a voice's name here differs from its speaker's stored name: an
+ *  unnamed auto-saved voice shows its own "Voice N" (#880), and a clashing
+ *  name carries "(saved voice)" (#846). */
+function renamedHere(state: LabelStateShape): boolean {
+  return Boolean(state.savedAsName || state.displayQualifier);
+}
+
+/**
+ * What a speaker a voice here resolves to reads as in this recording, by id,
+ * for those whose name here is not their stored name (see renamedHere). A
+ * picker row for that speaker shows this name, so two rows never read the
+ * same for different people.
+ */
+export function shownNamesHere(labelStates: readonly LabelStateShape[]): Map<string, string> {
+  const shown = new Map<string, string>();
+  for (const state of labelStates) {
+    if (
+      state.speakerId && state.speakerName != null && NAMED_RESOLUTIONS.has(state.resolution)
+      && renamedHere(state) && !shown.has(state.speakerId)
+    ) {
+      shown.set(state.speakerId, state.displayName);
+    }
+  }
+  return shown;
+}
+
 export function groupSpeakers<S extends PickerSpeaker>(
   speakers: readonly S[],
   labelStates: readonly LabelStateShape[],
@@ -127,13 +153,7 @@ export function groupSpeakers<S extends PickerSpeaker>(
       if (id) present.add(id);
     }
   }
-  // An unnamed auto-saved voice reads as this recording numbers it (#880).
-  const shownHere = new Map<string, string>();
-  for (const state of labelStates) {
-    if (state.speakerId && state.savedAsName && !shownHere.has(state.speakerId)) {
-      shownHere.set(state.speakerId, state.displayName);
-    }
-  }
+  const shownHere = shownNamesHere(labelStates);
   const inRecording = speakers
     .filter((speaker) => present.has(speaker.id))
     .map((speaker) => {
@@ -336,13 +356,14 @@ export function lineMenu<S extends PickerSpeaker>(
       : undefined;
     if (person && !shown.has(person.id) && !personSlots.has(person.id)) {
       shown.add(person.id);
-      // An unnamed auto-saved voice reads as this recording names it, not by
-      // its number in the speakers list (#880).
-      here.push(state.savedAsName ? { ...person, displayName: state.displayName } : person);
+      // The person reads as this recording shows them: an unnamed auto-saved
+      // voice by its own "Voice N" (#880), a clashing name with its
+      // "(saved voice)" mark (#846).
+      here.push(renamedHere(state) ? { ...person, displayName: state.displayName } : person);
       continue;
     }
     const givenTo = state.speakerId != null && NAMED_RESOLUTIONS.has(state.resolution)
-      ? (state.savedAsName ? state.displayName : (person?.displayName ?? state.speakerName))
+      ? (renamedHere(state) ? state.displayName : (person?.displayName ?? state.speakerName))
       : null;
     here.push(heldVoiceRow(id, slot.voice, state, givenTo));
   }

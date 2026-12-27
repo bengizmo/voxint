@@ -27,14 +27,16 @@ from tests.integration.test_voice_name_clash import (
     _voices,
     client,  # noqa: F401
 )
+from voxint.adjudication.ledger import record_decision
 from voxint.adjudication.naming import plan_naming
 from voxint.adjudication.resolver import label_states
 from voxint.adjudication.transcript import TranscriptText
 from voxint.adjudication.turns import attributed_turns
 from voxint.adjudication.voice_names import run_voice_names
+from voxint.api.routers.adjudication_api import _name_undo_payload
 from voxint.api.speaker_timeline import build_speaker_timeline
 from voxint.cli import main
-from voxint.db.models import Decision, Speaker
+from voxint.db.models import Decision, Speaker, TranscriptSegment
 from voxint.enrichment.run_assets import load_source
 
 pytestmark = pytest.mark.usefixtures("cli_db")
@@ -231,3 +233,148 @@ def test_the_naming_plan_says_how_the_voice_reads_here(
         plan = plan_naming(s, run, "SPEAKER_01", "Blair Roster", existing="refuse")
         assert (plan.action, plan.old_name, plan.shown_name) == ("rename", "Voice 1", "Voice 2")
         assert plan.to_json()["shownName"] == "Voice 2"
+
+
+# ---- review fixes (#880 review 1) ------------------------------------------------
+
+
+def _saved_on_speaker_01(s: Session, run: uuid.UUID, stored: str = "Voice 1") -> Speaker:
+    """Auto-enrollment saved this recording's SPEAKER_01 as ``stored``."""
+    saved = Speaker(display_name=stored)
+    s.add(saved)
+    s.flush()
+    rule(s, run, saved, Decision.AUTO_ENROLL, label="SPEAKER_01")
+    s.commit()
+    return saved
+
+
+def test_typing_a_saved_name_another_voice_shows_is_refused(
+    session_factory: sessionmaker[Session], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Worker H1: SPEAKER_00 is unnamed "Voice 1" and SPEAKER_01 is saved as
+    "Voice 1" in the speakers list. "Voice 1" could mean either, so the CLI
+    refuses and lists both instead of naming SPEAKER_00."""
+    with session_factory() as s:
+        run = _seed_completed_run(s)
+        _saved_on_speaker_01(s, run)
+        before = snapshot(s)
+    assert main(["speakers", "name", str(run), "Voice 1", "Maria"]) == 2
+    out = capsys.readouterr().out
+    assert "ambiguous" in out
+    assert 'SPEAKER_00 "Voice 1", SPEAKER_01 "Voice 2" (saved as "Voice 1")' in out
+    with session_factory() as s:
+        assert snapshot(s) == before
+
+
+def test_the_cli_list_says_where_a_voice_is_saved(
+    session_factory: sessionmaker[Session], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with session_factory() as s:
+        run = _seed_completed_run(s)
+        _saved_on_speaker_01(s, run)
+    assert main(["speakers", "name", str(run)]) == 0
+    assert 'Voice 2, saved as "Voice 1"' in capsys.readouterr().out
+    assert main(["speakers", "name", str(run), "--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert [(r["label"], r["name"], r["saved_as"]) for r in rows] == [
+        ("SPEAKER_00", "Voice 1", None),
+        ("SPEAKER_01", "Voice 2", "Voice 1"),
+    ]
+
+
+def test_a_person_called_like_the_saved_voices_label_is_marked(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Worker M4: a person someone named "Voice 2" next to the auto-saved
+    voice that shows SPEAKER_01's "Voice 2". The person is marked, so the two
+    never print the same name."""
+    with session_factory() as s:
+        run = _seed_completed_run(s)
+        person = Speaker(display_name="Voice 2")
+        s.add(person)
+        s.flush()
+        rule(s, run, person, Decision.ASSIGN)
+        _saved_on_speaker_01(s, run, stored="Voice 9")
+        marked = "Voice 2 (saved voice)"
+        assert _voices(s, run) == {"SPEAKER_00": marked, "SPEAKER_01": "Voice 2"}
+        assert _speakers(s, run) == {"SPEAKER_00": marked, "SPEAKER_01": "Voice 2"}
+        txt = _exports(s, run)["txt:"]
+        assert txt == (
+            f"[     0.00      1.00] {marked}: hello\n[     1.00      2.00] Voice 2: hi\n"
+        )
+
+
+def test_an_override_only_saved_voice_called_like_the_label_is_marked(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Worker M4: another recording's auto-saved "Voice 2" that only a line
+    override names, next to this recording's auto-saved voice shown as
+    SPEAKER_01's "Voice 2". The override one keeps its stored name, marked."""
+    with session_factory() as s:
+        _run_a, other_id, _ = placeholder_in(s, name="Voice 2", linked_runs=0)
+        run = _seed_completed_run(s)
+        _saved_on_speaker_01(s, run, stored="Voice 9")
+        line_one = (
+            s.query(TranscriptSegment)
+            .filter_by(pipeline_run_id=run, diarization_label="SPEAKER_00")
+            .one()
+        )
+        record_decision(
+            s,
+            pipeline_run_id=run,
+            diarization_label="SPEAKER_00",
+            decision=Decision.ASSIGN,
+            operator="seed",
+            idempotency_key=str(uuid.uuid4()),
+            speaker_id=other_id,
+            transcript_segment_id=line_one.id,
+        )
+        s.commit()
+        marked = "Voice 2 (saved voice)"
+        assert _speakers(s, run) == {"SPEAKER_00": marked, "SPEAKER_01": "Voice 2"}
+        txt = _exports(s, run)["txt:"]
+        assert txt == (
+            f"[     0.00      1.00] {marked}: hello\n[     1.00      2.00] Voice 2: hi\n"
+        )
+        assert _voices(s, run)["SPEAKER_01"] == "Voice 2"
+
+
+def test_the_shown_label_does_not_move_with_a_later_ruling(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Worker M5: auto-enrollment saved SPEAKER_02 ("Voice 3") and SPEAKER_01
+    was given to it, so both read "Voice 3". Re-picking the voice for
+    SPEAKER_02 replaces its auto-enroll ruling; it still reads "Voice 3"."""
+    with session_factory() as s:
+        run = _three_voice_run(s)
+        saved = Speaker(display_name="Voice 1")
+        s.add(saved)
+        s.flush()
+        rule(s, run, saved, Decision.AUTO_ENROLL, label="SPEAKER_02")
+        rule(s, run, saved, Decision.ASSIGN, label="SPEAKER_01")
+        s.commit()
+        assert _voices(s, run) == {
+            "SPEAKER_00": "Voice 1", "SPEAKER_01": "Voice 3", "SPEAKER_02": "Voice 3",
+        }
+        rule(s, run, saved, Decision.ASSIGN, label="SPEAKER_02")
+        s.commit()
+        assert {st.label: st.resolution.value for st in label_states(s, run)}["SPEAKER_02"] == (
+            "human_assign"
+        )
+        expected = {"SPEAKER_00": "Voice 1", "SPEAKER_01": "Voice 3", "SPEAKER_02": "Voice 3"}
+        assert _voices(s, run) == expected
+        assert _speakers(s, run) == expected
+
+
+def test_the_rename_undo_names_the_voice_as_shown(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Worker M3: the toast after naming says "Renamed Voice 2 to …", the
+    name the card showed, with the stored name alongside."""
+    with session_factory() as s:
+        run, _placeholder, _ = placeholder_in(s, name="Voice 9", linked_runs=0)
+        outcome = confirmed(s, run, "Priya")
+        s.commit()
+    payload = _name_undo_payload(outcome)
+    assert payload is not None
+    assert (payload["oldName"], payload["shownName"]) == ("Voice 9", "Voice 1")

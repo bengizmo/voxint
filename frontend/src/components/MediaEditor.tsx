@@ -493,6 +493,9 @@ export function MediaEditor({
     return new Map(labelStates.map((ls) => [ls.label, {
       speakerId: ls.speakerId,
       speakerName: ls.speakerName,
+      // The speakers-list name of an auto-saved voice shown by its own
+      // "Voice N" here (#880), else null.
+      savedAsName: ls.savedAsName ?? null,
       // What this label's own lines show, "(saved voice)" included (#846).
       lineName: labelLineName(ls),
       named: NAMED_RESOLUTIONS.has(ls.resolution),
@@ -2714,7 +2717,14 @@ export function MediaEditor({
                 anchorRect={popoverTarget.anchorRect}
                 currentSpeaker={popoverSegment.speaker}
                 currentSpeakerId={popoverCanRename ? popoverSpeakerId : null}
-                renameFrom={popoverResolution?.speakerName ?? popoverSegment.speaker}
+                renameFrom={
+                  // Rename starts from the stored name without the "(saved
+                  // voice)" mark (#846), but an auto-saved voice is named as
+                  // this recording shows it, not by its speakers-list name (#880).
+                  popoverResolution?.savedAsName
+                    ? (popoverResolution.lineName ?? popoverSegment.speaker)
+                    : (popoverResolution?.speakerName ?? popoverSegment.speaker)
+                }
                 currentLabel={popoverSegment.label}
                 resolved={popoverResolution?.resolved ?? false}
                 labelSegmentCount={popoverResolution?.segmentCount ?? 1}

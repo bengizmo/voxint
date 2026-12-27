@@ -120,6 +120,9 @@ class VoiceRow:
     name: str
     resolution: str
     talk_time: str
+    # The speakers-list name of an unnamed auto-saved voice listed by this
+    # recording's own "Voice N" (#880), else None.
+    saved_as: str | None = None
 
 
 def list_voices(session: Session, run_id: uuid.UUID) -> list[VoiceRow]:
@@ -136,9 +139,18 @@ def list_voices(session: Session, run_id: uuid.UUID) -> list[VoiceRow]:
                 names.label(state, state.label),
                 state.resolution.value,
                 f"{minutes}:{seconds:02}",
+                names.saved_as(state),
             )
         )
     return rows
+
+
+def _listed(state: LabelState, names: VoiceNames) -> str:
+    """A voice as a refusal lists it: label, shown name, and where an
+    auto-saved one is saved (#880)."""
+    saved = names.saved_as(state)
+    where = f' (saved as "{saved}")' if saved else ""
+    return f'{state.label} "{names.label(state, state.label)}"{where}'
 
 
 def resolve_voice(states: list[LabelState], voice: str, names: VoiceNames) -> LabelState:
@@ -159,16 +171,23 @@ def resolve_voice(states: list[LabelState], voice: str, names: VoiceNames) -> La
     """
     folded = voice.casefold()
     matches = [s for s in states if s.label == voice]
+    # An auto-saved voice also answers to its speakers-list name (#880), so a
+    # name that is one voice's "Voice N" here and another's saved name
+    # refuses as ambiguous instead of picking the voice shown under it.
     matches += [
         s
         for s in states
         if s.label != voice
         and folded
-        in (names.plain(s, s.label).casefold(), names.label(s, s.label).casefold())
+        in (
+            names.plain(s, s.label).casefold(),
+            names.label(s, s.label).casefold(),
+            (names.saved_as(s) or "").casefold(),
+        )
     ]
     if len(matches) == 1:
         return matches[0]
-    voices = ", ".join(f'{s.label} "{names.label(s, s.label)}"' for s in states)
+    voices = ", ".join(_listed(s, names) for s in states)
     if matches and any(s.label == voice for s in matches):
         others = ", ".join(s.label for s in matches if s.label != voice)
         raise NamingError(
@@ -284,7 +303,7 @@ def refuse_ambiguous_name(
                 f'"{name}" is the label of another voice in this recording; '
                 "give this voice a different name"
             )
-    names = build_voice_names(session, states, ())
+    names = build_voice_names(session, states, (), run_id=plan.run_id)
     for state in states:
         shown_name = names.plain(state, state.label)
         if joining or shown_name.casefold() != folded:
@@ -321,7 +340,7 @@ def refuse_ambiguous_name(
         renamed = alias_ids(session, plan.speaker_id)
         for other in plan.others:
             other_states = label_states(session, other.run_id)
-            other_names = build_voice_names(session, other_states, ())
+            other_names = build_voice_names(session, other_states, (), run_id=other.run_id)
             for state in other_states:
                 if state.label.casefold() == folded:
                     raise NamingError(
