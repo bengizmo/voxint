@@ -202,16 +202,18 @@ in more than one line, the card then moves on to its next turn, for example
 The pickers that name a voice or a line split choices into two groups:
 
 - **In this recording** lists the people this transcript already shows. In
-  the menu on a piece of a split line, it also lists this recording's voices
-  that have no name yet, such as "Voice 2 (no name yet)".
+  the **Assign speaker** menu for a whole line, the menu that opens from a
+  line's speaker name, and the menu on a piece of a split line, it also lists
+  this recording's voices that have no name yet, such as "Voice 2 (no name
+  yet)".
 - **Named people** lists everyone else on your roster that has a name.
 
 Voices Voxint saved automatically from other recordings and that still have a
 placeholder name such as "Voice 7" are left out, so a "Voice 2" in the list is
 never confused with this recording's Voice 2. Type one's exact name to find it
 anyway; it then appears under **Other recordings**. The **Assign speaker** picker under
-the edit box keeps your whole roster in order, because the **1**–**9** keys
-follow it.
+the edit box numbers its first nine choices, in the order it lists them, and
+the **1**–**9** keys pick by those numbers.
 
 Open **Why this match?** (or **Why no match?** on a card with no candidate) for
 the reason in plain words, for example "When this recording was processed,
@@ -664,6 +666,8 @@ speakers changed and need a fresh listen.
   listed. If naming still fails for that reason, Voxint says why; choose
   someone already named for the piece instead. If the name you type belongs to
   someone already, the box closes so you can choose that person in the menu.
+  The whole line's **Assign speaker** menu and the menu on a line's speaker
+  name work the same way, with "Name Voice 2 to give it this line".
 - **Fixing the words of a split line.** A piece's words can't be edited. Join
   the line back into one line, edit it, then split it again.
 - **A line you edited can't be split.** Split cuts a line at the words as they
@@ -756,8 +760,9 @@ press Enter to select. If you need a new speaker, type their name and choose
 **Create "[name]"** to add them to the roster on the fly.
 
 - **A whole segment:** use the **Assign speaker** picker under the edit box, or
-  press a number key **1–9** to assign the current line to the 1st–9th speaker
-  on your roster. Press **0** to reset the line to its **detected** speaker
+  press a number key **1–9** to give the current line to that numbered choice
+  in the picker. The picker shows each choice's number. A voice with no name
+  yet asks for its name first. Press **0** to reset the line to its **detected** speaker
   (undo your override). Clicking the speaker name on a line (or pressing `s`)
   opens the same choice as a menu next to the line.
 - **Half of a split segment:** after you split a segment, **each part gets its

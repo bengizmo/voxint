@@ -52,6 +52,17 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Fixed
 
+- **A whole line can go to a voice with no name yet** (#880). The line's
+  **Assign speaker** menu, the menu that opens from a line's speaker name,
+  and the `1`-`9` keys listed only people already named, while the menu on a
+  split piece also listed this recording's unnamed voices. All three now show
+  the same **In this recording** group, "Voice 2 (no name yet)" included, and
+  leave out the same voices. Choosing an unnamed voice asks for its name
+  ("Name Voice 2 to give it this line"), names it the way the voice card does,
+  then gives it the line, or every line of the voice when the menu's scope is
+  "All lines with this voice". The `1`-`9` keys now pick the menu's rows in
+  the order it lists them, and the menu shows each row's number; the
+  shortcut sheet says so.
 - **Naming refusals show in the voice card, and say the real reason** (#880).
   A refused name used to leave the card stuck on Create "Name", with the
   message at the foot of the rail, often off screen. The message now shows

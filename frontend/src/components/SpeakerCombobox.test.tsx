@@ -270,3 +270,25 @@ describe("SpeakerCombobox groups (audit P3)", () => {
     expect(screen.queryByText("Type a name to add someone")).toBeNull();
   });
 });
+
+describe("SpeakerCombobox digit prefixes (#880)", () => {
+  it("numbers grouped rows in the order the menu shows them", () => {
+    render(
+      <SpeakerCombobox
+        speakers={[{ id: "b", displayName: "Bo" }, { id: "a", displayName: "Ada" }]}
+        groups={[
+          { heading: "In this recording", speakers: [{ id: "a", displayName: "Ada" }, { id: "voice:S1", displayName: "Voice 2 (no name yet)" }] },
+          { heading: "Named people", speakers: [{ id: "b", displayName: "Bo" }] },
+        ]}
+        mode="command"
+        label="Assign"
+        digitPrefixes
+        onSelect={vi.fn()}
+        autoFocus
+      />,
+    );
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "1. Ada", "2. Voice 2 (no name yet)", "3. Bo",
+    ]);
+  });
+});

@@ -2185,3 +2185,160 @@ it("offers Save edit on an ordinary line", () => {
   setup();
   expect(screen.getByRole("button", { name: /^Save edit/ })).toBeTruthy();
 });
+
+describe("the whole-line menu lists this recording's unnamed voices (#880)", () => {
+  const voiceB = {
+    ...defaultLabelStates[0], label: "VOICE/B", displayName: "Voice 2", paletteIndex: 1,
+    resolution: "unresolved", speakerId: null, speakerName: null, sampleProblem: null,
+  };
+  // No voice sample: naming it would be refused, so no menu lists it.
+  const voiceC = {
+    ...voiceB, label: "VOICE/C", displayName: "Voice 3", paletteIndex: 2,
+    sampleProblem: "no_samples_in_recording",
+  };
+  function renderLines() {
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio" segments={segments}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 2 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim" claimCsrf="claim-csrf"
+      initialProgress={{ verified: 0, total: 2 }}
+      speakers={[{ id: "alice", displayName: "Alice" }, { id: "bob", displayName: "Bob" }]}
+      labelStates={[...defaultLabelStates, voiceB, voiceC]}
+    />);
+  }
+  function openLineMenu() {
+    fireEvent.click(screen.getByRole("button", { name: "Assign a speaker to this whole line" }));
+    return screen.getByRole("listbox", { name: "Assign a speaker to this whole line" });
+  }
+  const named = { ...voiceB, displayName: "Bob B", resolution: "human_assign", speakerId: "bobb", speakerName: "Bob B" };
+  function namingResponses() {
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(planResponse({ label: "VOICE/B", name: "Bob B" }))
+      .mockResolvedValueOnce({
+        json: async () => ({
+          labels: [defaultLabelStates[0], named, voiceC], segments,
+          progress: { verified: 0, total: 2 },
+          speakers: [
+            { id: "alice", displayName: "Alice" }, { id: "bob", displayName: "Bob" },
+            { id: "bobb", displayName: "Bob B" },
+          ],
+          undo: { kind: "enroll", decisionId: "d-1", expiresAt: new Date(Date.now() + 60_000).toISOString() },
+        }),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        json: async () => ({
+          segments: [segments[0], { ...segments[1], speaker: "Bob B", segmentSpeakerId: "bobb" }],
+          progress: { verified: 0, total: 2 },
+          undo: { kind: "relabel", decisionId: "d-2", expiresAt: new Date(Date.now() + 60_000).toISOString() },
+        }),
+      } as unknown as Response);
+  }
+
+  it("groups the menu like the piece menu and numbers rows in the order shown", () => {
+    renderLines();
+    const list = openLineMenu();
+    const groups = within(list).getAllByRole("group");
+    expect(groups.map((g) => within(g).getAllByRole("option").map((o) => o.textContent))).toEqual([
+      ["1. Alice", "2. Voice 2 (no name yet)"],
+      ["3. Bob"],
+    ]);
+    // Voice 3 has no voice sample, so it is left out, as in the piece menu.
+    expect(within(list).queryByText(/Voice 3/)).toBeNull();
+    expect(player.reassignGroups).toEqual([
+      { heading: "In this recording", speakers: [
+        { id: "alice", displayName: "Alice" },
+        { id: "voice:VOICE/B", displayName: "Voice 2 (no name yet)" },
+      ] },
+      { heading: "Named people", speakers: [{ id: "bob", displayName: "Bob" }] },
+    ]);
+  });
+
+  it("names an unnamed voice picked from the menu, then gives it the line", async () => {
+    renderLines();
+    fireEvent.click(within(openLineMenu()).getByRole("option", { name: "2. Voice 2 (no name yet)" }));
+    const box = screen.getByLabelText("Name Voice 2 to give it this line");
+    expect(document.activeElement).toBe(box);
+    namingResponses();
+    fireEvent.change(box, { target: { value: "Bob B" } });
+    fireEvent.click(screen.getByRole("button", { name: "Name and give this line" }));
+    expect(await screen.findByText(
+      "Bob B now has this line. Undo puts back the line's earlier speaker; Voice 2 keeps the name Bob B.",
+    )).toBeTruthy();
+    const urls = vi.mocked(apiFetch).mock.calls.map(([url]) => String(url));
+    expect(urls).toHaveLength(3);
+    expect(urls[0]).toMatch(/^\/review\/run\/labels\/VOICE%2FB\/name-plan\?/);
+    expect(urls[1]).toBe("/review/run/labels/VOICE%2FB/name");
+    expect(urls[2]).toMatch(/^\/review\/run\/segments\/seg-\d\/relabel$/);
+    const relabel = body(2);
+    expect(relabel.get("action")).toBe("assign");
+    expect(relabel.get("speaker_id")).toBe("bobb");
+    expect(relabel.get("start_word_index")).toBeNull();
+    // The box closed and focus is back on the menu, not the page (#880 item 14).
+    await waitFor(() => expect(screen.queryByLabelText("Name Voice 2 to give it this line")).toBeNull());
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Assign a speaker to this whole line" }),
+    );
+  });
+
+  it("uses the menu's numbers for the 1-9 keys", async () => {
+    renderLines();
+    // 3 is Bob, a named person: assigned at once.
+    vi.mocked(apiFetch).mockResolvedValueOnce({
+      json: async () => ({ segments, progress: { verified: 0, total: 2 } }),
+    } as unknown as Response);
+    fireEvent.keyDown(window, { key: "3" });
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
+    expect(body().get("speaker_id")).toBe("bob");
+    // 2 is Voice 2, unnamed: the name box opens, nothing is written yet.
+    fireEvent.keyDown(window, { key: "2" });
+    expect(await screen.findByLabelText("Name Voice 2 to give it this line")).toBeTruthy();
+    expect(apiFetch).toHaveBeenCalledOnce();
+    // Escape closes it without a write.
+    fireEvent.keyDown(screen.getByLabelText("Name Voice 2 to give it this line"), { key: "Escape" });
+    expect(screen.queryByLabelText("Name Voice 2 to give it this line")).toBeNull();
+    // 4 has no row: nothing happens.
+    fireEvent.keyDown(window, { key: "4" });
+    expect(apiFetch).toHaveBeenCalledOnce();
+  });
+
+  it("gives every line of the popover's voice to an unnamed voice it names", async () => {
+    renderLines();
+    fireEvent.click(screen.getByRole("button", { name: "Speaker 1: Alice" }));
+    fireEvent.click(screen.getByRole("radio", { name: /All lines/ }));
+    fireEvent.click(screen.getByRole("option", { name: "Voice 2 (no name yet)" }));
+    const box = screen.getByLabelText("Name Voice 2 to give it all lines with this voice");
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(planResponse({ label: "VOICE/B", name: "Bob B" }))
+      .mockResolvedValueOnce({
+        json: async () => ({
+          labels: [defaultLabelStates[0], named, voiceC], segments, progress: { verified: 0, total: 2 },
+        }),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        json: async () => ({
+          labels: [{ ...defaultLabelStates[0], speakerId: "bobb", speakerName: "Bob B" }, named, voiceC],
+          segments, progress: { verified: 0, total: 2 },
+        }),
+      } as unknown as Response);
+    fireEvent.change(box, { target: { value: "Bob B" } });
+    fireEvent.click(screen.getByRole("button", { name: "Name and give these lines" }));
+    expect(await screen.findByText("Assigned 2 lines to Bob B.")).toBeTruthy();
+    expect(vi.mocked(apiFetch).mock.calls[2][0]).toBe("/review/run/labels/VOICE%2FA/decision");
+    expect(body(2).get("speaker_id")).toBe("bobb");
+  });
+
+  it("offers no Create in the popover for a voice with no voice sample", () => {
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio"
+      segments={segments.map((seg) => ({ ...seg, label: "VOICE/C", speaker: "Voice 3" }))}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 2 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim" claimCsrf="claim-csrf"
+      initialProgress={{ verified: 0, total: 2 }}
+      speakers={[{ id: "alice", displayName: "Alice" }]}
+      labelStates={[voiceC]}
+    />);
+    fireEvent.click(screen.getByRole("button", { name: "Speaker 1: Voice 3" }));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Mara" } });
+    expect(screen.queryByRole("option", { name: 'Create "Mara"' })).toBeNull();
+  });
+});

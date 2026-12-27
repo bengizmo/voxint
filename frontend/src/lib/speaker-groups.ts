@@ -7,6 +7,7 @@
  * ("Voice N", created automatically for other recordings), which would read
  * as this recording's voices. Pure functions, tested with vitest.
  */
+import { sampleProblemOf } from "./sample-problems";
 import type { LabelStateShape } from "./speaker-bands";
 
 export interface PickerSpeaker {
@@ -144,15 +145,6 @@ export function speakerGroupsKey(groups: readonly SpeakerGroup[]): string {
   );
 }
 
-// Match reasons that mean naming the voice would be refused: it has no voice
-// sample to save (every turn skipped or overlapped, or the sample cancels to
-// zero). The matcher's other "ineligible" reasons (no_roster, too_few_turns,
-// too_little_speech) are its own gates, which naming never checks (#872).
-const UNNAMEABLE_REASONS: ReadonlySet<string> = new Set([
-  "no_eligible_turns",
-  "degenerate_centroid",
-]);
-
 // A picker choice that stands for one of this recording's unnamed voices, not
 // a roster speaker: choosing it names the voice first (#872). Roster ids are
 // UUIDs, so the prefix never collides with one.
@@ -163,14 +155,24 @@ export function unnamedVoiceLabel(id: string): string | null {
   return id.startsWith(UNNAMED_VOICE_PREFIX) ? id.slice(UNNAMED_VOICE_PREFIX.length) : null;
 }
 
+/** The name an unnamed-voice choice shows, without "(no name yet)". */
+export function unnamedVoiceName(
+  groups: readonly SpeakerGroup<PickerSpeaker>[] | undefined,
+  id: string,
+): string {
+  const shown = groups?.flatMap((group) => group.speakers).find((s) => s.id === id)?.displayName;
+  return (shown ?? unnamedVoiceLabel(id) ?? id).replace(/ \(no name yet\)$/, "");
+}
+
 /**
- * The piece pickers' groups with this recording's unnamed voices added under
- * "In this recording", as "Voice 2 (no name yet)". A split piece can only go
- * to a roster speaker, so picking one names the voice through the shared
- * naming path, then gives the piece to the new speaker (#872). Only voices
- * still waiting for a ruling are listed: one ruled "not a person" or "can't
- * tell" was decided already. A voice with no voice sample to save
- * (UNNAMEABLE_REASONS) is left out too, because naming it would be refused.
+ * The line and piece pickers' groups with this recording's unnamed voices
+ * added under "In this recording", as "Voice 2 (no name yet)". A line or a
+ * split piece can only go to a roster speaker, so picking one names the voice
+ * through the shared naming path, then gives it the line or piece (#872,
+ * #880). Only voices still waiting for a ruling are listed: one ruled "not a
+ * person" or "can't tell" was decided already. A voice with no voice sample
+ * to save (its sampleProblem) is left out too, because naming it would be
+ * refused.
  */
 export function withUnnamedVoices<S extends PickerSpeaker>(
   groups: readonly SpeakerGroup<S>[],
@@ -181,7 +183,7 @@ export function withUnnamedVoices<S extends PickerSpeaker>(
       (state) =>
         state.resolution === "unresolved" &&
         state.speakerId == null &&
-        !(state.matchReason != null && UNNAMEABLE_REASONS.has(state.matchReason)),
+        sampleProblemOf(state) == null,
     )
     .map((state) => ({
       id: `${UNNAMED_VOICE_PREFIX}${state.label}`,
@@ -195,4 +197,16 @@ export function withUnnamedVoices<S extends PickerSpeaker>(
     );
   }
   return [{ heading: "In this recording", speakers: voices }, ...groups];
+}
+
+/**
+ * The line menu's choices in the order it lists them (#880): the `1`-`9`
+ * keys pick the first nine, and the menu shows each one's number. The order
+ * is the same on every line of the recording, so a number names the same
+ * choice until a voice is named or ruled.
+ */
+export function numberedChoices<S extends PickerSpeaker>(
+  groups: readonly SpeakerGroup<S>[],
+): readonly S[] {
+  return groups.flatMap((group) => group.speakers);
 }

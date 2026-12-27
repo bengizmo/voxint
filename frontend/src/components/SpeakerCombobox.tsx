@@ -158,12 +158,15 @@ export function SpeakerCombobox({
     }
   }, [open, creating, disabled]);
 
-  // [M1] Map speaker id -> unfiltered roster index for stable digit prefixes.
+  // [M1] Map speaker id -> its number for the digit prefixes: its place in
+  // the unfiltered list as shown (the groups' order when grouped, #880), so a
+  // row's number is the digit key that picks it.
   const speakerRosterIndex = useMemo(() => {
     const m = new Map<string, number>();
-    speakers.forEach((s, i) => m.set(s.id, i));
+    const listed = groups ? groups.flatMap((group) => group.speakers) : speakers;
+    listed.forEach((s, i) => m.set(s.id, i));
     return m;
-  }, [speakers]);
+  }, [speakers, groups]);
 
   // [H2] Close after commit in both modes. [H4/L5] Guard on disabled/creating.
   const commitRow = useCallback(
@@ -264,7 +267,7 @@ export function SpeakerCombobox({
     }
   };
 
-  // [M1] Digit prefixes use unfiltered roster index; hidden when filtering.
+  // [M1] Digit prefixes use the unfiltered list's order; hidden when filtering.
   const rowLabel = (row: Speaker | SpecialRow): string => {
     if (row === "inherit") return inheritLabel ?? "↺ Reset to detected speaker";
     if (row === "create") return `Create "${trimmed}"`;

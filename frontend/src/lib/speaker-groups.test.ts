@@ -4,9 +4,11 @@ import type { LabelStateShape } from "./speaker-bands";
 import {
   groupSpeakers,
   labelLineName,
+  numberedChoices,
   rosterIdForShownName,
   speakerGroupsKey,
   unnamedVoiceLabel,
+  unnamedVoiceName,
   withUnnamedVoices,
 } from "./speaker-groups";
 
@@ -207,6 +209,23 @@ describe("withUnnamedVoices (#872)", () => {
     },
   );
 
+  // The server's sampleProblem is the naming path's own test (#880): it hides
+  // a voice the match reasons miss, such as one in a recording that voice
+  // matching never ran on (matchReason null).
+  it("leaves out a voice the server says has no voice sample", () => {
+    const voice = state({ label: "SPEAKER_05", displayName: "Voice 6", sampleProblem: "no_samples_in_recording" });
+    expect(withUnnamedVoices(groups, [...states, voice])[0].speakers.map((s) => s.id))
+      .toEqual(["jordan", "voice:SPEAKER_01"]);
+  });
+
+  it("lists a voice the server says has a sample, whatever its match reason", () => {
+    const voice = state({
+      label: "SPEAKER_05", displayName: "Voice 6", matchReason: "no_eligible_turns", sampleProblem: null,
+    });
+    expect(withUnnamedVoices(groups, [voice])[0].speakers.map((s) => s.id))
+      .toEqual(["jordan", "voice:SPEAKER_05"]);
+  });
+
   it("adds the heading when the recording has no named people yet", () => {
     const result = withUnnamedVoices([groups[1]], [states[1]]);
     expect(result.map((group) => group.heading)).toEqual(["In this recording", "Named people"]);
@@ -214,5 +233,17 @@ describe("withUnnamedVoices (#872)", () => {
 
   it("changes nothing when every voice has a speaker", () => {
     expect(withUnnamedVoices(groups, [states[0], states[3]])).toBe(groups);
+  });
+});
+
+describe("numberedChoices (#880)", () => {
+  it("lists the menu's rows in the order shown, groups in order", () => {
+    const groups = [
+      { heading: "In this recording", speakers: [{ id: "a", displayName: "Ada" }, { id: "voice:S1", displayName: "Voice 2 (no name yet)" }] },
+      { heading: "Named people", speakers: [{ id: "b", displayName: "Bo" }] },
+    ];
+    expect(numberedChoices(groups).map((s) => s.id)).toEqual(["a", "voice:S1", "b"]);
+    expect(unnamedVoiceName(groups, "voice:S1")).toBe("Voice 2");
+    expect(unnamedVoiceName(undefined, "voice:S9")).toBe("S9");
   });
 });
