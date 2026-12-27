@@ -283,9 +283,11 @@ def test_unfiltered_report_counts(
 ) -> None:
     from voxint.export.service import render_run_transcript_report
 
-    attribution = Mock(return_value=[])
+    attribution = Mock(return_value=([], []))
     filters = Mock(side_effect=AssertionError("unexpected filtering"))
-    monkeypatch.setattr("voxint.export.service.attributed_transcript", attribution)
+    # The segment layouts load the export walk (#872): the emissions and the
+    # same lines with their word evidence.
+    monkeypatch.setattr("voxint.export.service.export_walk", attribution)
     monkeypatch.setattr("voxint.export.service.apply_turn_filters", filters)
     result = render_run_transcript_report(
         Mock(), uuid.uuid4(), fmt, text=TranscriptText.RAW, style=style,
@@ -379,9 +381,9 @@ def test_clock_renders_segments_and_ignores_timestamps(
     from voxint.export.service import render_run_transcript_report
 
     line = TranscriptLine(start_seconds=65.5, end_seconds=66.0, speaker="Alex", text="Hi.")
-    attribution = Mock(return_value=[line])
+    attribution = Mock(return_value=([], [line]))
     turns = Mock(side_effect=AssertionError("clock is a segment layout"))
-    monkeypatch.setattr("voxint.export.service.attributed_transcript", attribution)
+    monkeypatch.setattr("voxint.export.service.export_walk", attribution)
     monkeypatch.setattr("voxint.export.service.attributed_turns", turns)
     result = render_run_transcript_report(
         Mock(), uuid.uuid4(), TranscriptFormat.TXT, text=TranscriptText.RAW,
@@ -408,6 +410,10 @@ def test_reading_renders_turns_under_the_recording_name(
     monkeypatch.setattr("voxint.export.service.effective_marks", lambda *a: {})
     monkeypatch.setattr(
         "voxint.export.service.attributed_transcript",
+        Mock(side_effect=AssertionError("reading is a turn layout")),
+    )
+    monkeypatch.setattr(
+        "voxint.export.service.export_walk",
         Mock(side_effect=AssertionError("reading is a turn layout")),
     )
     result = render_run_transcript_report(

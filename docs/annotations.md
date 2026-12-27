@@ -333,7 +333,12 @@ and ordering invariants.
 Stored and live pull-quotes (issue #86 Landing 2) build clipped `TranscriptLine`
 values (line text sliced to the annotation span, speaker preserved) and pass them
 through the existing `to_markdown_blocks` in `src/voxint/export/__init__.py`, so the
-quote bytes match the `blocks`-style Markdown file export by construction. The
+quote bytes match the `blocks`-style Markdown file export by construction, with one
+exception. Since #872 the file export gives each speaker their own words on a line
+with an in-line speaker change (see "Speaker changes inside a segment" in
+`docs/operations.md`). Clipped lines carry no voice parts, so a pull quote over such
+a line keeps it whole under the line's speaker, and its bytes differ from that
+line's `blocks` export. The
 projection lives beside the resolver (`clip_lines_for_export`); the markdown wrapper
 (`annotation_pull_quote`) lives in the pure export module and never imports the
 resolver.

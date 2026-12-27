@@ -189,7 +189,9 @@
 {% endmacro %}
 
 {# === Unverified groups, listed first + expanded === #}
-{% if overview.unnamed %}{{ unverified_group(overview.unnamed, "unnamed-voices", "Waiting for a name") }}{% endif %}
+{#- #872: "Saved voices": each saved voice once, however many recordings it
+    is in, unlike Home's per-recording count of voices without a name. -#}
+{% if overview.unnamed %}{{ unverified_group(overview.unnamed, "unnamed-voices", "Saved voices waiting for a name") }}{% endif %}
 {% if overview.named_unconfirmed %}{{ unverified_group(overview.named_unconfirmed, "named-unconfirmed", "Named, not yet confirmed") }}{% endif %}
 
 {# === Known speakers (verified) === #}

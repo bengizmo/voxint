@@ -39,8 +39,92 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   files still restore as before. See
   [Back up and restore](docs/operations.md#back-up-and-restore).
 
+### Changed
+- **Subtitle files now come out in shorter captions** (#872). `.srt` and
+  `.vtt` used to give each transcript line one caption, which could run 17
+  seconds and 230 characters on a single line. Each line is now cut at the
+  recording's word timings into captions of at most two lines of 42
+  characters, shown for at most about 7 seconds. A caption never cuts a word
+  in half, prefers to end at a sentence or a comma, and is shown for at least
+  a second when there is room. A short line keeps its timing; a stray space
+  at the start of a caption is gone, and a line break inside a line's text
+  becomes a space. The speaker's name now appears at the start of each
+  turn's first caption, as `Alex: Good morning,` on the caption's first
+  line, instead of on a line of its own above every caption; a turn's later
+  captions carry no name, and the name counts toward the 42 characters, so
+  a caption never shows more than two lines. A name too long to share the
+  first line with the first word gets that line to itself, shortened with
+  `…` past 42 characters. Every caption is on screen for a positive time:
+  a line whose recorded word times do not move forward stays one caption,
+  and a line with no length is shown for a second. A line whose words no longer
+  match the recording
+  (reworded, translated or LLM-cleaned text) stays one caption with its own
+  times, wrapped onto as many lines as it needs, because Voxint will not
+  invent timings. The limits are fixed constants. Details in
+  `docs/how-to/managing-speakers-and-exporting.md` and `docs/operations.md`.
+- **Every download now gives each speaker their own words** (#872). When
+  one transcript line holds two people, the reading copies and the Markdown
+  turns file already split it, but the timed plain text, the clock copy, the
+  Markdown blocks file, the subtitles and the `.json` file kept every word
+  under the line's speaker. They now split it the same way, starting the
+  next speaker's part at the time of their first word. In `.json`, from the
+  console, `voxint export` and `/api/v1/runs/{id}/transcript`, and in the
+  `segments` of `/runs/{id}/export.json`, the segment keeps its four fields
+  unchanged and gains a `voices` list with each speaker's part, so existing
+  readers keep working. Apart from the subtitle changes above, lines
+  without a speaker change export exactly as before, with one exception in
+  the Markdown blocks file: a neighbouring line by the same voice joins its
+  paragraph, as the reading layouts already showed it. Highlights and their
+  pull quotes still keep such a line whole. When the editor's downloads
+  leave out the words you marked, each speaker's part leaves them out too
+  and takes the kept words' times; a part with no word left disappears,
+  and the subtitles are cut from the kept words only. The editor's note under such a line is now one short line, with
+  the how-to-change advice only in the edit panel. It follows the editor's
+  downloads as you mark words: once your marks leave only one speaker in the
+  line, the downloads print it whole and the note goes away.
+
 ### Fixed
 
+- **Explore finds common words and phrases** (#880). Word search skips very
+  common words such as "the", "I" and "had", so searching "the" or "I had"
+  said "No matches" even when a line said exactly that. When a search is
+  made only of such words, when a quoted phrase contains one, or when word
+  search finds nothing for two or more words, Explore now looks for the
+  exact words in that order, and says so above the results. That exact-words
+  search reads at most 2,000 matching lines and then says there are 2,000 or
+  more; add a word or a filter to narrow it. A search for several words now highlights the whole phrase,
+  such as "had one question", instead of one word of it, and the words
+  before it show in the left column, ending next to the match. Other
+  searches find the same lines in the same order as before.
+- **Explore results fit a phone and name the recording** (#880). Below 600
+  px each result is a card: the quote first, then the recording and the time,
+  with **More like this** and **Save** beside them, so nothing sits off to the
+  right of a sideways-scrolling table. At every width the source reads
+  "Council meeting · 0:15", the recording's name and minutes:seconds, instead
+  of its folder path and "15.0s". **More like this** shows times the same way.
+- **The editor counts the voices that need you one way** (#872). The line
+  above the transcript, the rail's sentence and its **Needs you** heading used
+  three rules, so one screen could say "1 unidentified voice", "3 voices need
+  you" and "Needs you (1)". They now count the same voices: those with no name
+  and no ruling yet that a line shows or that Voxint could compare. The line
+  above the transcript reads "1 voice needs you, in 1 line". A voice that
+  speaks a line is never tucked into the closed **Too little speech to
+  identify** group, which now holds only voices with no line of their own; the
+  rail counts those apart ("1 more voice speaks too little to identify").
+  When every line is checked but a line still shows a voice with no name, the
+  counter reads "All lines checked. 1 voice still has no name." and a **Go to
+  Voice 3** button takes you to its card, where before it said "You have
+  checked every line." while that line downloaded as "Voice 3". A voice whose
+  lines you all gave to someone else does not hold up the finish. A voice
+  Voxint saved on its own as "Voice 4" still counts as having no name; only a
+  waiting voice whose saved name you changed on Speakers "still needs you".
+  The card you jump to is outlined until you move on and is announced by its
+  name. A read-only view shows no jump.
+- **Home and Speakers say what their voice counts mean** (#872). Home's
+  "voices without a name" counts each recording waiting for review on its own,
+  so one person in two recordings counts twice; its note now says so ("a
+  voice in two recordings counts twice"). The Speakers group that lists each
+  saved voice once is now headed **Saved voices waiting for a name**.
 - **A line you edited now says how to split it** (#872). Split mode used to
   answer "this segment has an operator correction; clear it to split", with no
   way to clear it short of emptying the box and saving. It now says that Split

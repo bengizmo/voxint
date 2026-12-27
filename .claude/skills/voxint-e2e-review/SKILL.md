@@ -205,12 +205,13 @@ including the auto-saved `Voice 1`). Open `/runs/<RUN_ID>` and click **Open in e
 it claims the run and lands on `/media/<MEDIA_ID>/editor?run=…&token=…`, where
 the rail mounts as `[aria-label="Speaker rail"]`. Assert, in order:
 
-- **Initial partition.** `.rail-summary` reads exactly "5 voices need you, 1
-  with very little speech. 1 matched automatically."; the `Needs you (4)`
-  section lists S1, S5, S2, S3 in that order (confirmable unresolved, confirmable
-  auto-saved, ambiguous, unmatched); `Too little speech to identify (1)` (S4)
-  and `Matched automatically (1)` (S0) are closed `<details>`; no `Your rulings`
-  group yet.
+- **Initial partition.** `.rail-summary` reads exactly "5 voices need you. 1
+  matched automatically."; the `Needs you (5)` section lists S1, S5, S2, S3, S4
+  in that order (confirmable unresolved, confirmable auto-saved, ambiguous,
+  unmatched, then S4, which has too little speech to compare but owns two
+  lines, so it is never filed under `Too little speech to identify`, #872);
+  `Matched automatically (1)` (S0) is a closed `<details>`; there is no
+  `Too little speech to identify` and no `Voices you settled` group yet.
 - **Card copy.** S1: "Possibly Blair Roster" + `button "Confirm Blair Roster"`,
   pill `needs you`. S5: same headline, pill `saved automatically`, detail "Saved
   as Voice 1 for now. Confirm if this is Blair Roster." S2: "Similar voices
@@ -223,22 +224,22 @@ the rail mounts as `[aria-label="Speaker rail"]`. Assert, in order:
   line reads "Cursor on segment at 10.0 seconds, speaker S1", and **no** `/labels/`
   or `/segments/` request fires.
 - **Confirm.** Click S1's Confirm → exactly one `POST …/labels/S1/decision`
-  (200); S1 moves to `Your rulings`, the summary drops to "4 voices need you…",
+  (200); S1 moves to `Voices you settled`, the summary drops to "4 voices need you…",
   and the transcript lines for S1 now read "Blair Roster:". Repeat on S5 (the
   auto-saved path) → `POST …/labels/S5/decision`.
-- **Rulings.** `Can't tell` on S3 and, after opening the too-short group,
-  `Not a person` on S4 → one decision POST each; S4's row reads "Left out".
+- **Rulings.** `Can't tell` on S3 and `Not a person` on S4 → one decision POST each; S4's row reads "Left out".
 - **Add a new person.** On S2 open the picker (the **Name this voice (S2)**
   button) and type a name that is not on the roster → the listbox offers a
   `Create "<name>"` row. Choosing it fires exactly one `POST …/labels/S2/name`
   (the shared naming route since 0.53.0; no `/enroll` POST); on this
-  seed it returns **400** ("no speaker audio to create an identity from": the
-  seed's turns carry no embeddings) and the rail shows that message in its
+  seed it returns **400** ("This voice has too little clear speech to save as
+  a new person. Choose someone already named instead.": the seed's turns
+  carry no embeddings) and the rail shows that message in its
   `[role="alert"]` without losing the card. The picker stays open with the typed
   name kept so a retry needs no retyping; press Escape to close it. That is the
   honest error path; do not treat it as a pass for enrollment itself.
 - **Finish line.** `Can't tell` on S2 → summary "Every voice has a ruling." and
-  both `Matched automatically` and `Your rulings` are open; a `Change` button on
+  both `Matched automatically` and `Voices you settled` are open; a `Change` button on
   a resolved row reveals the `Reassign to…` picker.
 
 Reconcile with the rulings you made, for example:

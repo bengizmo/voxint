@@ -9,7 +9,7 @@ its own formatting (HTML vs plain text).
 import enum
 import uuid
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
@@ -29,6 +29,40 @@ class TranscriptText(enum.StrEnum):
     CORRECTED = "corrected"  # corrected → enhanced → raw (operator-effective; default)
     ENHANCED = "enhanced"  # prefer enhanced_text, fall back to raw when NULL
     RAW = "raw"  # the immutable ASR output, always
+
+
+@dataclass(frozen=True)
+class TimedWord:
+    """One word with its recorded timing, its text as the line shows it.
+
+    ``text`` keeps the word's own leading whitespace, so joining a line's words
+    gives back the line's text (modulo whitespace). Only export lines carry
+    these (#872).
+    """
+
+    text: str
+    start_seconds: float
+    end_seconds: float
+    # The word's half-open token range in its segment's ``words``: the key a
+    # clean-up mark names, so ``marks=apply`` can drop exactly that word.
+    # Outside equality, like a turn piece's anchors.
+    tokens: tuple[int, int] | None = field(default=None, compare=False)
+
+
+@dataclass(frozen=True)
+class VoicePart:
+    """One speaker's share of a line the word-level speaker turns divide (#872).
+
+    The first part starts where the line starts and the last ends where it
+    ends; the boundaries between parts are word timings. ``text`` is the
+    part's words joined, outer whitespace trimmed.
+    """
+
+    start_seconds: float
+    end_seconds: float
+    speaker: str
+    text: str
+    words: tuple[TimedWord, ...]
 
 
 @dataclass(frozen=True)
@@ -94,6 +128,13 @@ class TranscriptLine:
     # ``corrector_version`` gates read-time reconstruction.
     correction_trace: dict[str, object] | list[object] | None = None
     corrector_version: int | None = None
+    # Export-only word evidence (#872), empty everywhere else. ``words`` are the
+    # line's words with timings when its text lines up with the recorded words,
+    # which lets subtitle files cut long captions; ``voice_parts`` holds each
+    # speaker's share when the word-level speaker turns divide the line, so
+    # every export gives each share to its own voice.
+    words: tuple[TimedWord, ...] = ()
+    voice_parts: tuple[VoicePart, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -217,8 +258,8 @@ def transcript_lines(
 ) -> list[TranscriptLine]:
     """One display line per emission, in walk order: :func:`attributed_transcript`'s formatting.
 
-    Exposed so a caller that already holds the walk (the #872 marks-applied
-    segment exports pair each line with its emission's word anchors) formats
+    Exposed so a caller that already holds the walk (the #872 segment exports
+    pair each line with its emission's word anchors and word evidence) formats
     the same lines without walking twice.
     """
     lines: list[TranscriptLine] = []

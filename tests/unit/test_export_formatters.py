@@ -83,10 +83,13 @@ def test_txt_timestamps_default_is_unchanged() -> None:
 
 
 def test_srt_cue_numbering_and_comma_timestamps() -> None:
+    # A line break inside a line's text folds to a space: caption rows are the
+    # caption wrapper's to choose (#872), and "multi line" fits on one row. The
+    # speaker's name opens the first caption of each turn, inline.
     assert to_srt(LINES) == (
-        "1\n00:00:00,000 --> 00:00:02,500\nAlice:\nHello there.\n"
+        "1\n00:00:00,000 --> 00:00:02,500\nAlice: Hello there.\n"
         "\n"
-        "2\n00:00:02,500 --> 00:00:05,000\n(no speaker):\nmulti\nline\n"
+        "2\n00:00:02,500 --> 00:00:05,000\n(no speaker): multi line\n"
     )
 
 
@@ -94,7 +97,7 @@ def test_vtt_header_and_dot_timestamps() -> None:
     out = to_vtt(LINES)
     # Header + mandatory blank line before the first cue.
     assert out.startswith("WEBVTT\n\n")
-    assert "00:00:00.000 --> 00:00:02.500\nAlice:\nHello there.\n" in out
+    assert "00:00:00.000 --> 00:00:02.500\nAlice: Hello there.\n" in out
     # WebVTT cues carry no 1-based index line (unlike SRT).
     assert "\n1\n" not in out
 

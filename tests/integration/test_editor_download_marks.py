@@ -274,7 +274,9 @@ def test_a_stale_omit_mark_is_skipped_and_the_fitting_one_applies(
     plain = client.get(f"/review/{run_id}/export.{fmt}?{query}")
     marked = client.get(f"/review/{run_id}/export.{fmt}?{query}&marks=apply")
     assert plain.status_code == marked.status_code == 200
-    assert STALE_SECOND in plain.text
+    # Subtitle captions wrap long text onto two rows (#872), so compare the
+    # words with the row breaks folded.
+    assert STALE_SECOND in " ".join(plain.text.split())
     assert marked.text == plain.text.replace(FIRST, "Um, we start now.")
 
 
@@ -288,7 +290,7 @@ def test_the_renderer_skips_marks_the_text_cannot_place(
             session, run_id, fmt, text=TranscriptText.CORRECTED, apply_marks=True,
         )
     assert "Um, we start now." in content and "basically" not in content
-    assert STALE_SECOND in content
+    assert STALE_SECOND in " ".join(content.split())  # captions may wrap (#872)
 
 
 def test_fillers_drop_still_refuses_a_stale_mark(session_factory: sessionmaker[Session]) -> None:

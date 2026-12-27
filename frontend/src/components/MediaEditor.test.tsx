@@ -154,7 +154,7 @@ beforeEach(() => {
   vi.stubGlobal("CSS", { escape: (s: string) => s.replaceAll(":", "\\:") });
   vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
   wordMarks.mockReset().mockResolvedValue({ json: async () => ({
-    runId: "run", version: "0.empty", emissions: [], stale: [], fillerListDefault: true, detectionError: null,
+    runId: "run", version: "0.empty", emissions: [], stale: [], exportTurns: {}, fillerListDefault: true, detectionError: null,
   }) });
   availability.mockReset().mockResolvedValue({ json: async () => ({ speakerIds: [] }) });
   // clearAllMocks keeps queued Once implementations; reset so none can leak.
@@ -1574,7 +1574,7 @@ describe("a line whose words were edited (#872)", () => {
 
   it("says a clean-up mark can go when the edited line has one (review L3)", async () => {
     wordMarks.mockResolvedValue({ json: async () => ({
-      runId: "run", version: "1.m", stale: [], fillerListDefault: true, detectionError: null,
+      runId: "run", version: "1.m", stale: [], exportTurns: {}, fillerListDefault: true, detectionError: null,
       emissions: [{
         segmentId: "seg-0", wordStart: null, wordEnd: null, markable: true, reason: null,
         units: [{ start: 0, end: 4, from: 0, to: 4, removed: "omit", protected: false, mark: "omit" }],
@@ -1981,6 +1981,157 @@ describe("split lines after review (#833)", () => {
     // The text did not change, so the status is set directly and stays.
     await waitFor(() => expect(status()).toBe("Joined back into one line."));
     expect(editBox().disabled).toBe(false);
+  });
+});
+
+describe("one count of the voices that need you (#872)", () => {
+  // Voice 2 speaks a whole line but too little for the matcher to compare.
+  const shortVoice = {
+    ...labelState("VOICE/B", "unresolved", null, null),
+    displayName: "Voice 2", matchDecision: "ineligible", matchReason: "too_little_speech",
+  };
+  const states = [labelState("VOICE/A", "human_assign", "alice", "Alice"), shortVoice];
+  function render2(verified: boolean) {
+    const lines = [
+      line(0, "VOICE/A", "Alice", 1, { verified }),
+      line(1, "VOICE/B", "Voice 2", 9, { verified }),
+    ];
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio" segments={lines}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 20 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim"
+      initialProgress={{ verified: verified ? 2 : 0, total: 2 }}
+      speakers={roster} labelStates={states} claimCsrf="claim-csrf"
+    />);
+  }
+
+  it("counts a voice that owns a line in the banner and hands the rail its lines", () => {
+    render2(false);
+    const banner = screen.getByRole("region", { name: "Unresolved voices" });
+    expect(banner.textContent).toContain("1 voice needs you, in 1 line");
+    expect(banner.textContent).not.toMatch(/unidentified|segments? affected/);
+    expect([...(rail.props?.lineOwners ?? [])].sort()).toEqual(["VOICE/A", "VOICE/B"]);
+  });
+
+  it("ends with the voice still unnamed and a jump to its card", () => {
+    render2(true);
+    expect(screen.getByText(/All lines checked\. 1 voice still has no name\./)).toBeTruthy();
+    expect(screen.queryByText(/You have checked every line/)).toBeNull();
+    // The banner would repeat the message; the completion line replaces it.
+    expect(screen.queryByRole("region", { name: "Unresolved voices" })).toBeNull();
+    const card = document.createElement("div");
+    card.id = "rail-voice-VOICE/B";
+    card.tabIndex = -1;
+    document.body.append(card);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Go to Voice 2" }));
+      expect(document.activeElement).toBe(card);
+    } finally {
+      card.remove();
+    }
+  });
+
+  it("does not wait on a voice whose every line went to someone else (review M1)", () => {
+    // Voice 2 can be compared, so it stays under Needs you, but its only line
+    // now shows Alice: nothing the operator downloads says "Voice 2".
+    const comparable = { ...shortVoice, matchDecision: "rejected", matchReason: "below_cosine" };
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio"
+      segments={[
+        line(0, "VOICE/A", "Alice", 1, { verified: true }),
+        line(1, "VOICE/B", "Alice", 9, { verified: true, segmentSpeakerId: "alice" }),
+      ]}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 20 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim"
+      initialProgress={{ verified: 2, total: 2 }}
+      speakers={roster} labelStates={[states[0], comparable]} claimCsrf="claim-csrf"
+    />);
+    expect(screen.getByText(/You have checked every line\./)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Go to / })).toBeNull();
+    expect([...(rail.props?.lineOwners ?? [])]).toEqual(["VOICE/A"]);
+  });
+
+  it("names the voice as its card does, saved-voice mark included (review L3)", () => {
+    const marked = { ...shortVoice, displayQualifier: "saved voice" };
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio"
+      segments={[
+        line(0, "VOICE/A", "Alice", 1, { verified: true }),
+        line(1, "VOICE/B", "Voice 2", 9, { verified: true }),
+      ]}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 20 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim"
+      initialProgress={{ verified: 2, total: 2 }}
+      speakers={roster} labelStates={[states[0], marked]} claimCsrf="claim-csrf"
+    />);
+    expect(screen.getByRole("button", { name: "Go to Voice 2 (saved voice)" })).toBeTruthy();
+  });
+
+  it("offers no jump in a read-only view, where the card can't be acted on (review L5)", () => {
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio"
+      segments={[
+        line(0, "VOICE/A", "Alice", 1, { verified: true }),
+        line(1, "VOICE/B", "Voice 2", 9, { verified: true }),
+      ]}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 20 }}
+      lowConfidenceThreshold={0.5} reviewToken={null}
+      initialProgress={{ verified: 2, total: 2 }}
+      speakers={roster} labelStates={states} claimCsrf="claim-csrf"
+    />);
+    expect(screen.getByText(/All lines checked\. 1 voice still has no name\./)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Go to / })).toBeNull();
+    expect(screen.getByRole("link", { name: "Download transcript" }).className).toBe("btn-primary");
+  });
+
+  it("says an auto-saved Voice 4 still has no name (delta D1)", () => {
+    const voice4 = {
+      ...labelState("VOICE/B", "auto_enroll", "v4", "Voice 4"),
+      displayName: "Voice 4", candidatePromptAllowed: true, candidateSpeakerId: "bob",
+    };
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio"
+      segments={[
+        line(0, "VOICE/A", "Alice", 1, { verified: true }),
+        line(1, "VOICE/B", "Voice 4", 9, { verified: true }),
+      ]}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 20 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim"
+      initialProgress={{ verified: 2, total: 2 }}
+      speakers={[...roster, { id: "v4", displayName: "Voice 4", placeholder: true }]}
+      labelStates={[states[0], voice4]} claimCsrf="claim-csrf"
+    />);
+    expect(screen.getByText(/All lines checked\. 1 voice still has no name\./)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Go to Voice 4" })).toBeTruthy();
+  });
+
+  it("rings the card it jumped to only until focus leaves it (delta D2)", () => {
+    render2(true);
+    const card = document.createElement("div");
+    card.id = "rail-voice-VOICE/B";
+    card.tabIndex = -1;
+    document.body.append(card);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Go to Voice 2" }));
+      expect(card.classList.contains("rail-voice-jumped")).toBe(true);
+      fireEvent.blur(card);
+      expect(card.classList.contains("rail-voice-jumped")).toBe(false);
+    } finally {
+      card.remove();
+    }
+  });
+
+  it("keeps the plain finish when every voice has a name", () => {
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio"
+      segments={segments.map((segment) => ({ ...segment, verified: true }))}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 2 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim"
+      initialProgress={{ verified: 2, total: 2 }}
+      speakers={roster} labelStates={defaultLabelStates} claimCsrf="claim-csrf"
+    />);
+    expect(screen.getByText(/You have checked every line\./)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Go to / })).toBeNull();
   });
 });
 

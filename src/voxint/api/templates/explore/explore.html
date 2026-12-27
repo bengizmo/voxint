@@ -38,6 +38,7 @@
     margin-block: var(--space-3);
   }
   .explore-count { font-size: var(--t-sm); color: var(--ink-2); }
+  .explore-mode-note { display: block; color: var(--ink-3); }
   .explore-empty-state {
     text-align: center; padding: var(--space-6); color: var(--ink-3);
     font-size: var(--t-base);
@@ -51,9 +52,10 @@
   }
   .kwic-table td { padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--line); }
   .kwic-table tr:hover { background: var(--surface-2); }
+  /* rtl clips the far end, so the words nearest the hit stay visible (#880). */
   .kwic-table .kwic-left {
     text-align: right; color: var(--ink-2); max-width: 25ch; overflow: hidden;
-    text-overflow: ellipsis; white-space: nowrap;
+    text-overflow: ellipsis; white-space: nowrap; direction: rtl;
   }
   .kwic-hit { font-weight: 600; white-space: nowrap; }
   .kwic-hit mark {
@@ -176,7 +178,10 @@
 
   {% if query %}
   <div class="explore-results-header">
-    <span class="explore-count">{{ total }} match{{ "es" if total != 1 }} for <strong>"{{ query|e }}"</strong></span>
+    <span class="explore-count">{% if total_capped %}{{ "{:,}".format(total) }} or more{% else %}{{ total }}{% endif %} match{{ "es" if total != 1 or total_capped }} for <strong>"{{ query|e }}"</strong>
+      {%- if match_mode == "phrase" and total > 0 %}
+      <span class="explore-mode-note">{% if total_capped %}Showing the first {{ "{:,}".format(phrase_scan_cap) }} lines with these exact words, in this order. Add a word or a filter to narrow the search.{% else %}These lines have your exact words, in this order.{% endif %}</span>
+      {%- endif %}</span>
     {% if total > 0 %}
     <a href="/explore/csv?{{ request.query_params }}" class="secondary small">Export CSV{% if total > 500 %} (first 500){% endif %}</a>
     {% endif %}
@@ -214,12 +219,12 @@
         <tbody>
           {% for row in rows %}
           <tr>
-            <td class="kwic-left">{{ row.left_context }}</td>
+            <td class="kwic-left"><span dir="ltr">{{ row.left_context }}</span></td>
             <td class="kwic-hit"><mark>{{ row.hit }}</mark></td>
             <td class="kwic-right">{{ row.right_context }}</td>
             <td class="kwic-meta">
               {% if row.speaker_name %}<span class="speaker-chip">{{ row.speaker_name }}</span>{% endif %}
-              <a href="/runs/{{ row.run_id }}/transcript?t={{ row.start_seconds }}">{{ row.media_title }} · {{ "%.1f"|format(row.start_seconds) }}s</a>
+              <a href="/runs/{{ row.run_id }}/transcript?t={{ row.start_seconds }}">{{ row.media_title }} · {{ format_duration(row.start_seconds) }}</a>
               {% if row.suspect %}<span class="chip chip-warn">Suspect</span>{% endif %}
               {% if row.confidence is not none and row.confidence < 0.7 %}<span class="chip chip-neutral">Low confidence</span>{% endif %}
             </td>
