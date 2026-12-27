@@ -132,6 +132,11 @@ Above the transcript, a line such as "2 voices need you, in 5 lines" offers a
 voices and opens the speaker menu for that line. A voice with no line of its own
 is reached through its card in the rail instead.
 
+On a phone or other narrow screen, the editor shows one column with the rail
+above the transcript, so the voice cards come before the lines. There,
+**Start reviewing** takes you to the first card that needs you instead of a
+line.
+
 The rail puts voices into these groups:
 
 - **Needs you** is open. These voices need your decision. A voice that speaks

@@ -81,3 +81,21 @@ def test_restart_menu_cannot_widen_the_run_page() -> None:
     whole = (_TEMPLATES / "base.html").read_text()
     assert ".restart-stage-select { max-width: 100%; min-width: 0;" in whole
     assert ".restart-stage-select { flex: 1 1 100%; width: 100%; }" in _phone_css()
+
+
+def test_stacked_editor_puts_the_voice_cards_above_the_transcript() -> None:
+    """#880: in one column the speaker rail comes first, or a long recording
+    puts the cards that need naming screens below the transcript. Start
+    reviewing goes to the first card at the same width, so the editor's media
+    query must match the stylesheet's."""
+    css = (_TEMPLATES / "base.html").read_text()
+    stacked = re.search(
+        r"@media \(max-width: 48rem\) \{ (\.me-layout \{.*?\}) \}\n", css, re.DOTALL
+    )
+    assert stacked is not None
+    assert ".me-layout { grid-template-columns: 1fr; }" in stacked.group(1)
+    assert ".me-layout > .lib-sidebar { order: -1; }" in stacked.group(1)
+    editor = (
+        Path(__file__).resolve().parents[2] / "frontend/src/components/MediaEditor.tsx"
+    ).read_text()
+    assert 'const STACKED_EDITOR_QUERY = "(max-width: 48rem)";' in editor

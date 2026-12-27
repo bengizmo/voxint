@@ -146,6 +146,13 @@ export interface MediaEditorProps {
 // The ring on a voice card the editor just jumped to (#872).
 const JUMPED_CLASS = "rail-voice-jumped";
 
+// Where .me-layout stacks into one column and puts the speaker rail above the
+// transcript (base.html; tests/unit/test_phone_layouts.py pins the pair, #880).
+const STACKED_EDITOR_QUERY = "(max-width: 48rem)";
+function isStackedEditor(): boolean {
+  return window.matchMedia?.(STACKED_EDITOR_QUERY).matches ?? false;
+}
+
 // Why a split line takes no whole-line speaker.
 const SPLIT_LINE_ASSIGN_TEXT =
   "This line is split. Choose a speaker for each piece with its own picker, or join it back into one line first.";
@@ -2332,6 +2339,12 @@ export function MediaEditor({
               disabled={busy}
               onClick={() => {
                 if (busyRef.current) return;
+                // Stacked (a phone): the cards sit above the transcript, so go
+                // to the first one rather than a line below them (#880).
+                if (firstVoiceNeedingYou && isStackedEditor()) {
+                  showVoiceCard(firstVoiceNeedingYou.label);
+                  return;
+                }
                 // The first line that shows such a voice; a voice with no line
                 // of its own is reached through its card.
                 const index = ownedLineIndexes[0];

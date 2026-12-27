@@ -192,6 +192,34 @@ it("Start reviewing reaches a voice with no line through its card", () => {
   expect(card.id).toBe("rail-voice-SPEAKER_01");
 });
 
+function stubStacked(stacked: boolean): void {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(max-width: 48rem)" ? stacked : false,
+    media: query, addEventListener: () => {}, removeEventListener: () => {},
+  }));
+}
+
+it("Start reviewing on a phone goes to the first voice card, not a line (#880)", () => {
+  stubStacked(true);
+  setup();
+  fireEvent.click(screen.getByRole("button", { name: "Start reviewing" }));
+  const card = screen.getByRole("group", { name: "Voice 2" });
+  expect(document.activeElement).toBe(card);
+  expect(card.id).toBe("rail-voice-SPEAKER_01");
+  expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(card);
+  // The line cursor stays where it was.
+  expect(screen.getByText("Line at 0.00s")).toBeTruthy();
+});
+
+it("Start reviewing at desktop width still opens the first line that shows the voice", () => {
+  stubStacked(false);
+  setup();
+  fireEvent.click(screen.getByRole("button", { name: "Start reviewing" }));
+  expect(document.activeElement).not.toBe(screen.getByRole("group", { name: "Voice 2" }));
+  // The cursor moved to Voice 2's line.
+  expect(screen.getByText("Line at 10.00s")).toBeTruthy();
+});
+
 // Line 1 is split into two pieces, both still Voice 2's; line 2 is whole.
 const piece = (wordStart: number, wordEnd: number, reviewTarget: boolean): Segment =>
   lineAt(1, "SPEAKER_01", "Voice 2", {
