@@ -42,7 +42,10 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   without a speaker change export exactly as before, with one exception in
   the Markdown blocks file: a neighbouring line by the same voice joins its
   paragraph, as the reading layouts already showed it. Highlights and their
-  pull quotes still keep such a line whole. The editor's note under such a line is now one short line, with
+  pull quotes still keep such a line whole. When the editor's downloads
+  leave out the words you marked, each speaker's part leaves them out too
+  and takes the kept words' times; a part with no word left disappears,
+  and the subtitles are cut from the kept words only. The editor's note under such a line is now one short line, with
   the how-to-change advice only in the edit panel.
 
 ### Fixed

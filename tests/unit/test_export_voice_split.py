@@ -1,6 +1,7 @@
 """Every segment-level format gives each voice its own words (#872): pure, no DB."""
 
 import json
+from dataclasses import replace
 
 from voxint.adjudication.transcript import TimedWord, TranscriptLine, VoicePart
 from voxint.export import (
@@ -131,3 +132,40 @@ def test_blocks_a_neighbouring_line_by_another_voice_keeps_its_block() -> None:
     whole = to_markdown_blocks([other])
     assert to_markdown_blocks([DIVIDED, other]).endswith("\n" + whole)
 
+
+def _keyed(line: TranscriptLine) -> TranscriptLine:
+    """DIVIDED with token ranges on its words, as export lines carry them."""
+    parts, index = [], 0
+    for part in line.voice_parts:
+        words = []
+        for word in part.words:
+            words.append(TimedWord(word.text, word.start_seconds, word.end_seconds,
+                                   (index, index + 1)))
+            index += 1
+        parts.append(VoicePart(part.start_seconds, part.end_seconds, part.speaker,
+                               part.text, tuple(words)))
+    return TranscriptLine(
+        start_seconds=line.start_seconds, end_seconds=line.end_seconds, speaker=line.speaker,
+        text=line.text, words=tuple(w for p in parts for w in p.words),
+        voice_parts=tuple(parts),
+    )
+
+
+def test_filtered_parts_take_the_rewritten_text() -> None:
+    from voxint.adjudication.turns import filter_export_line
+
+    line = _keyed(DIVIDED)
+    # "morning," omitted; the rewrite keeps "Good," with the comma moved.
+    out = filter_export_line(replace(line, text=" Good, thanks for joining."), omitted={(1, 2)})
+    assert [(p.speaker, p.text) for p in out.voice_parts] == [
+        ("Alex", "Good,"), ("Sam", "thanks for joining."),
+    ]
+    assert out.voice_parts[0].end_seconds == 2.4  # the kept word's end
+
+
+def test_text_that_no_longer_maps_keeps_the_line_whole() -> None:
+    from voxint.adjudication.turns import filter_export_line
+
+    line = _keyed(DIVIDED)
+    out = filter_export_line(replace(line, text=" Something else entirely."), omitted={(1, 2)})
+    assert out.voice_parts == () and out.words == ()

@@ -1128,10 +1128,14 @@ without usable word timings and reworded text all stay whole. Translations and
 the LLM clean-up variant replace the text, so their segment-level exports keep
 every segment whole. In `md --style blocks`, a neighbouring segment by the same
 voice joins the split part's paragraph (the layout's normal merge), so its block
-and time range change too. The word evidence is unfiltered: the segment layouts
-refuse `fillers` and `repeats` (422), so no filter or clean-up mark applies to
-them. A change that lets marks reach these layouts must filter `words` and
-`voice_parts` as well. Highlights and their pull quotes still resolve against
+and time range change too. The segment layouts refuse `fillers` and
+`repeats` (422). With `marks=apply`, a divided segment's parts drop the Omit-marked
+words and take the kept words' times: a part left with no word drops, and
+neighbouring parts by the same voice then join. When only the segment's own
+speaker is left, the segment is an ordinary line with no `voices`; when only
+another voice is left, `voices` holds that one part and the segment prints under
+it. Captions are cut from the kept words only. When the marks-applied text no
+longer maps onto the kept words, the segment stays whole under its speaker. Highlights and their pull quotes still resolve against
 whole lines.
 
 #### Subtitle captions

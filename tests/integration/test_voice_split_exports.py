@@ -14,11 +14,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tests.integration.test_editor_export_turns import _seed
 from tests.integration.test_translation_view_export import _build_client
+from tests.integration.test_word_mark_surfaces import mark
 from voxint.adjudication.ledger import record_decision
 from voxint.adjudication.splits import record_split
 from voxint.adjudication.transcript import TranscriptText
@@ -33,6 +34,7 @@ from voxint.db.models import (
     SegmentReviewState,
     Speaker,
     TranscriptSegment,
+    WordMarkAction,
 )
 
 API_KEY = "synthetic-api-key"
@@ -340,3 +342,126 @@ def test_two_speaker_changes_in_one_line(
     voices = client.get(f"/review/{run_id}/export.json").json()[0]["voices"]
     assert [v["speaker"] for v in voices] == [a, b, a]
 
+
+# ---- #872 items 1 and 5 together: marks=apply on a divided line ----------
+
+
+def _mark_omit(session_factory: sessionmaker[Session], run_id: uuid.UUID, index: int) -> None:
+    with session_factory() as session:
+        segment = session.scalars(select(TranscriptSegment).where(
+            TranscriptSegment.pipeline_run_id == run_id, TranscriptSegment.segment_index == 0,
+        )).one()
+        mark(session, run_id, segment.id, index, WordMarkAction.OMIT)
+
+
+def _get(session_factory: sessionmaker[Session], run_id: uuid.UUID, fmt: str,
+         **params: str) -> str:
+    response = _build_client(session_factory).get(
+        f"/review/{run_id}/export.{fmt}", params={"marks": "apply", **params},
+    )
+    assert response.status_code == 200, response.text
+    return response.text
+
+
+def test_marks_drop_words_from_a_divided_line_and_retime_its_parts(
+    session_factory: sessionmaker[Session],
+) -> None:
+    # Alex: "One two," (0-0.9), Sam: "three four." (1.1-1.9), Alex: "Five six".
+    # Omit "three" (word 2): Sam's part keeps "four." and starts at its time.
+    run_id = _seed_aba(session_factory, assign=True)
+    _mark_omit(session_factory, run_id, 2)
+    assert _get(session_factory, run_id, "txt") == (
+        "[     0.00      0.90] Alex: One two,\n"
+        "[     1.50      1.90] Sam: four.\n"
+        "[     2.10      3.50] Alex: Five six\n"
+        "[     3.50      4.00] Alex:  seven\n"
+    )
+    assert _get(session_factory, run_id, "srt") == (
+        "1\n00:00:00,000 --> 00:00:00,900\nAlex: One two,\n"
+        "\n"
+        "2\n00:00:01,500 --> 00:00:01,900\nSam: four.\n"
+        "\n"
+        "3\n00:00:02,100 --> 00:00:03,500\nAlex: Five six\n"
+        "\n"
+        "4\n00:00:03,500 --> 00:00:04,000\nseven\n"
+    )
+    segment = json.loads(_get(session_factory, run_id, "json"))[0]
+    # The voices agree with the filtered text, word for word.
+    assert segment["text"] == " One two, four. Five six"
+    assert [(v["speaker"], v["text"], v["start_seconds"], v["end_seconds"])
+            for v in segment["voices"]] == [
+        ("Alex", "One two,", 0.0, 0.9), ("Sam", "four.", 1.5, 1.9), ("Alex", "Five six", 2.1, 3.5),
+    ]
+    assert " ".join(v["text"] for v in segment["voices"]) == segment["text"].strip()
+
+
+def test_a_voice_part_left_empty_drops_and_its_neighbours_join(
+    session_factory: sessionmaker[Session],
+) -> None:
+    # Omit all of Sam's words: Sam's part goes, and Alex's two parts, now
+    # next to each other, form one share of the line.
+    run_id = _seed_aba(session_factory, assign=True)
+    _mark_omit(session_factory, run_id, 2)
+    _mark_omit(session_factory, run_id, 3)
+    assert _get(session_factory, run_id, "txt") == (
+        "[     0.00      3.50] Alex:  One two. Five six\n"
+        "[     3.50      4.00] Alex:  seven\n"
+    )
+    segment = json.loads(_get(session_factory, run_id, "json"))[0]
+    assert "voices" not in segment
+    # The omit rules move "four."'s full stop onto "two," (as the turn exports do).
+    assert segment["text"] == " One two. Five six"
+    assert "Sam" not in _get(session_factory, run_id, "srt")
+
+
+def test_a_divided_line_left_with_one_voice_names_that_voice(
+    session_factory: sessionmaker[Session],
+) -> None:
+    # Omit Alex's first share: what is left of the line is Sam's, then Alex's.
+    run_id = _seed_aba(session_factory, assign=True)
+    _mark_omit(session_factory, run_id, 0)
+    _mark_omit(session_factory, run_id, 1)
+    _mark_omit(session_factory, run_id, 4)
+    _mark_omit(session_factory, run_id, 5)
+    # Only Sam's words remain in segment 0, so the line is Sam's, timed by them.
+    assert _get(session_factory, run_id, "txt") == (
+        "[     1.10      1.90] Sam: Three four.\n"
+        "[     3.50      4.00] Alex:  seven\n"
+    )
+    segment = json.loads(_get(session_factory, run_id, "json"))[0]
+    assert segment["voices"] == [
+        {"start_seconds": 1.1, "end_seconds": 1.9, "speaker": "Sam", "text": "Three four."},
+    ]
+
+
+def test_captions_of_a_long_marked_line_use_only_the_kept_words(
+    session_factory: sessionmaker[Session],
+) -> None:
+    run_id, _ = _seed_long(session_factory)
+    # Omit "first" (word 2) and "Nobody" (word 17).
+    _mark_omit(session_factory, run_id, 2)
+    _mark_omit(session_factory, run_id, 17)
+    srt = _get(session_factory, run_id, "srt")
+    assert "first" not in srt and "Nobody" not in srt
+    # With "first" gone the first sentence fits one caption, which ends at
+    # "perimeter."'s recorded end: the next kept word, "Had" (re-capitalised by
+    # the omit rules), starts at 8.2 s, more than 7 s after the line start.
+    assert srt == (
+        "1\n00:00:01,000 --> 00:00:07,750\n"
+        "Alex: So the thing we did when we got to\nthe site was walk the whole perimeter.\n"
+        "\n"
+        "2\n00:00:08,200 --> 00:00:12,600\n"
+        "Had told us the fence was\ndown on the north side.\n"
+    )
+
+
+def test_default_exports_ignore_the_marks(session_factory: sessionmaker[Session]) -> None:
+    # Without marks=apply a marked divided line exports exactly as unmarked.
+    run_id = _seed_aba(session_factory, assign=True)
+    client = _build_client(session_factory)
+    before = {fmt: client.get(f"/review/{run_id}/export.{fmt}").text
+              for fmt in ("txt", "srt", "vtt", "json", "md")}
+    _mark_omit(session_factory, run_id, 2)
+    after = {fmt: client.get(f"/review/{run_id}/export.{fmt}").text
+             for fmt in ("txt", "srt", "vtt", "json", "md")}
+    assert after == before
