@@ -1927,10 +1927,14 @@ identity, so the console also lists this recording's unresolved voices in the
 piece's picker ("Voice 2 (no name yet)"), except a voice whose `sampleProblem`
 is set: it has no voice sample to save, so naming would be refused. The whole
 line's **Assign speaker** picker and the line popover list the same voices
-(`lineMenuGroups`): one row per voice, in first-appearance order, showing the
+(`lineMenu`): one row per voice, in first-appearance order, showing the
 person it resolves to or the unnamed voice, then the rest of the roster.
-Membership ignores per-line overrides, so a line write never renumbers the
-rows, and the `1`-`9` keys pick that picker's rows in the order it shows them. Each label
+Membership ignores per-line overrides, and the editor keeps the rows' slots
+for the whole session, so neither a line write nor a voice ruling renumbers
+them. A voice ruled out, or given to someone who has a row of their own,
+keeps its slot as a row that can't be chosen (`unavailable` holds the note its
+key shows); a person new to the roster gets a slot at the end. The `1`-`9`
+keys pick that picker's rows in the order it shows them. Each label
 state carries `sampleProblem` (#880), computed by
 `voxint.speakers.sample_problems.voice_sample_problems` with the enrollment's
 own test (eligible turns, then a non-zero centroid): `too_short`, `noisy`,

@@ -98,6 +98,7 @@ from voxint.speakers.roster import (
     RosterError,
     alias_ids,
     describe_name_owner,
+    describe_saved_voice,
     is_active,
     new_display_name,
     rename_speaker,
@@ -730,7 +731,7 @@ def _label_plan(
             action, target = "assign", owner
     elif speaker is not None and is_placeholder(session, speaker):
         if not is_active(speaker):
-            raise NamingError(describe_name_owner(speaker))
+            raise NamingError(describe_saved_voice(speaker))
         action, target, placeholder = "rename", speaker, True
         old_name = speaker.display_name
         others = other_run_ids(session, run_id, speaker.id)

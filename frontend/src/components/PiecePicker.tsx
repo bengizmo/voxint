@@ -41,11 +41,19 @@ export function PiecePicker({ seg, speakers, groups, busy, onReassign, onNameVoi
   }, [naming]);
 
   // Named or ruled meanwhile: the voice is no longer a choice (review M1).
+  // Not while this box's own submit is out, which names the voice before it
+  // gives the piece and then closes the box itself (delta D1).
+  const [submitting, setSubmitting] = useState(false);
   useEffect(() => {
-    if (naming && !groups?.some((g) => g.speakers.some((s) => s.id === `voice:${naming.label}`))) {
+    if (submitting) return;
+    if (
+      naming &&
+      !groups?.some((g) => g.speakers.some((s) => s.id === `voice:${naming.label}` && !s.unavailable))
+    ) {
+      refocusPickerRef.current = true;
       setNaming(null);
     }
-  }, [naming, groups]);
+  }, [naming, groups, submitting]);
 
   const choose = (id: string) => {
     const label = unnamedVoiceLabel(id);
@@ -65,9 +73,14 @@ export function PiecePicker({ seg, speakers, groups, busy, onReassign, onNameVoi
         submitLabel="Name and give this piece"
         busy={busy}
         onSubmit={async (name) => {
-          const named = await onNameVoice(seg, naming.label, name);
-          if (named) close();
-          return named;
+          setSubmitting(true);
+          try {
+            const named = await onNameVoice(seg, naming.label, name);
+            if (named) close();
+            return named;
+          } finally {
+            setSubmitting(false);
+          }
         }}
         onCancel={close}
       />

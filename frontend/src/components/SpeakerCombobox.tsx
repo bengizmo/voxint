@@ -11,7 +11,9 @@ import {
 import { moveActive, rankItems } from "../lib/combobox";
 import type { SpeakerGroup } from "../lib/speaker-groups";
 
-export type Speaker = { id: string; displayName: string; placeholder?: boolean };
+// `unavailable`: a row listed only to hold its number (delta D2); it can't be
+// chosen, and the text says why.
+export type Speaker = { id: string; displayName: string; placeholder?: boolean; unavailable?: string };
 
 type CreateAction = "create";
 type InheritAction = "inherit";
@@ -173,6 +175,7 @@ export function SpeakerCombobox({
     async (row: Speaker | SpecialRow) => {
       if (disabled || creating) return;
       if (typeof row === "object") {
+        if (row.unavailable) return;
         onSelect(row.id);
         close(true);
         return;
@@ -344,7 +347,9 @@ export function SpeakerCombobox({
                     id={optionId(i)}
                     role="option"
                     aria-selected={isActive}
-                    className={`speaker-combobox-option${isSelected ? " selected" : ""}${row === "create" ? " create-option" : ""}`}
+                    aria-disabled={isSpeaker && row.unavailable ? true : undefined}
+                    title={isSpeaker ? row.unavailable : undefined}
+                    className={`speaker-combobox-option${isSelected ? " selected" : ""}${row === "create" ? " create-option" : ""}${isSpeaker && row.unavailable ? " muted" : ""}`}
                     tabIndex={-1}
                     onMouseEnter={() => setActiveIndex(i)}
                     onMouseDown={(e) => e.preventDefault()}

@@ -15,7 +15,7 @@ import { useNamingFlow } from "./NamingConfirm";
 import { countNoun, formatTime } from "../lib/format";
 import type { SilentVoice } from "../lib/silent-voices";
 import { heardNameBlockedText, heardNameKey, type HeardNameView } from "../lib/heard-name";
-import type { SpeakerGroup } from "../lib/speaker-groups";
+import { humanizeLabel, nameableVoice, type SpeakerGroup } from "../lib/speaker-groups";
 import { canSaveAsNewPerson, noSampleNote, sampleProblemOf } from "../lib/sample-problems";
 import { makeNonce } from "../lib/nonce";
 import { SpeakerCombobox } from "./SpeakerCombobox";
@@ -91,12 +91,6 @@ type Speaker = { id: string; displayName: string; placeholder?: boolean };
 type Groups = readonly SpeakerGroup<Speaker>[] | undefined;
 type Decide = (label: string, action: string, speakerId?: string) => void;
 type Enroll = (label: string, name: string) => Promise<boolean>;
-
-const SPEAKER_RE = /^SPEAKER_(\d+)$/;
-function humanizeLabel(label: string): string {
-  const m = SPEAKER_RE.exec(label);
-  return m ? `Voice ${Number(m[1]) + 1}` : label;
-}
 
 function clock(seconds: number): string {
   return formatTime(Math.round(seconds));
@@ -395,6 +389,7 @@ function SpeakerCard({
   notice,
   resetKey = 0,
   onChooseTaken,
+  anotherNameable = false,
 }: {
   state: LabelStateShape;
   reviewToken: string | null;
@@ -413,6 +408,8 @@ function SpeakerCard({
   notice?: CardNotice;
   resetKey?: number;
   onChooseTaken?: (notice: CardNotice) => void;
+  // Another voice here can still be named (delta D3).
+  anotherNameable?: boolean;
 }) {
   const copy = headline(state);
   const explanation = whyExplanation(state);
@@ -492,7 +489,7 @@ function SpeakerCard({
         />
       )}
       {problem && writable && reviewToken && (
-        <p className="muted text-sm rail-no-sample">{noSampleNote(problem, someoneNamed)}</p>
+        <p className="muted text-sm rail-no-sample">{noSampleNote(problem, someoneNamed, anotherNameable)}</p>
       )}
       {explanation && (
         <details className="match-why">
@@ -1153,6 +1150,7 @@ export function SpeakerRail({
   );
 
   const groups = partition(labelStates, lineOwners);
+  const anyNameable = labelStates.some(nameableVoice);
 
   // After a card's action lands, focus left on the page (its card gone)
   // moves to the voice now in its place under "Needs you", else to the
@@ -1319,6 +1317,7 @@ export function SpeakerRail({
                 notice={notice?.label === state.label ? notice : undefined}
                 resetKey={resetKeys[state.label] ?? 0}
                 onChooseTaken={chooseTaken}
+                anotherNameable={anyNameable}
               />
             </div>
           ))}
@@ -1354,6 +1353,7 @@ export function SpeakerRail({
               notice={notice?.label === state.label ? notice : undefined}
               resetKey={resetKeys[state.label] ?? 0}
               onChooseTaken={chooseTaken}
+              anotherNameable={anyNameable}
             />
           ))}
         </details>

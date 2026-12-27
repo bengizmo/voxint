@@ -30,7 +30,7 @@ from typing import Any, cast
 import numpy as np
 from sqlalchemy import ColumnElement, CursorResult, and_, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from voxint.db.models import (
     Speaker,
@@ -143,11 +143,53 @@ def describe_name_owner(owner: Speaker) -> str:
             "or choose another name."
         )
     if owner.merged_into_id is not None:
+        target = merge_target(owner)
+        if target is not None:
+            return (
+                f"{name} was merged into {target.display_name}. Choose "
+                f"{target.display_name} instead, or choose another name."
+            )
         return (
             f"{name} was merged into another person. Choose that person instead, "
             "or choose another name."
         )
     return f"speaker {name!r} already exists"
+
+
+def describe_saved_voice(speaker: Speaker) -> str:
+    """Why a voice saved as an unnamed placeholder ("Voice 3") can't be named.
+
+    The placeholder itself was archived or merged, so the name is not taken:
+    the voice's own saved identity is out of reach (#880 delta D5).
+    """
+    name = speaker.display_name
+    if speaker.merged_into_id is not None:
+        target = merge_target(speaker)
+        if target is not None:
+            return (
+                f"This voice was saved as {name}, which was merged into "
+                f"{target.display_name}. Choose {target.display_name} for this voice instead."
+            )
+        return (
+            f"This voice was saved as {name}, which was merged into another person. "
+            "Choose that person for this voice instead."
+        )
+    return (
+        f"This voice was saved as {name}, which is archived. Restore {name} on the "
+        "Speakers page, then name this voice."
+    )
+
+
+def merge_target(speaker: Speaker) -> Speaker | None:
+    """The active person a merged speaker went into, when its session can say.
+
+    Merges repoint older tombstones at the new target, so one hop is enough.
+    """
+    session = object_session(speaker)
+    if session is None or speaker.merged_into_id is None:
+        return None
+    target = session.get(Speaker, speaker.merged_into_id)
+    return target if target is not None and is_active(target) else None
 
 
 def searchable_speakers(session: Session) -> list[Speaker]:

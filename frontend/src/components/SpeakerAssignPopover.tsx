@@ -234,14 +234,15 @@ export function SpeakerAssignPopover({
   }, [onClose, anchorRect]);
 
   // The voice being named was named or ruled meanwhile: drop its box
-  // (review M1).
+  // (review M1). Not while the box's own submit is out (`creating`): its
+  // naming step takes the voice off the list first (delta D1).
   useEffect(() => {
-    if (!namingVoice) return;
+    if (!namingVoice || creating) return;
     const listed = speakerGroups?.some((group) =>
-      group.speakers.some((s) => s.id === `voice:${namingVoice.label}`),
+      group.speakers.some((s) => s.id === `voice:${namingVoice.label}` && !s.unavailable),
     );
     if (!listed) setNamingVoice(null);
-  }, [namingVoice, speakerGroups]);
+  }, [namingVoice, speakerGroups, creating]);
 
   useEffect(() => {
     if (renaming) {

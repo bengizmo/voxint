@@ -15,6 +15,10 @@ export interface PickerSpeaker {
   displayName: string;
   // An unnamed auto-enrolled voice; the server's naming rule decides.
   placeholder?: boolean;
+  // Set on a row that only holds its number in the line menu (a voice ruled
+  // out or given to someone, delta D2): the row can't be chosen, and this is
+  // the short note its 1-9 key shows instead.
+  unavailable?: string;
 }
 
 export interface SpeakerGroup<S extends PickerSpeaker = PickerSpeaker> {
@@ -140,7 +144,12 @@ export function speakerGroupsKey(groups: readonly SpeakerGroup[]): string {
   return JSON.stringify(
     groups.map((group) => [
       group.heading,
-      group.speakers.map((speaker) => [speaker.id, speaker.displayName, Boolean(speaker.placeholder)]),
+      group.speakers.map((speaker) => [
+        speaker.id,
+        speaker.displayName,
+        Boolean(speaker.placeholder),
+        speaker.unavailable ?? null,
+      ]),
     ]),
   );
 }
@@ -199,63 +208,197 @@ export function withUnnamedVoices<S extends PickerSpeaker>(
   return [{ heading: "In this recording", speakers: voices }, ...groups];
 }
 
+/** The server's name for an unnamed label (humanize_label): SPEAKER_00 is "Voice 1". */
+export function humanizeLabel(label: string): string {
+  const match = /^SPEAKER_(\d+)$/.exec(label);
+  return match ? `Voice ${Number(match[1]) + 1}` : label;
+}
+
+/**
+ * One numbered place in the line menu (delta D2): a voice of this recording,
+ * or a person on the roster. MediaEditor keeps the list for the whole
+ * session, so a number never moves to someone else.
+ */
+export type LineMenuSlot =
+  | { kind: "voice"; label: string; voice: string }
+  | { kind: "person"; id: string; name: string };
+
+/** The line menu's groups and the slots they fill. */
+export interface LineMenu<S extends PickerSpeaker> {
+  slots: readonly LineMenuSlot[];
+  groups: SpeakerGroup<S | PickerSpeaker>[];
+}
+
+/** A voice still waiting for a ruling that a new name can save (it has a voice sample). */
+export function nameableVoice(state: LabelStateShape): boolean {
+  return state.resolution === "unresolved" && state.speakerId == null && sampleProblemOf(state) == null;
+}
+
 /**
  * The groups for the menus that give a line or a piece a speaker: the line's
  * "Assign speaker" menu (numbered for the 1-9 keys), the line popover and the
- * split-piece picker (#880). Unlike groupSpeakers, membership depends on the
- * voices alone, never on a line's own speaker, so giving a line to someone
- * moves no one and a number keeps naming the same person (review H1).
+ * split-piece picker (#880). Membership depends on the voices alone, never on
+ * a line's own speaker, so giving a line to someone moves no one (review H1).
  *
- * "In this recording" has one row per voice, in the order the voices first
- * speak (voices with no line after, in label order): the person a voice
- * resolves to, or the voice itself as "Voice 2 (no name yet)" while it waits
- * for a ruling and has a voice sample (withUnnamedVoices' rule). Naming a
- * voice keeps its row in place. "Named people" is the rest of the roster in
- * roster order, placeholders left out. A voice ruled "not a person" or
- * "can't tell" has no row.
+ * The rows fill `previous`, the slots from the session's earlier renders, so
+ * a number keeps naming the same voice or person (delta D2). With no previous
+ * slots the first render makes them, one per row it can show: "In this
+ * recording" has the voices, in the order they first speak (voices with no
+ * line after, in label order), each as the person it resolves to (once per
+ * person) or as itself while it waits for a ruling and has a voice sample;
+ * "Named people" has the rest of the roster in roster order, placeholders
+ * left out. A voice ruled out before the session has no slot.
+ *
+ * A voice's slot shows the person it resolves to, or the voice itself as
+ * "Voice 2 (no name yet)" while it waits for a ruling and can be named.
+ * Otherwise the slot stays as a row that can't be chosen: "Voice 2, can't
+ * tell", "Voice 2, not a person", or "Voice 2, given to Ada" when Ada already
+ * has a row. A person who has no row (new on the roster, or no longer shown by
+ * a voice) gets a new slot at the end, so only new rows add numbers.
  */
+export function lineMenu<S extends PickerSpeaker>(
+  previous: readonly LineMenuSlot[] | null,
+  speakers: readonly S[],
+  labelStates: readonly LabelStateShape[],
+  segments: readonly { label: string | null }[],
+): LineMenu<S> {
+  const byId = new Map(speakers.map((speaker) => [speaker.id, speaker]));
+  const stateOf = new Map(labelStates.map((state) => [state.label, state]));
+  let slots: LineMenuSlot[];
+  if (previous) {
+    slots = [...previous];
+  } else {
+    const first = new Map<string, number>();
+    segments.forEach((segment, index) => {
+      if (segment.label != null && !first.has(segment.label)) first.set(segment.label, index);
+    });
+    const ordered = [...labelStates].sort((a, b) => {
+      const fa = first.get(a.label) ?? Number.POSITIVE_INFINITY;
+      const fb = first.get(b.label) ?? Number.POSITIVE_INFINITY;
+      return fa - fb || a.label.localeCompare(b.label);
+    });
+    slots = [];
+    const resolvedTo = new Set<string>();
+    for (const state of ordered) {
+      const person = state.speakerId != null && NAMED_RESOLUTIONS.has(state.resolution)
+        ? byId.get(state.speakerId)
+        : undefined;
+      if (nameableVoice(state)) {
+        slots.push({ kind: "voice", label: state.label, voice: state.displayName });
+      } else if (person && !resolvedTo.has(person.id)) {
+        resolvedTo.add(person.id);
+        slots.push({ kind: "voice", label: state.label, voice: humanizeLabel(state.label) });
+      }
+    }
+    for (const speaker of speakers) {
+      if (!speaker.placeholder && !resolvedTo.has(speaker.id)) {
+        slots.push({ kind: "person", id: speaker.id, name: speaker.displayName });
+      }
+    }
+  }
+  // A voice that can be named now but has no slot (it had no voice sample
+  // when the slots were made) joins the voices.
+  const slotted = new Set(slots.map((slot) => (slot.kind === "voice" ? `voice:${slot.label}` : slot.id)));
+  for (const state of labelStates) {
+    if (nameableVoice(state) && !slotted.has(`${UNNAMED_VOICE_PREFIX}${state.label}`)) {
+      const at = slots.findIndex((slot) => slot.kind === "person");
+      const slot: LineMenuSlot = { kind: "voice", label: state.label, voice: state.displayName };
+      if (at < 0) slots.push(slot);
+      else slots.splice(at, 0, slot);
+    }
+  }
+  const personSlots = new Set(slots.flatMap((slot) => (slot.kind === "person" ? [slot.id] : [])));
+  const shown = new Set<string>();
+  const here: (S | PickerSpeaker)[] = [];
+  for (const slot of slots) {
+    if (slot.kind !== "voice") continue;
+    const state = stateOf.get(slot.label);
+    const id = `${UNNAMED_VOICE_PREFIX}${slot.label}`;
+    if (!state) continue;
+    if (nameableVoice(state)) {
+      here.push({ id, displayName: `${state.displayName} (no name yet)` });
+      continue;
+    }
+    const person = state.speakerId != null && NAMED_RESOLUTIONS.has(state.resolution)
+      ? byId.get(state.speakerId)
+      : undefined;
+    if (person && !shown.has(person.id) && !personSlots.has(person.id)) {
+      shown.add(person.id);
+      here.push(person);
+      continue;
+    }
+    const givenTo = state.speakerId != null && NAMED_RESOLUTIONS.has(state.resolution)
+      ? (person?.displayName ?? state.speakerName)
+      : null;
+    here.push(heldVoiceRow(id, slot.voice, state, givenTo));
+  }
+  const named: (S | PickerSpeaker)[] = [];
+  for (const slot of slots) {
+    if (slot.kind !== "person") continue;
+    const person = byId.get(slot.id);
+    if (person) {
+      shown.add(person.id);
+      named.push(person);
+    } else {
+      named.push({
+        id: `gone:${slot.id}`,
+        displayName: `${slot.name}, no longer listed`,
+        unavailable: `${slot.name} is no longer on the list of people, so this key does nothing.`,
+      });
+    }
+  }
+  for (const speaker of speakers) {
+    if (!speaker.placeholder && !shown.has(speaker.id)) {
+      shown.add(speaker.id);
+      slots.push({ kind: "person", id: speaker.id, name: speaker.displayName });
+      named.push(speaker);
+    }
+  }
+  return {
+    slots,
+    groups: [
+      { heading: "In this recording", speakers: here },
+      { heading: "Named people", speakers: named },
+    ].filter((group) => group.speakers.length > 0),
+  };
+}
+
+// The row that holds a voice's number once it can't be chosen (delta D2).
+function heldVoiceRow(
+  id: string,
+  voice: string,
+  state: LabelStateShape,
+  givenTo: string | null,
+): PickerSpeaker {
+  if (state.resolution === "human_unknown") {
+    return { id, displayName: `${voice}, can't tell`, unavailable: `${voice} is marked Can't tell, so this key does nothing.` };
+  }
+  if (state.resolution === "human_exclude") {
+    return { id, displayName: `${voice}, not a person`, unavailable: `${voice} is marked Not a person, so this key does nothing.` };
+  }
+  if (givenTo != null) {
+    return { id, displayName: `${voice}, given to ${givenTo}`, unavailable: `${voice} was given to ${givenTo}. Choose ${givenTo} in this menu instead.` };
+  }
+  if (sampleProblemOf(state) != null) {
+    return { id, displayName: `${voice}, no voice sample`, unavailable: `${voice} has no voice sample to save, so this key does nothing.` };
+  }
+  return { id, displayName: `${voice}, can't be chosen`, unavailable: `${voice} can't be chosen here, so this key does nothing.` };
+}
+
+/** lineMenu's groups for one render, with no earlier slots. */
 export function lineMenuGroups<S extends PickerSpeaker>(
   speakers: readonly S[],
   labelStates: readonly LabelStateShape[],
   segments: readonly { label: string | null }[],
 ): SpeakerGroup<S | PickerSpeaker>[] {
-  const first = new Map<string, number>();
-  segments.forEach((segment, index) => {
-    if (segment.label != null && !first.has(segment.label)) first.set(segment.label, index);
-  });
-  const ordered = [...labelStates].sort((a, b) => {
-    const fa = first.get(a.label) ?? Number.POSITIVE_INFINITY;
-    const fb = first.get(b.label) ?? Number.POSITIVE_INFINITY;
-    return fa - fb || a.label.localeCompare(b.label);
-  });
-  const byId = new Map(speakers.map((speaker) => [speaker.id, speaker]));
-  const seen = new Set<string>();
-  const here: (S | PickerSpeaker)[] = [];
-  for (const state of ordered) {
-    if (state.speakerId != null && NAMED_RESOLUTIONS.has(state.resolution)) {
-      const speaker = byId.get(state.speakerId);
-      if (speaker && !seen.has(speaker.id)) {
-        seen.add(speaker.id);
-        here.push(speaker);
-      }
-    } else if (state.resolution === "unresolved" && state.speakerId == null && sampleProblemOf(state) == null) {
-      here.push({ id: `${UNNAMED_VOICE_PREFIX}${state.label}`, displayName: `${state.displayName} (no name yet)` });
-    }
-  }
-  const named = speakers.filter((speaker) => !seen.has(speaker.id) && !speaker.placeholder);
-  return [
-    { heading: "In this recording", speakers: here },
-    { heading: "Named people", speakers: named },
-  ].filter((group) => group.speakers.length > 0);
+  return lineMenu(null, speakers, labelStates, segments).groups;
 }
 
 /**
  * The line menu's choices in the order it lists them (#880): the `1`-`9`
  * keys pick the first nine, and the menu shows each one's number. With
- * lineMenuGroups the order is the same on every line and survives line-level
- * writes; only a voice-level ruling (a voice ruled out, or given to someone
- * listed under "Named people") changes it, and the menu shows the new
- * numbers.
+ * lineMenu's session slots a number keeps its row on every line and through
+ * every ruling; only a new row adds a number, at the end (delta D2).
  */
 export function numberedChoices<S extends PickerSpeaker>(
   groups: readonly SpeakerGroup<S>[],

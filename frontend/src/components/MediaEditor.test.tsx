@@ -2402,6 +2402,82 @@ describe("the 1-9 keys keep their person across lines (#880 review H1)", () => {
     await waitFor(() => expect(screen.queryByLabelText("Name S1 to give it this line")).toBeNull());
   });
 
+  it("puts focus back on the line menu when its voice is named and the line given (delta D1)", async () => {
+    // The line has a speaker of its own, so naming its voice is followed by
+    // the line's own write.
+    const overridden = lines.map((line, i) => (i === 0 ? { ...line, speaker: "Ada", segmentSpeakerId: "ada" } : line));
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio" segments={overridden}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 4 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim" claimCsrf="claim-csrf"
+      initialProgress={{ verified: 0, total: 4 }}
+      speakers={[{ id: "ada", displayName: "Ada" }]}
+      labelStates={states}
+    />);
+    fireEvent.keyDown(window, { key: "1" });
+    const box = await screen.findByLabelText("Name S0 to give it this line");
+    let finishRelabel: (value: Response) => void = () => {};
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(planResponse({ label: "S0", name: "Cy" }))
+      .mockResolvedValueOnce({
+        json: async () => ({
+          labels: [{ ...states[0], resolution: "human_assign", speakerId: "cy", speakerName: "Cy", displayName: "Cy" }, states[1], states[2]],
+          segments: overridden, progress: { verified: 0, total: 4 },
+          speakers: [{ id: "ada", displayName: "Ada" }, { id: "cy", displayName: "Cy" }],
+        }),
+      } as unknown as Response)
+      .mockReturnValueOnce(new Promise<Response>((resolve) => { finishRelabel = resolve; }));
+    fireEvent.change(box, { target: { value: "Cy" } });
+    fireEvent.click(screen.getByRole("button", { name: "Name and give this line" }));
+    // The voice is named and leaves the menu while the line's write is still
+    // out: the box stays until that write ends.
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(3));
+    expect(screen.getByLabelText("Name S0 to give it this line")).toBeTruthy();
+    await act(async () => {
+      finishRelabel({ json: async () => ({ segments: lines, progress: { verified: 0, total: 4 } }) } as unknown as Response);
+    });
+    await waitFor(() => expect(screen.queryByLabelText("Name S0 to give it this line")).toBeNull());
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Assign a speaker to this whole line" }),
+    );
+  });
+
+  it("keeps every number when a voice is ruled out or given to someone (delta D2)", async () => {
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio" segments={lines}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 4 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim" claimCsrf="claim-csrf"
+      initialProgress={{ verified: 0, total: 4 }}
+      speakers={[{ id: "ada", displayName: "Ada" }, { id: "blair", displayName: "Blair" }]}
+      labelStates={states}
+    />);
+    // 1 S0, 2 S1, 3 S2, 4 Ada, 5 Blair. S1 is ruled Can't tell, S2 goes to Blair.
+    act(() => rail.onLabelsChanged?.({
+      labels: [
+        states[0],
+        { ...states[1], resolution: "human_unknown" },
+        { ...states[2], resolution: "human_assign", speakerId: "blair", speakerName: "Blair", displayName: "Blair" },
+      ],
+      segments: lines, progress: { verified: 0, total: 4 },
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Assign a speaker to this whole line" }));
+    expect(screen.getByRole("option", { name: "2. S1, can't tell" }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("option", { name: "3. S2, given to Blair" }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("option", { name: "4. Ada" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "5. Blair" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    // A ruled-out voice's key only says why it does nothing.
+    fireEvent.keyDown(window, { key: "2" });
+    expect(await screen.findByText(/S1 is marked Can't tell/)).toBeTruthy();
+    expect(apiFetch).not.toHaveBeenCalled();
+    vi.mocked(apiFetch).mockResolvedValueOnce(
+      { json: async () => ({ segments: lines, progress: { verified: 0, total: 4 } }) } as unknown as Response,
+    );
+    fireEvent.keyDown(window, { key: "4" });
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(1));
+    expect(body(0).get("speaker_id")).toBe("ada");
+  });
+
   it("gives the line to its own voice's new name when the line has a speaker of its own (review L2)", async () => {
     const overridden = lines.map((line, i) => (i === 0 ? { ...line, speaker: "Ada", segmentSpeakerId: "ada" } : line));
     render(<MediaEditor

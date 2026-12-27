@@ -48,10 +48,17 @@ export function canSaveAsNewPerson(
   return state.speakerId != null && speakers.some((s) => s.id === state.speakerId && s.placeholder);
 }
 
-/** The card's note for a voice that can't be saved as a new person. */
-export function noSampleNote(code: string, someoneNamed: boolean): string {
+/**
+ * The card's note for a voice that can't be saved as a new person.
+ * `anotherNameable`: some other voice of the recording can still be named, so
+ * naming it first gives this card someone to choose (delta D3).
+ */
+export function noSampleNote(code: string, someoneNamed: boolean, anotherNameable: boolean): string {
   const reason = SAMPLE_PROBLEM_TEXT[code] ?? SAMPLE_PROBLEM_TEXT.no_sample;
-  return someoneNamed
-    ? `${reason} This voice can't be saved as a new person, so choose someone already named, or choose Can't tell.`
-    : `${reason} This voice can't be saved as a new person. Choose Can't tell, or name another voice first and then choose that person here.`;
+  if (someoneNamed) {
+    return `${reason} This voice can't be saved as a new person, so choose someone already named, or choose Can't tell.`;
+  }
+  return anotherNameable
+    ? `${reason} This voice can't be saved as a new person. Choose Can't tell, or name another voice first and then choose that person here.`
+    : `${reason} This voice can't be saved as a new person, so choose Can't tell.`;
 }

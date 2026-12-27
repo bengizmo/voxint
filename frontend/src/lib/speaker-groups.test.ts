@@ -4,6 +4,7 @@ import type { LabelStateShape } from "./speaker-bands";
 import {
   groupSpeakers,
   labelLineName,
+  lineMenu,
   lineMenuGroups,
   numberedChoices,
   rosterIdForShownName,
@@ -275,8 +276,9 @@ describe("lineMenuGroups (#880 review H1)", () => {
   });
 
   it("puts a voice's new name in the voice's own place", () => {
+    const before = lineMenu(null, roster, voices, lines);
     const named = [{ ...voices[0], resolution: "human_assign", speakerId: "cy", speakerName: "Cy" }, voices[1], voices[2]];
-    expect(ids(lineMenuGroups([...roster, { id: "cy", displayName: "Cy" }], named, lines))).toEqual([
+    expect(ids(lineMenu(before.slots, [...roster, { id: "cy", displayName: "Cy" }], named, lines).groups)).toEqual([
       ["In this recording", ["voice:S0", "cy"]],
       ["Named people", ["ada", "blair"]],
     ]);
@@ -288,5 +290,44 @@ describe("lineMenuGroups (#880 review H1)", () => {
       ["In this recording", ["voice:S0"]],
       ["Named people", ["ada", "blair"]],
     ]);
+  });
+  describe("over a session (delta D2)", () => {
+    const row = (menu: ReturnType<typeof lineMenu>, n: number) => menu.groups.flatMap((g) => g.speakers)[n - 1];
+    const start = lineMenu(null, roster, voices, lines);
+
+    it("keeps a ruled-out voice's number as a row that can't be chosen", () => {
+      const ruled = [voices[0], { ...voices[1], resolution: "human_unknown" }, voices[2]];
+      const after = lineMenu(start.slots, roster, ruled, lines);
+      expect(row(after, 1)).toEqual({
+        id: "voice:S0",
+        displayName: "S0, can't tell",
+        unavailable: "S0 is marked Can't tell, so this key does nothing.",
+      });
+      expect(row(after, 3)).toEqual(row(start, 3));
+      expect(row(after, 4)).toEqual(row(start, 4));
+    });
+
+    it("keeps a voice's number when it goes to someone listed below", () => {
+      const given = [voices[0], { ...voices[1], resolution: "human_assign", speakerId: "blair", speakerName: "Blair" }, voices[2]];
+      const after = lineMenu(start.slots, roster, given, lines);
+      expect(row(after, 1)).toMatchObject({ id: "voice:S0", displayName: "S0, given to Blair" });
+      expect(row(after, 4)?.id).toBe("blair");
+    });
+
+    it("adds a new person last and holds a gone person's number", () => {
+      const after = lineMenu(start.slots, [roster[1], { id: "cy", displayName: "Cy" }], voices, lines);
+      expect(after.groups.flatMap((g) => g.speakers).map((s) => s.id)).toEqual([
+        "voice:S0", "voice:S1", "gone:ada", "blair", "cy",
+      ]);
+      expect(row(after, 3)?.unavailable).toMatch(/^Ada is no longer on the list of people/);
+    });
+
+    it("lists a person again, last, once no voice shows them", () => {
+      const toAda = [{ ...voices[0], resolution: "human_assign", speakerId: "ada", speakerName: "Ada" }, voices[1], voices[2]];
+      const first = lineMenu(null, roster, toAda, lines);
+      expect(first.groups.flatMap((g) => g.speakers).map((s) => s.id)).toEqual(["voice:S0", "ada", "blair"]);
+      const after = lineMenu(first.slots, roster, voices, lines);
+      expect(after.groups.flatMap((g) => g.speakers).map((s) => s.id)).toEqual(["voice:S0", "voice:S1", "blair", "ada"]);
+    });
   });
 });

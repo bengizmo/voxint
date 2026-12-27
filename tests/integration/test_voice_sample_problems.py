@@ -187,3 +187,30 @@ def test_an_archived_name_is_refused_in_plain_words(
         "Maria Chen is archived. Restore them on the Speakers page if this is them, "
         "or choose another name."
     )
+
+
+def test_a_merged_name_says_who_it_went_to(
+    client: TestClient,  # noqa: F811
+    session_factory: sessionmaker[Session],
+) -> None:
+    # Delta review D5: "Choose that person instead" never said who.
+    import datetime as dt
+
+    with session_factory() as s:
+        run = make_completed_run(s)
+        add_turn(s, run, 0, "SPEAKER_00")
+        ada = Speaker(display_name="Ada")
+        s.add(ada)
+        s.flush()
+        s.add(Speaker(display_name="Sam", merged_into_id=ada.id, merged_at=dt.datetime.now(dt.UTC)))
+        s.commit()
+    token = claim_token(client, run)
+    resp = client.post(
+        f"/review/{run}/labels/SPEAKER_00/name",
+        data=_form(token, display_name="Sam"),
+        headers=JSON,
+    )
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == (
+        "Sam was merged into Ada. Choose Ada instead, or choose another name."
+    )

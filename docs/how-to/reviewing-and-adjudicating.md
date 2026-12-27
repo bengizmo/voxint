@@ -765,8 +765,10 @@ press Enter to select. If you need a new speaker, type their name and choose
 
 - **A whole segment:** use the **Assign speaker** picker under the edit box, or
   press a number key **1–9** to give the current line to that numbered choice
-  in the picker. The picker shows each choice's number. A voice with no name
-  yet asks for its name first. Press **0** to reset the line to its **detected** speaker
+  in the picker. The picker shows each choice's number, and a number keeps
+  its choice for the whole session. A voice with no name yet asks for its
+  name first. A voice you ruled out keeps its number as a greyed row, such as
+  "Voice 2, can't tell", and its key only says why it does nothing. Press **0** to reset the line to its **detected** speaker
   (undo your override). Clicking the speaker name on a line (or pressing `s`)
   opens the same choice as a menu next to the line.
 - **Half of a split segment:** after you split a segment, **each part gets its

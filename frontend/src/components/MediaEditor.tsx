@@ -52,7 +52,9 @@ import {
   speakerGroupsKey,
   unnamedVoiceLabel,
   unnamedVoiceName,
-  lineMenuGroups,
+  lineMenu,
+  type LineMenuSlot,
+  type PickerSpeaker,
 } from "../lib/speaker-groups";
 import { canSaveAsNewPerson } from "../lib/sample-problems";
 import { useAnnotations } from "./AnnotationLayer";
@@ -652,12 +654,18 @@ export function MediaEditor({
   // #880). Same identity rule as above.
   // Grouped by voice, never by a line's own speaker, so the 1-9 numbers
   // hold across line writes (review H1).
-  const freshPieceGroups = lineMenuGroups(speakers, labelStates, segments);
+  // The menu's numbered slots last the whole session, so a ruling never
+  // moves a number to someone else (delta D2). Rendering again with the same
+  // inputs gives the same slots, so updating the ref here is safe.
+  const lineSlotsRef = useRef<readonly LineMenuSlot[] | null>(null);
+  const freshLineMenu = lineMenu(lineSlotsRef.current, speakers, labelStates, segments);
+  lineSlotsRef.current = freshLineMenu.slots;
+  const freshPieceGroups = freshLineMenu.groups;
   const pieceGroupsKey = speakerGroupsKey(freshPieceGroups);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const pieceGroups = useMemo(() => freshPieceGroups, [pieceGroupsKey]);
   // What the 1-9 keys pick: the line menu's rows in the order it shows them.
-  const lineChoices = useMemo(() => numberedChoices(pieceGroups), [pieceGroups]);
+  const lineChoices: readonly PickerSpeaker[] = useMemo(() => numberedChoices(pieceGroups), [pieceGroups]);
   const hearPopoverVoice = useCallback(() => {
     if (popoverTarget) {
       playerRef.current?.previewSegment(popoverTarget.segmentIndex);
@@ -1592,15 +1600,24 @@ export function MediaEditor({
   useEffect(() => {
     setLineNaming((open) => (open && open.line.sourceSegmentId !== currentLineId ? null : open));
   }, [currentLineId]);
+  const lineMenuRef = useRef<HTMLDivElement>(null);
+  const refocusLineMenuRef = useRef(false);
+  // True while the name box's own submit is out. Its naming step takes the
+  // voice off the menu before the line's write ends, so the check below
+  // waits for the submit, which closes the box itself (delta D1).
+  const [lineSubmitting, setLineSubmitting] = useState(false);
   // A voice named or ruled elsewhere (its rail card, another tab) is no
   // longer a choice: its name box closes rather than re-rule it (review M1).
   useEffect(() => {
-    setLineNaming((open) =>
-      open && !lineChoices.some((choice) => choice.id === `voice:${open.label}`) ? null : open,
-    );
-  }, [lineChoices]);
-  const lineMenuRef = useRef<HTMLDivElement>(null);
-  const refocusLineMenuRef = useRef(false);
+    if (lineSubmitting) return;
+    setLineNaming((open) => {
+      if (!open || lineChoices.some((choice) => choice.id === `voice:${open.label}` && !choice.unavailable)) {
+        return open;
+      }
+      refocusLineMenuRef.current = true;
+      return null;
+    });
+  }, [lineChoices, lineSubmitting]);
   const closeLineNaming = useCallback(() => {
     refocusLineMenuRef.current = true;
     setLineNaming(null);
@@ -1959,7 +1976,9 @@ export function MediaEditor({
             const choice = lineChoices[Number(event.key) - ASSIGN_DIGIT_MIN];
             if (choice) {
               event.preventDefault();
-              chooseForLine(choice.id);
+              // A row that only holds its number says why (delta D2).
+              if (choice.unavailable) setVoiceNotice(choice.unavailable);
+              else chooseForLine(choice.id);
             }
           }
           break;
@@ -2535,9 +2554,14 @@ export function MediaEditor({
                       submitLabel="Name and give this line"
                       busy={busy}
                       onSubmit={async (name) => {
-                        const named = await nameVoiceForLine(lineNaming.line, lineNaming.label, name);
-                        if (named) closeLineNaming();
-                        return named;
+                        setLineSubmitting(true);
+                        try {
+                          const named = await nameVoiceForLine(lineNaming.line, lineNaming.label, name);
+                          if (named) closeLineNaming();
+                          return named;
+                        } finally {
+                          setLineSubmitting(false);
+                        }
                       }}
                       onCancel={closeLineNaming}
                     />
@@ -2546,7 +2570,7 @@ export function MediaEditor({
                 {!splitLine && !lineNaming && (
                   <div className="tp-reassign text-sm my-1" ref={lineMenuRef}>
                     Assign speaker
-                    {lineChoices.length > 0 && !coarsePointer && (
+                    {lineChoices.some((choice) => !choice.unavailable) && !coarsePointer && (
                       <>
                         {" "}
                         (<kbd>{ASSIGN_DIGIT_MIN}</kbd>–
@@ -2729,7 +2753,7 @@ export function MediaEditor({
         <KeymapHelp
           open={helpOpen}
           onClose={() => setHelpOpen(false)}
-          hasRoster={lineChoices.length > 0}
+          hasRoster={lineChoices.some((choice) => !choice.unavailable)}
           extraShortcuts={[
             { keys: REVIEW_KEY.cleanup, desc: "Toggle clean-up mode (leaves split mode)" },
             { keys: REVIEW_KEY.keepFiller, desc: "Toggle keep on the focused filler in clean-up mode" },

@@ -63,8 +63,11 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   "All lines with this voice". The `1`-`9` keys now pick the menu's rows in
   the order it lists them, and the menu shows each row's number; the
   shortcut sheet says so. The order follows the recording's voices, in the
-  order they first speak, then everyone else on your roster, so giving a line
-  to someone never changes which key picks them.
+  order they first speak, then everyone else on your roster. A number keeps
+  its row for the whole session: giving a line to someone, ruling a voice
+  out, or giving a voice to someone moves no one. A voice ruled out stays as
+  a row you can't choose ("Voice 2, can't tell"), and its key only says why.
+  New people go at the end.
 - **Naming refusals show in the voice card, and say the real reason** (#880).
   A refused name used to leave the card stuck on Create "Name", with the
   message at the foot of the rail, often off screen. The message now shows
@@ -77,7 +80,9 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   the reason as a `sampleProblem` code, and a naming refusal carries it as
   `reason`. A name that belongs to an archived or merged person is refused in
   plain words too: "Maria Chen is archived. Restore them on the Speakers page
-  if this is them, or choose another name." The merge tool's preview now runs the same check as
+  if this is them, or choose another name." A merged name says who it went
+  into ("Sam was merged into Ada. Choose Ada instead"). The card offers to
+  name another voice first only when some voice can still be named. The merge tool's preview now runs the same check as
   the merge, so a merge into a new name that would be refused says so in the
   merge box before Confirm, in plain words, instead of "none of the selected
   labels have speaker audio to create a new identity from".

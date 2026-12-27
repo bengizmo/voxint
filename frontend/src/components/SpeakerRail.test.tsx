@@ -846,6 +846,19 @@ describe("a voice with no voice sample (#880)", () => {
     )).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Choose who this voice is (Voice 1)" })).toBeNull();
   });
+
+  it("offers naming another voice only when one can be named (delta D3)", () => {
+    const states = [{ ...labels[0], sampleProblem: "too_short" }, { ...labels[1], sampleProblem: "too_short" }];
+    render(<SpeakerRail
+      runId="run" reviewToken="token" writable labelStates={states} lineOwners={new Set<string>()}
+      speakers={[]} onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} claimCsrf="csrf"
+    />);
+    const notes = screen.getAllByText(
+      "Every turn of this voice is too short to take a voice sample from. This voice can't be saved as a new person, so choose Can't tell.",
+    );
+    expect(notes).toHaveLength(2);
+    expect(screen.queryByText(/name another voice first/)).toBeNull();
+  });
 });
 
 it("lays the merge voices out one per row, checkbox first (#880)", () => {
