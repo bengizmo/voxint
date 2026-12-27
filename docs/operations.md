@@ -3083,17 +3083,229 @@ left `dead` for inspection (never auto-deleted). The sweep is safe to run
 concurrently and purges old `delivered`/`suppressed` rows after
 `NOTIFY_RETENTION_SECONDS` to bound table growth.
 
-## Backup
+## Back up and restore
 
-State worth backing up: the Postgres volume (`pgdata`, holding runs,
-transcripts, roster, and the decision ledger) and your media tree
-(`MEDIA_ROOT`). Redis holds only in-flight queue state; losing it is
-recoverable, since the recovery sweep re-enqueues interrupted runs and
-`voxint requeue` covers FAILED ones. Dump the database over the published
-port (credentials default to
-`voxint`/`voxint`/db `voxint` unless you set `POSTGRES_USER` /
-`POSTGRES_PASSWORD` / `POSTGRES_DB` in the environment):
+`voxint backup` saves everything Voxint keeps in its database to one file.
+`voxint restore` puts it back, on the same computer or a new one. Voxint keeps
+running while you back up. To restore, you stop it first.
+
+### What a backup holds
+
+| In the backup | Not in the backup |
+| --- | --- |
+| Transcripts, your edits, word marks and adjudication decisions | Your recordings and the other files in your media folder (`MEDIA_ROOT`) |
+| Speaker names and the whole voice library (embeddings, profiles, name history) | Files Voxint makes from recordings under `artifacts/`, including voice sample clips |
+| Projects, annotations, saved quotes and settings, including any API keys saved in Settings | Your `.env` file, which holds this install's passwords and ports |
+| User accounts and API key hashes | yt-dlp cookie files and domain packs |
+| Runs that were queued or running when the backup was made | The Redis job queue and the model files |
+
+The file is a plain `.tar` named `voxint-backup-YYYY-MM-DD-HHMMSS-utc.tar`,
+holding `database.dump` (a `pg_dump` custom-format archive) and `manifest.json`
+(the Voxint version, the database revision, a checksum and row counts). The
+time in the name is UTC, and so is every time restore prints, so a backup made
+in the evening in North America carries the next day's date. It is saved in
+the `backups` folder inside your media folder with mode `0600`, readable only by
+the account that made it, because it holds your stored API keys. The `backups`
+folder itself is private too (mode `0700`). Keep a copy
+on another drive or computer: a backup on the same disk is lost if that disk
+fails.
+
+### Make a backup
+
+Open a terminal in your Voxint folder and run the command for your install:
+
+| Install | Command |
+| --- | --- |
+| Docker | `docker compose exec api voxint backup` |
+| Native macOS | `scripts/native/voxint-native.sh backup` |
+| From source | `uv run voxint backup` |
+
+`--output DIR` saves somewhere else. Inside the Docker container the media
+folder is `/data/media`, so the command prints a path such as
+`/data/media/backups/voxint-backup-2026-12-27-041739-utc.tar`. On your computer that
+file is in the `backups` folder inside your media folder.
+
+On Docker the file and the `backups` folder belong to the container's `voxint`
+user. If your own account cannot list the folder, use `sudo ls media/backups` to
+see the names. If it cannot copy the file, copy it with `sudo` and take ownership
+of the copy:
 
 ```bash
-pg_dump -h 127.0.0.1 -p "${POSTGRES_PORT:-5432}" -U voxint voxint > voxint.sql
+sudo cp media/backups/voxint-backup-2026-12-27-041739-utc.tar ~/ && sudo chown "$USER" ~/voxint-backup-2026-12-27-041739-utc.tar
 ```
+
+A backup reads one consistent snapshot of the database, so a transcription
+running at the same time does not split the file between two moments. A backup
+refuses to start, and changes nothing, when the folder lacks room for about the
+database's size plus 10%, or when the client tools are older than the database
+server. A backup holds Voxint's own tables. If someone added other schemas or
+Postgres extensions to the database, the backup leaves them out and says so.
+
+### Restore a backup
+
+Restoring replaces what this Voxint holds. Stop Voxint first, then restore,
+then start it again:
+
+**Docker** (the backup must be inside your media folder, which the container
+sees as `/data/media`; restore says so if you give it a path outside it):
+
+```bash
+docker compose stop
+docker compose start postgres redis
+docker compose run --rm --no-deps api voxint restore /data/media/backups/voxint-backup-2026-12-27-041739-utc.tar
+docker compose up -d
+```
+
+**Native macOS:**
+
+```bash
+scripts/native/voxint-native.sh down
+scripts/native/voxint-native.sh restore ~/voxint-backup-2026-12-27-041739-utc.tar
+scripts/native/voxint-native.sh up
+```
+
+**From source:** stop the api, worker and beat, run
+`uv run voxint restore <file>.tar`, then start them again.
+
+A Voxint that holds no recordings, voices or accounts of its own (a fresh
+install, with or without the tutorial) is replaced without asking. If it
+already holds data, restore refuses and says what it found:
+
+```text
+This Voxint already holds 2 recordings, 2 voices and 1 user account. Restoring replaces all of it. To go ahead, run the same command with --replace.
+```
+
+With `--replace`, restore first saves the data it is about to replace as
+`backups/pre-restore-<stamp>.tar`, using the same format. Keep that file until
+you are sure the restore is right. Nothing deletes it for you, and you restore
+it like any other backup.
+
+### Only restore files you made or trust
+
+A backup file is a list of database commands, and restore runs them as the
+database's owner. A file someone has altered on purpose can run any database
+command, including programs on the computer that runs the database server.
+Nothing restore checks can make such a file safe. So restore only backups you
+made yourself, or got from someone you trust, and keep them where others
+cannot change them.
+
+What restore does check: that the file is complete and not damaged since it
+was written (the checksum), and that it holds none of the things Voxint's own
+backups never contain. That second check catches mistakes, such as a file from
+another program, and obvious tampering. It is not a security boundary: anyone
+who changes the file can also update its checksum, so the checksum does not
+show who wrote it.
+
+### What restore checks before it changes anything
+
+Every check runs first. If one fails, the command exits with code 2 and
+nothing has changed:
+
+- the file is a Voxint backup, its format is one this version reads, and the
+  database part matches its checksum (a damaged or cut-short copy is refused);
+- the backup's database revision is one this version knows (a backup from a
+  newer Voxint asks you to update first; an older one is updated after the
+  restore);
+- the backup's table of contents lists no Postgres large objects, no
+  extensions, and nothing outside Voxint's own tables;
+- the backup's database commands include none of the kinds Voxint's own
+  backups never contain, such as their own `COMMIT` or `ROLLBACK`, `psql`
+  commands, a `DO` block, or a `COPY` that reads or writes files or programs;
+- the Postgres client tools are at least the database server's version, and
+  `pg_restore` and `psql` are at least 17.6 (or 16.10, 15.14 and so on for older
+  versions), which refuse `psql` commands in a backup file;
+- this database is empty, or you passed `--replace`;
+- no other program is connected to the database. Restore names what it finds:
+  Voxint itself, or another program such as `psql`;
+- no Voxint worker is running (restore asks through Redis, three times, and
+  checks again just before it starts replacing data);
+- the job queue (Redis) is reachable;
+- the backups folder has room for the database part plus, with `--replace`,
+  the safety backup.
+
+These checks find a Voxint worker and any program holding a database
+connection. An idle Voxint web server or scheduler holds neither, so they cannot
+be seen: stop all of Voxint before you restore, as the commands above do.
+
+The restore then runs as one database transaction. It clears the current
+tables, loads the backup, and checks the loaded row counts against the
+backup's manifest before it commits. If anything fails before the commit,
+including a full disk or Ctrl-C, the transaction is rolled back and your data is
+as it was. Ctrl-C works until the database has run the whole backup. From then
+on, while restore checks the result and saves it, Ctrl-C waits until the save
+has an answer, and restore prints "Finishing the restore, please wait". If the
+connection is lost at that moment, restore asks the database how the
+transaction ended and reports that. If the database cannot answer, restore says
+it cannot tell, and tells you to run the same restore again with `--replace`
+once the database is back (see below). Because the old and new copies exist
+together until the end, the database's disk needs room for both. After the commit, restore applies this version's
+database updates (`alembic upgrade head`) and reports recordings and voice
+samples whose files are not in your media folder yet.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Done. |
+| `1` | Started and stopped. The message says which state the data is in. |
+| `2` | Refused before any change. |
+| `130` | Stopped with Ctrl-C or a stop signal. The message says which state the data is in. |
+
+**If the database updates fail after a restore.** The restore itself is
+complete, at the backup's own revision, but this version cannot use it yet.
+Restore says so, and exits 1. Do not start Voxint. Fix the cause it reports and
+run the updates again: `docker compose run --rm migrate` on Docker,
+`scripts/native/voxint-native.sh up` on macOS (it applies the updates first and
+starts nothing if they fail), or `uv run alembic upgrade head` from source.
+Restore never puts the safety backup back on its own.
+
+**If the database server stops during a restore** (for example, its disk is
+full), restore says so. If it stopped before the commit, start the server again:
+the transaction never committed, so your data is as it was before the restore.
+If restore cannot reach the database afterwards to confirm how it ended, it
+says it cannot tell, even when it had not sent the save yet. Do not start Voxint then. Once the
+database is running again, run the same restore command again with `--replace`:
+it replaces the data from the same file, whichever way the first try ended. The
+safety backup still holds the data from before.
+
+**If the file check after a restore fails.** The restore and the database
+updates are finished at that point. Restore prints a note that it could not
+check which recording files are in your media folder, and exits 0.
+
+**Queued jobs.** Runs that were queued or running when the backup was made come
+back queued, and Voxint starts them again when it starts. Jobs that were
+waiting in the replaced database's queue are cleared once the restore is saved,
+never before, so a restore that stops part way leaves them in place. If Redis
+cannot be cleared then, restore prints a note: those old jobs stop at once when
+Voxint starts, which does no harm.
+
+### Moving to a new computer
+
+1. On the old computer, make a backup and copy it, together with your media
+   folder, to the new computer.
+2. Install Voxint on the new computer and finish the install. You do not need
+   to finish the setup wizard.
+3. Put the media folder where the new install expects it (`MEDIA_ROOT`), with
+   the backup inside its `backups` folder.
+4. Stop Voxint, restore, and start it again, as above.
+
+Recordings are stored relative to the media folder, so they line up again once
+the folder is in place. Your `.env` file is not moved: the new install has its
+own passwords and ports.
+
+**Text sorting after a move.** The database records how text sorts on the
+system that created it. Restoring rebuilds every index on the new system, so a
+backup and restore is also the safe way to move a database between Postgres
+images built on different Debian releases (12 and 13, for example). If the sort
+setting or the version of the system's sorting rules differs (Debian 12 and 13
+use the same setting at different versions), restore prints a note: lists may
+sort a little differently, and nothing is lost.
+
+### The Postgres client tools
+
+`voxint backup` and `voxint restore` run `pg_dump`, `pg_restore` and `psql`.
+The Docker image ships the Postgres 17 client, matching the `postgres` service.
+Restore needs `pg_restore` and `psql` 17.6 or newer.
+The native launcher puts Homebrew's `postgresql@17` first on `PATH`. From
+source, install the client for your database's major version (on Debian or
+Ubuntu, `postgresql-client-17`). Redis holds only the job queue: losing it is
+recoverable, since the recovery sweep re-enqueues interrupted runs and
+`voxint requeue` covers failed ones.

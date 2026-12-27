@@ -24,11 +24,27 @@
 
 <section aria-labelledby="backup-heading">
 <h2 id="backup-heading">Backups</h2>
-<p class="muted">Back up your data regularly. If you installed with the native launcher,
-   run <code>voxint-native.sh backup</code> to create a timestamped database dump.
-   Otherwise, stop Voxint (or ensure the database is quiet) and use
-   <code>pg_dump</code> to copy your Postgres data. Keep backups somewhere off
-   this machine.</p>
+<p>A backup saves everything Voxint keeps in its database to one file:
+   transcripts, your edits and decisions, speaker names, the voice library, and
+   settings. It does not include your recordings. Those stay in your media
+   folder, so copy that folder separately.</p>
+{% set many = database.backup_commands | length > 1 %}
+{% if many %}<p>To make a backup, open a terminal in your Voxint folder and run
+   the command for how you installed Voxint:</p>{% endif %}
+{% for cmds in database.backup_commands %}
+{% if many %}
+<p>{{ cmds.label }}: <code class="copyable-command">{{ cmds.backup }}</code></p>
+{% else %}
+<p>To make a backup, open a terminal in your Voxint folder and run:</p>
+<p><code class="copyable-command">{{ cmds.backup }}</code></p>
+{% endif %}
+{% endfor %}
+<p>The file is saved in the <code>backups</code> folder inside your media
+   folder. Copy it to another drive or computer, because a backup on the same
+   disk is lost if that disk fails. The file includes any API keys you saved in
+   Settings, so keep it private.</p>
+<p>To restore a backup, see "Back up and restore" in the operations guide
+   (<code>docs/operations.md</code>).</p>
 </section>
 
 <details class="settings-advanced" data-settings-advanced>

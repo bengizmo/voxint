@@ -143,7 +143,8 @@ file that carries a secret is `0600`: `state.env` (the generated `DB_PASSWORD` /
 `VOXINT_PASSWORD` / `CSRF_SECRET`), the per-service env files `run/<service>.env`
 (the `DATABASE_URL` with its password, plus `VOXINT_PASSWORD` and `CSRF_SECRET`),
 and the `pg_dump` archives under `backups/` (a full copy of the
-database in the clear). So credentials and data stay readable only by your own
+database in the clear). The `.tar` backups `backup` now writes in your media
+folder are `0600` too, and their folder `0700`. So credentials and data stay readable only by your own
 account, not by other local users. The `launchd` files in
 `~/Library/LaunchAgents/` carry no secrets: each one starts its service through
 `/bin/sh`, which reads that service's `run/<service>.env` and then runs it. This hardening is tracked in
@@ -295,40 +296,56 @@ works on your data first. Both flags are listed in `upgrade-db --help`.
 ## Backup and restore
 
 ```bash
-scripts/native/voxint-native.sh backup           # pg_dump -Fc (vector-free) -> backups/voxint-<stamp>.dump
-scripts/native/voxint-native.sh restore <file>   # in-place replace (services down)
-scripts/native/voxint-native.sh restore --fresh <file>   # exact rebuild / disaster recovery
+scripts/native/voxint-native.sh backup                    # voxint backup -> MEDIA_ROOT/backups/voxint-backup-<stamp>.tar
+scripts/native/voxint-native.sh restore <file>.tar        # services down; refuses a database that holds data
+scripts/native/voxint-native.sh restore <file>.tar --replace   # replace it (a safety backup is made first)
 ```
 
-Single-operator `pg_dump`/`pg_restore` of the `voxint` database. Both restore
-paths run with the **app services down** (only maintenance Postgres up) and are
-pgvector-safe: the privileged `vector` extension is preinstalled by the cluster
-superuser and its dump entries are filtered out, so the unprivileged `voxint`
-role never tries to (re)create it. Before touching the database each path proves
-the archive is a real voxint dump (its `alembic_version` table entry) and that
-the listener on the port is the managed cluster, then restores inside a single
-transaction (any error rolls back and leaves the dump untouched). New backups are
-taken with `--exclude-extension=vector`, so fresh dumps omit the extension
-entirely; older dumps are still filtered at restore time.
+`backup` runs `voxint backup` from the core venv with Homebrew's
+`postgresql@17` client first on `PATH`, so it works while the stack is up. The
+file goes in the `backups` folder inside your media folder, the same place as
+on Docker, and is `0600` in a `0700` folder. The time in its name is UTC.
+`restore <file>.tar` refuses while api, worker or
+beat run (run `down` first), starts Postgres and Redis on their own if they are
+not answering, checks the postmaster is the managed cluster, then runs
+`voxint restore`, and stops whatever it started. Only restore backup files
+you made or trust: a backup file can run commands on the database server.
+What a backup holds, every check restore makes, and what to do when one fails
+are in [Back up and restore](operations.md#back-up-and-restore).
 
-**Both** restore paths take an **automatic pre-restore safety backup** of the
-current database first: a `0600` dump under `backups/`, announced with a
-`SAFETY_BACKUP <path>` line. If that dump fails the restore **aborts before
-touching anything**, so you are never left without a fallback. (The
-single-transaction guarantee only protects a *failed* restore; a *successful*
-restore of a valid-but-wrong or older dump still replaces your live data, which
-nothing else can undo, hence the pre-image on every restore.)
+### Legacy `.dump` files
 
-- **`restore <file>`**: *replacement in place*. Takes the pre-restore safety
-  backup, then runs `pg_restore --clean --if-exists`, so objects the archive
-  carries are replaced; objects present in the current database but **absent
-  from the archive survive**.
-- **`restore --fresh <file>`**: *exact rebuild*. Because this one is destructive,
-  it takes the pre-restore safety backup, then drops the database, proves it empty
-  (`EMPTY_DB PASS`), and rebuilds it from `<file>` as the sole schema source. Use
-  this for disaster recovery when you want the database to match the dump exactly.
-  If a restore ever goes wrong, recover with `restore --fresh` on the
-  `SAFETY_BACKUP` path it printed.
+Earlier versions of `backup` wrote `pg_dump` archives to
+`~/.voxint-native/backups/voxint-<stamp>.dump`. They still restore through the
+older path:
+
+```bash
+scripts/native/voxint-native.sh restore <file>.dump           # in-place replace (services down)
+scripts/native/voxint-native.sh restore --fresh <file>.dump   # exact rebuild / disaster recovery
+```
+
+Both `.dump` paths run with the **app services down** (only maintenance
+Postgres up) and are pgvector-safe: the privileged `vector` extension is
+preinstalled by the cluster superuser and its dump entries are filtered out, so
+the unprivileged `voxint` role never tries to (re)create it. Before touching the
+database each path proves the archive is a real voxint dump (its
+`alembic_version` table entry) and that the listener on the port is the managed
+cluster, then restores inside a single transaction (any error rolls back and
+leaves the dump untouched).
+
+**Both** `.dump` paths take an **automatic pre-restore safety backup** of the
+current database first: a `0600` dump under `~/.voxint-native/backups/`,
+announced with a `SAFETY_BACKUP <path>` line. If that dump fails the restore
+**aborts before touching anything**.
+
+- **`restore <file>.dump`**: *replacement in place*. Takes the pre-restore
+  safety backup, then runs `pg_restore --clean --if-exists`, so objects the
+  archive carries are replaced; objects present in the current database but
+  **absent from the archive survive**.
+- **`restore --fresh <file>.dump`**: *exact rebuild*. Takes the pre-restore
+  safety backup, then drops the database, proves it empty (`EMPTY_DB PASS`), and
+  rebuilds it from `<file>` as the sole schema source. If a restore ever goes
+  wrong, recover with `restore --fresh` on the `SAFETY_BACKUP` path it printed.
 
 **If the Mac restarts or loses power during `upgrade-db` or `restore --fresh`.**
 The Postgres these commands start for maintenance is never a login agent, so
