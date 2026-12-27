@@ -14,13 +14,21 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   in the `backups` folder inside your media folder, without stopping Voxint.
   Recordings, the files made from them, `.env`, cookie files, domain packs,
   the job queue and model files are not included, and the command says so.
-  The file is `0600` because it holds any API keys saved in Settings.
+  The file is `0600`, in a `0700` folder, because it holds any API keys saved
+  in Settings. Its name carries the time in UTC.
   `voxint restore <file>` runs every check before it changes anything (a
   damaged file, a backup from a newer Voxint, a database that already holds
-  data without `--replace`, Voxint still running, too little space), saves a
-  safety backup before replacing data, and restores in one transaction, so a
-  failure leaves your data as it was. Exit codes: 0 done, 1 started and
-  stopped, 2 refused before any change. Settings > Database shows the backup
+  data without `--replace`, a running Voxint worker or another program
+  connected to the database, which it names, too little space, and a file
+  whose database commands hold anything a Voxint backup never does, such as
+  its own `COMMIT` or a `psql` command). It saves a safety backup before
+  replacing data and restores in one transaction, so a failure before the
+  commit leaves your data as it was. After the commit it asks the database
+  how the transaction ended rather than guessing, and says plainly when it
+  cannot tell. Exit codes: 0 done, 1 started and stopped, 2 refused before any
+  change, 130 stopped by Ctrl-C. Voxint's own database connections now name
+  themselves `voxint`, so restore can tell them from other programs. Restore
+  needs `pg_restore` and `psql` 17.6 or newer. Settings > Database shows the backup
   command for your install. The app image now ships the Postgres 17 client
   (about 15 MB). On native macOS, `scripts/native/voxint-native.sh backup`
   runs the same command and `restore <file>.tar` restores it; older `.dump`

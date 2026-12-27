@@ -304,7 +304,8 @@ scripts/native/voxint-native.sh restore <file>.tar --replace   # replace it (a s
 `backup` runs `voxint backup` from the core venv with Homebrew's
 `postgresql@17` client first on `PATH`, so it works while the stack is up. The
 file goes in the `backups` folder inside your media folder, the same place as
-on Docker, and is `0600`. `restore <file>.tar` refuses while api, worker or
+on Docker, and is `0600` in a `0700` folder. The time in its name is UTC.
+`restore <file>.tar` refuses while api, worker or
 beat run (run `down` first), starts Postgres and Redis on their own if they are
 not answering, checks the postmaster is the managed cluster, then runs
 `voxint restore`, and stops whatever it started. What a backup holds, every
