@@ -11,7 +11,9 @@ import {
 import { moveActive, rankItems } from "../lib/combobox";
 import type { SpeakerGroup } from "../lib/speaker-groups";
 
-export type Speaker = { id: string; displayName: string; placeholder?: boolean };
+// `unavailable`: a row listed only to hold its number (delta D2); it can't be
+// chosen, and the text says why.
+export type Speaker = { id: string; displayName: string; placeholder?: boolean; unavailable?: string };
 
 type CreateAction = "create";
 type InheritAction = "inherit";
@@ -136,17 +138,21 @@ export function SpeakerCombobox({
   );
 
   // [H1] Effect: when open becomes false and returnFocus is flagged, focus trigger.
+  // A pick usually starts the host's write, which disables the trigger, and a
+  // disabled button can't hold focus: keep the flag until it is enabled again,
+  // so a keyboard pick doesn't leave focus on the page (browser lane bug 3).
   useEffect(() => {
-    if (!open && returnFocusRef.current) {
-      returnFocusRef.current = false;
-      triggerRef.current?.focus();
-    }
-  }, [open]);
+    if (open || !returnFocusRef.current) return;
+    if (disabled) return;
+    returnFocusRef.current = false;
+    triggerRef.current?.focus();
+  }, [open, disabled]);
 
-  // [#772] The input is disabled while a create is in flight, so the browser
-  // drops focus to <body>. After a failed create, hand focus back once the
-  // input is enabled again (the host may still hold `disabled`), so Escape
-  // closes the list and a retry needs no extra click.
+  // [#772] After a failed create, hand focus back to the input once it is
+  // writable again (the host may still hold `disabled`), so Escape closes the
+  // list and a retry needs no extra click. The input is now only read-only
+  // during a write, so focus normally stays; this still covers focus that
+  // left the input while the create was out.
   useEffect(() => {
     if (!open) {
       refocusInputRef.current = false;
@@ -158,18 +164,22 @@ export function SpeakerCombobox({
     }
   }, [open, creating, disabled]);
 
-  // [M1] Map speaker id -> unfiltered roster index for stable digit prefixes.
+  // [M1] Map speaker id -> its number for the digit prefixes: its place in
+  // the unfiltered list as shown (the groups' order when grouped, #880), so a
+  // row's number is the digit key that picks it.
   const speakerRosterIndex = useMemo(() => {
     const m = new Map<string, number>();
-    speakers.forEach((s, i) => m.set(s.id, i));
+    const listed = groups ? groups.flatMap((group) => group.speakers) : speakers;
+    listed.forEach((s, i) => m.set(s.id, i));
     return m;
-  }, [speakers]);
+  }, [speakers, groups]);
 
   // [H2] Close after commit in both modes. [H4/L5] Guard on disabled/creating.
   const commitRow = useCallback(
     async (row: Speaker | SpecialRow) => {
       if (disabled || creating) return;
       if (typeof row === "object") {
+        if (row.unavailable) return;
         onSelect(row.id);
         close(true);
         return;
@@ -264,7 +274,7 @@ export function SpeakerCombobox({
     }
   };
 
-  // [M1] Digit prefixes use unfiltered roster index; hidden when filtering.
+  // [M1] Digit prefixes use the unfiltered list's order; hidden when filtering.
   const rowLabel = (row: Speaker | SpecialRow): string => {
     if (row === "inherit") return inheritLabel ?? "↺ Reset to detected speaker";
     if (row === "create") return `Create "${trimmed}"`;
@@ -320,7 +330,12 @@ export function SpeakerCombobox({
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
             placeholder={hint ?? placeholder}
-            disabled={creating || disabled}
+            // Read-only, never disabled, while a write is out: a browser
+            // drops focus from an input that becomes disabled, and the open
+            // list then lost its keys, Escape included, and stayed open
+            // (browser lane bug 4). Picks are refused in commitRow.
+            readOnly={creating || disabled}
+            aria-disabled={creating || disabled ? true : undefined}
           />
           <div
             ref={listRef}
@@ -341,7 +356,9 @@ export function SpeakerCombobox({
                     id={optionId(i)}
                     role="option"
                     aria-selected={isActive}
-                    className={`speaker-combobox-option${isSelected ? " selected" : ""}${row === "create" ? " create-option" : ""}`}
+                    aria-disabled={isSpeaker && row.unavailable ? true : undefined}
+                    title={isSpeaker ? row.unavailable : undefined}
+                    className={`speaker-combobox-option${isSelected ? " selected" : ""}${row === "create" ? " create-option" : ""}${isSpeaker && row.unavailable ? " muted" : ""}`}
                     tabIndex={-1}
                     onMouseEnter={() => setActiveIndex(i)}
                     onMouseDown={(e) => e.preventDefault()}

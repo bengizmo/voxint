@@ -99,6 +99,7 @@ from voxint.media.clips import (
 from voxint.media.normalize import TARGET_SAMPLE_RATE
 from voxint.pipeline.enhancement_outcome import enhancement_summary
 from voxint.speakers.matching import gates_from_settings
+from voxint.speakers.sample_problems import voice_sample_problems
 from voxint.speakers.voice_sample import (
     VOICE_SAMPLE_MAX_SECONDS,
     voice_sample_availability,
@@ -235,6 +236,9 @@ def media_detail_page(
             names = run_voice_names(session, run_id, states=states)
             heard = heard_name_payloads(session, selected_run_obj, states, settings, lines, names)
             suggestion_sources = unnamed_suggestion_sources(session, selected_run_obj, states)
+            sample_problems = voice_sample_problems(
+                session, run_id, gates_from_settings(settings)
+            )
             island_props["labelStates"] = [
                 {
                     "label": s.label,
@@ -269,6 +273,9 @@ def media_detail_page(
                     "matchEligibleSeconds": s.match_eligible_seconds,
                     "heardName": heard.get(s.label),
                     "displayQualifier": names.label_qualifier(s),
+                    # Why the voice can't be saved as a new person, or None
+                    # (#880): the card says so before a name is typed.
+                    "sampleProblem": sample_problems.get(s.label),
                 }
                 for s in states
             ]

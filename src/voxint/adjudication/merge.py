@@ -79,6 +79,7 @@ from voxint.db.models import (
 )
 from voxint.speakers.matching import MatchingGates, centroid_for_label, eligible_label_vectors
 from voxint.speakers.roster import alias_ids, is_active, normalize_display_name
+from voxint.speakers.sample_problems import merge_refusal_text, voice_sample_problems
 
 
 class MergeError(Exception):
@@ -246,6 +247,19 @@ def preview_merge(
         total_segments=sum(i.segment_count for i in impacts),
         distinct_roster_speakers=distinct,
     )
+
+
+def check_new_person_sample(
+    session: Session, run_id: uuid.UUID, labels: list[str], gates: MatchingGates
+) -> None:
+    """Refuse a merge into a brand-new person when no merged voice has a voice
+    sample to save, the apply's own test (#880). The preview runs it, so the
+    operator sees the refusal before Confirm, in the merge box."""
+    states = {s.label: s for s in label_states(session, run_id)}
+    clean = _validate_labels(states, labels)
+    problems = voice_sample_problems(session, run_id, gates)
+    if all(label in problems for label in clean):
+        raise MergeError(merge_refusal_text([problems[label] for label in clean]))
 
 
 def lines_moved(
@@ -505,13 +519,10 @@ def apply_merge(
         # blindly by turn count could pick a label with NO eligible turns and 400
         # a merge another selected label could have enrolled. If none is eligible
         # the whole merge is refused cleanly (before any speaker is created).
-        eligible = eligible_label_vectors(session, run_id, gates)
-        enrollable = [label for label in clean if label in eligible]
+        problems = voice_sample_problems(session, run_id, gates)
+        enrollable = [label for label in clean if label not in problems]
         if not enrollable:
-            raise MergeError(
-                "none of the selected labels have speaker audio to create a new "
-                "identity from — assign them to an existing speaker instead"
-            )
+            raise MergeError(merge_refusal_text([problems[label] for label in clean]))
         primary = max(enrollable, key=lambda label: states[label].turn_count)
         try:
             enrolled = enroll_new_speaker(

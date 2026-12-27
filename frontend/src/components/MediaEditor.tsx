@@ -49,9 +49,15 @@ import {
   NAMED_RESOLUTIONS,
   overrideSpeakerId,
   rosterIdForShownName,
+  numberedChoices,
   speakerGroupsKey,
-  withUnnamedVoices,
+  unnamedVoiceLabel,
+  unnamedVoiceName,
+  lineMenu,
+  type LineMenuSlot,
+  type PickerSpeaker,
 } from "../lib/speaker-groups";
+import { canSaveAsNewPerson } from "../lib/sample-problems";
 import { useAnnotations } from "./AnnotationLayer";
 import { KeymapHelp } from "./KeymapHelp";
 import { OutlinePanel } from "./OutlinePanel";
@@ -64,6 +70,7 @@ import {
   SAVE_EDIT_LABEL,
   SPEAKER_ALIAS,
 } from "./keymap";
+import { NameVoiceForm } from "./NameVoiceForm";
 import { SpeakerAssignPopover } from "./SpeakerAssignPopover";
 import { SpeakerCombobox } from "./SpeakerCombobox";
 import { type LabelsResult, SpeakerRail } from "./SpeakerRail";
@@ -139,6 +146,10 @@ export interface MediaEditorProps {
 // The ring on a voice card the editor just jumped to (#872).
 const JUMPED_CLASS = "rail-voice-jumped";
 
+// Why a split line takes no whole-line speaker.
+const SPLIT_LINE_ASSIGN_TEXT =
+  "This line is split. Choose a speaker for each piece with its own picker, or join it back into one line first.";
+
 export function MediaEditor({
   mediaId,
   runId,
@@ -170,6 +181,9 @@ export function MediaEditor({
   // The current line got new text while the edit box held an unsaved edit.
   const [editOvertaken, setEditOvertaken] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  // Why a held line-menu row's key did nothing (delta D2). It describes the
+  // voice's ruling, so any change to the voices clears it (browser lane bug 4).
+  const [heldKeyNote, setHeldKeyNote] = useState<string | null>(null);
   const { busy, busyRef, setBusy } = useBusyGuard();
   const [reviewToken, setReviewToken] = useState<string | null>(
     initialReviewToken,
@@ -453,6 +467,10 @@ export function MediaEditor({
   const [undoInfo, setUndoInfo] = useState<LabelsResult["undo"] | null>(null);
   const [mergeSuggestion, setMergeSuggestion] = useState<MergeSuggestion | null>(null);
   const [labelStates, setLabelStates] = useState(initialLabelStates);
+  // A held row's key note goes stale with any change to the voices.
+  useEffect(() => {
+    setHeldKeyNote(null);
+  }, [labelStates]);
   const [highlightLabels, setHighlightLabels] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     if (highlightLabels.size === 0) return;
@@ -651,12 +669,23 @@ export function MediaEditor({
   const groupsKey = speakerGroupsKey(freshGroups);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const speakerGroups = useMemo(() => freshGroups, [groupsKey]);
-  // A split piece's menu also lists this recording's unnamed voices, which it
-  // names before giving them the piece (#872). Same identity rule as above.
-  const freshPieceGroups = withUnnamedVoices(speakerGroups, labelStates);
+  // The line, piece and popover menus also list this recording's unnamed
+  // voices, which they name before giving them the line or piece (#872,
+  // #880). Same identity rule as above.
+  // Grouped by voice, never by a line's own speaker, so the 1-9 numbers
+  // hold across line writes (review H1).
+  // The menu's numbered slots last the whole session, so a ruling never
+  // moves a number to someone else (delta D2). Rendering again with the same
+  // inputs gives the same slots, so updating the ref here is safe.
+  const lineSlotsRef = useRef<readonly LineMenuSlot[] | null>(null);
+  const freshLineMenu = lineMenu(lineSlotsRef.current, speakers, labelStates, segments);
+  lineSlotsRef.current = freshLineMenu.slots;
+  const freshPieceGroups = freshLineMenu.groups;
   const pieceGroupsKey = speakerGroupsKey(freshPieceGroups);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const pieceGroups = useMemo(() => freshPieceGroups, [pieceGroupsKey]);
+  // What the 1-9 keys pick: the line menu's rows in the order it shows them.
+  const lineChoices: readonly PickerSpeaker[] = useMemo(() => numberedChoices(pieceGroups), [pieceGroups]);
   const hearPopoverVoice = useCallback(() => {
     if (popoverTarget) {
       playerRef.current?.previewSegment(popoverTarget.segmentIndex);
@@ -990,6 +1019,7 @@ export function MediaEditor({
     setAssignStatus(lineStatusRef.current);
     lineStatusRef.current = null;
     setVoiceNotice(null);
+    setHeldKeyNote(null);
     setMergeSuggestion(null);
     setProvOpen(false);
   }, [current?.segmentId, current?.text]);
@@ -1292,16 +1322,15 @@ export function MediaEditor({
     }
   }, [busyRef, setBusy, claimCsrf, postForm, runId, onLabelsChanged, refetchAfterUndoConflict, setCursor]);
 
+  // True when the line's speaker was written.
   const reassignSegment = useCallback(
-    async (speakerId: string | null, target: Segment | null = current) => {
-      if (busyRef.current) return;
+    async (speakerId: string | null, target: Segment | null = current): Promise<boolean> => {
+      if (busyRef.current) return false;
       const targetParentId = target?.sourceSegmentId ?? null;
-      if (targetParentId === null) return;
+      if (targetParentId === null) return false;
       if (siblingCount(segments, targetParentId) > 1 || target?.splitRevision != null) {
-        setError(
-          "This line is split. Choose a speaker for each piece with its own picker, or join it back into one line first.",
-        );
-        return;
+        setError(SPLIT_LINE_ASSIGN_TEXT);
+        return false;
       }
       busyRef.current = true;
       setBusy(true);
@@ -1316,7 +1345,7 @@ export function MediaEditor({
           `/review/${runId}/segments/${targetParentId}/relabel`,
           body,
         );
-        if (!result) return;
+        if (!result) return false;
         setSegments(result.segments);
         setProgress(result.progress);
         // A replay carries no undo; keep any toast that is still valid.
@@ -1331,12 +1360,40 @@ export function MediaEditor({
               ? `Assigned to ${name}.`
               : "Speaker assigned.",
         );
+        return true;
       } finally {
         busyRef.current = false;
         setBusy(false);
       }
     },
     [postForm, runId, current, segments, speakers, busyRef, setBusy],
+  );
+
+  // Give every line of a voice to a speaker (the popover's "All lines with
+  // this voice"). True when it was written.
+  const assignVoice = useCallback(
+    async (label: string, speakerId: string, count: number, name?: string): Promise<boolean> => {
+      if (busyRef.current) return false;
+      busyRef.current = true;
+      setBusy(true);
+      setError(null);
+      try {
+        const result = await postForm<LabelsResult>(
+          `/review/${runId}/labels/${encodeURIComponent(label)}/decision`,
+          { nonce: makeNonce(), action: "assign", speaker_id: speakerId },
+        );
+        if (!result) return false;
+        onLabelsChanged(result);
+        const shown = name ?? speakers.find((speaker) => speaker.id === speakerId)?.displayName;
+        setAssignStatus(`Assigned ${count} ${count === 1 ? "line" : "lines"} to ${shown ?? "speaker"}.`);
+        setMergeSuggestion(findMergeCandidates(result.labels, label, speakerId));
+        return true;
+      } finally {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    },
+    [busyRef, setBusy, postForm, runId, onLabelsChanged, speakers],
   );
 
   const handlePopoverAssign = useCallback(async (speakerId: string, scope: "segment" | "label") => {
@@ -1354,27 +1411,8 @@ export function MediaEditor({
       return;
     }
     if (!popoverSegment.label) return;
-    busyRef.current = true;
-    setBusy(true);
-    setError(null);
-    try {
-      const result = await postForm<LabelsResult>(
-        `/review/${runId}/labels/${encodeURIComponent(popoverSegment.label)}/decision`,
-        { nonce: makeNonce(), action: "assign", speaker_id: speakerId },
-      );
-      if (result) {
-        onLabelsChanged(result);
-        const name = speakers.find((speaker) => speaker.id === speakerId)?.displayName;
-        const count = popoverResolution?.segmentCount ?? 0;
-        setAssignStatus(`Assigned ${count} ${count === 1 ? "line" : "lines"} to ${name ?? "speaker"}.`);
-        const suggestion = findMergeCandidates(result.labels, popoverSegment.label, speakerId);
-        setMergeSuggestion(suggestion);
-      }
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
-    }
-  }, [popoverTarget, popoverSegment, writable, busyRef, closePopover, hasUnsavedEdit, setCursor, reassignSegment, reassignChild, setBusy, postForm, runId, onLabelsChanged, speakers, popoverResolution]);
+    await assignVoice(popoverSegment.label, speakerId, popoverResolution?.segmentCount ?? 0);
+  }, [popoverTarget, popoverSegment, writable, busyRef, closePopover, hasUnsavedEdit, setCursor, reassignSegment, reassignChild, assignVoice, popoverResolution]);
 
   const handleRailAssignment = useCallback(
     (label: string, speakerId: string, freshLabels: LabelStateShape[]) => {
@@ -1455,46 +1493,171 @@ export function MediaEditor({
     [runNamingResult],
   );
 
-  // A split piece can only go to a roster speaker, so an unnamed voice picked
-  // in the piece's menu is named first, through the same path as the card's
-  // Create (#872), and the piece then goes to the new speaker. Two writes,
-  // each with its own undo; the toast left showing is the piece's, so the
-  // status says the name stays. True once the voice is named, so the name box
-  // closes even if the piece write then fails (its error shows, and the new
-  // speaker is in the menu to pick again).
-  const nameVoiceForPiece = useCallback(
-    async (seg: Segment, label: string, name: string): Promise<boolean> => {
+  // A line or split piece can only go to a roster speaker, so an unnamed
+  // voice picked in its menu is named first, through the same path as the
+  // card's Create (#872, #880), and `give` then hands the line or piece to the
+  // new speaker. Two writes, each with its own undo; the toast left showing
+  // is the second one's, so the status says the name stays. True once the
+  // voice is named, so the name box closes even if the second write then
+  // fails (its error shows, and the new speaker is in the menu to pick again).
+  const nameVoiceThen = useCallback(
+    async (
+      label: string,
+      name: string,
+      what: string,
+      menu: string,
+      give: (speakerId: string, shown: string, voice: string, data: LabelsResult) => Promise<void>,
+    ): Promise<boolean> => {
       if (!writable || busyRef.current) return false;
       const voice = labelStatesRef.current.find((state) => state.label === label)?.displayName ?? label;
       const path = `/labels/${encodeURIComponent(label)}`;
       const data = await runNamingResult(`${path}/name-plan`, `${path}/name`, { display_name: name });
       // A taken name closes the box: its message points at that person, whom
-      // the piece's menu lists (review L2).
+      // the menu lists (review L2).
       if (data === "taken") return true;
       if (!data) return false;
       const named = data.labels.find((state) => state.label === label);
       if (!named?.speakerId) {
-        setError(`${voice} was named, but this piece could not be given to it. Choose ${name} in the piece's menu.`);
+        setError(`${voice} was named, but ${what} could not be given to it. Choose ${name} in ${menu}.`);
         return true;
       }
-      // The piece as the naming result renders it, else as it was.
-      const piece =
-        data.segments.find(
-          (s) =>
-            s.sourceSegmentId === seg.sourceSegmentId &&
-            s.wordStart === seg.wordStart &&
-            s.wordEnd === seg.wordEnd,
-        ) ?? seg;
-      if (await reassignChild(piece, named.speakerId)) {
-        const shown = named.speakerName ?? name;
-        setAssignStatus(
-          `${shown} now has this piece. Undo puts back the piece's earlier speaker; ${voice} keeps the name ${shown}.`,
-        );
-      }
+      await give(named.speakerId, named.speakerName ?? name, voice, data);
       return true;
     },
-    [writable, busyRef, runNamingResult, reassignChild],
+    [writable, busyRef, runNamingResult],
   );
+
+  const nameVoiceForPiece = useCallback(
+    (seg: Segment, label: string, name: string): Promise<boolean> =>
+      nameVoiceThen(label, name, "this piece", "the piece's menu", async (speakerId, shown, voice, data) => {
+        // The piece as the naming result renders it, else as it was.
+        const piece =
+          data.segments.find(
+            (s) =>
+              s.sourceSegmentId === seg.sourceSegmentId &&
+              s.wordStart === seg.wordStart &&
+              s.wordEnd === seg.wordEnd,
+          ) ?? seg;
+        if (await reassignChild(piece, speakerId)) {
+          setAssignStatus(
+            `${shown} now has this piece. Undo puts back the piece's earlier speaker; ${voice} keeps the name ${shown}.`,
+          );
+        }
+      }),
+    [nameVoiceThen, reassignChild],
+  );
+
+  // The whole line to an unnamed voice (#880): name it, then give it the
+  // line. Picking the line's own voice only names it; the line already
+  // follows that voice unless it has a speaker of its own.
+  const nameVoiceForLine = useCallback(
+    (line: Segment, label: string, name: string): Promise<boolean> =>
+      nameVoiceThen(label, name, "this line", "the Assign speaker menu", async (speakerId, shown, voice, data) => {
+        const after =
+          data.segments.find((s) => s.sourceSegmentId === line.sourceSegmentId && s.wordStart == null) ??
+          line;
+        if (line.label === label && !overrideSpeakerId(after)) {
+          setAssignStatus(`Named ${voice} ${shown}.`);
+          return;
+        }
+        if (await reassignSegment(speakerId, after)) {
+          setAssignStatus(
+            `${shown} now has this line. Undo puts back the line's earlier speaker; ${voice} keeps the name ${shown}.`,
+          );
+        }
+      }),
+    [nameVoiceThen, reassignSegment],
+  );
+
+  // The popover's unnamed-voice choice, for its chosen scope (#880). "All
+  // lines with this voice" gives the popover's voice to the new speaker;
+  // picking the popover's own voice only names it.
+  const handlePopoverNameVoice = useCallback(
+    async (label: string, name: string, scope: "segment" | "label"): Promise<boolean> => {
+      const seg = popoverSegment;
+      if (!seg || !writable) return false;
+      const isChild = seg.wordStart != null && seg.wordEnd != null;
+      if (scope === "segment" && isChild) return nameVoiceForPiece(seg, label, name);
+      if (scope === "segment") return nameVoiceForLine(seg, label, name);
+      const own = seg.label;
+      if (!own) return false;
+      const count = popoverResolution?.segmentCount ?? 0;
+      return nameVoiceThen(label, name, "these lines", "the speaker menu", async (speakerId, shown, voice) => {
+        if (own === label) {
+          setAssignStatus(`Named ${voice} ${shown}.`);
+          return;
+        }
+        await assignVoice(own, speakerId, count, shown);
+      });
+    },
+    [popoverSegment, writable, nameVoiceForPiece, nameVoiceForLine, nameVoiceThen, assignVoice, popoverResolution],
+  );
+
+  // The line menu's unnamed voice being named, or null (#880).
+  const [lineNaming, setLineNaming] = useState<{ label: string; voice: string; line: Segment } | null>(null);
+  // A choice in the line's "Assign speaker" menu or by its 1-9 key: a named
+  // person is assigned at once; one of this recording's unnamed voices opens
+  // the name box first.
+  const chooseForLine = useCallback(
+    (id: string) => {
+      const label = unnamedVoiceLabel(id);
+      if (label == null) {
+        void reassignSegment(id);
+        return;
+      }
+      const line = currentRef.current;
+      if (!line || line.sourceSegmentId == null) return;
+      if (siblingCount(segments, line.sourceSegmentId) > 1 || line.splitRevision != null) {
+        setError(SPLIT_LINE_ASSIGN_TEXT);
+        return;
+      }
+      setError(null);
+      setLineNaming({ label, voice: unnamedVoiceName(pieceGroups, id), line });
+    },
+    [reassignSegment, segments, pieceGroups],
+  );
+  // The name box belongs to the line it was opened on.
+  const currentLineId = current?.sourceSegmentId ?? null;
+  useEffect(() => {
+    setLineNaming((open) => (open && open.line.sourceSegmentId !== currentLineId ? null : open));
+  }, [currentLineId]);
+  const lineMenuRef = useRef<HTMLDivElement>(null);
+  const refocusLineMenuRef = useRef(false);
+  // True while the name box's own submit is out. Its naming step takes the
+  // voice off the menu before the line's write ends, so the check below
+  // waits for the submit, which closes the box itself (delta D1).
+  const [lineSubmitting, setLineSubmitting] = useState(false);
+  // A voice named or ruled elsewhere (its rail card, another tab) is no
+  // longer a choice: its name box closes rather than re-rule it (review M1).
+  useEffect(() => {
+    if (lineSubmitting) return;
+    setLineNaming((open) => {
+      if (!open || lineChoices.some((choice) => choice.id === `voice:${open.label}` && !choice.unavailable)) {
+        return open;
+      }
+      refocusLineMenuRef.current = true;
+      return null;
+    });
+  }, [lineChoices, lineSubmitting]);
+  const closeLineNaming = useCallback(() => {
+    refocusLineMenuRef.current = true;
+    setLineNaming(null);
+  }, []);
+  useEffect(() => {
+    if (lineNaming == null && refocusLineMenuRef.current) {
+      refocusLineMenuRef.current = false;
+      lineMenuRef.current?.querySelector<HTMLButtonElement>(".speaker-combobox-trigger")?.focus();
+    }
+  }, [lineNaming]);
+
+  // Whether a new name typed in the popover can save its voice as a new
+  // person (#880): not when the voice has no voice sample.
+  const popoverCanCreate = useMemo(() => {
+    const state = popoverSegment?.label
+      ? labelStates.find((ls) => ls.label === popoverSegment.label)
+      : undefined;
+    return state ? canSaveAsNewPerson(state, speakers) : true;
+  }, [popoverSegment, labelStates, speakers]);
 
   const handlePopoverCreate = useCallback(async (name: string): Promise<boolean> => {
     if (!popoverSegment?.label || !writable || busyRef.current) return false;
@@ -1830,10 +1993,13 @@ export function MediaEditor({
             event.key >= String(ASSIGN_DIGIT_MIN) &&
             event.key <= String(ASSIGN_DIGIT_MAX)
           ) {
-            const speaker = speakers[Number(event.key) - ASSIGN_DIGIT_MIN];
-            if (speaker) {
+            // The line menu's Nth row, as numbered there (#880).
+            const choice = lineChoices[Number(event.key) - ASSIGN_DIGIT_MIN];
+            if (choice) {
               event.preventDefault();
-              void reassignSegment(speaker.id);
+              // A row that only holds its number says why (delta D2).
+              if (choice.unavailable) setHeldKeyNote(choice.unavailable);
+              else chooseForLine(choice.id);
             }
           }
           break;
@@ -1859,7 +2025,8 @@ export function MediaEditor({
     reassignSegment,
     reassignChild,
     labelResolutions,
-    speakers,
+    lineChoices,
+    chooseForLine,
     annotateHotkey,
     handleSpeakerClick,
   ]);
@@ -2399,10 +2566,32 @@ export function MediaEditor({
                     Replay {chip(REVIEW_KEY.replay)}
                   </button>
                 </div>
-                {!splitLine && (
+                {!splitLine && lineNaming && (
                   <div className="tp-reassign text-sm my-1">
+                    <NameVoiceForm
+                      inputId="line-name-voice"
+                      className="tp-piece-name"
+                      label={`Name ${lineNaming.voice} to give it this line`}
+                      submitLabel="Name and give this line"
+                      busy={busy}
+                      onSubmit={async (name) => {
+                        setLineSubmitting(true);
+                        try {
+                          const named = await nameVoiceForLine(lineNaming.line, lineNaming.label, name);
+                          if (named) closeLineNaming();
+                          return named;
+                        } finally {
+                          setLineSubmitting(false);
+                        }
+                      }}
+                      onCancel={closeLineNaming}
+                    />
+                  </div>
+                )}
+                {!splitLine && !lineNaming && (
+                  <div className="tp-reassign text-sm my-1" ref={lineMenuRef}>
                     Assign speaker
-                    {speakers.length > 0 && !coarsePointer && (
+                    {lineChoices.some((choice) => !choice.unavailable) && !coarsePointer && (
                       <>
                         {" "}
                         (<kbd>{ASSIGN_DIGIT_MIN}</kbd>–
@@ -2412,12 +2601,13 @@ export function MediaEditor({
                     :{" "}
                     <SpeakerCombobox
                       speakers={speakers}
+                      groups={pieceGroups}
                       mode="command"
                       label="Assign a speaker to this whole line"
                       placeholder="Assign speaker…"
                       disabled={busy}
                       digitPrefixes
-                      onSelect={(id) => void reassignSegment(id)}
+                      onSelect={chooseForLine}
                       onInherit={() => void reassignSegment(null)}
                     />
                   </div>
@@ -2432,6 +2622,11 @@ export function MediaEditor({
                 {voiceNotice && (
                   <p role="status" className="text-sm">
                     {voiceNotice}
+                  </p>
+                )}
+                {heldKeyNote && (
+                  <p role="status" className="text-sm">
+                    {heldKeyNote}
                   </p>
                 )}
                 {editOvertaken && (
@@ -2524,9 +2719,10 @@ export function MediaEditor({
                 resolved={popoverResolution?.resolved ?? false}
                 labelSegmentCount={popoverResolution?.segmentCount ?? 1}
                 speakers={speakers}
-                speakerGroups={speakerGroups}
+                speakerGroups={pieceGroups}
                 onAssign={handlePopoverAssign}
-                onCreate={handlePopoverCreate}
+                onCreate={popoverCanCreate ? handlePopoverCreate : undefined}
+                onNameVoice={handlePopoverNameVoice}
                 onReset={handlePopoverReset}
                 onRename={handlePopoverRename}
                 onClose={closePopover}
@@ -2583,7 +2779,7 @@ export function MediaEditor({
         <KeymapHelp
           open={helpOpen}
           onClose={() => setHelpOpen(false)}
-          hasRoster={speakers.length > 0}
+          hasRoster={lineChoices.some((choice) => !choice.unavailable)}
           extraShortcuts={[
             { keys: REVIEW_KEY.cleanup, desc: "Toggle clean-up mode (leaves split mode)" },
             { keys: REVIEW_KEY.keepFiller, desc: "Toggle keep on the focused filler in clean-up mode" },

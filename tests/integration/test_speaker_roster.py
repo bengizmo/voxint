@@ -324,7 +324,7 @@ def test_archived_name_blocks_reenrollment_with_guidance(
         session.commit()
         # Global uniqueness holds across the lifecycle: re-creating "Bob" is
         # refused with restore guidance instead of minting a duplicate identity.
-        with pytest.raises(EnrollmentError, match="archived — restore"):
+        with pytest.raises(EnrollmentError, match=r"is archived\. Restore them"):
             enroll(session, run_id, "S2", "Bob")
 
 

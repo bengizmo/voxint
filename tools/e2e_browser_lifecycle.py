@@ -71,6 +71,7 @@ from voxint.db.models import (
     ArtifactKind,
     AssignmentMethod,
     AudioArtifact,
+    AutoEnrollEvidence,
     Decision,
     DiarizationTurn,
     MatchCandidate,
@@ -652,14 +653,26 @@ def _seed_rail_evidence(
             )
         )
 
+    # Keyed and evidenced the way the auto-enroll stage writes a created
+    # voice, so "Voice 1" is a real placeholder: naming S5 renames it in
+    # place (browser lane bug 1, #880). A prep step that rewrites S5 must
+    # rewrite this key too.
     record_decision(
         session,
         pipeline_run_id=run_id,
         diarization_label="S5",
         decision=Decision.AUTO_ENROLL,
-        operator="auto_enroll",
-        idempotency_key=f"e2e-auto-enroll:{run_id}:S5",
+        operator="system:auto_enroll",
+        idempotency_key=f"auto_enroll:{run_id}:S5",
         speaker_id=speakers["Voice 1"],
+    )
+    session.add(
+        AutoEnrollEvidence(
+            pipeline_run_id=run_id,
+            diarization_label="S5",
+            decision="created",
+            reason="e2e-seed",
+        )
     )
 
 

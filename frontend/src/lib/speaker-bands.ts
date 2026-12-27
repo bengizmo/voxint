@@ -38,6 +38,9 @@ export interface LabelStateShape {
   // recording's own Voice 3. Null for a named person or a voice saved from
   // this recording.
   candidateFromRecording?: string | null;
+  // Why the voice can't be saved as a new person (no voice sample), as a
+  // code, or null when it can (#880). See lib/sample-problems.ts.
+  sampleProblem?: string | null;
 }
 
 export interface HeardQuote {

@@ -59,10 +59,10 @@ describe("SpeakerCombobox outside press", () => {
   });
 });
 
-// [#772] A failed create must hand focus back to the input. Browsers drop
-// focus from an element when it becomes disabled; jsdom neither does that nor
-// lets a disabled element blur, so the tests blur the input just before the
-// create starts to reproduce where the browser leaves focus.
+// [#772] A failed create must hand focus back to the input. The input is
+// read-only (no longer disabled) while a create is out, so focus normally
+// stays; the tests blur the input just before the create starts to cover
+// focus that left it meanwhile.
 describe("SpeakerCombobox focus after a failed create", () => {
   function deferred() {
     let resolve!: (ok: boolean) => void;
@@ -91,7 +91,7 @@ describe("SpeakerCombobox focus after a failed create", () => {
     fireEvent.click(screen.getByRole("option", { name: 'Create "Mara"' }));
 
     expect(onCreate).toHaveBeenCalledWith("Mara");
-    expect(input.disabled).toBe(true);
+    expect(input.readOnly).toBe(true);
     expect(document.activeElement).toBe(document.body);
 
     await act(async () => {
@@ -99,7 +99,7 @@ describe("SpeakerCombobox focus after a failed create", () => {
       await pending.promise;
     });
 
-    expect(input.disabled).toBe(false);
+    expect(input.readOnly).toBe(false);
     expect(input.value).toBe("Mara");
     expect(document.activeElement).toBe(input);
 
@@ -129,7 +129,7 @@ describe("SpeakerCombobox focus after a failed create", () => {
       pending.resolve(false);
       await pending.promise;
     });
-    expect(input.disabled).toBe(true);
+    expect(input.readOnly).toBe(true);
     expect(document.activeElement).toBe(document.body);
 
     rerender(<SpeakerCombobox {...props} disabled={false} />);
@@ -268,5 +268,57 @@ describe("SpeakerCombobox groups (audit P3)", () => {
       />,
     );
     expect(screen.queryByText("Type a name to add someone")).toBeNull();
+  });
+});
+
+describe("SpeakerCombobox digit prefixes (#880)", () => {
+  it("numbers grouped rows in the order the menu shows them", () => {
+    render(
+      <SpeakerCombobox
+        speakers={[{ id: "b", displayName: "Bo" }, { id: "a", displayName: "Ada" }]}
+        groups={[
+          { heading: "In this recording", speakers: [{ id: "a", displayName: "Ada" }, { id: "voice:S1", displayName: "Voice 2 (no name yet)" }] },
+          { heading: "Named people", speakers: [{ id: "b", displayName: "Bo" }] },
+        ]}
+        mode="command"
+        label="Assign"
+        digitPrefixes
+        onSelect={vi.fn()}
+        autoFocus
+      />,
+    );
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "1. Ada", "2. Voice 2 (no name yet)", "3. Bo",
+    ]);
+  });
+});
+
+describe("SpeakerCombobox focus after a keyboard pick (browser lane bug 3)", () => {
+  it("puts focus back on the trigger once the host's write ends", () => {
+    function Host({ busy, onSelect }: { busy: boolean; onSelect: (id: string) => void }) {
+      return (
+        <SpeakerCombobox
+          speakers={speakers} mode="command" label="Assign a speaker to this whole line"
+          disabled={busy} onSelect={onSelect}
+        />
+      );
+    }
+    const { rerender } = render(<Host busy={false} onSelect={vi.fn()} />);
+    const trigger = screen.getByRole("button", { name: "Assign a speaker to this whole line" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    const box = screen.getByRole("combobox");
+    fireEvent.change(box, { target: { value: "Alice" } });
+    // The host disables the picker while its write is out, as the editor does.
+    const onSelect = vi.fn(() => rerender(<Host busy onSelect={onSelect} />));
+    rerender(<Host busy={false} onSelect={onSelect} />);
+    act(() => {
+      fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+    });
+    expect(onSelect).toHaveBeenCalledWith("alice");
+    rerender(<Host busy={false} onSelect={onSelect} />);
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Assign a speaker to this whole line" }),
+    );
   });
 });

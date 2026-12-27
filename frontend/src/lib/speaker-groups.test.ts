@@ -4,9 +4,13 @@ import type { LabelStateShape } from "./speaker-bands";
 import {
   groupSpeakers,
   labelLineName,
+  lineMenu,
+  lineMenuGroups,
+  numberedChoices,
   rosterIdForShownName,
   speakerGroupsKey,
   unnamedVoiceLabel,
+  unnamedVoiceName,
   withUnnamedVoices,
 } from "./speaker-groups";
 
@@ -207,6 +211,23 @@ describe("withUnnamedVoices (#872)", () => {
     },
   );
 
+  // The server's sampleProblem is the naming path's own test (#880): it hides
+  // a voice the match reasons miss, such as one in a recording that voice
+  // matching never ran on (matchReason null).
+  it("leaves out a voice the server says has no voice sample", () => {
+    const voice = state({ label: "SPEAKER_05", displayName: "Voice 6", sampleProblem: "no_samples_in_recording" });
+    expect(withUnnamedVoices(groups, [...states, voice])[0].speakers.map((s) => s.id))
+      .toEqual(["jordan", "voice:SPEAKER_01"]);
+  });
+
+  it("lists a voice the server says has a sample, whatever its match reason", () => {
+    const voice = state({
+      label: "SPEAKER_05", displayName: "Voice 6", matchReason: "no_eligible_turns", sampleProblem: null,
+    });
+    expect(withUnnamedVoices(groups, [voice])[0].speakers.map((s) => s.id))
+      .toEqual(["jordan", "voice:SPEAKER_05"]);
+  });
+
   it("adds the heading when the recording has no named people yet", () => {
     const result = withUnnamedVoices([groups[1]], [states[1]]);
     expect(result.map((group) => group.heading)).toEqual(["In this recording", "Named people"]);
@@ -214,5 +235,99 @@ describe("withUnnamedVoices (#872)", () => {
 
   it("changes nothing when every voice has a speaker", () => {
     expect(withUnnamedVoices(groups, [states[0], states[3]])).toBe(groups);
+  });
+});
+
+describe("numberedChoices (#880)", () => {
+  it("lists the menu's rows in the order shown, groups in order", () => {
+    const groups = [
+      { heading: "In this recording", speakers: [{ id: "a", displayName: "Ada" }, { id: "voice:S1", displayName: "Voice 2 (no name yet)" }] },
+      { heading: "Named people", speakers: [{ id: "b", displayName: "Bo" }] },
+    ];
+    expect(numberedChoices(groups).map((s) => s.id)).toEqual(["a", "voice:S1", "b"]);
+    expect(unnamedVoiceName(groups, "voice:S1")).toBe("Voice 2");
+    expect(unnamedVoiceName(undefined, "voice:S9")).toBe("S9");
+  });
+});
+
+describe("lineMenuGroups (#880 review H1)", () => {
+  const roster = [{ id: "ada", displayName: "Ada" }, { id: "blair", displayName: "Blair" }];
+  const voices = [
+    state({ label: "S1", displayName: "S1" }),
+    state({ label: "S0", displayName: "S0" }),
+    state({ label: "S2", displayName: "S2", resolution: "human_exclude" }),
+  ];
+  const lines = [
+    { label: "S0", speaker: "S0", wordRangeSpeakerId: null, segmentSpeakerId: null },
+    { label: "S1", speaker: "S1", wordRangeSpeakerId: null, segmentSpeakerId: null },
+  ];
+  const ids = (groups: ReturnType<typeof lineMenuGroups>) => groups.map((g) => [g.heading, g.speakers.map((s) => s.id)]);
+
+  it("lists this recording's voices by first appearance, then the roster", () => {
+    expect(ids(lineMenuGroups(roster, voices, lines))).toEqual([
+      ["In this recording", ["voice:S0", "voice:S1"]],
+      ["Named people", ["ada", "blair"]],
+    ]);
+  });
+
+  it("keeps everyone in place when a line gets its own speaker", () => {
+    const after = [{ ...lines[0], speaker: "Blair", segmentSpeakerId: "blair" }, lines[1]];
+    expect(ids(lineMenuGroups(roster, voices, after))).toEqual(ids(lineMenuGroups(roster, voices, lines)));
+  });
+
+  it("puts a voice's new name in the voice's own place", () => {
+    const before = lineMenu(null, roster, voices, lines);
+    const named = [{ ...voices[0], resolution: "human_assign", speakerId: "cy", speakerName: "Cy" }, voices[1], voices[2]];
+    expect(ids(lineMenu(before.slots, [...roster, { id: "cy", displayName: "Cy" }], named, lines).groups)).toEqual([
+      ["In this recording", ["voice:S0", "cy"]],
+      ["Named people", ["ada", "blair"]],
+    ]);
+  });
+
+  it("hides a voice the server says has no voice sample, and roster placeholders", () => {
+    const withProblem = [{ ...voices[0], sampleProblem: "too_short" }, voices[1]];
+    expect(ids(lineMenuGroups([...roster, { id: "v7", displayName: "Voice 7", placeholder: true }], withProblem, lines))).toEqual([
+      ["In this recording", ["voice:S0"]],
+      ["Named people", ["ada", "blair"]],
+    ]);
+  });
+  describe("over a session (delta D2)", () => {
+    const row = (menu: ReturnType<typeof lineMenu>, n: number) => menu.groups.flatMap((g) => g.speakers)[n - 1];
+    const start = lineMenu(null, roster, voices, lines);
+
+    it("keeps a ruled-out voice's number as a row that can't be chosen", () => {
+      const ruled = [voices[0], { ...voices[1], resolution: "human_unknown" }, voices[2]];
+      const after = lineMenu(start.slots, roster, ruled, lines);
+      expect(row(after, 1)).toEqual({
+        id: "voice:S0",
+        displayName: "S0, can't tell",
+        unavailable: "S0 is marked Can't tell, so this key does nothing.",
+      });
+      expect(row(after, 3)).toEqual(row(start, 3));
+      expect(row(after, 4)).toEqual(row(start, 4));
+    });
+
+    it("keeps a voice's number when it goes to someone listed below", () => {
+      const given = [voices[0], { ...voices[1], resolution: "human_assign", speakerId: "blair", speakerName: "Blair" }, voices[2]];
+      const after = lineMenu(start.slots, roster, given, lines);
+      expect(row(after, 1)).toMatchObject({ id: "voice:S0", displayName: "S0, given to Blair" });
+      expect(row(after, 4)?.id).toBe("blair");
+    });
+
+    it("adds a new person last and holds a gone person's number", () => {
+      const after = lineMenu(start.slots, [roster[1], { id: "cy", displayName: "Cy" }], voices, lines);
+      expect(after.groups.flatMap((g) => g.speakers).map((s) => s.id)).toEqual([
+        "voice:S0", "voice:S1", "gone:ada", "blair", "cy",
+      ]);
+      expect(row(after, 3)?.unavailable).toMatch(/^Ada is no longer on the list of people/);
+    });
+
+    it("lists a person again, last, once no voice shows them", () => {
+      const toAda = [{ ...voices[0], resolution: "human_assign", speakerId: "ada", speakerName: "Ada" }, voices[1], voices[2]];
+      const first = lineMenu(null, roster, toAda, lines);
+      expect(first.groups.flatMap((g) => g.speakers).map((s) => s.id)).toEqual(["voice:S0", "ada", "blair"]);
+      const after = lineMenu(first.slots, roster, voices, lines);
+      expect(after.groups.flatMap((g) => g.speakers).map((s) => s.id)).toEqual(["voice:S0", "voice:S1", "blair", "ada"]);
+    });
   });
 });

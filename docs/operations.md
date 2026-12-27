@@ -1924,19 +1924,44 @@ survives a later whole-label decision and, because it is append-only, an
 word-range reassignment takes precedence over a whole-segment reassignment,
 which takes precedence over the label. A piece's speaker is always a roster
 identity, so the console also lists this recording's unresolved voices in the
-piece's picker ("Voice 2 (no name yet)"), except a voice whose `matchReason` is
-`no_eligible_turns` or `degenerate_centroid`: it has no voice sample to save, so
-naming would be refused. The matcher's other ineligible reasons (`no_roster`,
-`too_few_turns`, `too_little_speech`) are its own gates and do not block naming,
-so those voices are listed, including every voice on a fresh install. Choosing one names the voice through
+piece's picker ("Voice 2 (no name yet)"), except a voice whose `sampleProblem`
+is set: it has no voice sample to save, so naming would be refused. The whole
+line's **Assign speaker** picker and the line popover list the same voices
+(`lineMenu`): one row per voice, in first-appearance order, showing the
+person it resolves to or the unnamed voice, then the rest of the roster.
+Membership ignores per-line overrides, and the editor keeps the rows' slots
+for the whole session, so neither a line write nor a voice ruling renumbers
+them. A voice ruled out, or given to someone who has a row of their own,
+keeps its slot as a row that can't be chosen (`unavailable` holds the note its
+key shows); a person new to the roster gets a slot at the end. The `1`-`9`
+keys pick that picker's rows in the order it shows them. Each label
+state carries `sampleProblem` (#880), computed by
+`voxint.speakers.sample_problems.voice_sample_problems` with the enrollment's
+own test (eligible turns, then a non-zero centroid): `too_short`, `noisy`,
+`short_or_noisy` (every turn skipped by the embedder for that reason),
+`overlapped` (every turn embedded, each over the overlap gate), `no_sample`
+(a mix of causes, or a skip reason this version doesn't know), `unusable` (a
+zero centroid or mixed embedding spaces), or `no_samples_in_recording` (no
+turn in the run embedded, with unknown skip reasons: only seeded data, since
+`diarize_embed` embeds every turn and the titanet client accepts only
+`too_short` and `low_snr`); null means the voice can be saved. The matcher's ineligible reasons (`no_roster`,
+`too_few_turns`, `too_little_speech`) are its own gates and do not block naming.
+A payload without `sampleProblem` falls back to `matchReason`
+`no_eligible_turns` or `degenerate_centroid`. Choosing one names the voice through
 the shared naming path (`GET .../labels/{label}/name-plan`, then
 `POST .../labels/{label}/name`) and then posts the piece's `/relabel` with the
-new speaker id. These are two ledger writes with separate undos; the console's
-toast ends on the piece's relabel undo, which restores the piece's earlier
-ruling and leaves the name in place. When the voice has no eligible speech,
-`POST .../labels/{label}/name` answers 400 with the plain detail "This voice
-has too little clear speech to save as a new person. Choose someone already
-named instead." (the CLI keeps the technical cause). Only active roster identities are offered (a merged or archived
+new speaker id (for a whole line, the line's `/relabel` without a word range;
+for the popover's "All lines with this voice", the label's `/decision`). These
+are two ledger writes with separate undos; the console's toast ends on the
+second write's undo, which leaves the name in place. When the voice has no
+voice sample, `POST .../labels/{label}/name` answers 400 with `reason` set to
+the voice's code and a plain `detail` built from it, for example "Voxint took
+no voice samples from this recording. This voice can't be saved as a new
+person, so choose someone already named instead." (the CLI keeps the
+technical cause). `POST /review/{run_id}/merge/preview` into a brand-new name
+runs the apply's sample check and answers 400 with the same plain text the
+apply would, so the console never shows a confirmable preview the apply
+refuses. Only active roster identities are offered (a merged or archived
 speaker cannot attract a new ruling); a run with no roster yet shows only the
 **Follow the line's speaker** option. Like the rest of the review loop, the picker needs the browser
 island and a held claim: with JavaScript off the child lines still render with

@@ -103,6 +103,52 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   the way the verified counter does. "Assigned N lines to ..." and "All lines
   with this voice (N)" count lines the same way.
 
+- **A whole line can go to a voice with no name yet** (#880). The line's
+  **Assign speaker** menu, the menu that opens from a line's speaker name,
+  and the `1`-`9` keys listed only people already named, while the menu on a
+  split piece also listed this recording's unnamed voices. All three now show
+  the same **In this recording** group, "Voice 2 (no name yet)" included, and
+  leave out the same voices. Choosing an unnamed voice asks for its name
+  ("Name Voice 2 to give it this line"), names it the way the voice card does,
+  then gives it the line, or every line of the voice when the menu's scope is
+  "All lines with this voice". The `1`-`9` keys now pick the menu's rows in
+  the order it lists them, and the menu shows each row's number; the
+  shortcut sheet says so. The order follows the recording's voices, in the
+  order they first speak, then everyone else on your roster. A number keeps
+  its row for the whole session: giving a line to someone, ruling a voice
+  out, or giving a voice to someone moves no one. A voice ruled out stays as
+  a row you can't choose ("Voice 2, can't tell"), and its key only says why.
+  New people go at the end. The note goes away once that voice's ruling
+  changes.
+- **Naming refusals show in the voice card, and say the real reason** (#880).
+  A refused name used to leave the card stuck on Create "Name", with the
+  message at the foot of the rail, often off screen. The message now shows
+  inside that card, and the picker starts over. Voxint now says up front when
+  it has no voice sample of a voice, and why, instead of offering Create and
+  then refusing it: for example "Every turn of this voice is too short to take
+  a voice sample from." The old refusal said "too little clear speech" for
+  every cause; it now names the real one (turns too short, too noisy, or
+  overlapping someone else's speech). Each voice in the editor's data carries
+  the reason as a `sampleProblem` code, and a naming refusal carries it as
+  `reason`. A name that belongs to an archived or merged person is refused in
+  plain words too: "Maria Chen is archived. Restore them on the Speakers page
+  if this is them, or choose another name." A merged name says who it went
+  into ("Sam was merged into Ada. Choose Ada instead"). The card offers to
+  name another voice first only when some voice can still be named. The merge tool's preview now runs the same check as
+  the merge, so a merge into a new name that would be refused says so in the
+  merge box before Confirm, in plain words, instead of "none of the selected
+  labels have speaker audio to create a new identity from".
+- **The merge tool lists one voice per row** (#880). The "Same person:"
+  checkboxes ran together on one line, each box right after the previous
+  voice's name. Each voice now has its own row, with its checkbox before its
+  name.
+- **Naming a voice from its card with the keyboard keeps your place** (#880).
+  Focus dropped to the page once the card left **Needs you**. It now moves to
+  the next voice that needs you, or to the line above the cards when none is
+  left, also after an earlier mouse click in the rail. Choosing a person by
+  keyboard in a line's **Assign speaker** menu or a split piece's picker also
+  keeps focus on that menu, where it used to drop to the page. An open menu
+  no longer loses its keys while a write is out: Escape still closes it.
 - **Explore finds common words and phrases** (#880). Word search skips very
   common words such as "the", "I" and "had", so searching "the" or "I had"
   said "No matches" even when a line said exactly that. When a search is

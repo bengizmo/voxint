@@ -189,7 +189,7 @@ it("keeps the claim and clears the preview when the merge drifted (unmarked 409)
   );
   fireEvent.click(confirm);
   expect(
-    await screen.findByText("These labels changed since the preview. Preview again before merging."),
+    await screen.findByText("These voices changed since the preview. Preview again before merging."),
   ).toBeTruthy();
   expect(props.onClaimLost).not.toHaveBeenCalled();
   expect(props.onLabelsChanged).not.toHaveBeenCalled();
@@ -755,5 +755,186 @@ describe("a suggestion that is another recording's unnamed saved voice (#872)", 
     expect(confirm.textContent).toBe("Confirm this match");
     expect(screen.queryByRole("button", { name: "Confirm Voice 3" })).toBeNull();
     expect(screen.queryByText("Possibly Voice 3")).toBeNull();
+  });
+});
+
+describe("refusals show in the card that caused them (#880)", () => {
+  const refusal =
+    "Voxint took no voice samples from this recording. This voice can't be saved as a new person, so choose someone already named instead.";
+  function card(label: string): HTMLElement {
+    return document.getElementById(`rail-voice-${label}`)!;
+  }
+
+  it("puts a naming refusal inside the card and resets its picker", async () => {
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse(enrollPlan))
+      .mockRejectedValueOnce(new ApiError(400, refusal, null, { reason: "no_samples_in_recording" }));
+    setup();
+    createSpeaker();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(refusal);
+    expect(card("SPEAKER_00").contains(alert)).toBe(true);
+    // The card starts over: no box stuck on Create "Bob", focus on its picker.
+    expect(screen.queryByRole("option", { name: 'Create "Bob"' })).toBeNull();
+    const picker = screen.getByRole("button", { name: "Name this voice (Voice 1)" });
+    expect(document.activeElement).toBe(picker);
+  });
+
+  it("offers the person a taken name belongs to inside the card", async () => {
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse(enrollPlan))
+      .mockRejectedValueOnce(new ApiError(
+        400, "Bob is already on your list of people. If this is them, choose Bob in the list instead.",
+        null, { nameTaken: { speakerId: "b1", name: "Bob" } },
+      ));
+    setup();
+    createSpeaker();
+    const choose = await screen.findByRole("button", { name: "Choose Bob" });
+    expect(card("SPEAKER_00").contains(choose)).toBe(true);
+  });
+
+  it("moves focus to the next voice after naming one from its card", async () => {
+    const named = {
+      ...labels[0], resolution: "human_assign", speakerId: "bob", speakerName: "Bob", displayName: "Bob",
+    };
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse(enrollPlan))
+      .mockResolvedValueOnce(jsonResponse({ ...data, labels: [named, labels[1]] }));
+    setup();
+    createSpeaker();
+    await waitFor(() => expect(document.activeElement).toBe(card("SPEAKER_01")));
+  });
+
+  it("moves focus to the next voice when naming by keyboard follows a mouse click (browser lane bug 2)", async () => {
+    const named = {
+      ...labels[0], resolution: "human_assign", speakerId: "bob", speakerName: "Bob", displayName: "Bob",
+    };
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse(enrollPlan))
+      .mockResolvedValueOnce(jsonResponse({ ...data, labels: [named, labels[1]] }));
+    setup();
+    // Any earlier mouse press in the rail.
+    const opener = screen.getByText("Are two of these voices the same person?");
+    fireEvent.pointerDown(opener);
+    fireEvent.click(opener);
+    // Then the naming itself, by keyboard only.
+    const trigger = screen.getByRole("button", { name: "Name this voice (Voice 1)" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    const box = await screen.findByRole("combobox");
+    fireEvent.change(box, { target: { value: "Bob" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(document.activeElement).toBe(card("SPEAKER_01")));
+  });
+
+  it("moves focus to the summary when no voice is left", async () => {
+    const ruled = labels.map((s) => ({ ...s, resolution: "human_unknown" }));
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({ ...data, labels: ruled }));
+    setup();
+    const cantTell = screen.getAllByRole("button", { name: "Can't tell" })[0];
+    cantTell.focus();
+    fireEvent.click(cantTell);
+    await waitFor(() =>
+      expect(document.activeElement?.classList.contains("rail-summary")).toBe(true),
+    );
+  });
+});
+
+describe("a voice with no voice sample (#880)", () => {
+  function setupNoSample(sampleProblem: string, speakers = [{ id: "alice", displayName: "Alice" }]) {
+    const states = [{ ...labels[0], sampleProblem }, labels[1]];
+    render(<SpeakerRail
+      runId="run" reviewToken="token" writable labelStates={states} lineOwners={new Set<string>()}
+      speakers={speakers} onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} claimCsrf="csrf"
+    />);
+  }
+
+  it("says why up front and offers no Create", () => {
+    setupNoSample("too_short");
+    expect(screen.getByText(
+      "Every turn of this voice is too short to take a voice sample from. This voice can't be saved as a new person, so choose someone already named, or choose Can't tell.",
+    )).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Choose who this voice is (Voice 1)" }));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Maria Chen" } });
+    expect(screen.queryByRole("option", { name: 'Create "Maria Chen"' })).toBeNull();
+    // The other voice can still be named.
+    expect(screen.getByRole("button", { name: "Name this voice (Voice 2)" })).toBeTruthy();
+  });
+
+  it("drops the picker when nobody is named yet", () => {
+    setupNoSample("no_samples_in_recording", []);
+    expect(screen.getByText(
+      "Voxint took no voice samples from this recording. This voice can't be saved as a new person. Choose Can't tell, or name another voice first and then choose that person here.",
+    )).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Choose who this voice is (Voice 1)" })).toBeNull();
+  });
+
+  it("offers naming another voice only when one can be named (delta D3)", () => {
+    const states = [{ ...labels[0], sampleProblem: "too_short" }, { ...labels[1], sampleProblem: "too_short" }];
+    render(<SpeakerRail
+      runId="run" reviewToken="token" writable labelStates={states} lineOwners={new Set<string>()}
+      speakers={[]} onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} claimCsrf="csrf"
+    />);
+    const notes = screen.getAllByText(
+      "Every turn of this voice is too short to take a voice sample from. This voice can't be saved as a new person, so choose Can't tell.",
+    );
+    expect(notes).toHaveLength(2);
+    expect(screen.queryByText(/name another voice first/)).toBeNull();
+  });
+});
+
+it("lays the merge voices out one per row, checkbox first (#880)", () => {
+  setup();
+  fireEvent.click(screen.getByText("Are two of these voices the same person?"));
+  for (const name of [/Voice 1/, /Voice 2/]) {
+    const box = screen.getByRole("checkbox", { name });
+    const row = box.closest("label")!;
+    expect(row.firstElementChild).toBe(box);
+    expect(row.style.display).toBe("flex");
+  }
+});
+
+it("leaves focus alone after a mouse decision (#880 review L5)", async () => {
+  const ruled = labels.map((s, i) => (i === 0 ? { ...s, resolution: "human_unknown" } : s));
+  vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({ ...data, labels: ruled }));
+  setup();
+  const cantTell = screen.getAllByRole("button", { name: "Can't tell" })[0];
+  fireEvent.pointerDown(cantTell);
+  fireEvent.click(cantTell);
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
+  await act(async () => {});
+  expect(document.activeElement).toBe(document.body);
+});
+
+describe("an auto-saved voice with no voice sample (browser lane bug 1)", () => {
+  // Naming a placeholder renames it in place, so no sample is needed.
+  const saved = {
+    ...labels[0], resolution: "auto_enroll", speakerId: "v1", speakerName: "Voice 1",
+    displayName: "Voice 1", sampleProblem: "no_sample",
+    candidateSpeakerId: "b", candidateSpeakerName: "Blair", candidatePromptAllowed: true,
+  };
+  function renderSaved(placeholder: boolean) {
+    render(
+      <SpeakerRail
+        runId="run" reviewToken="token" writable lineOwners={new Set<string>()} labelStates={[saved, labels[1]]}
+        speakers={[{ id: "v1", displayName: "Voice 1", placeholder }, { id: "b", displayName: "Blair" }]}
+        onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} claimCsrf="csrf"
+      />,
+    );
+  }
+
+  it("offers a new name, with no no-sample note", () => {
+    renderSaved(true);
+    expect(document.querySelector(".rail-no-sample")).toBeNull();
+    const card = document.getElementById("rail-voice-SPEAKER_00") ?? document.body;
+    const trigger = Array.from(card.querySelectorAll<HTMLButtonElement>(".speaker-combobox-trigger"))[0];
+    fireEvent.click(trigger);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Priya" } });
+    expect(screen.getByRole("option", { name: 'Create "Priya"' })).toBeTruthy();
+  });
+
+  it("still blocks Create when the saved voice is a real person's", () => {
+    renderSaved(false);
+    expect(document.querySelector(".rail-no-sample")).not.toBeNull();
   });
 });
