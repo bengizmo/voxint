@@ -222,13 +222,15 @@ describe("lineOwners", () => {
   });
 });
 
+const NO_PLACEHOLDERS: ReadonlySet<string> = new Set();
+
 describe("needsYouText and allLinesChecked", () => {
   it("count the same voices in the same words", () => {
     expect(needsYouText(1)).toBe("1 voice needs you");
     expect(needsYouText(3)).toBe("3 voices need you");
-    expect(allLinesChecked([])).toBe("You have checked every line.");
-    expect(allLinesChecked([make()])).toBe("All lines checked. 1 voice still has no name.");
-    expect(allLinesChecked([make(), make()])).toBe(
+    expect(allLinesChecked([], NO_PLACEHOLDERS)).toBe("You have checked every line.");
+    expect(allLinesChecked([make()], NO_PLACEHOLDERS)).toBe("All lines checked. 1 voice still has no name.");
+    expect(allLinesChecked([make(), make()], NO_PLACEHOLDERS)).toBe(
       "All lines checked. 2 voices still have no name.",
     );
   });
@@ -240,9 +242,30 @@ describe("needsYouText and allLinesChecked", () => {
       resolution: "auto_enroll", speakerId: "s1", speakerName: "Alice", displayName: "Alice",
       candidatePromptAllowed: true, candidateSpeakerId: "known-1",
     });
-    expect(allLinesChecked([renamed])).toBe("All lines checked. 1 voice still needs you.");
-    expect(allLinesChecked([renamed, make()])).toBe(
+    expect(allLinesChecked([renamed], NO_PLACEHOLDERS)).toBe("All lines checked. 1 voice still needs you.");
+    expect(allLinesChecked([renamed, make()], NO_PLACEHOLDERS)).toBe(
       "All lines checked. 2 voices still need you.",
+    );
+  });
+});
+
+describe("allLinesChecked with an auto-saved placeholder (#872 delta D1)", () => {
+  it("counts an auto-saved \"Voice 4\" as having no name", () => {
+    // The server shows the placeholder's stored name, so speakerName is
+    // "Voice 4", yet the line still downloads as "Voice 4": no real name.
+    const voice4 = make({
+      resolution: "auto_enroll", speakerId: "v4", speakerName: "Voice 4", displayName: "Voice 4",
+      candidatePromptAllowed: true, candidateSpeakerId: "known-1",
+    });
+    expect(allLinesChecked([voice4], new Set(["v4"]))).toBe(
+      "All lines checked. 1 voice still has no name.",
+    );
+    expect(allLinesChecked([voice4, make()], new Set(["v4"]))).toBe(
+      "All lines checked. 2 voices still have no name.",
+    );
+    // Without the placeholder mark it reads as named, which it is not.
+    expect(allLinesChecked([voice4], NO_PLACEHOLDERS)).toBe(
+      "All lines checked. 1 voice still needs you.",
     );
   });
 });

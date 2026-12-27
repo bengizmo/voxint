@@ -271,8 +271,13 @@ it("keeps a short voice that owns a line under Needs you, with one count (#872)"
   // The editor's jump target: named for the voice, ringed on any focus (#872).
   const card = screen.getByRole("group", { name: "Voice 1" });
   expect(card.id).toBe("rail-voice-SPEAKER_00");
-  expect(card.className).toContain("rail-voice-card");
   expect(card.tabIndex).toBe(-1);
+  // Named by the card's own heading, so the name is not announced twice
+  // (delta D3), and no ring on an ordinary click inside it (delta D2).
+  expect(card.hasAttribute("aria-label")).toBe(false);
+  const nameId = card.getAttribute("aria-labelledby");
+  expect(nameId && document.getElementById(nameId)?.textContent).toBe("Voice 1");
+  expect(card.className).not.toContain("rail-voice-jumped");
   // Only the voice with no line of its own sits under the collapsed section.
   const tooShort = screen.getByText(/Too little speech to identify/).closest("details");
   expect(tooShort?.textContent).toContain("Voice 2");

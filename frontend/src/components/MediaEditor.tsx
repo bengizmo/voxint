@@ -135,6 +135,9 @@ export interface MediaEditorProps {
 }
 
 
+// The ring on a voice card the editor just jumped to (#872).
+const JUMPED_CLASS = "rail-voice-jumped";
+
 export function MediaEditor({
   mediaId,
   runId,
@@ -1882,6 +1885,11 @@ export function MediaEditor({
   const showVoiceCard = useCallback((label: string) => {
     const card = document.getElementById(voiceCardId(label));
     if (!card) return;
+    // Ring the card until focus leaves it: a plain :focus style would also
+    // ring it on any click inside the card (programmatic focus after a click
+    // does not match :focus-visible).
+    card.classList.add(JUMPED_CLASS);
+    card.addEventListener("blur", () => card.classList.remove(JUMPED_CLASS), { once: true });
     card.scrollIntoView({
       behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
       block: "nearest",
@@ -1890,6 +1898,11 @@ export function MediaEditor({
   }, []);
   // What Start reviewing falls back to when no line shows a voice that needs you.
   const firstVoiceNeedingYou = needsYou[0] ?? null;
+  // Auto-saved "Voice N" speakers: a voice resolved to one still has no name.
+  const placeholderIds = useMemo(
+    () => new Set(speakers.filter((speaker) => speaker.placeholder).map((speaker) => speaker.id)),
+    [speakers],
+  );
   // The finish line's jump: a voice a line still shows, and only where the
   // operator can act on its card.
   const jumpVoice = writable ? (unfinished[0] ?? null) : null;
@@ -1972,7 +1985,7 @@ export function MediaEditor({
             <p aria-live="polite" aria-atomic="true">
               <strong>{progress.verified}</strong> of{" "}
               <strong>{progress.total}</strong> lines verified
-              {done ? `. ${allLinesChecked(unfinished)}` : ` · ${remaining} left`}
+              {done ? `. ${allLinesChecked(unfinished, placeholderIds)}` : ` · ${remaining} left`}
             </p>
             <span className="progress-track" aria-hidden="true">
               <span

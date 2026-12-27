@@ -470,11 +470,13 @@ two buttons appear: **Download transcript** and **Back to the library**. If a
 line still shows a voice with no name, it reads "All lines checked. 1 voice
 still has no name." instead, and a **Go to Voice 3** button (named for that
 voice) comes first. It takes you to the voice's card in the rail, so you can
-name it before you download; otherwise that line downloads as "Voice 3". If
-the voice already has a name but still waits for your check, the counter says
-it "still needs you". A voice whose lines you all gave to someone else does not
-hold up the finish, since no line or download shows it, though its card stays
-under **Needs you** until you rule on it.
+name it before you download; otherwise that line downloads as "Voice 3". A
+voice Voxint saved on its own, such as "Voice 4", still has no name. Only a
+voice whose saved name you already changed on **Speakers**, but that still
+waits for your check, makes the counter say it "still needs you". A voice whose
+lines you all gave to someone else does not hold up the finish, since no line
+or download shows it, though its card stays under **Needs you** until you rule
+on it.
 
 ![The editor with auto-advance on: a counter reading "0 of 10 lines verified", the
 Auto-advance, Split and Shortcuts buttons, a line counting the voices that

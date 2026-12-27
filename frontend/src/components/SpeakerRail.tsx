@@ -26,9 +26,9 @@ import {
   isHumanRuling,
   partition,
   suggestionName,
-  shownName,
   summary,
   voiceCardId,
+  voiceCardNameId,
   whyExplanation,
   type LabelStateShape,
 } from "../lib/speaker-bands";
@@ -363,7 +363,7 @@ function SpeakerCard({
       className={`label-card${state.paletteIndex != null ? ` spk-${state.paletteIndex}` : ""}`}
     >
       <h3>
-        {humanizeLabel(state.label)}{" "}
+        <span id={voiceCardNameId(state.label)}>{humanizeLabel(state.label)}</span>{" "}
         <span
           className={`pill ${state.resolution === "auto_enroll" ? "grounded" : "unresolved"}`}
         >
@@ -1107,16 +1107,17 @@ export function SpeakerRail({
               key={state.label}
               id={voiceCardId(state.label)}
               // The editor's "Go to" and "Start reviewing" focus this wrapper
-              // (#872): it needs a name to announce and a ring a mouse user sees.
+              // (#872). It takes its name from the card's own heading, so a
+              // screen reader does not say the name twice.
               role="group"
-              aria-label={shownName(state)}
+              aria-labelledby={voiceCardNameId(state.label)}
               ref={
                 reviewMode && index === reviewIndex ? focusCardRef : undefined
               }
               className={
                 reviewMode && index === reviewIndex
-                  ? "rail-voice-card rail-review-focus"
-                  : "rail-voice-card"
+                  ? "rail-review-focus"
+                  : undefined
               }
               tabIndex={-1}
             >

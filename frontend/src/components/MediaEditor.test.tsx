@@ -2084,6 +2084,43 @@ describe("one count of the voices that need you (#872)", () => {
     expect(screen.getByRole("link", { name: "Download transcript" }).className).toBe("btn-primary");
   });
 
+  it("says an auto-saved Voice 4 still has no name (delta D1)", () => {
+    const voice4 = {
+      ...labelState("VOICE/B", "auto_enroll", "v4", "Voice 4"),
+      displayName: "Voice 4", candidatePromptAllowed: true, candidateSpeakerId: "bob",
+    };
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio"
+      segments={[
+        line(0, "VOICE/A", "Alice", 1, { verified: true }),
+        line(1, "VOICE/B", "Voice 4", 9, { verified: true }),
+      ]}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 20 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim"
+      initialProgress={{ verified: 2, total: 2 }}
+      speakers={[...roster, { id: "v4", displayName: "Voice 4", placeholder: true }]}
+      labelStates={[states[0], voice4]} claimCsrf="claim-csrf"
+    />);
+    expect(screen.getByText(/All lines checked\. 1 voice still has no name\./)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Go to Voice 4" })).toBeTruthy();
+  });
+
+  it("rings the card it jumped to only until focus leaves it (delta D2)", () => {
+    render2(true);
+    const card = document.createElement("div");
+    card.id = "rail-voice-VOICE/B";
+    card.tabIndex = -1;
+    document.body.append(card);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Go to Voice 2" }));
+      expect(card.classList.contains("rail-voice-jumped")).toBe(true);
+      fireEvent.blur(card);
+      expect(card.classList.contains("rail-voice-jumped")).toBe(false);
+    } finally {
+      card.remove();
+    }
+  });
+
   it("keeps the plain finish when every voice has a name", () => {
     render(<MediaEditor
       mediaId="media" runId="run" mediaUrl="/audio"

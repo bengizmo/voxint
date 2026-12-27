@@ -21,14 +21,16 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   counter reads "All lines checked. 1 voice still has no name." and a **Go to
   Voice 3** button takes you to its card, where before it said "You have
   checked every line." while that line downloaded as "Voice 3". A voice whose
-  lines you all gave to someone else does not hold up the finish, and a
-  waiting voice that already has a name "still needs you". The card you jump
-  to is outlined and announced by its name. A read-only view shows no jump.
+  lines you all gave to someone else does not hold up the finish. A voice
+  Voxint saved on its own as "Voice 4" still counts as having no name; only a
+  waiting voice whose saved name you changed on Speakers "still needs you".
+  The card you jump to is outlined until you move on and is announced by its
+  name. A read-only view shows no jump.
 - **Home and Speakers say what their voice counts mean** (#872). Home's
   "voices without a name" counts each recording waiting for review on its own,
   so one person in two recordings counts twice; its note now says so ("a
-  voice in two recordings counts twice"). The Speakers group that lists each saved voice once is
-  now headed **Saved voices waiting for a name**.
+  voice in two recordings counts twice"). The Speakers group that lists each
+  saved voice once is now headed **Saved voices waiting for a name**.
 - **A line you edited now says how to split it** (#872). Split mode used to
   answer "this segment has an operator correction; clear it to split", with no
   way to clear it short of emptying the box and saving. It now says that Split

@@ -198,6 +198,11 @@ export function voiceCardId(label: string): string {
   return `rail-voice-${label}`;
 }
 
+/** The id of the name in that card's heading, which names the card. */
+export function voiceCardNameId(label: string): string {
+  return `rail-voice-name-${label}`;
+}
+
 export interface Headline {
   title: string;
   detail: string;
@@ -317,14 +322,21 @@ export function unfinishedVoices(
 }
 
 /** The progress line once every line is checked, given unfinishedVoices().
- *  "No name" only when none of them has one: a confirmable auto-saved voice
- *  can carry a name changed on Speakers, so then it "still needs you". */
-export function allLinesChecked(voices: readonly LabelStateShape[]): string {
+ *  A voice has no name while it is unresolved or its speaker is an auto-saved
+ *  placeholder ("Voice 4", `placeholderIds`): its line downloads as "Voice N".
+ *  When any of them has a real name (a confirmable auto-saved voice renamed on
+ *  Speakers), the line says they "still need you" instead. */
+export function allLinesChecked(
+  voices: readonly LabelStateShape[],
+  placeholderIds: ReadonlySet<string>,
+): string {
   const count = voices.length;
   if (count === 0) {
     return "You have checked every line.";
   }
-  if (voices.every((state) => state.speakerName == null)) {
+  const unnamed = (state: LabelStateShape): boolean =>
+    state.speakerName == null || (state.speakerId != null && placeholderIds.has(state.speakerId));
+  if (voices.every(unnamed)) {
     return `All lines checked. ${count} voice${count === 1 ? " still has" : "s still have"} no name.`;
   }
   return `All lines checked. ${count} voice${count === 1 ? " still needs" : "s still need"} you.`;

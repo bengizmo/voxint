@@ -87,12 +87,12 @@ function state(label: string, over: Record<string, unknown> = {}) {
     matchMargin: null, matchVoteAgreement: null, matchEligibleSeconds: 0, ...over,
   };
 }
-const alice = state("A", {
+const alice = state("SPEAKER_00", {
   displayName: "Alice", resolution: "human_assign", speakerId: "alice", speakerName: "Alice",
 });
 // Voice 2 speaks a whole line, too little for the matcher to compare.
-const voice2 = state("B", { displayName: "Voice 2", matchReason: "too_little_speech" });
-const lines = [lineAt(0, "A", "Alice"), lineAt(1, "B", "Voice 2")];
+const voice2 = state("SPEAKER_01", { displayName: "Voice 2", matchReason: "too_little_speech" });
+const lines = [lineAt(0, "SPEAKER_00", "Alice"), lineAt(1, "SPEAKER_01", "Voice 2")];
 const progress = { verified: 0, total: 2 };
 const respond = (value: unknown) => ({ json: async () => value } as Response);
 
@@ -138,7 +138,7 @@ it("keeps the banner and the real rail in step through a reassign, its undo and 
   // Reassign Voice 2's only line to Alice: Voice 2 then owns no line, so it
   // moves to Too little speech, and neither count asks for it.
   const expiresAt = new Date(Date.now() + 300_000).toISOString();
-  const reassigned = [lines[0], lineAt(1, "B", "Alice", { segmentSpeakerId: "alice" })];
+  const reassigned = [lines[0], lineAt(1, "SPEAKER_01", "Alice", { segmentSpeakerId: "alice" })];
   apiFetch
     .mockResolvedValueOnce(respond({
       segments: reassigned, progress, undo: { kind: "relabel", decisionId: "dec-1", expiresAt },
@@ -164,7 +164,7 @@ it("keeps the banner and the real rail in step through a reassign, its undo and 
   // A merge of Voice 2 into Alice, adopted the way the merge panel hands it on.
   const merged: LabelsResult = {
     labels: [alice, { ...voice2, resolution: "human_assign", speakerId: "alice", speakerName: "Alice", displayName: "Alice" }],
-    segments: [lines[0], lineAt(1, "B", "Alice")],
+    segments: [lines[0], lineAt(1, "SPEAKER_01", "Alice")],
     progress,
   };
   act(() => rail.props?.onLabelsChanged(merged));
@@ -176,7 +176,7 @@ it("keeps the banner and the real rail in step through a reassign, its undo and 
 
 it("Start reviewing reaches a voice with no line through its card", () => {
   // Voice 2 can be compared but has no line of its own (a silent voice).
-  const silent = state("B", { displayName: "Voice 2", matchDecision: "rejected", matchReason: "below_cosine" });
+  const silent = state("SPEAKER_01", { displayName: "Voice 2", matchDecision: "rejected", matchReason: "below_cosine" });
   render(<MediaEditor
     mediaId="media" runId="run" mediaUrl="/audio" segments={[lines[0]]}
     capability={{ seekEnabled: true, reasons: [], mediaDuration: 20 }}
@@ -189,5 +189,5 @@ it("Start reviewing reaches a voice with no line through its card", () => {
   fireEvent.click(screen.getByRole("button", { name: "Start reviewing" }));
   const card = screen.getByRole("group", { name: "Voice 2" });
   expect(document.activeElement).toBe(card);
-  expect(card.id).toBe("rail-voice-B");
+  expect(card.id).toBe("rail-voice-SPEAKER_01");
 });
