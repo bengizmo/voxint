@@ -51,7 +51,6 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   line, the downloads print it whole and the note goes away.
 
 ### Fixed
-
 - **Undo no longer files a recording as reviewed** (#880). After a voice
   ruling and its Undo, Media and Runs showed the recording as reviewed, the
   Runs row offered "View" instead of "Review", and the **Needs review** filter
@@ -70,6 +69,24 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   need you, in 31 lines" under "2 of 30 lines verified". It now counts lines
   the way the verified counter does. "Assigned N lines to ..." and "All lines
   with this voice (N)" count lines the same way.
+
+- **Explore finds common words and phrases** (#880). Word search skips very
+  common words such as "the", "I" and "had", so searching "the" or "I had"
+  said "No matches" even when a line said exactly that. When a search is
+  made only of such words, when a quoted phrase contains one, or when word
+  search finds nothing for two or more words, Explore now looks for the
+  exact words in that order, and says so above the results. That exact-words
+  search reads at most 2,000 matching lines and then says there are 2,000 or
+  more; add a word or a filter to narrow it. A search for several words now highlights the whole phrase,
+  such as "had one question", instead of one word of it, and the words
+  before it show in the left column, ending next to the match. Other
+  searches find the same lines in the same order as before.
+- **Explore results fit a phone and name the recording** (#880). Below 600
+  px each result is a card: the quote first, then the recording and the time,
+  with **More like this** and **Save** beside them, so nothing sits off to the
+  right of a sideways-scrolling table. At every width the source reads
+  "Council meeting · 0:15", the recording's name and minutes:seconds, instead
+  of its folder path and "15.0s". **More like this** shows times the same way.
 - **The editor counts the voices that need you one way** (#872). The line
   above the transcript, the rail's sentence and its **Needs you** heading used
   three rules, so one screen could say "1 unidentified voice", "3 voices need
