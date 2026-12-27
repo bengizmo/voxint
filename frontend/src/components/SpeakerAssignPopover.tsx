@@ -2,7 +2,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { SpeakerCombobox, type Speaker } from "./SpeakerCombobox";
-import type { SpeakerGroup } from "../lib/speaker-groups";
+import { unnamedVoiceLabel, unnamedVoiceName, type SpeakerGroup } from "../lib/speaker-groups";
+import { NameVoiceForm } from "./NameVoiceForm";
 
 export interface SpeakerAssignPopoverProps {
   anchorRect: DOMRect;
@@ -19,7 +20,12 @@ export interface SpeakerAssignPopoverProps {
   // The picker's choices under headings (audit P3); absent lists `speakers`.
   speakerGroups?: readonly SpeakerGroup<Speaker>[];
   onAssign: (speakerId: string, scope: "segment" | "label") => void;
-  onCreate: (name: string, scope: "segment" | "label") => Promise<boolean>;
+  // Absent when a new name can't save this voice as a new person (it has no
+  // voice sample, #880): the menu then offers no Create row.
+  onCreate?: (name: string, scope: "segment" | "label") => Promise<boolean>;
+  // One of this recording's unnamed voices, picked from the menu (#880): name
+  // it, then give it the scope's lines. True when the name was saved.
+  onNameVoice?: (label: string, name: string, scope: "segment" | "label") => Promise<boolean>;
   onReset: (scope: "segment" | "label") => void;
   onRename: (newName: string) => void;
   onClose: () => void;
@@ -97,6 +103,7 @@ export function SpeakerAssignPopover({
   speakerGroups,
   onAssign,
   onCreate,
+  onNameVoice,
   onReset,
   onRename,
   onClose,
@@ -118,6 +125,8 @@ export function SpeakerAssignPopover({
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(renameFrom);
   const [creating, setCreating] = useState(false);
+  // The unnamed voice being named from the menu, or null (#880).
+  const [namingVoice, setNamingVoice] = useState<{ label: string; voice: string } | null>(null);
   // The other-recordings group starts expanded when it is the only comparison
   // on offer, collapsed under the in-recording list otherwise. null = the
   // operator has not toggled it, so the default still applies (the list can
@@ -224,6 +233,17 @@ export function SpeakerAssignPopover({
     };
   }, [onClose, anchorRect]);
 
+  // The voice being named was named or ruled meanwhile: drop its box
+  // (review M1). Not while the box's own submit is out (`creating`): its
+  // naming step takes the voice off the list first (delta D1).
+  useEffect(() => {
+    if (!namingVoice || creating) return;
+    const listed = speakerGroups?.some((group) =>
+      group.speakers.some((s) => s.id === `voice:${namingVoice.label}` && !s.unavailable),
+    );
+    if (!listed) setNamingVoice(null);
+  }, [namingVoice, speakerGroups, creating]);
+
   useEffect(() => {
     if (renaming) {
       renameRef.current?.focus();
@@ -242,22 +262,51 @@ export function SpeakerAssignPopover({
       data-speaker-label={currentLabel ?? undefined}
     >
       <style>{styles}</style>
+      {namingVoice && onNameVoice ? (
+        <NameVoiceForm
+          inputId={`${uid}-voice-name`}
+          className="sp-rename"
+          label={
+            scope === "label"
+              ? `Name ${namingVoice.voice} to give it all lines with this voice`
+              : `Name ${namingVoice.voice} to give it this line`
+          }
+          submitLabel={scope === "label" ? "Name and give these lines" : "Name and give this line"}
+          busy={disabled}
+          onSubmit={async (voiceName) => {
+            setCreating(true);
+            try {
+              const ok = await onNameVoice(namingVoice.label, voiceName, scope);
+              if (ok && mountedRef.current) onClose();
+              return ok;
+            } finally {
+              if (mountedRef.current) setCreating(false);
+            }
+          }}
+          onCancel={() => setNamingVoice(null)}
+        />
+      ) : (
       <SpeakerCombobox
         speakers={speakers}
         groups={speakerGroups}
         mode="controlled"
         value={currentSpeakerId ?? undefined}
         label="Choose speaker"
-        placeholder="Search or create speaker…"
+        placeholder={onCreate ? "Search or create speaker…" : "Search speakers…"}
         autoFocus
         dismissOnOutsidePress={false}
         disabled={busy}
         onSelect={(speakerId) => {
           if (busy) return;
+          const label = unnamedVoiceLabel(speakerId);
+          if (label != null) {
+            if (onNameVoice) setNamingVoice({ label, voice: unnamedVoiceName(speakerGroups, speakerId) });
+            return;
+          }
           onAssign(speakerId, scope);
           onClose();
         }}
-        onCreate={scope === "label" ? async (speakerName) => {
+        onCreate={scope === "label" && onCreate ? async (speakerName) => {
           if (busy) return false;
           setCreating(true);
           try {
@@ -269,6 +318,7 @@ export function SpeakerAssignPopover({
           }
         } : undefined}
       />
+      )}
       <div className="sp-actions">
         {onHearVoice && (
           <button

@@ -202,7 +202,10 @@ on its accessibility tree, only `data-*` attributes, the canvas, and network.
 ### Speaker rail (#115)
 
 Seed with `--fixture rail` (12 segments, labels S0..S5, a four-person roster
-including the auto-saved `Voice 1`). Open `/runs/<RUN_ID>` and click **Open in editor**:
+including the auto-saved `Voice 1`, seeded the way auto-enrollment writes a
+created voice, so it is a real placeholder and naming S5 renames it in place
+with no voice sample needed; a prep step that renames the labels must also
+rewrite that decision's `auto_enroll:<run>:S5` idempotency key). Open `/runs/<RUN_ID>` and click **Open in editor**:
 it claims the run and lands on `/media/<MEDIA_ID>/editor?run=…&token=…`, where
 the rail mounts as `[aria-label="Speaker rail"]`. Assert, in order:
 
@@ -229,16 +232,20 @@ the rail mounts as `[aria-label="Speaker rail"]`. Assert, in order:
   and the transcript lines for S1 now read "Blair Roster:". Repeat on S5 (the
   auto-saved path) → `POST …/labels/S5/decision`.
 - **Rulings.** `Can't tell` on S3 and `Not a person` on S4 → one decision POST each; S4's row reads "Left out".
-- **Add a new person.** On S2 open the picker (the **Name this voice (S2)**
-  button) and type a name that is not on the roster → the listbox offers a
-  `Create "<name>"` row. Choosing it fires exactly one `POST …/labels/S2/name`
-  (the shared naming route since 0.53.0; no `/enroll` POST); on this
-  seed it returns **400** ("This voice has too little clear speech to save as
-  a new person. Choose someone already named instead.": the seed's turns
-  carry no embeddings) and the rail shows that message in its
-  `[role="alert"]` without losing the card. The picker stays open with the typed
-  name kept so a retry needs no retyping; press Escape to close it. That is the
-  honest error path; do not treat it as a pass for enrollment itself.
+- **No new person without a voice sample (#880).** The rail seed's turns carry
+  no embeddings, so every voice's label state has `sampleProblem`
+  `no_samples_in_recording`. S2's card says so up front ("Voxint took no voice
+  samples from this recording. This voice can't be saved as a new person, so
+  choose someone already named, or choose Can't tell."), its picker reads
+  **Choose who this is…** (button **Choose who this voice is (S2)**), and
+  typing a name that is not on the roster offers **no** `Create "<name>"` row
+  and fires no `/name` POST. To exercise a refusal inside a card you need a
+  voice that has a sample, which the stock seeds lack: give one label's
+  `diarization_turns` rows an embedding (and `embedding_space`, clearing
+  `skip_reason`) with SQL, archive a roster speaker, then type that speaker's
+  name on that voice's card: the refusal shows
+  as a `[role="alert"]` inside that card, and the picker starts over with focus on it. The
+  integration tests own enrollment itself.
 - **Finish line.** `Can't tell` on S2 → summary "Every voice has a ruling." and
   both `Matched automatically` and `Voices you settled` are open; a `Change` button on
   a resolved row reveals the `Reassign to…` picker.

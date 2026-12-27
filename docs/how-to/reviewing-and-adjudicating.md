@@ -202,16 +202,22 @@ in more than one line, the card then moves on to its next turn, for example
 The pickers that name a voice or a line split choices into two groups:
 
 - **In this recording** lists the people this transcript already shows. In
-  the menu on a piece of a split line, it also lists this recording's voices
-  that have no name yet, such as "Voice 2 (no name yet)".
+  the **Assign speaker** menu for a whole line, the menu that opens from a
+  line's speaker name, and the menu on a piece of a split line, it lists one
+  row per voice in this recording instead: the person the voice is, or the
+  voice itself while it has no name, such as "Voice 2 (no name yet)". Someone
+  you gave only a single line or piece to stays under **Named people** there.
 - **Named people** lists everyone else on your roster that has a name.
 
 Voices Voxint saved automatically from other recordings and that still have a
 placeholder name such as "Voice 7" are left out, so a "Voice 2" in the list is
 never confused with this recording's Voice 2. Type one's exact name to find it
 anyway; it then appears under **Other recordings**. The **Assign speaker** picker under
-the edit box keeps your whole roster in order, because the **1**–**9** keys
-follow it.
+the edit box numbers its first nine choices, in the order it lists them, and
+the **1**–**9** keys pick by those numbers. Its **In this recording** group
+follows the recording's voices in the order they first speak, so giving a
+line to someone doesn't change the numbers. They change only when you rule on
+a voice, and the menu shows the new numbers.
 
 Open **Why this match?** (or **Why no match?** on a card with no candidate) for
 the reason in plain words, for example "When this recording was processed,
@@ -275,6 +281,15 @@ Use the actions on the card:
 | **Someone else…** or **Name this voice…** | This voice is a different person from your roster: a searchable speaker picker opens where you can type to filter by name, use arrow keys to navigate, and press Enter to select. Type a name that does not exist yet and choose **Create "[name]"** to add them to your roster on the fly; that keeps this voice as their sample. A note such as "Named Priya." confirms it, with **Undo** beside it. Press **Escape** to close the picker. |
 | **Not a person** | This "voice" is background noise, music, a TV, or someone you do not want in the results. Leaves it out. |
 | **Can't tell** | You genuinely cannot tell who this is. An honest ruling that settles the voice; you can change it later. |
+
+Saving a voice as a new person keeps a voice sample of it. When Voxint has no
+usable sample of a voice, the card says why before you type, for example
+"Every turn of this voice is too short to take a voice sample from." Its
+picker then reads **Choose who this is…** and offers only people already
+named. If Voxint refuses a name for any other reason, the reason shows inside
+that voice's card and the picker starts over, ready for another try. When you
+name or rule a voice with the keyboard, focus moves to the next voice that
+needs you, or to the line above the cards when none is left.
 
 ### Check automatic matches and earlier rulings
 
@@ -430,6 +445,9 @@ example "Priya (Voice 1, 4 turns)":
 3. Press **Preview merge…** to see the **exact change** Voxint will make (how
    many lines change speaker, for example "1 line changes speaker") before
    anything happens. A line that already shows that person is not counted.
+   A new name needs a voice sample from at least one of the ticked voices.
+   If none has one, the preview says so in the panel; choose someone already
+   named instead.
 4. Press **Confirm merge**.
 
 When you type a new name and one of the ticked voices is a **Voice N** that
@@ -648,10 +666,12 @@ speakers changed and need a fresh listen.
   piece. These are two changes. The **Undo** note that stays on screen is the
   piece's: it puts back the speaker the piece had before, and the voice keeps
   its new name. To change the name, rename the voice from its card. A voice
-  with too little clear speech to save as a person isn't listed. If naming
-  still fails for that reason, Voxint says so; choose someone already named
-  for the piece instead. If the name you type belongs to someone already, the
-  box closes so you can choose that person in the menu.
+  Voxint has no voice sample of can't be saved as a new person, so it isn't
+  listed. If naming still fails for that reason, Voxint says why; choose
+  someone already named for the piece instead. If the name you type belongs to
+  someone already, the box closes so you can choose that person in the menu.
+  The whole line's **Assign speaker** menu and the menu on a line's speaker
+  name work the same way, with "Name Voice 2 to give it this line".
 - **Fixing the words of a split line.** A piece's words can't be edited. Join
   the line back into one line, edit it, then split it again.
 - **A line you edited can't be split.** Split cuts a line at the words as they
@@ -744,8 +764,11 @@ press Enter to select. If you need a new speaker, type their name and choose
 **Create "[name]"** to add them to the roster on the fly.
 
 - **A whole segment:** use the **Assign speaker** picker under the edit box, or
-  press a number key **1–9** to assign the current line to the 1st–9th speaker
-  on your roster. Press **0** to reset the line to its **detected** speaker
+  press a number key **1–9** to give the current line to that numbered choice
+  in the picker. The picker shows each choice's number, and a number keeps
+  its choice for the whole session. A voice with no name yet asks for its
+  name first. A voice you ruled out keeps its number as a greyed row, such as
+  "Voice 2, can't tell", and its key only says why it does nothing. Press **0** to reset the line to its **detected** speaker
   (undo your override). Clicking the speaker name on a line (or pressing `s`)
   opens the same choice as a menu next to the line.
 - **Half of a split segment:** after you split a segment, **each part gets its

@@ -39,6 +39,7 @@ from tools.e2e_browser_lifecycle import (
 
 from tests.integration.conftest import seed_onboarded
 from voxint.adjudication.ledger import record_decision
+from voxint.adjudication.naming import is_placeholder
 from voxint.adjudication.resolver import (
     Resolution,
     adjudication_queue,
@@ -320,6 +321,9 @@ def test_seed_rail_fixture_renders_every_band(
         assert states["S5"].band is MatchBand.REVIEW
         assert states["S5"].candidate_speaker_name == "Blair Roster"
         assert states["S5"].candidate_prompt_allowed is True
+        # A real placeholder by the naming rule, so its card offers a new name.
+        voice_one = session.scalars(select(Speaker).where(Speaker.display_name == "Voice 1")).one()
+        assert is_placeholder(session, voice_one)
 
         assert any(
             entry.run_id == run_id

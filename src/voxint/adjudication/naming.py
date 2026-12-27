@@ -98,10 +98,12 @@ from voxint.speakers.roster import (
     RosterError,
     alias_ids,
     describe_name_owner,
+    describe_saved_voice,
     is_active,
     new_display_name,
     rename_speaker,
 )
+from voxint.speakers.sample_problems import voice_sample_problems
 
 SYSTEM_OPERATOR = "system:auto_enroll"
 NamingAction = Literal["noop", "assign", "rename", "enroll"]
@@ -552,8 +554,14 @@ class NamingPlan:
 
 
 class TooLittleSpeechError(NamingError):
-    """A new person can't be made from this voice: it has no usable speech.
-    The message keeps the technical cause; the console says it plainly."""
+    """A new person can't be made from this voice: it has no voice sample.
+    The message keeps the technical cause; the console says it plainly.
+    ``code`` is the voice's :mod:`voxint.speakers.sample_problems` code, the
+    real reason (#880)."""
+
+    def __init__(self, message: str, code: str = "no_sample") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class NameTakenError(NamingError):
@@ -723,7 +731,7 @@ def _label_plan(
             action, target = "assign", owner
     elif speaker is not None and is_placeholder(session, speaker):
         if not is_active(speaker):
-            raise NamingError(describe_name_owner(speaker))
+            raise NamingError(describe_saved_voice(speaker))
         action, target, placeholder = "rename", speaker, True
         old_name = speaker.display_name
         others = other_run_ids(session, run_id, speaker.id)
@@ -1117,7 +1125,8 @@ def name_label(
             effects=tuple(effects),
         )
     except NoSpeakerAudioError as exc:
-        raise TooLittleSpeechError(str(exc)) from exc
+        code = voice_sample_problems(session, run_id, gates).get(label, "no_sample")
+        raise TooLittleSpeechError(str(exc), code) from exc
     except (ClaimUnavailableError, EnrollmentError, RosterError) as exc:
         raise NamingError(str(exc).replace("\u2014", ";")) from exc
 

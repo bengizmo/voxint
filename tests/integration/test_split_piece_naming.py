@@ -149,9 +149,11 @@ def test_naming_a_voice_with_too_little_speech_says_what_to_do(
         headers=JSON,
     )
     assert resp.status_code == 400
+    # The real reason, by its code (#880): every turn was skipped as too short.
+    assert resp.json()["reason"] == "too_short"
     assert resp.json()["detail"] == (
-        "This voice has too little clear speech to save as a new person. "
-        "Choose someone already named instead."
+        "Every turn of this voice is too short to take a voice sample from. "
+        "This voice can't be saved as a new person, so choose someone already named instead."
     )
 
 
@@ -204,4 +206,9 @@ def test_only_voices_naming_refuses_carry_those_reasons_on_a_fresh_install(
         f"/review/{run}/labels/SPEAKER_03/name", data=_form(token, display_name="Dee"), headers=JSON
     )
     assert refused.status_code == 400
-    assert refused.json()["detail"].startswith("This voice has too little clear speech")
+    assert refused.json()["reason"] == "too_short"
+    # The label state said so before the name was typed (#880); the voices
+    # naming accepted carried no problem.
+    problems = {ls["label"]: ls["sampleProblem"] for ls in labels["labels"]}
+    assert problems == {"SPEAKER_00": None, "SPEAKER_01": None, "SPEAKER_02": None,
+                        "SPEAKER_03": "too_short"}

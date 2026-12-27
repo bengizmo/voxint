@@ -33,7 +33,8 @@ export const REVIEW_KEY = {
 // so it works across keyboard layouts without assuming Shift+2.
 export const SPEAKER_ALIAS = "@";
 
-// Digit-assign: 1–9 assign the focused segment to the Nth roster speaker. The bounds live
+// Digit-assign: 1–9 give the focused line to the Nth row of its "Assign
+// speaker" menu, in the order that menu lists them (#880). The bounds live
 // here so the handler's range check, the modal row, and the inline cue agree.
 export const ASSIGN_DIGIT_MIN = 1;
 export const ASSIGN_DIGIT_MAX = 9;
@@ -68,8 +69,8 @@ export function isSaveEditChord(event: {
 }
 
 export interface ShortcutCtx {
-  // Whether the run has a speaker roster yet. The digit-assign shortcut only fires when
-  // there are speakers to assign, so the cheat-sheet says so honestly rather than
+  // Whether the line menu has any choice yet. The digit-assign shortcut only fires when
+  // there is someone to assign, so the cheat-sheet says so honestly rather than
   // promising a key that would no-op on a roster-less run.
   hasRoster: boolean;
 }
@@ -96,8 +97,8 @@ export const REVIEW_SHORTCUTS: readonly ReviewShortcut[] = [
     keys: `${ASSIGN_DIGIT_MIN} – ${ASSIGN_DIGIT_MAX}`,
     desc: ({ hasRoster }) =>
       hasRoster
-        ? "Assign this line to the 1st–9th speaker"
-        : "Assign this line to a speaker (no speakers in this recording yet)",
+        ? "Give this line to choice 1–9 in its Assign speaker menu, which shows each number. A voice with no name yet asks for one first"
+        : "Give this line to a speaker (nobody to choose yet)",
   },
   { keys: `${REVIEW_KEY.speaker} / ${SPEAKER_ALIAS}`, desc: "Open the speaker menu for this line" },
   { keys: REVIEW_KEY.resetSpeaker, desc: "Reset this line to its detected speaker" },

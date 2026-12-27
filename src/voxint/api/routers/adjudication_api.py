@@ -70,6 +70,7 @@ from voxint.adjudication.merge import (
     MergeError,
     MergeNamingChanged,
     apply_merge,
+    check_new_person_sample,
     lines_moved,
     plan_merge_naming,
     preview_merge,
@@ -269,6 +270,10 @@ from voxint.export.service import (
 from voxint.speakers.matching import gates_from_settings
 from voxint.speakers.roster import is_active as roster_is_active
 from voxint.speakers.roster import new_display_name
+from voxint.speakers.sample_problems import (
+    naming_refusal_text,
+    voice_sample_problems,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -282,13 +287,6 @@ router = APIRouter(dependencies=[Depends(require_onboarded)])
 # loop and prompt a re-claim; a state conflict shows an inline reason and keeps
 # the claim. The value is opaque; only presence + "claim" matters to the client.
 _CLAIM_CONFLICT_HEADERS = {"X-Voxint-Conflict": "claim"}
-
-# Why a voice can't be named as a new person, in the console's words (#872):
-# naming needs a voice sample, and short or overlapped turns give none.
-TOO_LITTLE_SPEECH_REASON = (
-    "This voice has too little clear speech to save as a new person. "
-    "Choose someone already named instead."
-)
 
 # Why an edited line can't be split, in the console's words (#872). Split cuts
 # at the stored word timings, which match the words as first heard; an edit's
@@ -440,13 +438,16 @@ def _label_state_shape(
     names: VoiceNames,
     heard_name: dict[str, Any] | None = None,
     suggestion_from: str | None = None,
+    sample_problem: str | None = None,
 ) -> dict[str, Any]:
     """One label's island/JSON shape (camelCase, matching the frontend SpeakerRail).
 
     ``displayName`` is the name the transcript shows, qualifier included;
     ``displayQualifier`` repeats the qualifier alone so a card can style it.
     ``suggestion_from`` names the recording an unnamed suggested match was
-    saved from (#872, :func:`unnamed_suggestion_sources`).
+    saved from (#872, :func:`unnamed_suggestion_sources`). ``sample_problem``
+    is why the voice has no voice sample to save as a new person, or None
+    when it has one (#880, :func:`voice_sample_problems`).
     """
     return {
         "label": s.label,
@@ -475,6 +476,7 @@ def _label_state_shape(
         "matchEligibleSeconds": s.match_eligible_seconds,
         "heardName": heard_name,
         "displayQualifier": names.label_qualifier(s),
+        "sampleProblem": sample_problem,
     }
 
 
@@ -498,11 +500,13 @@ def _labels_response(
     names = run_voice_names(session, run.id, states=states)
     heard = heard_name_payloads(session, run, states, settings, lines, names)
     sources = unnamed_suggestion_sources(session, run, states)
+    problems = voice_sample_problems(session, run.id, gates_from_settings(settings))
     payload: dict[str, Any] = {
         "labels": [
             _label_state_shape(
                 s, names, heard.get(s.label),
                 sources.get(s.candidate_speaker_id) if s.candidate_speaker_id else None,
+                problems.get(s.label),
             )
             for s in states
         ],
@@ -835,6 +839,12 @@ def merge_preview(
             if display_name is not None
             else None
         )
+        if display_name is not None and naming is None:
+            # A brand-new person needs a voice sample: refuse here, as the
+            # apply would, so Confirm never promises a merge it can't make.
+            check_new_person_sample(
+                session, run_id, labels, gates_from_settings(request.app.state.settings)
+            )
     except MergeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     settings: Settings = request.app.state.settings
@@ -1696,9 +1706,12 @@ def _naming_error(exc: NamingError, settings: Settings) -> Response:
             status_code=409,
             headers=_NAMING_CONFLICT_HEADERS,
         )
-    body: dict[str, Any] = {
-        "detail": TOO_LITTLE_SPEECH_REASON if isinstance(exc, TooLittleSpeechError) else str(exc)
-    }
+    body: dict[str, Any] = {"detail": str(exc)}
+    if isinstance(exc, TooLittleSpeechError):
+        # The voice has no voice sample to save (#880): its real reason, in
+        # the console's words, and the code the card note uses.
+        body["detail"] = naming_refusal_text(exc.code)
+        body["reason"] = exc.code
     if isinstance(exc, NameTakenError):
         body["nameTaken"] = {"speakerId": str(exc.speaker_id), "name": exc.name}
     return JSONResponse(body, status_code=400)
