@@ -6,6 +6,7 @@ import {
   type AnnotationShape,
   type AnnotationTagShape,
 } from "../lib/annotations";
+import { isStackedEditor } from "../lib/stacked-layout";
 import { createVoiceSamplePlayer, type VoiceSamplePlayer } from "../lib/voice-sample";
 import { ApiError, apiFetch } from "../lib/api-client";
 import {
@@ -145,13 +146,6 @@ export interface MediaEditorProps {
 
 // The ring on a voice card the editor just jumped to (#872).
 const JUMPED_CLASS = "rail-voice-jumped";
-
-// Where .me-layout stacks into one column and puts the speaker rail above the
-// transcript (base.html; tests/unit/test_phone_layouts.py pins the pair, #880).
-const STACKED_EDITOR_QUERY = "(max-width: 48rem)";
-function isStackedEditor(): boolean {
-  return window.matchMedia?.(STACKED_EDITOR_QUERY).matches ?? false;
-}
 
 // Why a split line takes no whole-line speaker.
 const SPLIT_LINE_ASSIGN_TEXT =

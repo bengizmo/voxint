@@ -96,8 +96,8 @@ def test_stacked_editor_puts_the_voice_cards_above_the_transcript() -> None:
     assert ".me-layout { grid-template-columns: 1fr; }" in stacked.group(1)
     assert ".me-layout > .lib-sidebar:has(#rail-needs-you) { order: -1; }" in stacked.group(1)
     components = Path(__file__).resolve().parents[2] / "frontend/src/components"
-    editor = (components / "MediaEditor.tsx").read_text()
-    assert 'const STACKED_EDITOR_QUERY = "(max-width: 48rem)";' in editor
+    stacked_query = (components.parent / "lib/stacked-layout.ts").read_text()
+    assert 'export const STACKED_EDITOR_QUERY = "(max-width: 48rem)";' in stacked_query
     # The rule targets the rail's root class and its "needs you" heading id.
     rail = (components / "SpeakerRail.tsx").read_text()
     assert 'className="lib-sidebar"' in rail

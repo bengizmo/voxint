@@ -838,6 +838,33 @@ describe("refusals show in the card that caused them (#880)", () => {
       expect(document.activeElement?.classList.contains("rail-summary")).toBe(true),
     );
   });
+
+  it("on a phone, focuses the summary without scrolling down to it (#880 delta D1)", async () => {
+    // Stacked, the rail drops below the transcript once no voice needs you.
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 48rem)", media: query,
+      addEventListener: () => {}, removeEventListener: () => {},
+    }));
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    try {
+      const ruled = labels.map((s) => ({ ...s, resolution: "human_unknown" }));
+      vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({ ...data, labels: ruled }));
+      setup();
+      const cantTell = screen.getAllByRole("button", { name: "Can't tell" })[0];
+      cantTell.focus();
+      fireEvent.click(cantTell);
+      await waitFor(() =>
+        expect(document.activeElement?.classList.contains("rail-summary")).toBe(true),
+      );
+      const call = focus.mock.calls[focus.mock.contexts.findIndex(
+        (el) => (el as HTMLElement).classList?.contains("rail-summary"),
+      )];
+      expect(call?.[0]).toEqual({ preventScroll: true });
+    } finally {
+      focus.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("a voice with no voice sample (#880)", () => {

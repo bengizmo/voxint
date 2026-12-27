@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { isStackedEditor } from "../lib/stacked-layout";
 import { ApiError, apiFetch } from "../lib/api-client";
 import type { WordMarkUndo } from "../lib/word-marks";
 import type { WriteGuard } from "../lib/editor-mutations";
@@ -1163,6 +1164,14 @@ export function SpeakerRail({
     if (active && active !== document.body && active.isConnected) return;
     const next = groups.needsYou[Math.min(pending.index, groups.needsYou.length - 1)];
     const target = next ? document.getElementById(voiceCardId(next.label)) : summaryRef.current;
+    if (!next && isStackedEditor()) {
+      // Stacked, the rail drops below the transcript once no voice needs
+      // naming: focus its summary without the long scroll down, and show the
+      // top of the editor instead (#880 delta D1).
+      target?.focus({ preventScroll: true });
+      target?.closest(".me-layout")?.scrollIntoView({ block: "start" });
+      return;
+    }
     target?.focus({ preventScroll: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [labelStates]);
