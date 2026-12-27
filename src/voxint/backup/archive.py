@@ -116,6 +116,8 @@ class ArchiveWriter:
         self._finished = False
 
     def __enter__(self) -> "ArchiveWriter":
+        if self._fd is not None:  # already opened by open_archive()
+            return self
         self._fd = open_private(self.partial_path)
         try:
             _write_all(self._fd, b"\0" * BLOCK)  # placeholder, rewritten by finish()
@@ -170,6 +172,26 @@ class ArchiveWriter:
     def __exit__(self, *exc: object) -> None:
         if not self._finished:
             self._abort()
+
+
+#: How many fresh names to try when another backup takes each one first.
+NAME_ATTEMPTS = 20
+
+
+def open_archive(directory: Path, stem: str) -> ArchiveWriter:
+    """An opened :class:`ArchiveWriter` on a name no other backup holds.
+
+    :func:`unique_path` only looks; two backups started in the same second can
+    pick the same name, and the exclusive open then fails for one of them. That
+    one picks again instead of failing.
+    """
+    for _ in range(NAME_ATTEMPTS):
+        writer = ArchiveWriter(unique_path(directory, stem))
+        try:
+            return writer.__enter__()
+        except FileExistsError:
+            continue
+    raise Failed(f"Could not find a free file name for the backup in {directory}.")
 
 
 @dataclass(frozen=True)

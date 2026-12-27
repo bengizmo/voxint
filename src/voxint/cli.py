@@ -45,7 +45,7 @@ def _engine_or_report(
     the multi-minute OS default). Returns ``(engine, 0)`` or ``(None, 2)``.
     """
     from voxint.config import SettingsError, get_settings
-    from voxint.db.session import build_engine
+    from voxint.db.session import APPLICATION_NAME, build_engine
 
     try:
         if connect_timeout is None:
@@ -56,7 +56,10 @@ def _engine_or_report(
             create_engine(
                 get_settings().database_url,
                 pool_pre_ping=True,
-                connect_args={"connect_timeout": connect_timeout},
+                connect_args={
+                    "connect_timeout": connect_timeout,
+                    "application_name": APPLICATION_NAME,
+                },
             ),
             0,
         )
@@ -2797,36 +2800,19 @@ def _backup(args: argparse.Namespace) -> int:
         "the voice library, and your settings."
     )
     print(_BACKUP_LEAVES_OUT)
+    if result.left_out_schemas:
+        print(
+            "Also not in the backup: the database's other schemas "
+            f"({', '.join(result.left_out_schemas)}), which Voxint does not use."
+        )
     print("The file includes any API keys saved in Settings, so keep it private.")
     return 0
-
-
-class _CeleryQueue:
-    """The Celery broker for ``voxint restore``: reachable first, purged later.
-
-    Purging drops queued messages, which name runs in the database being
-    replaced. In-flight (unacknowledged) messages are not removed; stage claims
-    make a stale delivery a no-op, and the recovery sweep republishes what is
-    QUEUED.
-    """
-
-    def check(self) -> None:
-        from voxint.worker.app import app
-
-        with app.connection_for_write() as conn:
-            conn.ensure_connection(max_retries=1)
-
-    def purge(self) -> None:
-        from voxint.worker.app import app
-
-        with app.connection_for_write() as conn:
-            conn.ensure_connection(max_retries=1)
-            app.control.purge(connection=conn)
 
 
 def _restore(args: argparse.Namespace) -> int:
     """``voxint restore FILE [--replace]``: replace the database from a backup (#872)."""
     import voxint
+    from voxint.backup import queue as backup_queue
     from voxint.backup.checks import find_alembic_root
     from voxint.backup.commands import commands_for
     from voxint.backup.errors import BackupError, Refused
@@ -2861,7 +2847,7 @@ def _restore(args: argparse.Namespace) -> int:
                 media_root=settings.media_root,
                 alembic_root=root,
                 install_kind=kind,
-                queue=_CeleryQueue(),
+                queue=backup_queue.CeleryQueue(),
                 migrate=migrate,
                 reporter=reporter,
             )
@@ -2889,13 +2875,13 @@ def _restore(args: argparse.Namespace) -> int:
             f"The data that was here before is saved in {result.safety_backup}.\n"
             "Keep that file until you are sure the restore is right."
         )
-    if result.missing_recordings:
+    if result.report_complete and result.missing_recordings:
         print(
             f"{result.missing_recordings} of {result.recordings} recordings point to files "
             "that are not in your media folder yet.\nCopy your media folder from the old "
             "computer to bring them back."
         )
-    if result.voices_without_sample:
+    if result.report_complete and result.voices_without_sample:
         n = result.voices_without_sample
         print(
             f"{n} {'voice has' if n == 1 else 'voices have'} no sample to play until the "

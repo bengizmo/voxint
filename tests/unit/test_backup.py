@@ -302,11 +302,13 @@ def test_revision_gate_refuses_an_unknown_revision() -> None:
 
 
 def test_prelude_and_postlude_sql() -> None:
-    prelude = prelude_sql()
+    prelude = prelude_sql("n")
     assert BUSY_MARKER in prelude and CLEAR_MARKER in prelude
     assert "lock_timeout = '10s'" in prelude
     assert "deptype = 'e'" in prelude  # extension members (pgvector) are kept
-    post = postlude_sql(_manifest(DumpPart(bytes=1, sha256="a" * 64), alembic_revision="00'75"))
+    post = postlude_sql(
+        _manifest(DumpPart(bytes=1, sha256="a" * 64), alembic_revision="00'75"), "n"
+    )
     assert COUNT_MARKER in post
     assert "version_num = '00''75'" in post  # quoted, never interpolated raw
     assert 'public."media_items"' in post and "IF n <> 3 THEN" in post

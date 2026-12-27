@@ -12,15 +12,25 @@ and replays the dump inside ONE transaction: the prelude clears ``public``,
 restored counts against the manifest, and only then is ``COMMIT`` sent. If
 anything fails before that, the transaction never commits and the database is
 as it was. Database updates (``alembic upgrade head``) run after the commit.
+
+Once COMMIT may have been sent, Ctrl-C and SIGTERM wait until the outcome is
+known, and the outcome comes from the database itself: psql reports the
+transaction's id when it starts and again when the final checks pass, and
+after any failure restore asks the server for that transaction's status
+(``pg_xact_status``). Restore never says "unchanged" about a transaction the
+server may have committed.
 """
 
 import errno
 import os
+import re
+import secrets
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
@@ -40,8 +50,8 @@ from voxint.backup.archive import (
     ArchiveWriter,
     ensure_private_dir,
     extract_dump,
+    open_archive,
     read_archive,
-    unique_path,
 )
 from voxint.backup.checks import ExistingData, human_bytes
 from voxint.backup.commands import commands_for
@@ -53,6 +63,10 @@ from voxint.backup.pgtools import PgTarget, Tool, require_tools, target_from_url
 DUMP_LOCK_WAIT = "30s"
 #: Seconds between progress lines on a terminal.
 PROGRESS_SECONDS = 2.0
+#: How long restore waits for the server to settle a transaction's outcome
+#: (a statement still finishing, a server coming back) before it says it
+#: cannot tell.
+RESOLVE_SECONDS = 30.0
 
 
 class JobQueue(Protocol):
@@ -60,6 +74,9 @@ class JobQueue(Protocol):
 
     def check(self) -> None:
         """Raise if the broker cannot be reached."""
+
+    def running_workers(self) -> list[str]:
+        """The names of Voxint workers that answer a ping (a running Voxint)."""
 
     def purge(self) -> None:
         """Drop the queued messages (they name runs in the database being replaced)."""
@@ -121,18 +138,34 @@ def _connect(engine: Engine) -> Iterator[Connection]:
 
 
 def _stamp(now: datetime | None = None) -> str:
-    return (now or datetime.now(UTC)).astimezone().strftime("%Y-%m-%d-%H%M%S")
+    """The time in file names: UTC, and labelled so."""
+    return (now or datetime.now(UTC)).astimezone(UTC).strftime("%Y-%m-%d-%H%M%S-utc")
 
 
-def _tail(fh: IO[bytes], limit: int = 600) -> str:
+def _read_all(fh: IO[bytes]) -> str:
     fh.seek(0)
-    data = fh.read().decode("utf-8", errors="replace").strip()
-    lines = [line for line in data.splitlines() if line.strip()]
+    return fh.read().decode("utf-8", errors="replace")
+
+
+#: Error lines worth showing. CONTEXT, DETAIL and LINE quote the statement or
+#: the row being loaded, which can hold a saved API key, so they never show.
+_SHOWN = re.compile(r"(^|\s)(ERROR|FATAL|PANIC|HINT):|^pg_(restore|dump): error:")
+
+
+def error_lines(stderr: str, limit: int = 600) -> str:
+    """The last few error lines from a tool, without quoted data."""
+    lines = [
+        line.strip()
+        for line in stderr.splitlines()
+        if _SHOWN.search(line.strip())
+        and checks.STARTED_MARKER not in line
+        and checks.VERIFIED_MARKER not in line
+    ]
     return "\n".join(lines[-3:])[-limit:]
 
 
 def _details(tool: str, err: IO[bytes]) -> str:
-    tail = _tail(err)
+    tail = error_lines(_read_all(err))
     return f"\nDetails from {tool}:\n{tail}" if tail else ""
 
 
@@ -140,6 +173,35 @@ def _kill(proc: "subprocess.Popen[bytes]") -> None:
     if proc.poll() is None:
         proc.kill()
     proc.wait()
+
+
+class SignalDeferral:
+    """Hold Ctrl-C and SIGTERM while COMMIT may be in flight.
+
+    Inside the block both signals are recorded in :attr:`received` instead of
+    interrupting; the previous handlers come back when it ends. Off the main
+    thread signals cannot be handled here, so it does nothing there.
+    """
+
+    def __init__(self) -> None:
+        self.received: int | None = None
+        self._saved: dict[int, object] = {}
+
+    def _record(self, signum: int, frame: object) -> None:
+        if self.received is None:
+            self.received = signum
+
+    def __enter__(self) -> "SignalDeferral":
+        if not self._saved and threading.current_thread() is threading.main_thread():
+            for signum in (signal.SIGINT, signal.SIGTERM):
+                self._saved[signum] = signal.signal(signum, self._record)
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        for signum, handler in self._saved.items():
+            # None means a handler set outside Python; the default is closest.
+            signal.signal(signum, signal.SIG_DFL if handler is None else handler)  # type: ignore[arg-type]
+        self._saved.clear()
 
 
 @contextmanager
@@ -171,10 +233,20 @@ class SourceInfo:
     size: int
     counts: dict[str, int]
     embedding_spaces: dict[str, int]
+    other_schemas: tuple[str, ...] = ()
 
     @property
     def server_major(self) -> int:
         return self.server_version_num // 10000
+
+
+#: Schemas other than Voxint's ``public`` and the system's own. Voxint never
+#: makes any; a backup leaves them out, and restore never touches them.
+OTHER_SCHEMAS_SQL = (
+    "SELECT nspname FROM pg_catalog.pg_namespace"
+    " WHERE nspname NOT IN ('public', 'pg_catalog', 'information_schema')"
+    " AND nspname !~ '^pg_(toast|temp_)' ORDER BY nspname"
+)
 
 
 def _read_source(conn: Connection) -> SourceInfo:
@@ -220,6 +292,7 @@ def _read_source(conn: Connection) -> SourceInfo:
         size=int(conn.execute(text("SELECT pg_database_size(current_database())")).scalar_one()),
         counts=checks.table_counts(conn),
         embedding_spaces=spaces,
+        other_schemas=tuple(str(n) for (n,) in conn.execute(text(OTHER_SCHEMAS_SQL))),
     )
 
 
@@ -228,10 +301,21 @@ class BackupResult:
     path: Path
     size: int
     manifest: Manifest
+    left_out_schemas: tuple[str, ...] = ()
+
+
+def _schema_pattern(name: str) -> str:
+    """A pg_dump pattern that matches exactly ``name`` (quotes stop wildcards)."""
+    return '"' + name.replace('"', '""') + '"'
 
 
 def _stream_dump(
-    tool: Tool, target: PgTarget, snapshot: str, writer: ArchiveWriter, reporter: Reporter
+    tool: Tool,
+    target: PgTarget,
+    snapshot: str,
+    writer: ArchiveWriter,
+    reporter: Reporter,
+    left_out: tuple[str, ...] = (),
 ) -> None:
     args = [
         tool.path,
@@ -241,6 +325,7 @@ def _stream_dump(
         "--no-privileges",
         f"--lock-wait-timeout={DUMP_LOCK_WAIT}",
         f"--snapshot={snapshot}",
+        *(f"--exclude-schema={_schema_pattern(n)}" for n in left_out),
         "--dbname",
         target.conninfo,
     ]
@@ -320,7 +405,6 @@ def create_backup(
                     free=shutil.disk_usage(output_dir).free,
                     where=f"the backups folder ({output_dir})",
                 )
-                path = unique_path(output_dir, f"{stem}-{_stamp()}")
                 reporter.stage(f"Saving the database (about {human_bytes(info.size)})...")
                 created_at = datetime.now(UTC).isoformat(timespec="seconds")
 
@@ -343,8 +427,8 @@ def create_backup(
                     )
 
                 try:
-                    with ArchiveWriter(path) as writer:
-                        _stream_dump(tool, target, snapshot, writer, reporter)
+                    with open_archive(output_dir, f"{stem}-{_stamp()}") as writer:
+                        _stream_dump(tool, target, snapshot, writer, reporter, info.other_schemas)
                         final = writer.finish(build)
                 except OSError as exc:
                     if exc.errno == errno.ENOSPC:
@@ -360,7 +444,12 @@ def create_backup(
         engine.dispose()
     reporter.stage("Checking the file...")
     manifest = verify_archive(final)
-    return BackupResult(path=final, size=final.stat().st_size, manifest=manifest)
+    return BackupResult(
+        path=final,
+        size=final.stat().st_size,
+        manifest=manifest,
+        left_out_schemas=info.other_schemas,
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -371,9 +460,10 @@ class TargetInfo:
     server_version_num: int
     size: int
     existing: ExistingData
-    others: int
+    others: list[str]
     has_vector: bool
     datcollate: str
+    datcollversion: str | None = None
 
     @property
     def server_major(self) -> int:
@@ -389,6 +479,12 @@ def _tutorial_markers() -> tuple[str, str]:
 
 def _read_target(conn: Connection) -> TargetInfo:
     source_path, space = _tutorial_markers()
+    collate, collversion = conn.execute(
+        text(
+            "SELECT datcollate, datcollversion FROM pg_catalog.pg_database"
+            " WHERE datname = current_database()"
+        )
+    ).one()
     return TargetInfo(
         server_version_num=int(conn.execute(text("SHOW server_version_num")).scalar_one()),
         size=int(conn.execute(text("SELECT pg_database_size(current_database())")).scalar_one()),
@@ -403,20 +499,46 @@ def _read_target(conn: Connection) -> TargetInfo:
                 )
             ).scalar()
         ),
-        datcollate=str(
-            conn.execute(
-                text(
-                    "SELECT datcollate FROM pg_catalog.pg_database"
-                    " WHERE datname = current_database()"
-                )
-            ).scalar_one()
-        ),
+        datcollate=str(collate),
+        datcollversion=None if collversion is None else str(collversion),
     )
 
 
 def _stop_instructions(install_kind: str) -> str:
     steps = commands_for(install_kind).stop
     return "\n".join(f"  {s}" for s in steps)
+
+
+def _sessions_message(names: list[str], install_kind: str) -> str:
+    message = checks.describe_sessions(names)
+    if any(n in (checks.VOXINT_APPLICATION_NAME, "") for n in names):
+        return message + ", then run the restore again:\n" + _stop_instructions(install_kind)
+    return message + ", then run the restore again."
+
+
+def collation_warnings(
+    manifest: Manifest, datcollate: str, datcollversion: str | None
+) -> list[str]:
+    """A note when text may sort differently here: another locale, or the same
+    locale from another version of the system's sorting library."""
+    if manifest.datcollate != datcollate:
+        return [
+            f"The backup's text sorting setting ({manifest.datcollate}) differs from "
+            f"this database's ({datcollate}). Lists may sort a little differently; "
+            "nothing is lost."
+        ]
+    if (
+        manifest.datcollversion is not None
+        and datcollversion is not None
+        and manifest.datcollversion != datcollversion
+    ):
+        return [
+            f"The backup comes from a system whose text sorting rules are version "
+            f"{manifest.datcollversion}; this one uses version {datcollversion}. "
+            "Restore rebuilt every index for this system, so nothing is broken, but "
+            "lists may sort a little differently."
+        ]
+    return []
 
 
 @dataclass
@@ -427,6 +549,8 @@ class RestoreResult:
     recordings: int = 0
     missing_recordings: int = 0
     voices_without_sample: int = 0
+    #: False when the file check after the restore could not finish.
+    report_complete: bool = True
     warnings: list[str] = field(default_factory=list)
 
 
@@ -439,6 +563,33 @@ def _toc(tool: Tool, dump: Path) -> str:
     return proc.stdout.decode("utf-8", errors="replace")
 
 
+def _restore_args(tool: Tool, dump: Path) -> list[str]:
+    return [tool.path, "--file=-", "--no-owner", "--no-privileges", str(dump)]
+
+
+def _scan_sql(tool: Tool, target: PgTarget, dump: Path) -> None:
+    """Read the SQL the restore will run, and refuse what a backup never holds."""
+    with tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(
+            _restore_args(tool, dump),
+            stdout=subprocess.PIPE,
+            stderr=err,
+            env=target.env(),
+            start_new_session=True,
+        )
+        assert proc.stdout is not None
+        try:
+            checks.scan_restore_sql(iter(lambda: proc.stdout.read(CHUNK), b""))  # type: ignore[union-attr]
+            rc = proc.wait()
+        except BaseException:
+            _kill(proc)
+            raise
+        finally:
+            proc.stdout.close()
+    if rc != 0:
+        raise Refused("The database part of this backup cannot be read, so nothing was changed.")
+
+
 def _write(stdin: IO[bytes], data: bytes) -> bool:
     """Write to psql; False if it has already stopped (it reported an error)."""
     try:
@@ -449,7 +600,98 @@ def _write(stdin: IO[bytes], data: bytes) -> bool:
     return True
 
 
+def read_markers(stderr: str, nonce: str) -> tuple[int | None, bool]:
+    """``(transaction id, checks passed)`` from psql's output for this restore.
+
+    The id comes from the prelude's first statement. "Checks passed" is true
+    only when the postlude reported the same id: its checks then ran to the end
+    inside the prelude's transaction, and only COMMIT followed.
+    """
+    started = re.search(rf"{checks.STARTED_MARKER} {re.escape(nonce)} (\d+)", stderr)
+    if started is None:
+        return None, False
+    xact = int(started.group(1))
+    verified = re.search(rf"{checks.VERIFIED_MARKER} {re.escape(nonce)} (\d+)", stderr)
+    return xact, verified is not None and int(verified.group(1)) == xact
+
+
+class XactLookup(Protocol):
+    """Asks the server what became of the restore's transaction."""
+
+    def status(self, xact: int) -> str:
+        """``"committed"``, ``"aborted"`` or ``"unknown"`` (waits a while first)."""
+
+    def stop_backend(self, application_name: str) -> None:
+        """End the server session psql left behind (before COMMIT only)."""
+
+
+class DatabaseXactLookup:
+    def __init__(self, database_url: str, wait_seconds: float = RESOLVE_SECONDS) -> None:
+        self.database_url = database_url
+        self.wait_seconds = wait_seconds
+
+    def _query(self, sql: str, params: dict[str, object]) -> object:
+        engine = create_engine(
+            self.database_url, poolclass=NullPool, connect_args={"connect_timeout": 5}
+        )
+        try:
+            with engine.connect() as conn:
+                return conn.execute(text(sql), params).scalar()
+        finally:
+            engine.dispose()
+
+    def status(self, xact: int) -> str:
+        deadline = time.monotonic() + self.wait_seconds
+        while True:
+            try:
+                found = self._query(
+                    "SELECT pg_catalog.pg_xact_status(CAST(:x AS text)::xid8)", {"x": str(xact)}
+                )
+            except Exception:
+                found = None  # the server is not back yet
+            if found in ("committed", "aborted"):
+                return str(found)
+            if time.monotonic() >= deadline:
+                return "unknown"
+            time.sleep(1.0)
+
+    def stop_backend(self, application_name: str) -> None:
+        with suppress(Exception):
+            self._query(
+                "SELECT count(pg_catalog.pg_terminate_backend(pid))"
+                " FROM pg_catalog.pg_stat_activity"
+                " WHERE datname = current_database() AND application_name = :a",
+                {"a": application_name},
+            )
+
+
 _ROLLED_BACK = "The restore failed and was rolled back. Your data is unchanged."
+
+
+@dataclass(frozen=True)
+class ReplayOutcome:
+    """A replay that committed. ``interrupted`` is set when Ctrl-C or SIGTERM
+    arrived while the outcome was being settled."""
+
+    interrupted: bool
+
+
+def _not_finished(restore_command: str) -> str:
+    return (
+        "Voxint cannot tell whether the restore was saved: the database did not "
+        "answer in time. Do not start Voxint yet. Once the database is running "
+        "again, run the same restore command again with --replace:\n"
+        f"  {restore_command}\n"
+        "That replaces the data from the same file, whichever way this one ended."
+    )
+
+
+_PARTIAL = (
+    "The restore stopped part way, and part of it was saved: the backup file "
+    "ended the database transaction itself, which a Voxint backup never does. "
+    "Do not start Voxint. To put your data back, restore a backup you made "
+    "yourself (the safety backup, if one is named below) with --replace."
+)
 
 
 def _replay(
@@ -457,10 +699,14 @@ def _replay(
     target: PgTarget,
     dump: Path,
     manifest: Manifest,
-    reporter: Reporter,
     install_kind: str,
-) -> None:
-    """The one transaction. Returns only once COMMIT has succeeded."""
+    lookup: XactLookup,
+    restore_command: str,
+) -> ReplayOutcome:
+    """The one transaction. Returns only once the server has committed it."""
+    nonce = secrets.token_hex(8)
+    application_name = f"voxint-restore-{nonce}"
+    env = target.env({"PGAPPNAME": application_name, "PGCLIENTENCODING": "UTF8"})
     psql_args = [
         tools["psql"].path,
         "--no-psqlrc",
@@ -470,25 +716,22 @@ def _replay(
         target.conninfo,
         "--file=-",
     ]
-    restore_args = [
-        tools["pg_restore"].path,
-        "--file=-",
-        "--no-owner",
-        "--no-privileges",
-        str(dump),
-    ]
     commit_sent = False
+    stream_failed = False
+    interrupted = False
+    psql_rc: int | None = None
+    deferral = SignalDeferral()
     with tempfile.TemporaryFile() as psql_err, tempfile.TemporaryFile() as restore_err:
         psql = subprocess.Popen(
             psql_args,
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=psql_err,
-            env=target.env(),
+            env=env,
             start_new_session=True,
         )
         restore = subprocess.Popen(
-            restore_args,
+            _restore_args(tools["pg_restore"], dump),
             stdout=subprocess.PIPE,
             stderr=restore_err,
             env=target.env(),
@@ -496,56 +739,101 @@ def _replay(
         )
         assert psql.stdin is not None and restore.stdout is not None
         try:
-            alive = _write(psql.stdin, b"BEGIN;\n" + checks.prelude_sql().encode())
-            while alive and (chunk := restore.stdout.read(CHUNK)):
-                alive = _write(psql.stdin, chunk)
-            if not alive:
+            try:
+                alive = _write(psql.stdin, b"BEGIN;\n" + checks.prelude_sql(nonce).encode())
+                first = True
+                while alive and (chunk := restore.stdout.read(CHUNK)):
+                    if first:
+                        chunk = checks.rewrite_lock_timeout(chunk, checks.LOCK_TIMEOUT)
+                        first = False
+                    alive = _write(psql.stdin, chunk)
+                if not alive:
+                    _kill(restore)
+                restore_rc = restore.wait()
+                if alive and restore_rc != 0:
+                    # pg_restore stopped part way. Never let psql reach COMMIT.
+                    stream_failed = True
+                    _kill(psql)
+                elif alive:
+                    # From here COMMIT may reach the server: hold signals until
+                    # the outcome is known.
+                    deferral.__enter__()
+                    commit_sent = _write(
+                        psql.stdin,
+                        b"\n" + checks.postlude_sql(manifest, nonce).encode() + b"COMMIT;\n",
+                    )
+                with suppress(BrokenPipeError):
+                    psql.stdin.close()
+                psql_rc = psql.wait()
+            except KeyboardInterrupt:
+                interrupted = True
                 _kill(restore)
-            restore_rc = restore.wait()
-            if alive and restore_rc != 0:
-                # pg_restore stopped part way. Never let psql reach COMMIT.
                 _kill(psql)
-                raise Failed(
-                    "The backup's database part could not be read to the end. "
-                    + _ROLLED_BACK
-                    + _details("pg_restore", restore_err)
-                )
-            if alive:
-                alive = _write(psql.stdin, checks.postlude_sql(manifest).encode() + b"\nCOMMIT;\n")
-                commit_sent = alive
-            with suppress(BrokenPipeError):
-                psql.stdin.close()
-            psql_rc = psql.wait()
+            finally:
+                restore.stdout.close()
+            with deferral:
+                xact, verified = read_markers(_read_all(psql_err), nonce)
+                if psql_rc == 0 and commit_sent and verified:
+                    status = "committed"
+                elif xact is None:
+                    status = "aborted"  # nothing from the backup reached the server
+                else:
+                    if not commit_sent:
+                        lookup.stop_backend(application_name)
+                    status = lookup.status(xact)
+                    if status == "unknown" and not commit_sent:
+                        # Without COMMIT the server cannot commit: the scan
+                        # refused every statement that could end the
+                        # transaction, and the server rolls back a session
+                        # that goes away.
+                        status = "aborted"
+            interrupted = interrupted or deferral.received is not None
         except BaseException:
             _kill(restore)
             _kill(psql)
+            deferral.__exit__()
             raise
-        finally:
-            restore.stdout.close()
-        if psql_rc == 0 and commit_sent:
-            return
-        detail = _tail(psql_err)
+        if status == "committed":
+            if verified:
+                return ReplayOutcome(interrupted=interrupted)
+            raise Failed(_PARTIAL)
+        if status == "unknown":
+            unknown = Interrupted if interrupted else Failed
+            raise unknown(_not_finished(restore_command))
+        # Rolled back, as the server confirmed (or nothing reached it).
+        detail = error_lines(_read_all(psql_err))
+        if interrupted:
+            raise Interrupted("Stopped. The restore was rolled back. Your data is unchanged.")
+        if stream_failed:
+            raise Failed(
+                "The backup's database part could not be read to the end. "
+                + _ROLLED_BACK
+                + _details("pg_restore", restore_err)
+            )
         if checks.BUSY_MARKER in detail or "lock timeout" in detail:
             raise Failed(
                 "Another program was still using the database, so the restore stopped. "
                 + _ROLLED_BACK
-                + "\nStop Voxint completely, then run the restore again:\n"
-                + _stop_instructions(install_kind)
+                + "\nStop Voxint and close any other program using the database, then "
+                "run the restore again:\n" + _stop_instructions(install_kind)
             )
         if checks.COUNT_MARKER in detail or checks.REVISION_MARKER in detail:
             raise Failed(
                 "The restored data did not match what the backup's manifest records, "
                 "so the backup file may be damaged. " + _ROLLED_BACK
             )
+        if checks.OUTSIDE_MARKER in detail:
+            raise Failed(
+                "The backup file tried to change parts of the database outside Voxint's "
+                "own tables, which a Voxint backup never does. " + _ROLLED_BACK
+            )
+        if checks.GUARD_MARKER in detail:
+            raise Failed(
+                "The backup file tried to end the database transaction itself, which a "
+                "Voxint backup never does. " + _ROLLED_BACK
+            )
         if psql_rc == 2:
             # psql's exit 2: the connection to the server went away.
-            if commit_sent:
-                raise Failed(
-                    "The connection to the database was lost while the restore was "
-                    "being saved, so Voxint cannot tell whether it finished. Do not "
-                    "start Voxint yet. Start the database server again, then run the "
-                    "same restore command again with --replace."
-                )
             raise Failed(
                 "The connection to the database was lost during the restore. The "
                 "database server may have stopped (for example, its disk is full). "
@@ -566,8 +854,8 @@ def _post_restore_report(conn: Connection, media_root: Path, result: RestoreResu
             )
         )
     ]
-    result.recordings = len(paths)
-    result.missing_recordings = sum(1 for p in paths if not (media_root / p).is_file())
+    recordings = len(paths)
+    missing = sum(1 for p in paths if not (media_root / p).is_file())
     samples: dict[str, bool] = {}
     for speaker_id, artifact_path in conn.execute(
         text(
@@ -582,7 +870,27 @@ def _post_restore_report(conn: Connection, media_root: Path, result: RestoreResu
     ):
         present = artifact_path is not None and (media_root / str(artifact_path)).is_file()
         samples[str(speaker_id)] = samples.get(str(speaker_id), False) or present
+    result.recordings = recordings
+    result.missing_recordings = missing
     result.voices_without_sample = sum(1 for ok in samples.values() if not ok)
+
+
+def _open_message(file: Path, exc: OSError, media_root: Path, install_kind: str) -> str:
+    message = f"Could not open {file}: {exc.strerror}."
+    if install_kind != "docker":
+        return message
+    try:
+        file.resolve().relative_to(media_root.resolve())
+        return message
+    except ValueError:
+        pass
+    line = next(t for t in commands_for(install_kind).restore if "<file>" in t)
+    return (
+        f"{message}\nInside Docker, restore can only read files in your media folder, "
+        f"which the container sees as {media_root}. Copy the backup into the backups "
+        "folder inside your media folder on this computer, then run:\n"
+        f"  {line.replace('<file>', file.stem)}"
+    )
 
 
 def restore_backup(
@@ -597,13 +905,15 @@ def restore_backup(
     queue: JobQueue,
     migrate: Callable[[], None],
     reporter: Reporter,
+    lookup: XactLookup | None = None,
 ) -> RestoreResult:
     target = target_from_url(database_url)
     cmds = commands_for(install_kind)
+    lookup = lookup or DatabaseXactLookup(database_url)
     try:
         fh = file.open("rb")
     except OSError as exc:
-        raise Refused(f"Could not open {file}: {exc.strerror}.") from None
+        raise Refused(_open_message(file, exc, media_root, install_kind)) from None
     with fh:
         reporter.stage(f"Checking {file.name}...")
         opened = read_archive(fh)
@@ -620,7 +930,7 @@ def restore_backup(
         needs_safety = not info.existing.empty
         names: tuple[str, ...] = ("pg_restore", "psql") + (("pg_dump",) if needs_safety else ())
         tools = require_tools(names, info.server_major)
-        dump_major = int(manifest.pg_dump_version.split(".")[0])
+        dump_major = manifest.pg_dump_major
         if tools["pg_restore"].major < dump_major:
             raise Refused(
                 f"This backup was written by Postgres {dump_major} tools, newer than the "
@@ -633,10 +943,7 @@ def restore_backup(
                 "all of it. To go ahead, run the same command with --replace."
             )
         if info.others:
-            raise Refused(
-                "Voxint is still running, so nothing was changed. Stop it first, "
-                "then run the restore again:\n" + _stop_instructions(install_kind)
-            )
+            raise Refused(_sessions_message(info.others, install_kind))
         try:
             ensure_private_dir(backups_dir)
         except OSError as exc:
@@ -650,52 +957,51 @@ def restore_backup(
             where=f"the backups folder ({backups_dir})",
         )
 
-        warnings: list[str] = []
-        if manifest.datcollate != info.datcollate:
-            warnings.append(
-                f"The backup's text sorting setting ({manifest.datcollate}) differs from "
-                f"this database's ({info.datcollate}). Lists may sort a little "
-                "differently; nothing is lost."
-            )
+        warnings = collation_warnings(manifest, info.datcollate, info.datcollversion)
 
         work = backups_dir / f".restore-{os.getpid()}-{_stamp()}.dump"
         safety: Path | None = None
+        restore_command = _restore_command(cmds.restore, file, media_root, install_kind)
         try:
             reporter.stage("Checking the backup's checksum...")
             extract_dump(fh, opened, work, on_progress=lambda n: reporter.progress(n, "checked"))
             checks.check_toc(_toc(tools["pg_restore"], work))
-            try:
-                queue.check()
-            except Exception:
-                raise Refused(
-                    "Voxint could not reach its job queue (Redis). Check that Redis is "
-                    "running, then try again."
-                ) from None
+            reporter.stage("Checking the backup's contents...")
+            _scan_sql(tools["pg_restore"], target, work)
+            _check_queue(queue, install_kind, Refused)
 
             # ---- every check has passed; changes start here -----------------
-            if not info.has_vector:
-                _create_vector(database_url)
-            if needs_safety:
-                reporter.stage("Making a safety backup of the current data first...")
-                try:
-                    safety = create_backup(
-                        database_url=database_url,
-                        output_dir=backups_dir,
-                        reporter=reporter,
-                        purpose="pre-restore",
-                        stem="pre-restore",
-                    ).path
-                except (Failed, Refused) as exc:
-                    raise Failed(
-                        f"The safety backup failed, so nothing was changed.\n{exc}"
-                    ) from None
-                reporter.stage(f"Safety backup saved: {safety}")
             try:
-                queue.purge()
-            except Exception:
-                raise Failed(
-                    "Could not clear Voxint's job queue (Redis), so nothing was changed. "
-                    "Check that Redis is running, then try again."
+                if not info.has_vector:
+                    _create_vector(database_url)
+                if needs_safety:
+                    reporter.stage("Making a safety backup of the current data first...")
+                    try:
+                        safety = create_backup(
+                            database_url=database_url,
+                            output_dir=backups_dir,
+                            reporter=reporter,
+                            purpose="pre-restore",
+                            stem="pre-restore",
+                        ).path
+                    except (Failed, Refused) as exc:
+                        raise Failed(
+                            f"The safety backup failed, so nothing was changed.\n{exc}"
+                        ) from None
+                    reporter.stage(f"Safety backup saved: {safety}")
+                # A worker may have started while the safety backup ran.
+                _check_queue(queue, install_kind, Failed, safety)
+                try:
+                    queue.purge()
+                except Exception:
+                    raise Failed(
+                        "Could not clear Voxint's job queue (Redis), so nothing was changed. "
+                        "Check that Redis is running, then try again."
+                        + (f"\nThe safety backup is {safety}." if safety else "")
+                    ) from None
+            except KeyboardInterrupt:
+                raise Interrupted(
+                    "Stopped. Your data is unchanged."
                     + (f"\nThe safety backup is {safety}." if safety else "")
                 ) from None
 
@@ -704,14 +1010,12 @@ def restore_backup(
                 "together until it finishes..."
             )
             try:
-                _replay(tools, target, work, manifest, reporter, install_kind)
-            except KeyboardInterrupt:
-                raise Interrupted(
-                    "Stopped. The restore was rolled back. Your data is unchanged."
-                ) from None
+                outcome = _replay(
+                    tools, target, work, manifest, install_kind, lookup, restore_command
+                )
             except Failed as exc:
                 if safety is not None:
-                    raise Failed(f"{exc}\nThe safety backup is {safety}.") from None
+                    raise type(exc)(f"{exc}\nThe safety backup is {safety}.") from None
                 raise
         finally:
             work.unlink(missing_ok=True)
@@ -720,12 +1024,14 @@ def restore_backup(
     result = RestoreResult(
         manifest=manifest, safety_backup=safety, replaced=info.existing, warnings=warnings
     )
-    reporter.stage("Applying database updates...")
     not_migrated = (
         "The backup was restored, but the database updates for this version of "
         "Voxint did not finish. Do not start Voxint yet. To try the updates again, run:\n"
         f"  {cmds.migrate}\n"
     ) + (f"Your data from before the restore is in {safety}." if safety else "")
+    if outcome.interrupted:
+        raise Interrupted("Stopped. " + not_migrated)
+    reporter.stage("Applying database updates...")
     try:
         migrate()
     except KeyboardInterrupt:
@@ -733,13 +1039,62 @@ def restore_backup(
     except Exception:
         raise Failed(not_migrated) from None
 
-    engine = _engine(database_url)
+    # ---- best effort from here: the restore itself is finished --------------
+    finished = (
+        "The restore finished and the database updates ran, but Voxint could not "
+        "check which recording files are in your media folder."
+    )
     try:
-        with _connect(engine) as conn:
-            _post_restore_report(conn, media_root, result)
-    finally:
-        engine.dispose()
+        engine = _engine(database_url)
+        try:
+            with _connect(engine) as conn:
+                _post_restore_report(conn, media_root, result)
+        finally:
+            engine.dispose()
+    except KeyboardInterrupt:
+        raise Interrupted(f"Stopped. {finished} Start Voxint again with:\n  {cmds.start}") from None
+    except Exception:
+        result.report_complete = False
+        result.warnings.append(finished)
     return result
+
+
+def _restore_command(templates: tuple[str, ...], file: Path, media_root: Path, kind: str) -> str:
+    """The restore line to repeat for this same file, with --replace."""
+    line = next((t for t in templates if "<file>" in t), templates[-1])
+    return (
+        line.replace("/data/media/backups/<file>.tar", str(file)).replace("<file>.tar", str(file))
+        + " --replace"
+    )
+
+
+def _check_queue(
+    queue: JobQueue,
+    install_kind: str,
+    error: type[Failed] | type[Refused],
+    safety: Path | None = None,
+) -> None:
+    """Redis must answer, and no Voxint worker may be running.
+
+    An idle Voxint holds no database connection, so the session check alone
+    misses it; a running worker answers a ping through the broker.
+    """
+    suffix = f"\nThe safety backup is {safety}." if safety else ""
+    try:
+        queue.check()
+        workers = queue.running_workers()
+    except Exception:
+        raise error(
+            "Voxint could not reach its job queue (Redis), so nothing was changed. Check "
+            "that Redis is running, then try again." + suffix
+        ) from None
+    if workers:
+        raise error(
+            "Voxint is still running (its worker answered), so nothing was changed. "
+            "Stop it first, then run the restore again:\n"
+            + _stop_instructions(install_kind)
+            + suffix
+        )
 
 
 def _create_vector(database_url: str) -> None:
@@ -760,7 +1115,7 @@ def _create_vector(database_url: str) -> None:
 
 
 def describe_result_counts(manifest: Manifest) -> str:
-    """"3 recordings, 2 voices and 1 user account" from the manifest's counts."""
+    """ "3 recordings, 2 voices and 1 user account" from the manifest's counts."""
     c = manifest.counts
     return ExistingData(
         recordings=c.get("media_items", 0),
@@ -771,8 +1126,8 @@ def describe_result_counts(manifest: Manifest) -> str:
 
 
 def friendly_time(iso: str) -> str:
-    """The manifest's UTC timestamp in this computer's local time, to the minute."""
+    """The manifest's timestamp to the minute, in UTC and labelled so."""
     try:
-        return datetime.fromisoformat(iso).astimezone().strftime("%Y-%m-%d %H:%M")
+        return datetime.fromisoformat(iso).astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
     except ValueError:
         return iso

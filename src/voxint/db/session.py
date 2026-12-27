@@ -8,9 +8,17 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from voxint.config import get_settings
 
+#: How Voxint's own connections name themselves to Postgres. ``voxint restore``
+#: reads it to tell a running Voxint apart from another program.
+APPLICATION_NAME = "voxint"
+
 
 def build_engine(database_url: str | None = None) -> Engine:
-    return create_engine(database_url or get_settings().database_url, pool_pre_ping=True)
+    return create_engine(
+        database_url or get_settings().database_url,
+        pool_pre_ping=True,
+        connect_args={"application_name": APPLICATION_NAME},
+    )
 
 
 def build_session_factory(engine: Engine) -> sessionmaker[Session]:

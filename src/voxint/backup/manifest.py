@@ -10,6 +10,7 @@ pins that a v1 manifest keeps parsing.
 """
 
 import json
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -63,6 +64,10 @@ class Manifest:
     format: str = FORMAT_NAME
     format_version: int = FORMAT_VERSION
     extra: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def pg_dump_major(self) -> int:
+        return int(self.pg_dump_version.split(".")[0])
 
     def to_json(self) -> bytes:
         body = asdict(self)
@@ -146,6 +151,12 @@ def parse_manifest(raw: bytes) -> Manifest:
         "embedding_spaces",
         "purpose",
     }
+    server_version_num = _require(body, "server_version_num", int)
+    if not 100000 <= server_version_num < 10000000:  # PostgreSQL 10 and later
+        raise Refused(f"{_NOT_A_BACKUP} (its manifest has no valid 'server_version_num'.)")
+    pg_dump_version = _require(body, "pg_dump_version", str)
+    if not re.fullmatch(r"\d{1,3}\.\d{1,4}", pg_dump_version):
+        raise Refused(f"{_NOT_A_BACKUP} (its manifest has no valid 'pg_dump_version'.)")
     counts = _int_map(body, "counts")
     unknown_tables = sorted(set(counts) - set(COUNTED_TABLES))
     if unknown_tables:
@@ -155,8 +166,8 @@ def parse_manifest(raw: bytes) -> Manifest:
         voxint_version=_require(body, "voxint_version", str),
         alembic_revision=_require(body, "alembic_revision", str),
         created_at=_require(body, "created_at", str),
-        server_version_num=_require(body, "server_version_num", int),
-        pg_dump_version=_require(body, "pg_dump_version", str),
+        server_version_num=server_version_num,
+        pg_dump_version=pg_dump_version,
         encoding=_require(body, "encoding", str),
         datcollate=_require(body, "datcollate", str),
         datctype=_require(body, "datctype", str),

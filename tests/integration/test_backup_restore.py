@@ -263,6 +263,8 @@ def do_restore(
     replace: bool = False,
     migrate: Callable[[], None] | None = None,
     queue: object | None = None,
+    lookup: object | None = None,
+    reporter: Reporter | None = None,
 ) -> RestoreResult:
     monkeypatch.setenv("DATABASE_URL", url)  # alembic's env.py reads it
     media = tmp_path / "media"
@@ -277,20 +279,26 @@ def do_restore(
         install_kind="docker",
         queue=queue or FakeQueue(),  # type: ignore[arg-type]
         migrate=migrate or (lambda: _migrate(url)),
-        reporter=Reporter(io.StringIO()),
+        reporter=reporter or Reporter(io.StringIO()),
+        lookup=lookup,  # type: ignore[arg-type]
     )
 
 
 class FakeQueue:
-    """Stands in for the Celery broker: no Redis in these tests."""
+    """Stands in for the Celery broker: no Redis in these tests (the real
+    broker calls are tested in test_backup_queue.py)."""
 
-    def __init__(self, *, reachable: bool = True) -> None:
+    def __init__(self, *, reachable: bool = True, workers: list[str] | None = None) -> None:
         self.reachable = reachable
+        self.workers = workers or []
         self.purged = 0
 
     def check(self) -> None:
         if not self.reachable:
             raise ConnectionError("broker down")
+
+    def running_workers(self) -> list[str]:
+        return list(self.workers)
 
     def purge(self) -> None:
         self.purged += 1
@@ -390,7 +398,7 @@ def test_backup_and_restore_through_the_cli(
     assert "PGPASSWORD" not in out.out + out.err
 
     monkeypatch.setenv("DATABASE_URL", dst)
-    monkeypatch.setattr("voxint.cli._CeleryQueue", FakeQueue)
+    monkeypatch.setattr("voxint.backup.queue.CeleryQueue", FakeQueue)
     assert main(["restore", str(files[0])]) == 0
     out = capsys.readouterr()
     assert "Restore finished" in out.out
@@ -580,17 +588,25 @@ def test_restore_refuses_a_dump_with_large_objects(
     assert fingerprint(dst) == before
 
 
-def _wrapped_pg_restore(tmp_path: Path, pg_bin: str, body: str) -> Path:
+def _wrapped_pg_restore(tmp_path: Path, pg_bin: str, body: str, *, scan_clean: bool = True) -> Path:
     """A ``pg_restore`` stand-in on PATH: ``--list`` runs the real tool, a
-    restore runs ``body`` (which can call "$REAL")."""
+    restore runs ``body`` (which can call "$REAL"). With ``scan_clean`` the
+    first SQL run (restore's scan of the file) is the real tool, so ``body``
+    reaches only the replay."""
     fake = tmp_path / "fakebin"
     fake.mkdir(exist_ok=True)
     script = fake / "pg_restore"
+    marker = fake / "scanned"
     script.write_text(
         "#!/usr/bin/env bash\n"
         f'REAL="{pg_bin}/pg_restore"\n'
         'if [ "$1" = "--list" ] || [ "$1" = "--version" ]; then exec "$REAL" "$@"; fi\n'
-        f"{body}\n"
+        + (
+            f'if [ ! -e "{marker}" ]; then touch "{marker}"; exec "$REAL" "$@"; fi\n'
+            if scan_clean
+            else ""
+        )
+        + f"{body}\n"
     )
     script.chmod(0o755)
     return fake
@@ -648,20 +664,64 @@ def test_manifest_count_mismatch_rolls_back(
     assert fingerprint(dst) == before
 
 
+@pytest.mark.parametrize(
+    ("application_name", "expected", "stop_advice"),
+    [
+        ("voxint", "Voxint is still running, so nothing was changed", True),
+        ("psql", "Another program is connected to the database (psql)", False),
+        ("", "without giving a program name", True),
+    ],
+)
 def test_refuses_while_another_session_is_connected(
-    make_db: Callable[[str], str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    make_db: Callable[[str], str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    application_name: str,
+    expected: str,
+    stop_advice: bool,
 ) -> None:
     src, dst = make_db("src"), make_db("dst")
     seed(src, tag="alpha")
     backup = do_backup(src, tmp_path / "out").path
-    eng = create_engine(dst)
+    eng = create_engine(dst, connect_args={"application_name": application_name})
     try:
         with eng.connect(), pytest.raises(Refused) as exc:
             do_restore(dst, backup, tmp_path, monkeypatch)
     finally:
         eng.dispose()
-    assert "Voxint is still running, so nothing was changed" in str(exc.value)
+    assert expected in str(exc.value)
+    assert ("docker compose stop" in str(exc.value)) is stop_advice
+
+
+def test_voxint_names_its_own_database_sessions(make_db: Callable[[str], str]) -> None:
+    from voxint.db.session import build_engine
+
+    eng = build_engine(make_db("named"))
+    try:
+        with eng.connect() as conn:
+            name = conn.execute(text("SHOW application_name")).scalar_one()
+    finally:
+        eng.dispose()
+    assert name == "voxint"
+
+
+def test_a_running_worker_is_refused_before_any_change(
+    make_db: Callable[[str], str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An idle Voxint holds no database connection; its worker still answers.
+    src, dst = make_db("src"), make_db("dst")
+    seed(src, tag="alpha")
+    seed(dst, tag="beta", recordings=1)
+    before = fingerprint(dst)
+    backup = do_backup(src, tmp_path / "out").path
+    queue = FakeQueue(workers=["celery@voxint-worker"])
+    with pytest.raises(Refused) as exc:
+        do_restore(dst, backup, tmp_path, monkeypatch, replace=True, queue=queue)
+    assert "Voxint is still running (its worker answered)" in str(exc.value)
     assert "docker compose stop" in str(exc.value)
+    assert queue.purged == 0
+    assert fingerprint(dst) == before
+    assert not list((tmp_path / "media" / "backups").glob("pre-restore-*"))
 
 
 def test_unreachable_job_queue_is_refused_before_any_change(
