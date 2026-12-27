@@ -189,7 +189,9 @@ _STILL_CAN = "You can still edit its words, verify it, or change its speaker."
 UNSPLITTABLE_NO_TIMINGS = (
     f"This line has no recorded word timings, so it can't be split. {_STILL_CAN}"
 )
-UNSPLITTABLE_ONE_WORD = "This line has only one word, so there is nowhere to split it."
+UNSPLITTABLE_ONE_WORD = (
+    f"This line has only one word, so there is nowhere to split it. {_STILL_CAN}"
+)
 UNSPLITTABLE_CORRECTED = (
     "A correction rule changed this line's words automatically, so it can't be "
     f"split. {_STILL_CAN}"

@@ -425,17 +425,26 @@ def word_unit_times(emission: Emission) -> dict[tuple[int, int], tuple[float, fl
 # Why a line's words can't take clean-up marks, in the console's words (#880).
 # Marks sit on the words as first heard, so a line whose shown text no longer
 # lines up with them is refused, and the reason names who changed the text.
-UNMARKABLE_NO_TIMINGS = "This line has no recorded word timings, so its words cannot be marked."
+UNMARKABLE_NO_TIMINGS = (
+    "This line has no recorded word timings, so its words cannot be marked. "
+    "You can still edit or verify the line."
+)
 UNMARKABLE_EDITED = (
     "You changed the words in this line. Clean-up marks sit on the words as they "
-    "were first heard, so they can't be placed on your edited text."
+    "were first heard, so they can't be placed on your edited text. You can still "
+    "edit or verify the line."
 )
 UNMARKABLE_CORRECTED = (
     "A correction rule changed this line's words automatically, so its words "
     "can't be marked. You can still edit or verify the line."
 )
 UNMARKABLE_MISALIGNED = (
-    "This line's word timings don't match its text, so its words can't be marked."
+    "This line's word timings don't match its text, so its words can't be marked. "
+    "You can still edit or verify the line."
+)
+UNMARKABLE_PIECE = (
+    "Voxint can't line this piece's words up with the recording, so they can't be "
+    "marked. You can still verify the line or change the piece's speaker."
 )
 UNMARKABLE_REWORDED = (
     "Voxint reworded this line after transcription, so its words no longer line "
@@ -446,6 +455,10 @@ UNMARKABLE_REWORDED = (
 def _unmarkable_reason(emission: Emission, text: TranscriptText) -> str:
     """Who changed a line's shown text away from its recorded words: the
     operator's edit, a correction rule, or Voxint's own rewording."""
+    if emission.child is not None:
+        # A split piece whose stored word range no longer fits its line: a data
+        # fault, never the operator's edit or a rewording (#880 review L6).
+        return UNMARKABLE_PIECE
     if text is TranscriptText.RAW:
         return UNMARKABLE_MISALIGNED
     review = emission.review

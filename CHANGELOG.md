@@ -104,8 +104,10 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 - **The guided tour matches the screen and says what you did** (#880).
   Step 2 now names the voice cards' buttons (**It's Priya**, **Name this
   voice…**, **Not a person**, **Can't tell**) instead of "assign an existing
-  speaker, enroll a new one". The tutorial recording now records English, so
-  Voice 2's "I'm Priya" offers **It's Priya**. A tutorial set up before this
+  speaker, enroll a new one". The tutorial recording is now marked as English,
+  so Voice 2's "I'm Priya" offers **It's Priya**. Its run page says the
+  language was set for the sample, not detected, and shows no detection
+  score. A tutorial set up before this
   release gets the language the next time it is set up, with **Finish setup
   & start tutorial** or `voxint tutorial seed`; **Replay tutorial** alone
   does not change it. The finish
@@ -120,13 +122,15 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   the compose overlay files, environment keys such as `LLM_API_KEY`, and the
   per-folder domain-pack picker sit under **Advanced details**. The saved
   voices check and the web-link download check appear only when something is
-  wrong with them; the download check, which looks for Deno, still appears
-  only when downloads from a URL are turned on. The wizard's copy has no
-  em dashes.
+  wrong with them. A GPU sharing check that fails reads "GPU sharing: not
+  working" and says recordings may wait without being processed; only a
+  service GPU sharing stopped on purpose reads as expected. The download
+  check, which looks for Deno, still appears only when downloads from a URL
+  are turned on. The wizard's copy has no em dashes.
 - **Smaller wording fixes** (#880). The reading view's header names the
   recording ("media / Council meeting") instead of a run id, keeps Media
-  selected in the sidebar, links **Back to the editor** (and **Processing
-  details** for the run page), and says what the corrected, enhanced and raw
+  selected in the sidebar, links **Back to the editor** (and **Run details**,
+  as the editor calls the run page), and says what the corrected, enhanced and raw
   versions are. Clean-up mode's help and a line's refusal are separate
   lines instead of running on as "Escape done.Clean-up marks". A speaker's
   page says "LINES" and "BEST VOICE MATCH" (it shows the best match, never

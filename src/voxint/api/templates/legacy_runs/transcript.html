@@ -7,7 +7,7 @@
 {% block cb_breadcrumb %}media / <strong class="cb-name">{{ recording_title if recording_title else "transcript" }}</strong>{% endblock %}
 {% block body %}
 <p><a href="/media/{{ run.media_item_id }}/editor?run={{ run.id }}">← Back to the editor</a>
-   <span class="muted">·</span> <a href="/runs/{{ run.id }}">Processing details</a></p>
+   <span class="muted">·</span> <a href="/runs/{{ run.id }}">Run details</a></p>
 {% if recording_title %}<h1>{{ recording_title }}</h1>{% else %}<h1>Transcript <code>{{ run.id.hex[:8] }}</code></h1>{% endif %}
 <p class="muted"><code>{{ run.media_item.source_path }}</code></p>
 
@@ -55,7 +55,7 @@
   {% for tv in translation_ctx.views %}
   {% if tv.stale %}
   <a href="/runs/{{ run.id }}#run-translation-{{ run.id }}"
-     title="Out of date — the transcript changed since this translation was generated. Re-translate on the run page.">{{ tv.label }} (out of date)</a>
+     title="Out of date: the transcript changed since this translation was generated. Re-translate on the run page.">{{ tv.label }} (out of date)</a>
   {% else %}
   <a href="/runs/{{ run.id }}/transcript?text=corrected&amp;translation={{ tv.code }}"
      {% if translation_ctx.active and translation_ctx.active.language == tv.code %}aria-current="page"{% endif %}>{{ tv.label }}</a>
@@ -70,8 +70,8 @@
 <p class="muted">Machine-translated to {{ translation_ctx.active.label }}
   {%- if translation_ctx.active.source_language %} from {{ language_label(translation_ctx.active.source_language) }}{% endif %}
   by {{ translation_ctx.active.model }},
-  {{ translation_ctx.active.completed_at.strftime("%Y-%m-%d %H:%M") }} —
-  a working rendition, not a certified translation.</p>
+  {{ translation_ctx.active.completed_at.strftime("%Y-%m-%d %H:%M") }}.
+  It is a working translation, not a certified one.</p>
 {% endif %}
 
 {{ export_menu(run, text, translation_ctx.fresh, {"fillers": drop_fillers, "repeats": drop_repeats} if read else none, cleanup=cleanup_offered, facts=menu_facts, naming_href=("/media/" ~ run.media_item_id ~ "/editor?run=" ~ run.id) if shell.can_write else none) }}

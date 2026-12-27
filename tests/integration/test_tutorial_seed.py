@@ -719,7 +719,8 @@ def test_tutorial_run_offers_the_heard_name_button(
         run = session.get(PipelineRun, run_id)
         assert run is not None
         assert run.detected_language == "en"
-        assert run.detected_language_probability == pytest.approx(0.99)
+        # Set for the sample, not detected: no detection score is invented.
+        assert run.detected_language_probability is None
         media_id = run.media_item_id
     layout = resources.load_layout()
     states = {s["label"]: s for s in _editor_props(client, media_id)["labelStates"]}
@@ -734,22 +735,33 @@ def test_tutorial_run_offers_the_heard_name_button(
 def test_reseed_records_english_on_an_older_tutorial(
     session_factory: sessionmaker[Session], settings: Settings
 ) -> None:
-    # A tutorial seeded before #880 has no detected language; re-seeding
-    # repairs it in place, and a recorded language is never overwritten.
+    # A tutorial seeded before #880 has no language; re-seeding repairs it in
+    # place without a score, and a recorded language is never overwritten.
     run_id = _seed(session_factory, settings)
     with session_scope(session_factory) as session:
         run = session.get(PipelineRun, run_id)
         assert run is not None
         run.detected_language = None
-        run.detected_language_probability = None
     assert _seed(session_factory, settings) == run_id
     with session_scope(session_factory) as session:
         run = session.get(PipelineRun, run_id)
         assert run is not None
-        assert (run.detected_language, run.detected_language_probability) == ("en", 0.99)
-        run.detected_language_probability = 0.85
+        assert (run.detected_language, run.detected_language_probability) == ("en", None)
+        run.detected_language = "fr"
     assert _seed(session_factory, settings) == run_id
     with session_factory() as session:
         run = session.get(PipelineRun, run_id)
         assert run is not None
-        assert run.detected_language_probability == pytest.approx(0.85)
+        assert run.detected_language == "fr"
+
+
+def test_tutorial_run_detail_says_its_language_was_set_not_detected(
+    client_and_run: tuple[TestClient, uuid.UUID],
+) -> None:
+    # #880: the run page never presents the sample's language as a detection.
+    client, run_id = client_and_run
+    page = client.get(f"/runs/{run_id}").text
+    assert "<h2>Language</h2>" in page and "<h2>Detected language</h2>" not in page
+    assert "This sample recording is marked as English" in page
+    assert "Voxint did not detect its language" in page
+    assert "model's own assessment" not in page

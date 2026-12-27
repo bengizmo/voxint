@@ -134,6 +134,7 @@ from voxint.db.models import AppSettings
 from voxint.diagnostics import (
     GPU_SHARING_CHECK,
     LLM_NOT_CONFIGURED_DETAIL,
+    CheckResult,
     check_state,
     run_diagnostics,
 )
@@ -952,11 +953,21 @@ _WIZARD_FIX: dict[str, str] = {
         "Text clean-up is skipped until the bundled AI model runs. Transcription"
         " still works."
     ),
+    # Only for a service GPU sharing stopped on purpose (expected_stop).
     "gpu sharing": "This is expected while GPU sharing is on.",
+    # The GPU sharing check's own failure is never "expected" (#880 review H1).
+    "gpu sharing failed": (
+        "GPU sharing has stopped working, so recordings may wait without being"
+        " processed. Advanced details below says how to fix it."
+    ),
     "embedding spaces": (
         "Some saved voices were made by a different version of the voice model, so"
-        " matching them may be unreliable until they are updated. Advanced details"
+        " they won't match new recordings until they are updated. Advanced details"
         " below says how."
+    ),
+    "embedding spaces unreadable": (
+        "Voxint couldn't check your saved voices just now. This usually clears once"
+        " the database is running; check again."
     ),
     "url downloads": (
         "Downloads from YouTube and similar sites may fail on this install."
@@ -966,10 +977,16 @@ _WIZARD_FIX: dict[str, str] = {
 }
 
 
-def _wizard_category(name: str) -> str:
-    """``_WIZARD_FIX`` key for a check: the doctor categories plus the two
-    advisory rows the wizard words on their own."""
+def _wizard_category(name: str, detail: str = "", *, expected_stop: bool = False) -> str:
+    """``_WIZARD_FIX`` key for a check: the doctor categories plus the rows the
+    wizard words on their own. "Expected" copy is only for a stopped service."""
+    if expected_stop:
+        return "gpu sharing"
+    if name == GPU_SHARING_CHECK:
+        return "gpu sharing failed"
     if name == "voice embedding spaces":
+        if detail.startswith("could not inspect"):
+            return "embedding spaces unreadable"
         return "embedding spaces"
     if name == "yt-dlp JS runtime":
         return "url downloads"
@@ -985,6 +1002,24 @@ def _wizard_state_text(state: str, *, not_running: bool, expected_stop: bool) ->
     if not_running:
         return "not running yet"
     return "not working" if state == "failed" else "not confirmed"
+
+
+def wizard_row(r: CheckResult) -> dict[str, Any]:
+    """The setup wizard's plain-words row for one readiness check (#880)."""
+    return {
+        "label": _WIZARD_LABELS.get(r.name, r.name),
+        "state_text": (
+            "not working"
+            if r.name == GPU_SHARING_CHECK and not r.ok and not r.expected_stop
+            else _wizard_state_text(
+                check_state(r), not_running=r.not_running, expected_stop=r.expected_stop
+            )
+        ),
+        "plain_fix": _WIZARD_FIX[
+            _wizard_category(r.name, r.detail, expected_stop=r.expected_stop)
+        ],
+        "plain_row": r.name not in _WIZARD_ONLY_WHEN_NOT_READY or check_state(r) != "ready",
+    }
 
 
 def _doctor_checks(request: Request, session: Session) -> list[dict[str, Any]]:
@@ -1004,15 +1039,7 @@ def _doctor_checks(request: Request, session: Session) -> list[dict[str, Any]]:
                 "gpu sharing" if r.expected_stop else _doctor_category(r.name)
             ],
             "expected_stop": r.expected_stop,
-            # The wizard's plain-words row (#880).
-            "label": _WIZARD_LABELS.get(r.name, r.name),
-            "state_text": _wizard_state_text(
-                check_state(r), not_running=r.not_running, expected_stop=r.expected_stop
-            ),
-            "plain_fix": _WIZARD_FIX[
-                "gpu sharing" if r.expected_stop else _wizard_category(r.name)
-            ],
-            "plain_row": r.name not in _WIZARD_ONLY_WHEN_NOT_READY or check_state(r) != "ready",
+            **wizard_row(r),
         }
         for r in results
     ]

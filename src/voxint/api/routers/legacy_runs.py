@@ -248,6 +248,7 @@ from voxint.pipeline.transitions import InvalidTransitionError, StaleRevisionErr
 from voxint.plugins.registry import PluginRegistry
 from voxint.speakers.matching import gates_from_settings
 from voxint.speakers.roster import searchable_speakers
+from voxint.tutorial.seed import is_tutorial_run
 from voxint.tutorial.steps import TutorialPage
 
 logger = logging.getLogger(__name__)
@@ -1310,6 +1311,8 @@ def build_run_detail_context(
             else None
         ),
         "active_nav": active_nav,
+        # The tutorial sample's language is set, not detected (#880).
+        "language_set_for_sample": is_tutorial_run(session, run_id),
         # Plugin run-detail panels (issue #138): each active plugin's
         # fragments, ordered by (slot, order), rendered by the panel loop
         # in run_detail.html. Empty registry => () => nothing rendered.

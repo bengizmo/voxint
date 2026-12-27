@@ -768,7 +768,7 @@ def test_services_step_leads_with_plain_words(
     assert re.search(r"<strong>Transcription:</strong>\s*<span[^>]*>not running yet</span>", first)
     assert re.search(r"<strong>Database:</strong>\s*<span[^>]*>ready</span>", first)
     for jargon in ("postgres", "redis", "compose.gpu.yaml", "overlay", "speaker embedding"):
-        assert jargon not in first.lower() or (jargon == "redis" and "Task queue" in first), jargon
+        assert jargon not in first.lower(), jargon
     # Stored voice spaces are ready on a fresh install, so they stay in Advanced.
     assert "Saved voices" not in first
     assert "voice embedding spaces" in body

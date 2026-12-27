@@ -4,6 +4,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -11,7 +12,7 @@ import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, apiFetch } from "../lib/api-client";
 import type { LabelsResult } from "./SpeakerRail";
-import { UndoToast, UndoneNotice, undoneText } from "./UndoToast";
+import { UndoToast, UndoneNotice, undoneText, useUndoneNotice } from "./UndoToast";
 
 vi.mock("../lib/api-client", async (original) => ({
   ...(await original<typeof import("../lib/api-client")>()),
@@ -640,5 +641,23 @@ describe("after an undo (#880)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+
+describe("useUndoneNotice (#880)", () => {
+  it("drops a merge's notice for good once a newer undo appears", () => {
+    const decide = { kind: "decide" as const, decisionId: "d", expiresAt: inMinutes(5) };
+    const { result, rerender } = renderHook(
+      ({ undo }: { undo: UndoPayload | null }) => useUndoneNotice(undo),
+      { initialProps: { undo: null as UndoPayload | null } },
+    );
+    act(() => result.current[1]("Merge undone. The voices are separate again."));
+    expect(result.current[0]).toBe("Merge undone. The voices are separate again.");
+    rerender({ undo: decide });
+    expect(result.current[0]).toBeNull();
+    // The newer toast goes: the old notice must not come back.
+    rerender({ undo: null });
+    expect(result.current[0]).toBeNull();
   });
 });

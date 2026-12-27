@@ -727,7 +727,8 @@ def test_emission_anchor_refusal_reason(missing: bool) -> None:
     assert result.anchors == ()
     # #880: a line Voxint reworded by itself is never blamed on the operator.
     assert result.reason == (
-        "This line has no recorded word timings, so its words cannot be marked."
+        "This line has no recorded word timings, so its words cannot be marked. "
+        "You can still edit or verify the line."
         if missing else "Voxint reworded this line after transcription, so its words no "
         "longer line up with the recording and can't be marked. You can still edit or "
         "verify the line."

@@ -67,7 +67,7 @@ import {
 import { SpeakerAssignPopover } from "./SpeakerAssignPopover";
 import { SpeakerCombobox } from "./SpeakerCombobox";
 import { type LabelsResult, SpeakerRail } from "./SpeakerRail";
-import { UndoToast, UndoneNotice, joinNonce, undoneText } from "./UndoToast";
+import { UndoToast, UndoneNotice, joinNonce, undoneText, useUndoneNotice } from "./UndoToast";
 import { useNamingFlow } from "./NamingConfirm";
 import { findMergeCandidates, type MergeSuggestion } from "../lib/merge-candidates";
 import { MergeSuggestionToast } from "./MergeSuggestionToast";
@@ -452,8 +452,7 @@ export function MediaEditor({
   const writable = reviewToken !== null && !claimLost;
   const [undoInfo, setUndoInfo] = useState<LabelsResult["undo"] | null>(null);
   // A brief "Merge undone." after a merge's undo (#880).
-  const [undoneNote, setUndoneNote] = useState<string | null>(null);
-  const dismissUndoneNote = useCallback(() => setUndoneNote(null), []);
+  const [undoneNote, setUndoneNote, dismissUndoneNote] = useUndoneNotice(undoInfo);
   const [mergeSuggestion, setMergeSuggestion] = useState<MergeSuggestion | null>(null);
   const [labelStates, setLabelStates] = useState(initialLabelStates);
   const [highlightLabels, setHighlightLabels] = useState<ReadonlySet<string>>(new Set());
@@ -2268,7 +2267,9 @@ export function MediaEditor({
                       <li key={`${entry.id}-${i}`}>
                         {/* #880: what changed, in plain words; the rule that
                             did it stays as secondary detail. */}
-                        Changed &ldquo;{entry.from}&rdquo; to &ldquo;{entry.to}&rdquo;{" "}
+                        {entry.to === ""
+                          ? <>Removed &ldquo;{entry.from}&rdquo;</>
+                          : <>Changed &ldquo;{entry.from}&rdquo; to &ldquo;{entry.to}&rdquo;</>}{" "}
                         <span
                           className="muted"
                           title={entry.resolved && entry.pack ? `From the ${entry.pack} corrections` : undefined}
@@ -2608,8 +2609,10 @@ export function MediaEditor({
             setUndoInfo(null);
             if (undoInfo.kind !== "split") {
               // A rename's undo says what it did to summaries and topic lists.
-              setAssignStatus(data.undone?.note ?? null);
-              setUndoneNote(undoneText(undoInfo, data.undone?.note));
+              // A merge's notice already carries that note: say it once.
+              const notice = undoneText(undoInfo, data.undone?.note);
+              setAssignStatus(notice ? null : data.undone?.note ?? null);
+              setUndoneNote(notice);
               onLabelsChanged(data);
               return;
             }

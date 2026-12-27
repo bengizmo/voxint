@@ -142,8 +142,8 @@ STEP_COPY: dict[TutorialStep, StepCopy] = {
         title="Name the three voices",
         body=(
             "Voxint matched the first voice to Jordan Rivera (Tutorial), a person it "
-            "already knew. The other two need you, and each has a card under Needs "
-            "you. Voice 2 says \"I'm Priya\": choose It's Priya on its "
+            "already knew. The other two are yours to decide: until you do, each has "
+            "a card under Needs you. Voice 2 says \"I'm Priya\": choose It's Priya on its "
             "card to name it, or type Priya in Name this voice\u2026 if that button "
             "is not there. For Voice 3, choose Name this voice\u2026 and type "
             "a name, or choose Not a person for background noise, or Can't tell if "

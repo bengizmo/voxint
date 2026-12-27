@@ -70,6 +70,20 @@ export function undoneText(undo: UndoPayload, note: string | null | undefined): 
   return note ? `Merge undone. The voices are separate again. ${note}` : "Merge undone. The voices are separate again.";
 }
 
+/** The undone notice's text, cleared for good as soon as a newer undo toast
+ * appears: otherwise the newer toast would only hide it, and it would come
+ * back about something long past once that toast went (#880). */
+export function useUndoneNotice(
+  undo: UndoPayload | null | undefined,
+): [string | null, (text: string | null) => void, () => void] {
+  const [note, setNote] = useState<string | null>(null);
+  const dismiss = useCallback(() => setNote(null), []);
+  useEffect(() => {
+    if (undo) setNote(null);
+  }, [undo]);
+  return [note, setNote, dismiss];
+}
+
 const UNDONE_NOTICE_MS = 5000;
 
 /** A short confirmation after an undo, in the undo toast's place. */
