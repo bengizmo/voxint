@@ -1510,7 +1510,7 @@ def run_transcript(
                     session, run_id, variant, 0, None
                 ),
                 "cleanup_offered": cleanup_offered(session, settings, run_id),
-                "active_nav": "runs",
+                "active_nav": "media",
             },
         )
     # Compute once, reuse for both the server-rendered fallback (`lines`) and
@@ -1556,6 +1556,7 @@ def run_transcript(
         {
             "request": request,
             "run": run,
+            "recording_title": recording_name(run),
             "lines": lines,
             "read": False,
             "island_props": island_props,
@@ -1564,7 +1565,7 @@ def run_transcript(
             "text": variant,
             "variants": list(TranscriptText),
             "translation_ctx": translation_ctx,
-            "active_nav": "runs",
+            "active_nav": "media",
         },
     )
 

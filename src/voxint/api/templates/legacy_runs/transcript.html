@@ -2,10 +2,12 @@
 {% from "fragments/export_menu.html" import export_menu %}
 {% from "fragments/outline_fallback.html" import outline_fallback %}
 {% block title %}Voxint — {{ recording_title if recording_title else "transcript " ~ run.id.hex[:8] }}{% endblock %}
-{# Canonical parent, no origin tracking: transcripts belong to Runs. #}
-{% block cb_breadcrumb %}runs / <strong>{{ run.id.hex[:8] }}</strong>{% endblock %}
+{# #880: a transcript is read from its recording, so the header keeps the Media
+   context and names the recording rather than the run id. #}
+{% block cb_breadcrumb %}media / <strong class="cb-name">{{ recording_title if recording_title else "transcript" }}</strong>{% endblock %}
 {% block body %}
-<p><a href="/runs/{{ run.id }}">← run</a></p>
+<p><a href="/media/{{ run.media_item_id }}/editor?run={{ run.id }}">← Back to the editor</a>
+   <span class="muted">·</span> <a href="/runs/{{ run.id }}">Processing details</a></p>
 {% if recording_title %}<h1>{{ recording_title }}</h1>{% else %}<h1>Transcript <code>{{ run.id.hex[:8] }}</code></h1>{% endif %}
 <p class="muted"><code>{{ run.media_item.source_path }}</code></p>
 
@@ -18,6 +20,11 @@
   {%- endif %}
   {% endfor %}
 </nav>
+{#- #880: say what the version tabs mean, in the words the tabs use. #}
+<p class="muted text-sm">corrected: the text with your edits.
+  {%- if text.value == "enhanced" or menu_facts is not defined or menu_facts.has_enhanced %}
+  enhanced: the text after Voxint's automatic corrections, before your edits.{% endif %}
+  raw: the words exactly as first transcribed.</p>
 
 {# Read mode (issue #65): plain-anchor toggles, no JS. Each link preserves the
    current text variant so switching views never loses the reading position. The
@@ -111,7 +118,7 @@ your filler list
   {% set uncertain = ln.confidence is not none and ln.confidence < low_confidence_threshold %}
   <p class="preview tp-line{% if idx is not none %} spk-{{ idx }}{% endif %}{% if uncertain %} tp-uncertain{% endif %}">
     <span class="t">[{{ "%.2f"|format(ln.start_seconds) }}–{{ "%.2f"|format(ln.end_seconds) }}]</span>
-    {% if uncertain %}<span class="tp-uncertain-chip" title="Low ASR confidence — uncertain, not necessarily wrong">uncertain</span>{% endif %}
+    {% if uncertain %}<span class="tp-uncertain-chip" title="The transcriber was not sure of these words. They may still be right.">uncertain</span>{% endif %}
     {% if ln.diarization_label %}<span class="spk-badge">{{ ln.diarization_label }}</span>{% endif %}
     {% if ln.speaker != ln.diarization_label %}<strong>{{ ln.speaker }}:</strong>{% endif %}
     {{ ln.text }}

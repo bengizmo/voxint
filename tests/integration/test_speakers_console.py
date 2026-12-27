@@ -419,9 +419,13 @@ def test_profile_page_renders_stats_research_and_recordings(
     assert page.status_code == 200
     assert "Alice" in page.text
     assert "verified" in page.text
-    # Stats tiles: recordings, segments, first/last heard.
+    # Stats tiles in plain words (#880): lines, not segments; the match tile
+    # says it is the best one, never an average.
     assert "FIRST HEARD" in page.text
-    assert "SEGMENTS" in page.text
+    assert re.search(r'tile-label">LINES?</div>', page.text)
+    assert "SEGMENTS" not in page.text
+    assert "AVG MATCH" not in page.text
+    assert "BEST VOICE MATCH" in page.text
     # Profile panel with edit forms, research block, recordings table.
     assert 'id="profile-panel"' in page.text
     assert "not set" in page.text

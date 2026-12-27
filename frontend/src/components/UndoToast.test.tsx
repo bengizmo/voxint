@@ -11,7 +11,7 @@ import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, apiFetch } from "../lib/api-client";
 import type { LabelsResult } from "./SpeakerRail";
-import { UndoToast } from "./UndoToast";
+import { UndoToast, UndoneNotice, undoneText } from "./UndoToast";
 
 vi.mock("../lib/api-client", async (original) => ({
   ...(await original<typeof import("../lib/api-client")>()),
@@ -69,7 +69,14 @@ describe("UndoToast", () => {
   it.each<[UndoPayload, string]>([
     [
       { kind: "decide", decisionId: "dec-1", expiresAt: inMinutes(5) },
-      "Decision applied.",
+      "Decision saved.",
+    ],
+    [
+      {
+        kind: "decide", decisionId: "dec-1", expiresAt: inMinutes(5),
+        summary: "Marked Voice 2 as not a person.",
+      },
+      "Marked Voice 2 as not a person.",
     ],
     [
       { kind: "enroll", decisionId: "dec-1", expiresAt: inMinutes(5) },
@@ -609,4 +616,29 @@ it("settles a failed word-mark undo after releasing the shared write guard", asy
   await screen.findByText("write failed");
   expect(onUndoSettled).toHaveBeenCalledExactlyOnceWith(false);
   expect(props.onMarksUndone).not.toHaveBeenCalled();
+});
+
+
+describe("after an undo (#880)", () => {
+  it("confirms a merge's undo and leaves the others to their own views", () => {
+    const merge = { kind: "merge" as const, mergeNonce: "m1", expiresAt: inMinutes(5) };
+    expect(undoneText(merge, null)).toBe("Merge undone. The voices are separate again.");
+    expect(undoneText(merge, "Summaries were restored.")).toBe(
+      "Merge undone. The voices are separate again. Summaries were restored.",
+    );
+    expect(undoneText({ kind: "decide", decisionId: "d", expiresAt: inMinutes(5) }, null)).toBeNull();
+  });
+
+  it("shows the confirmation, then dismisses itself", () => {
+    vi.useFakeTimers();
+    try {
+      const onDismiss = vi.fn();
+      render(<UndoneNotice text="Merge undone. The voices are separate again." onDismiss={onDismiss} />);
+      expect(screen.getByRole("status").textContent).toContain("Merge undone.");
+      vi.advanceTimersByTime(5000);
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

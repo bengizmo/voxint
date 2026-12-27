@@ -66,7 +66,7 @@ import {
 import { SpeakerAssignPopover } from "./SpeakerAssignPopover";
 import { SpeakerCombobox } from "./SpeakerCombobox";
 import { type LabelsResult, SpeakerRail } from "./SpeakerRail";
-import { UndoToast, joinNonce } from "./UndoToast";
+import { UndoToast, UndoneNotice, joinNonce, undoneText } from "./UndoToast";
 import { useNamingFlow } from "./NamingConfirm";
 import { findMergeCandidates, type MergeSuggestion } from "../lib/merge-candidates";
 import { MergeSuggestionToast } from "./MergeSuggestionToast";
@@ -450,6 +450,9 @@ export function MediaEditor({
 
   const writable = reviewToken !== null && !claimLost;
   const [undoInfo, setUndoInfo] = useState<LabelsResult["undo"] | null>(null);
+  // A brief "Merge undone." after a merge's undo (#880).
+  const [undoneNote, setUndoneNote] = useState<string | null>(null);
+  const dismissUndoneNote = useCallback(() => setUndoneNote(null), []);
   const [mergeSuggestion, setMergeSuggestion] = useState<MergeSuggestion | null>(null);
   const [labelStates, setLabelStates] = useState(initialLabelStates);
   const [highlightLabels, setHighlightLabels] = useState<ReadonlySet<string>>(new Set());
@@ -2044,7 +2047,9 @@ export function MediaEditor({
           </p>}
           {cleanupMode && writable && <div className="me-actions text-sm" role="region" aria-label="Clean-up mode">
             {/* #872: say what Keep and Omit do, and how to use them by touch. */}
-            <span data-cleanup-help>
+            {/* Its own block (#880), so a line's refusal below never runs on
+                into the last sentence. */}
+            <span data-cleanup-help style={{ display: "block" }}>
               Clean-up mode. {coarsePointer ? "Tap" : "Choose"} a word, then <strong>Keep</strong> keeps
               an underlined filler word in, and <strong>Omit</strong> leaves the word out. Both apply to
               reading copies made with filler words removed; the saved transcript does not change.
@@ -2057,10 +2062,10 @@ export function MediaEditor({
                 </>
               )}
             </span>
-            {!cleanupEmission && <span role="status">{focusParentId === null
+            {!cleanupEmission && <span role="status" style={{ display: "block" }}>{focusParentId === null
               ? "This line has no recorded words to mark."
               : marksLoadError ? "Could not load words. Exit and re-enter clean-up mode to try again." : "Loading words…"}</span>}
-            {cleanupEmission && !cleanupEmission.markable && <span role="status">{cleanupEmission.reason}</span>}
+            {cleanupEmission && !cleanupEmission.markable && <span role="status" style={{ display: "block" }}>{cleanupEmission.reason}</span>}
             <button type="button" disabled={busy || !focusedUnit} onClick={() => actOnUnit("f")}>Keep {chip(REVIEW_KEY.keepFiller)}</button>
             <button type="button" disabled={busy || !focusedUnit} onClick={() => actOnUnit("o")}>Omit {chip(REVIEW_KEY.omitWord)}</button>
             <button type="button" disabled={busy || !focusedUnit?.mark} onClick={() => actOnUnit("clear")}>Clear</button>
@@ -2227,17 +2232,16 @@ export function MediaEditor({
                       aria-expanded={provOpen}
                       aria-controls="editor-provenance-body"
                       className="tp-corrected-chip"
+                      title="A correction rule changed words in this line automatically. Show what changed."
                     >
-                      corrected by domain pack (
-                      {current.corrections.entries.length}) {provOpen ? "▾" : "▸"}
+                      auto-corrected ({current.corrections.entries.length}){" "}
+                      {provOpen ? "▾" : "▸"}
                     </button>
                   )}
                   {current.corrections?.status === "unavailable" && (
                     <span className="muted text-sm" role="note">
-                      correction provenance unavailable
-                      {current.corrections.recordedVersion != null
-                        ? ` (recorded by corrector v${current.corrections.recordedVersion}; this console reads a different version)`
-                        : ""}
+                      auto-corrected (a different version of Voxint made
+                      this correction, so its details can't be shown)
                     </span>
                   )}
                 </p>
@@ -2249,20 +2253,15 @@ export function MediaEditor({
                   >
                     {current.corrections.entries.map((entry, i) => (
                       <li key={`${entry.id}-${i}`}>
-                        {entry.resolved ? (
-                          <>
-                            <code>{entry.match}</code> →{" "}
-                            <code>{entry.replace}</code>{" "}
-                            <span className="muted">
-                              ({entry.pack} · rule <code>{entry.id}</code>)
-                            </span>
-                          </>
-                        ) : (
-                          <span className="muted">
-                            unresolved rule <code>{entry.id}</code> (
-                            <code>{entry.from}</code> → <code>{entry.to}</code>)
-                          </span>
-                        )}
+                        {/* #880: what changed, in plain words; the rule that
+                            did it stays as secondary detail. */}
+                        Changed &ldquo;{entry.from}&rdquo; to &ldquo;{entry.to}&rdquo;{" "}
+                        <span
+                          className="muted"
+                          title={entry.resolved && entry.pack ? `From the ${entry.pack} corrections` : undefined}
+                        >
+                          (correction rule <code>{entry.id}</code>)
+                        </span>
                       </li>
                     ))}
                   </ul>
@@ -2597,6 +2596,7 @@ export function MediaEditor({
             if (undoInfo.kind !== "split") {
               // A rename's undo says what it did to summaries and topic lists.
               setAssignStatus(data.undone?.note ?? null);
+              setUndoneNote(undoneText(undoInfo, data.undone?.note));
               onLabelsChanged(data);
               return;
             }
@@ -2631,6 +2631,9 @@ export function MediaEditor({
           onConflict={undoInfo.kind === "word-mark" ? () => refreshMarks() : refetchAfterUndoConflict}
           writeGuard={writeGuard}
         />
+      )}
+      {undoneNote && !undoInfo && (
+        <UndoneNotice text={undoneNote} onDismiss={dismissUndoneNote} />
       )}
       {mergeSuggestion && reviewToken && (
         <MergeSuggestionToast

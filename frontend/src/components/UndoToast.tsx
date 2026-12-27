@@ -38,11 +38,68 @@ const UNDO_COPY: Record<UndoPayload["kind"], string> = {
   "word-mark": "Clean-up mark saved.",
   enroll: "Named this voice.",
   name: "Renamed this voice.",
-  decide: "Decision applied.",
+  decide: "Decision saved.",
   merge: "Voices merged.",
   relabel: "Line speaker changed.",
   split: "Line split.",
 };
+
+const TOAST_STYLE: React.CSSProperties = {
+  position: "fixed",
+  bottom: "var(--space-4, 1rem)",
+  right: "var(--space-4, 1rem)",
+  background: "var(--paper, #fff)",
+  color: "var(--ink, #222)",
+  border: "1px solid var(--line, #ccc)",
+  borderRadius: "var(--r-md, 0.5rem)",
+  boxShadow: "var(--shadow-1, 0 1px 3px rgba(0,0,0,0.12))",
+  padding: "0.75rem 1rem",
+  display: "flex",
+  alignItems: "center",
+  gap: "0.75rem",
+  zIndex: 1200,
+  maxWidth: "min(22rem, calc(100vw - 2rem))",
+  animation: "toast-in 0.18s ease-out",
+};
+
+// What a successful undo says, for the undos whose result is not visible
+// where the operator is looking (#880): a merge's voices come back as
+// separate cards in the rail, which may be off screen. Null for the rest.
+export function undoneText(undo: UndoPayload, note: string | null | undefined): string | null {
+  if (undo.kind !== "merge") return null;
+  return note ? `Merge undone. The voices are separate again. ${note}` : "Merge undone. The voices are separate again.";
+}
+
+const UNDONE_NOTICE_MS = 5000;
+
+/** A short confirmation after an undo, in the undo toast's place. */
+export function UndoneNotice({ text, onDismiss }: { text: string; onDismiss: () => void }) {
+  useEffect(() => {
+    const timer = setTimeout(onDismiss, UNDONE_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [text, onDismiss]);
+  return (
+    <div style={TOAST_STYLE} role="status" aria-live="polite">
+      <span style={{ flex: 1, fontSize: "0.875rem" }}>{text}</span>
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label="Dismiss"
+        style={{
+          background: "none",
+          border: "none",
+          color: "var(--ink-muted, #888)",
+          cursor: "pointer",
+          fontSize: "1rem",
+          lineHeight: 1,
+          padding: "0.125rem",
+        }}
+      >
+        ×
+      </button>
+    </div>
+  );
+}
 
 // A join's idempotency key, derived from the line revision it joins.
 export function joinNonce(revision: string): string {
@@ -214,30 +271,12 @@ export function UndoToast({
         ? mergeUndoText(undo)
         : undo.kind === "enroll" && undo.speakerName
         ? `Named ${undo.speakerName}.`
+        : undo.kind === "decide" && undo.summary
+        ? undo.summary
         : UNDO_COPY[undo.kind];
 
   return (
-    <div
-      style={{
-        position: "fixed",
-        bottom: "var(--space-4, 1rem)",
-        right: "var(--space-4, 1rem)",
-        background: "var(--paper, #fff)",
-        color: "var(--ink, #222)",
-        border: "1px solid var(--line, #ccc)",
-        borderRadius: "var(--r-md, 0.5rem)",
-        boxShadow: "var(--shadow-1, 0 1px 3px rgba(0,0,0,0.12))",
-        padding: "0.75rem 1rem",
-        display: "flex",
-        alignItems: "center",
-        gap: "0.75rem",
-        zIndex: 1200,
-        maxWidth: "min(22rem, calc(100vw - 2rem))",
-        animation: "toast-in 0.18s ease-out",
-      }}
-      role="status"
-      aria-live="polite"
-    >
+    <div style={TOAST_STYLE} role="status" aria-live="polite">
       <span style={{ flex: 1, fontSize: "0.875rem" }}>
         {error ?? label}
       </span>
