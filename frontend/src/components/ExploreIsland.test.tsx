@@ -37,3 +37,40 @@ it("counts lines, not segments, in the stat tiles (#872)", () => {
   expect(screen.getByText("lines")).toBeTruthy();
   expect(screen.queryByText("segments")).toBeNull();
 });
+
+it("names the source by recording and mm:ss, never seconds (#880)", () => {
+  render(<ExploreIsland {...props} />);
+  const link = screen.getByRole("link", { name: /interview-with-a-long-name\.wav/ });
+  expect(link.textContent).toBe("interview-with-a-long-name.wav · 0:12");
+  expect(link.textContent).not.toMatch(/12\.0s/);
+});
+
+it("stacks each result as a card below 600 px, quote first (#880)", () => {
+  render(<ExploreIsland {...props} />);
+  const row = screen.getByTestId("kwic-row");
+  expect(row.className).toContain("max-[600px]:grid");
+  const cells = Array.from(row.children);
+  const quote = screen.getByTestId("kwic-card-quote");
+  // Hidden on desktop, shown as a full-width card line on a phone, and the
+  // first visible cell there: the three KWIC cells hide below 600 px.
+  expect(quote.className.split(" ")).toEqual(
+    expect.arrayContaining(["hidden", "max-[600px]:block", "max-[600px]:col-span-3"]),
+  );
+  for (const cell of cells.slice(0, cells.indexOf(quote))) {
+    expect(cell.className).toContain("max-[600px]:hidden");
+  }
+  expect(quote.textContent).toBe("and then um we went");
+  // Source, More like this and Save follow the quote in the same card.
+  const after = cells.slice(cells.indexOf(quote) + 1);
+  expect(after).toHaveLength(3);
+  expect(after[0].textContent).toContain("interview-with-a-long-name.wav · 0:12");
+  expect(after[1].querySelector("button[aria-label='More like this passage']")).toBeTruthy();
+  expect(after[2].querySelector("button[aria-label='Save to quote board']")).toBeTruthy();
+});
+
+it("keeps the words nearest the hit visible in the left context (#880)", () => {
+  render(<ExploreIsland {...props} />);
+  const left = screen.getByTestId("kwic-row").children[0];
+  expect(left.className).toContain("[direction:rtl]");
+  expect(left.querySelector("span[dir='ltr']")?.textContent).toBe("and then");
+});

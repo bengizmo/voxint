@@ -63,6 +63,12 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   such as "had one question", instead of one word of it, and the words
   before it show in the left column, ending next to the match. Other
   searches find the same lines in the same order as before.
+- **Explore results fit a phone and name the recording** (#880). Below 600
+  px each result is a card: the quote first, then the recording and the time,
+  with **More like this** and **Save** beside them, so nothing sits off to the
+  right of a sideways-scrolling table. At every width the source reads
+  "Council meeting · 0:15", the recording's name and minutes:seconds, instead
+  of its folder path and "15.0s". **More like this** shows times the same way.
 - **The editor counts the voices that need you one way** (#872). The line
   above the transcript, the rail's sentence and its **Needs you** heading used
   three rules, so one screen could say "1 unidentified voice", "3 voices need
