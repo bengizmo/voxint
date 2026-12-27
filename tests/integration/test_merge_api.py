@@ -515,17 +515,38 @@ def test_merge_enroll_new_all_ineligible_is_400(
         session.commit()
 
     token = claim_token(client, run_id)
+    plain = (
+        "None of these voices has a voice sample Voxint can save as a new person. "
+        "Choose someone already named under \u201cWho are they?\u201d instead."
+    )
+    # The preview runs the apply's check (#880): it refuses before Confirm,
+    # in plain words, and creates no one.
     preview = client.post(
         f"/review/{run_id}/merge/preview",
         data={"token": token, "labels": ["X0", "X1"], "target": "new", "new_name": "Nope"},
         headers=HX,
     )
-    fields = hidden_fields(preview.text)
-    fields["token"] = token
-    fields["nonce"] = uuid.uuid4().hex
-    resp = client.post(f"/review/{run_id}/merge", data=fields, headers=HX)
+    assert preview.status_code == 400
+    assert preview.json()["detail"] == plain
+    # A confirm posted anyway (a stale tab) gets the same words from the apply.
+    with session_factory() as session:
+        before = session.scalar(select(func.count()).select_from(Speaker))
+    resp = client.post(
+        f"/review/{run_id}/merge",
+        data={
+            "token": token,
+            "nonce": uuid.uuid4().hex,
+            "labels": ["X0", "X1"],
+            "display_name": "Nope",
+            "expected": json.dumps({"X0": None, "X1": None}),
+        },
+        headers=HX,
+    )
     assert resp.status_code == 400
-    assert "speaker audio" in resp.text
+    assert resp.json()["detail"] == plain
+    assert "label" not in resp.text and "identity" not in resp.text
+    with session_factory() as session:
+        assert session.scalar(select(func.count()).select_from(Speaker)) == before
 
 
 def test_merge_apply_rejects_archived_survivor(
