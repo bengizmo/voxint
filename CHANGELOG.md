@@ -21,6 +21,11 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   "All lines checked. 1 voice still has no name." and a **Go to Voice 3**
   button takes you to its card, where before it said "You have checked every
   line." while that voice's lines downloaded as "Voice 3".
+- **Home and Speakers say what their voice counts mean** (#872). Home's
+  "voices without a name" counts each recording waiting for review on its own,
+  so one person in two recordings counts twice; its note now says "counted
+  once per recording". The Speakers group that lists each saved voice once is
+  now headed **Saved voices waiting for a name**.
 - **A line you edited now says how to split it** (#872). Split mode used to
   answer "this segment has an operator correction; clear it to split", with no
   way to clear it short of emptying the box and saving. It now says that Split

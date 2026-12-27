@@ -54,7 +54,10 @@
       <span class="attention-count">{{ unresolved_voices }}</span>
       <div class="attention-body">
         <strong class="attention-label">voice{{ "s" if unresolved_voices != 1 else "" }} without a name</strong>
-        <span class="attention-note">in the recordings waiting for review</span>
+        {#- #872: each recording counts its own unnamed voices, so one person
+            heard in two recordings counts twice here; Speakers lists saved
+            voices once each. The note says which count this is. -#}
+        <span class="attention-note">in the recordings waiting for review, counted once per recording</span>
       </div>
       {# #315: link where these voices can actually be resolved — the review
          queue sorted by unresolved count — not /speakers, which only lists

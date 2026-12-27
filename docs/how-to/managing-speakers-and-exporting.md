@@ -34,11 +34,20 @@ Open **Speakers** in the sidebar (or go to
 is a table showing each speaker's initials badge, name, status (verified,
 needs review, or unknown), file count, minutes of speech, voice match strength,
 and when they were last heard. Speakers you have not confirmed yet come first,
-in two groups: **Waiting for a name** holds voices still called **Voice 1**,
-**Voice 2** and so on, and **Named, not yet confirmed** holds voices that have a
-name but no ruling from you yet (the tutorial's speaker, for example). Speakers
-you have confirmed during review are under **Known speakers**. Each heading
-counts the cards under it. A "Voice N" heard only on recordings in the trash
+in two groups: **Saved voices waiting for a name** holds the voices Voxint saved
+on its own that are still called **Voice 1**, **Voice 2** and so on, each listed
+once however many recordings it is in, and **Named, not yet confirmed** holds
+voices that have a name but no ruling from you yet (the tutorial's speaker, for
+example). Speakers you have confirmed during review are under **Known
+speakers**. Each heading counts the cards under it.
+
+The **voices without a name** figure on Home counts something different. It
+adds up, recording by recording, the voices still waiting for you in each
+recording that needs review, including voices Voxint never saved. One unnamed
+person heard in three recordings counts three times on Home and once here, so
+the two numbers rarely match.
+
+A "Voice N" heard only on recordings in the trash
 is hidden with the unused voices until you restore the recording. Moving a
 recording to the trash never undoes a confirmation: a person you confirmed
 stays under **Known speakers**, and their file count and minutes still include

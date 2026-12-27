@@ -435,7 +435,9 @@ def test_speakers_sections_and_strip_agree_with_the_rule(
     page = client.get("/speakers?unused=1")
     assert page.status_code == 200
     html = page.text
-    unnamed_header = re.search(r"Waiting for a name <span[^>]*>\((\d+)\)", html)
+    # #872: the heading says these are saved voices, counted once each, so it
+    # never reads as Home's per-recording "voices without a name".
+    unnamed_header = re.search(r"Saved voices waiting for a name <span[^>]*>\((\d+)\)", html)
     named_header = re.search(r"Named, not yet confirmed <span[^>]*>\((\d+)\)", html)
     assert unnamed_header is not None and named_header is not None
     unnamed_section = html[html.index('id="unnamed-voices"') : html.index('id="named-unconfirmed"')]

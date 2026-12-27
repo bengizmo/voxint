@@ -421,6 +421,9 @@ def test_home_unresolved_voices_card_links_to_review_queue(
     assert 'href="/review?sort=unresolved" aria-label="Review voices without a name"' in body
     assert "in the recordings waiting for review" in body
     assert "across reviewed recordings" not in body
+    # #872: Home counts each recording's unnamed voices, so one person in two
+    # recordings counts twice; Speakers counts saved voices once. Say so.
+    assert "counted once per recording" in body
 
 
 # --- Watch-folder pickup feed entries (#478) ------------------------------------
