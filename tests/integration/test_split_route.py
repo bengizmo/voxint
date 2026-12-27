@@ -15,6 +15,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
 from tests.integration.conftest import seed_onboarded
+from voxint.adjudication.splits import (
+    UNSPLITTABLE_CORRECTED,
+    UNSPLITTABLE_MISALIGNED,
+    UNSPLITTABLE_NO_TIMINGS,
+    UNSPLITTABLE_ONE_WORD,
+    UNSPLITTABLE_REWORDED,
+)
 from voxint.api.app import create_app
 from voxint.api.csrf import CSRF_CLAIM, mint_csrf_token
 from voxint.config import Settings
@@ -346,3 +353,47 @@ def test_undoing_an_edit_lets_the_line_split(
         data={"token": token, "word_index": 2},
     )
     assert split.status_code == 200
+
+
+# #880: each refusal names its real cause in the console's words, never the
+# raw engineering text, and none blames the operator for an automatic change.
+@pytest.mark.parametrize(
+    ("seed", "expected"),
+    [
+        ({"words": None}, UNSPLITTABLE_NO_TIMINGS),
+        ({"words": _WORDS[:1], "raw_text": "Hello"}, UNSPLITTABLE_ONE_WORD),
+        ({"raw_text": "Hello there world again"}, UNSPLITTABLE_MISALIGNED),
+        ({"enhanced_text": "Hello their world."}, UNSPLITTABLE_REWORDED),
+        ({"trace": True}, UNSPLITTABLE_CORRECTED),
+    ],
+)
+def test_words_endpoint_names_the_cause_in_plain_words(
+    client: TestClient,
+    session_factory: sessionmaker[Session],
+    seed: dict[str, object],
+    expected: str,
+) -> None:
+    args = {k: v for k, v in seed.items() if k != "trace"}
+    run_id, seg_id = _seed(session_factory, **args)  # type: ignore[arg-type]
+    if seed.get("trace"):
+        with session_factory() as session:
+            segment = session.get(TranscriptSegment, seg_id)
+            assert segment is not None
+            segment.enhanced_text = "Hello there World"
+            segment.correction_trace = {
+                "version": 1, "input_base": "raw",
+                "entries": [{"id": "w", "from": "world", "to": "World", "span": [12, 17]}],
+            }
+            session.commit()
+    token = _claim(client, run_id)
+    body = client.get(f"/review/{run_id}/segments/{seg_id}/words").json()
+    assert body["splittable"] is False
+    assert body["reason"] == expected
+    assert "domain" not in body["reason"] and "You changed" not in body["reason"]
+    # The split POST refuses with the same words.
+    resp = client.post(
+        f"/review/{run_id}/segments/{seg_id}/split",
+        data={"token": token, "word_index": 1},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == expected

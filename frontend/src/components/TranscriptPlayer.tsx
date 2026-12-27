@@ -541,7 +541,7 @@ const TranscriptRow = memo(function TranscriptRow({
       {uncertain && (
         <span
           className="tp-uncertain-chip"
-          title="Low ASR confidence — uncertain, not necessarily wrong"
+          title="The transcriber was not sure of these words. They may still be right."
         >
           uncertain
         </span>
@@ -1071,7 +1071,9 @@ export const TranscriptPlayer = forwardRef<
       previewSegment: (index: number) => {
         const seg = segments[index];
         if (!seg) return;
-        suppressFollowOnceRef.current = true;
+        // Only a move to another line follows; a flag nothing clears would
+        // skip the next real follow (#880 delta D2).
+        if (index !== activeIndex) suppressFollowOnceRef.current = true;
         play(seg);
       },
       revealSegment: (index: number) => {

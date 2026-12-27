@@ -139,14 +139,15 @@ STEP_COPY: dict[TutorialStep, StepCopy] = {
         ),
     ),
     TutorialStep.ADJUDICATE: StepCopy(
-        title="Attribute the three voices",
+        title="Name the three voices",
         body=(
-            "Each voice in the speaker rail shows its evidence. One has a grounded "
-            "machine match you can accept; one shows a heard name that is only a "
-            "guess, and you decide whether to trust it; one has no name at all. "
-            "Assign an existing speaker, enroll a new one, or mark a voice excluded "
-            "or unknown. Your choices update the rail as you go, then continue to "
-            "checking the words."
+            "Voxint matched the first voice to Jordan Rivera (Tutorial), a person it "
+            "already knew. The other two are yours to decide: until you do, each has "
+            "a card under Needs you. Voice 2 says \"I'm Priya\": choose It's Priya on its "
+            "card to name it, or type Priya in Name this voice\u2026 if that button "
+            "is not there. For Voice 3, choose Name this voice\u2026 and type "
+            "a name, or choose Not a person for background noise, or Can't tell if "
+            "you are not sure. Then continue to checking the words."
         ),
     ),
     TutorialStep.CHECK_WORDS: StepCopy(
@@ -166,7 +167,7 @@ STEP_COPY: dict[TutorialStep, StepCopy] = {
         body=(
             "Use Export transcript to save a copy as a text file. The editor's "
             "Download transcript menu has the other formats. That is the whole "
-            "review: attribute the voices, check the words, export. One short stop "
+            "review: name the voices, check the words, export. One short stop "
             "is left."
         ),
     ),
@@ -184,8 +185,8 @@ STEP_COPY: dict[TutorialStep, StepCopy] = {
     TutorialStep.DONE: StepCopy(
         title="You finished the tutorial \U0001f389",
         body=(
-            "You have completed one full run end to end. When you are ready, submit "
-            "your own audio or video and do the same with real speakers."
+            "You have seen each step of a review. When you are ready, submit your "
+            "own audio or video and do the same with real speakers."
         ),
     ),
 }

@@ -25,6 +25,9 @@ Design notes:
   tutorial roster: accepted for the grounded label, ``below_cosine`` rejections
   for the other two. Without it the speaker rail reports "Voice matching did not
   run" beside a voice it lists as matched.
+* The run records English (``detected_language``) as a language set for the
+  sample, with no detection score, because the heard-name rule only runs on
+  English (#880); a run seeded before that is repaired in place.
 * Idempotency is keyed on ``app_settings.tutorial_run_id`` (FK ``ON DELETE SET
   NULL``): a second seed returns the existing run untouched; a deleted run is
   rebuilt with a fresh id; a missing WAV file (media_root wiped) or missing
@@ -124,6 +127,13 @@ _TERMINAL_REVISION = 2 * len(STAGE_ORDER)
 # commit/rollback; a second waiter, once admitted, reads the winner's committed
 # tutorial_run_id and returns it idempotently.
 _SEED_ADVISORY_LOCK_KEY = 0x766F78696E747574
+# The sample is spoken English, so the run records English as a language SET
+# for it, not detected (#880): no transcription ran, so it carries no detection
+# score (see PipelineRun.detected_language_probability), and the run detail page
+# says the language was set for the sample. The heard-name rule ("I'm Priya"
+# offers "It's Priya") runs only on English and takes the tutorial run's
+# language as known (heard_names.language_allows(known=True)).
+TUTORIAL_LANGUAGE = "en"
 
 
 class TutorialSeedError(RuntimeError):
@@ -420,6 +430,7 @@ def _build_run(
             # The tutorial is a fixed teaching artifact — always the bundled
             # generic pack, frozen like any other run (issue #11).
             domain_pack=load_default().to_mapping(),
+            detected_language=TUTORIAL_LANGUAGE,
         )
     )
     session.flush()  # parent row must exist before its FK-bearing children insert
@@ -544,6 +555,31 @@ def _verify_states(session: Session, run_id: uuid.UUID, layout: dict[str, Any]) 
         )
 
 
+def is_tutorial_run(session: Session, run_id: uuid.UUID) -> bool:
+    """Whether ``run_id`` is the bundled tutorial run."""
+    row = get_app_settings(session)
+    return row is not None and row.tutorial_run_id == run_id
+
+
+def language_set_for_sample(session: Session, run: PipelineRun) -> bool:
+    """Whether ``run``'s language is the one seeded for the tutorial sample, not
+    a detection (#880). Only the tutorial run, only the seeded language, and
+    only while no detection score exists: once the run is processed again in
+    place, Whisper's own detection and score take over."""
+    return (
+        run.detected_language == TUTORIAL_LANGUAGE
+        and run.detected_language_probability is None
+        and is_tutorial_run(session, run.id)
+    )
+
+
+def _backfill_language(run: PipelineRun) -> None:
+    """Record English on a tutorial run seeded before #880, which has none, so
+    its heard-name button shows too. A run that records a language is left as is."""
+    if run.detected_language is None:
+        run.detected_language = TUTORIAL_LANGUAGE
+
+
 def _ensure_wav_present(session: Session, run_id: uuid.UUID, media_root: Path) -> None:
     """Repair the served WAV if media_root was wiped since the run was seeded."""
     path = normalized_audio_path(session, run_id, media_root)
@@ -599,6 +635,7 @@ def seed_tutorial_run(
             _ensure_wav_present(session, run.id, media_root)
             _ensure_source_present(run.media_item, media_root)
             _backfill_match_candidates(session, run.id, layout)
+            _backfill_language(run)
             return run.id
 
     wav_bytes = resources.load_sample_wav_bytes()

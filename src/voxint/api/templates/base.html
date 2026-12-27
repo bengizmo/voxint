@@ -490,7 +490,13 @@
     @media (pointer: coarse) { .export-menu summary kbd { display: none; } }
     .me-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(14rem, 18rem);
                gap: var(--space-4); align-items: start; }
-    @media (max-width: 48rem) { .me-layout { grid-template-columns: 1fr; } }
+    /* Stacked (#880): while a voice needs naming, the voice cards come before
+       the transcript, or a long recording buries them screens down. Once every
+       voice is settled the transcript leads again. Visual order only, so
+       desktop tab order is untouched; MediaEditor's STACKED_EDITOR_QUERY
+       matches this. */
+    @media (max-width: 48rem) { .me-layout { grid-template-columns: 1fr; }
+               .me-layout > .lib-sidebar:has(#rail-needs-you) { order: -1; } }
     .me-segment-actions { position: sticky; top: 0; z-index: 2; background: var(--paper); padding-bottom: var(--space-2); border-bottom: 1px solid var(--line); margin-bottom: var(--space-2); }
     .me-toolbar { border-left: .25rem solid transparent; padding-left: var(--space-2); }
     .walk-active .me-toolbar { background: var(--accent-soft); border-left-color: var(--accent); }

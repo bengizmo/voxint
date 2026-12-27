@@ -8,12 +8,13 @@ gate then lets the protected console through. The wizard runs BEFORE onboarding,
 these clients are deliberately NOT seeded onboarded.
 """
 
+import re
 import uuid
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from tests.integration.conftest import seed_onboarded
@@ -747,3 +748,115 @@ def test_scan_wrong_action_token_is_403(client: TestClient) -> None:
     # A token minted for another action (claim) is not valid on the wizard routes.
     bad = {"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_CLAIM)}
     assert client.post("/setup/scan", data=bad, headers=_HTMX).status_code == 403
+
+
+# ------------------------------------------------------ plain words (#880)
+
+
+def _before_advanced(body: str) -> str:
+    """The part of a wizard page a new operator reads first: everything before
+    the first "Advanced details" disclosure."""
+    main = body.split('<div class="setup">', 1)[1]
+    return main.split("<summary>Advanced details</summary>", 1)[0]
+
+
+def test_services_step_leads_with_plain_words(
+    session_factory: sessionmaker[Session], media_root: Path
+) -> None:
+    body = _services_down_client(session_factory, media_root).get("/setup?step=services").text
+    first = _before_advanced(body)
+    assert re.search(r"<strong>Transcription:</strong>\s*<span[^>]*>not running yet</span>", first)
+    assert re.search(r"<strong>Database:</strong>\s*<span[^>]*>ready</span>", first)
+    for jargon in ("postgres", "redis", "compose.gpu.yaml", "overlay", "speaker embedding"):
+        assert jargon not in first.lower(), jargon
+    # Stored voice spaces are ready on a fresh install, so they stay in Advanced.
+    assert "Saved voices" not in first
+    assert "voice embedding spaces" in body
+    # The technical detail is still one click away.
+    assert "<summary>Advanced details</summary>" in body
+    assert "compose.gpu.yaml" in body
+
+
+def test_services_step_hides_a_ready_url_download_row(
+    session_factory: sessionmaker[Session], media_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("voxint.diagnostics.shutil.which", lambda _name: "/usr/bin/deno")
+    body = _services_down_client(session_factory, media_root).get("/setup?step=services").text
+    assert "Downloads from web links" not in _before_advanced(body)
+    monkeypatch.setattr("voxint.diagnostics.shutil.which", lambda _name: None)
+    body = _services_down_client(session_factory, media_root).get("/setup?step=services").text
+    first = _before_advanced(body)
+    assert "Downloads from web links" in first and "Deno" not in first
+    body = _services_down_client(session_factory, media_root, ytdlp_enabled=False).get(
+        "/setup?step=services"
+    ).text
+    assert "Downloads from web links" not in body
+    assert "yt-dlp" not in body
+
+
+@pytest.mark.parametrize("step", ["welcome", "media", "vocabulary", "llm", "services", "finish"])
+def test_wizard_copy_has_no_em_dashes(
+    session_factory: sessionmaker[Session], media_root: Path, step: str
+) -> None:
+    body = _services_down_client(session_factory, media_root).get(f"/setup?step={step}").text
+    main = body.split('<div class="setup">', 1)[1]
+    assert "\u2014" not in main, step
+
+
+def test_llm_step_keeps_environment_keys_in_advanced(
+    session_factory: sessionmaker[Session], media_root: Path
+) -> None:
+    body = make_client(session_factory, media_root, llm_api_key="").get("/setup?step=llm").text
+    first = _before_advanced(body)
+    assert "LLM_API_KEY" not in first and "LLM_BASE_URL" not in first
+    assert "OpenAI-compatible" not in first
+    assert "LLM_API_KEY" in body
+
+
+def test_media_step_keeps_domain_packs_in_advanced(
+    session_factory: sessionmaker[Session], media_root: Path
+) -> None:
+    (media_root / "interviews").mkdir()
+    client = make_client(session_factory, media_root)
+    _register_folder(client, "interviews")
+    body = client.get("/setup?step=media").text
+    assert "domain pack" not in _before_advanced(body).lower()
+    assert "Domain pack:" in body  # the picker itself is still there
+
+
+def _plain_row(body: str, label: str) -> str:
+    """The text of one plain readiness row, label to the end of its fix line."""
+    match = re.search(rf"<strong>{re.escape(label)}:</strong>.*?</p>", body, re.S)
+    assert match is not None, label
+    return match.group(0)
+
+
+def test_services_step_right_after_install_with_gpu_sharing_reads_starting(
+    session_factory: sessionmaker[Session], media_root: Path
+) -> None:
+    """#880 browser F2: the migration's gpu_phase row looks fresh for a couple of
+    minutes before the GPU sharing task first ticks. In that window the wizard
+    said the model services were "expected" to be stopped while GPU sharing
+    "has stopped working". It must say GPU sharing is starting, and the model
+    services are not running yet, with no "expected"."""
+    with session_factory.begin() as session:
+        session.execute(text("DELETE FROM gpu_phase"))
+        # Exactly what alembic 0068 inserts: phase llm, timestamps now, never checked.
+        session.execute(text("INSERT INTO gpu_phase (id, phase) VALUES (1, 'llm')"))
+    client = _services_down_client(
+        session_factory,
+        media_root,
+        gpu_phase_enabled=True,
+        gpu_lease_acquire_url="http://127.0.0.1:1/acquire",
+        gpu_lease_release_url="http://127.0.0.1:1/release",
+        gpu_lease_status_url="http://127.0.0.1:1/status",
+    )
+    body = client.get("/setup?step=services").text
+    sharing = _plain_row(body, "GPU sharing")
+    assert "starting" in sharing
+    assert "stopped working" not in body
+    for label in ("Transcription", "Voice separation", "Voice identity"):
+        row = _plain_row(body, label)
+        assert "not running yet" in row
+        assert "expected" not in row
+        assert "paused while the GPU" not in row

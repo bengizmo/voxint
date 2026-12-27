@@ -725,10 +725,13 @@ def test_emission_anchor_refusal_reason(missing: bool) -> None:
     check([e], [], text=TranscriptText.CORRECTED)
     result = emission_anchors(e, text=TranscriptText.CORRECTED)
     assert result.anchors == ()
+    # #880: a line Voxint reworded by itself is never blamed on the operator.
     assert result.reason == (
-        "This line has no recorded word timings, so its words cannot be marked."
-        if missing else "Clean-up marks need the text to match the recorded words. "
-        "This line's text was changed too much."
+        "This line has no recorded word timings, so its words can't be marked. "
+        "You can still edit or verify the line."
+        if missing else "Voxint reworded this line after transcription, so its words no "
+        "longer line up with the recording and can't be marked. You can still edit or "
+        "verify the line."
     )
 
 

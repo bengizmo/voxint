@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { isStackedEditor } from "../lib/stacked-layout";
 import { ApiError, apiFetch } from "../lib/api-client";
 import type { WordMarkUndo } from "../lib/word-marks";
 import type { WriteGuard } from "../lib/editor-mutations";
-import { withEnrolledName } from "../lib/enroll-undo";
+import { withDecisionSummary, withEnrolledName } from "../lib/enroll-undo";
 import {
   mergeRenameCopy,
   type MergeUndo,
@@ -52,7 +53,8 @@ export type UndoPayload =
   | { kind: "enroll"; decisionId: string; expiresAt: string; speakerName?: string }
   | NameUndo
   | MergeUndo
-  | { kind: "decide"; decisionId: string; expiresAt: string }
+  // summary is filled in client-side (#880): what the decision did.
+  | { kind: "decide"; decisionId: string; expiresAt: string; summary?: string }
   | { kind: "relabel"; decisionId: string; expiresAt: string }
   // A fresh split (issue #833): undo joins the line back while its revision
   // still matches.
@@ -1081,7 +1083,9 @@ export function SpeakerRail({
             body: new URLSearchParams(body).toString(),
           },
         );
-        const data = (await res.json()) as LabelsResult;
+        const data = withDecisionSummary(
+          (await res.json()) as LabelsResult, label, action, humanizeLabel(label),
+        );
         markRefocus(label);
         adoptResult(data);
         if (action === "assign" && speakerId) {
@@ -1163,6 +1167,14 @@ export function SpeakerRail({
     if (active && active !== document.body && active.isConnected) return;
     const next = groups.needsYou[Math.min(pending.index, groups.needsYou.length - 1)];
     const target = next ? document.getElementById(voiceCardId(next.label)) : summaryRef.current;
+    if (!next && isStackedEditor()) {
+      // Stacked, the rail drops below the transcript once no voice needs
+      // naming: focus its summary without the long scroll down, and show the
+      // top of the editor instead (#880 delta D1).
+      target?.focus({ preventScroll: true });
+      target?.closest(".me-layout")?.scrollIntoView({ block: "start" });
+      return;
+    }
     target?.focus({ preventScroll: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [labelStates]);

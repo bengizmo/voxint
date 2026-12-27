@@ -16,6 +16,7 @@ import json
 import logging
 import uuid
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -133,7 +134,9 @@ from voxint.config import Settings, llm_budget_fits_stage_lease, llm_endpoint_ex
 from voxint.db.models import AppSettings
 from voxint.diagnostics import (
     GPU_SHARING_CHECK,
+    GPU_SHARING_STARTING_NOTE,
     LLM_NOT_CONFIGURED_DETAIL,
+    CheckResult,
     check_state,
     run_diagnostics,
 )
@@ -169,6 +172,7 @@ from voxint.media.registration import (
     unregister_folder,
 )
 from voxint.plugins import PluginRegistry
+from voxint.tutorial.progress import tutorial_voice_summary
 from voxint.tutorial.seed import seed_tutorial_run
 
 logger = logging.getLogger(__name__)
@@ -909,6 +913,177 @@ def _doctor_category(name: str) -> str:
     return "other"
 
 
+# Issue #880: the wizard's readiness rows in plain words. The check names,
+# details and the technical fixes above move under "Advanced details"; the
+# first thing a new operator reads is what each part does and whether it runs.
+_WIZARD_LABELS: dict[str, str] = {
+    "postgres": "Database",
+    "redis": "Task queue",
+    "transcription": "Transcription",
+    "diarization": "Voice separation",
+    "speaker embedding": "Voice identity",
+    "voice embedding spaces": "Saved voices",
+    "llm bundled": "Bundled AI model",
+    "llm endpoint": "Your own AI model",
+    "yt-dlp JS runtime": "Downloads from web links",
+    GPU_SHARING_CHECK: "GPU sharing",
+}
+
+# Advisory rows a new operator only needs to see when something is wrong: a
+# ready one says nothing they can act on, and stays in Advanced details.
+_WIZARD_ONLY_WHEN_NOT_READY = frozenset({"voice embedding spaces", "yt-dlp JS runtime"})
+
+_WIZARD_FIX: dict[str, str] = {
+    "database": (
+        "Nothing can be saved or submitted until the database runs. Start it, then"
+        " check again. Advanced details below says how."
+    ),
+    "redis": (
+        "Recordings can't be processed until the task queue runs. Start it, then"
+        " check again. Advanced details below says how."
+    ),
+    "models": (
+        "Recordings can't be processed until this runs. If Voxint has just started,"
+        " it may still be loading: wait a minute, then check again. Advanced details"
+        " below says how to start it."
+    ),
+    "llm": (
+        "Text clean-up is skipped until your AI model answers. Transcription still"
+        " works. Check its address and key on the Text clean-up step of this setup."
+    ),
+    "llm bundled": (
+        "Text clean-up is skipped until the bundled AI model runs. Transcription"
+        " still works."
+    ),
+    # Only for a service GPU sharing stopped on purpose (expected_stop).
+    "gpu sharing": "This is expected while GPU sharing is on.",
+    # The GPU sharing check's own failure is never "expected" (#880 review H1).
+    "gpu sharing failed": (
+        "GPU sharing has stopped working, so recordings may wait without being"
+        " processed. Advanced details below says how to fix it."
+    ),
+    # The phase row exists but the GPU sharing task has not checked in yet, as
+    # in the first minutes after an install (#880 browser F2).
+    "gpu sharing starting": (
+        "GPU sharing is starting. Check again in a minute or two. If it still"
+        " says starting after that, Advanced details below says what to check."
+    ),
+    # A service GPU sharing would stop on purpose, while GPU sharing itself is
+    # not confirmed working: not "expected", and not the generic model fix.
+    "gpu sharing unconfirmed": (
+        "This runs only when GPU sharing hands the GPU to audio work, and GPU"
+        " sharing is not working yet. See the GPU sharing row."
+    ),
+    "embedding spaces": (
+        "Some saved voices were made by a different version of the voice model, so"
+        " they won't match new recordings until they are updated. Advanced details"
+        " below says how."
+    ),
+    "embedding spaces unreadable": (
+        "Voxint couldn't check your saved voices just now. This usually clears once"
+        " the database is running; check again."
+    ),
+    "url downloads": (
+        "Downloads from YouTube and similar sites may fail on this install."
+        " Uploading files and watching folders are not affected."
+    ),
+    "other": "This part isn't ready. Advanced details below says more.",
+}
+
+
+def _wizard_category(name: str, detail: str = "", *, expected_stop: bool = False) -> str:
+    """``_WIZARD_FIX`` key for a check: the doctor categories plus the rows the
+    wizard words on their own. "Expected" copy is only for a stopped service."""
+    if expected_stop:
+        return "gpu sharing"
+    if name == GPU_SHARING_CHECK:
+        return "gpu sharing failed"
+    if name == "voice embedding spaces":
+        if detail.startswith("could not inspect"):
+            return "embedding spaces unreadable"
+        return "embedding spaces"
+    if name == "yt-dlp JS runtime":
+        return "url downloads"
+    return _doctor_category(name)
+
+
+def _wizard_state_text(state: str, *, not_running: bool, expected_stop: bool) -> str:
+    """A readiness row's state in plain words (#880)."""
+    if state == "ready":
+        return "ready"
+    if expected_stop:
+        return "paused while the GPU does other work"
+    if not_running:
+        return "not running yet"
+    return "not working" if state == "failed" else "not confirmed"
+
+
+def wizard_rows(results: list[CheckResult]) -> list[dict[str, Any]]:
+    """The wizard rows for a whole readiness run, so they agree with each other.
+
+    A service is called "paused, expected" only when the GPU sharing check is
+    ok. While GPU sharing is starting or failing, nothing has confirmed the stop
+    was on purpose, so the row says the service is not running and points at the
+    GPU sharing row (#880 browser F2)."""
+    sharing = next((r for r in results if r.name == GPU_SHARING_CHECK), None)
+    confirmed = sharing is None or sharing.ok
+    rows: list[dict[str, Any]] = []
+    for r in results:
+        if r.expected_stop and not confirmed:
+            row = wizard_row(replace(r, expected_stop=False))
+            row["plain_fix"] = _WIZARD_FIX["gpu sharing unconfirmed"]
+        else:
+            row = wizard_row(r)
+        rows.append({"name": r.name, **row})
+    return rows
+
+
+def _gpu_sharing_starting(r: CheckResult) -> bool:
+    return r.name == GPU_SHARING_CHECK and not r.ok and GPU_SHARING_STARTING_NOTE in r.detail
+
+
+def wizard_row(r: CheckResult) -> dict[str, Any]:
+    """The setup wizard's plain-words row for one readiness check (#880).
+
+    Use :func:`wizard_rows` for a full run: only it knows whether GPU sharing is
+    confirmed working."""
+    if _gpu_sharing_starting(r):
+        return {
+            "label": _WIZARD_LABELS[GPU_SHARING_CHECK],
+            "state_text": "starting",
+            "plain_fix": _WIZARD_FIX["gpu sharing starting"],
+            "plain_row": True,
+            "chip": "chip-warn",
+        }
+    return {
+        "label": _WIZARD_LABELS.get(r.name, r.name),
+        "state_text": (
+            "not working"
+            if r.name == GPU_SHARING_CHECK and not r.ok and not r.expected_stop
+            else _wizard_state_text(
+                check_state(r), not_running=r.not_running, expected_stop=r.expected_stop
+            )
+        ),
+        "plain_fix": _WIZARD_FIX[
+            _wizard_category(r.name, r.detail, expected_stop=r.expected_stop)
+        ],
+        "plain_row": r.name not in _WIZARD_ONLY_WHEN_NOT_READY or check_state(r) != "ready",
+        "chip": _wizard_chip(r),
+    }
+
+
+def _wizard_chip(r: CheckResult) -> str:
+    """The row chip's colour: red for anything that stops recordings from
+    processing, which includes a failing GPU sharing check even though the
+    doctor counts it as advisory (#880 delta D2)."""
+    state = check_state(r)
+    if state == "ready":
+        return "chip-ok"
+    if state == "failed" or (r.name == GPU_SHARING_CHECK and not r.expected_stop):
+        return "chip-danger"
+    return "chip-warn"
+
+
 def _doctor_checks(request: Request, session: Session) -> list[dict[str, Any]]:
     """Run the wizard SERVICES readiness checks (issue #61) and shape them for the
     template. Self-contains every dependency failure (DB / redis / model / LLM), so
@@ -926,8 +1101,9 @@ def _doctor_checks(request: Request, session: Session) -> list[dict[str, Any]]:
                 "gpu sharing" if r.expected_stop else _doctor_category(r.name)
             ],
             "expected_stop": r.expected_stop,
+            **wizard,
         }
-        for r in results
+        for r, wizard in zip(results, wizard_rows(results), strict=True)
     ]
 
 
@@ -2187,6 +2363,15 @@ def _settings_context(
     settings: Settings = request.app.state.settings
     tutorial_run = ready_tutorial_run_id(session)
     row = get_app_settings(session)
+    # Completion celebration after POST /settings/tutorial/complete: shown ONLY
+    # when the tutorial is genuinely completed, so a spoofed or bookmarked
+    # ?tutorial=done on an unseeded/incomplete tutorial does not falsely claim
+    # completion.
+    tutorial_done = (
+        request.query_params.get("tutorial") == "done"
+        and row is not None
+        and row.tutorial_completed_at is not None
+    )
     base_value, base_default, model_value, model_default = llm_endpoint_form_fields(row, settings)
     # Features section (issue #62): one tri-state row per live-read flag. On an
     # invariant-rejected save, render the operator's submitted choices back
@@ -2308,14 +2493,13 @@ def _settings_context(
         "byo_keyless": llm_endpoint_explicitly_set(
             resolve_effective_llm_endpoint(row, settings)[0]
         ),
-        # Completion celebration after POST /settings/tutorial/complete —
-        # shown ONLY when the tutorial is genuinely completed, so a spoofed
-        # or bookmarked ?tutorial=done on an unseeded/incomplete tutorial
-        # does not falsely claim completion.
-        "tutorial_done": (
-            request.query_params.get("tutorial") == "done"
-            and row is not None
-            and row.tutorial_completed_at is not None
+        "tutorial_done": tutorial_done,
+        # What the operator actually did on the tutorial run (#880), so the
+        # celebration never claims work that was skipped.
+        "tutorial_summary": (
+            tutorial_voice_summary(session, tutorial_run)
+            if tutorial_done and tutorial_run is not None
+            else None
         ),
         "csrf_settings": mint_csrf_token(request.app.state.csrf_secret, CSRF_SETTINGS),
         "active_nav": "settings",
