@@ -52,6 +52,14 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Fixed
 
+- **Undo no longer files a recording as reviewed** (#880). After a voice
+  ruling and its Undo, Media and Runs showed the recording as reviewed, the
+  Runs row offered "View" instead of "Review", and the **Needs review** filter
+  dropped it, while the editor and Home still counted the voice as open. The
+  counts behind Media, Runs, their review filters, speaker search and the
+  auto-enroll backfill now ignore an undone ruling the way the editor does.
+  This covers a name, "Not a person", "Can't tell", a saved voice, a confirmed
+  suggestion and a merge.
 - **The editor counts the voices that need you one way** (#872). The line
   above the transcript, the rail's sentence and its **Needs you** heading used
   three rules, so one screen could say "1 unidentified voice", "3 voices need
