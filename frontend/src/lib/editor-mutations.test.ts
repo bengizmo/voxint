@@ -7,6 +7,7 @@ import {
   isTarget,
   isWalkStop,
   lineIndex,
+  linesAt,
   nextTarget,
   siblingCount,
 } from "./editor-mutations";
@@ -138,5 +139,28 @@ describe("split pieces (#833)", () => {
     expect(lineIndex(splitLine(), "p1")).toBe(0);
     expect(lineIndex(splitLine(), "s2")).toBe(2);
     expect(lineIndex(splitLine(), "nope")).toBe(-1);
+  });
+});
+
+describe("linesAt", () => {
+  const pieces = [
+    seg({ sourceSegmentId: "p1", segmentId: "p1", wordStart: 0, wordEnd: 2 }),
+    seg({ sourceSegmentId: "p1", segmentId: "p1", wordStart: 2, wordEnd: 5, reviewTarget: false }),
+    seg({ sourceSegmentId: "p2", segmentId: "p2" }),
+  ];
+
+  it("counts the pieces of a split line once (#880)", () => {
+    expect(linesAt(pieces, [0, 1, 2])).toBe(2);
+    expect(linesAt(pieces, [1])).toBe(1);
+  });
+
+  it("counts each line with no parent id on its own", () => {
+    const synthetic = [seg({ sourceSegmentId: null }), seg({ sourceSegmentId: null })];
+    expect(linesAt(synthetic, [0, 1])).toBe(2);
+  });
+
+  it("ignores indexes past the end and an empty list", () => {
+    expect(linesAt(pieces, [])).toBe(0);
+    expect(linesAt(pieces, [7])).toBe(0);
   });
 });

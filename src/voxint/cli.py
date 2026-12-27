@@ -1943,7 +1943,7 @@ def _speakers_auto_enroll_backfill(args: argparse.Namespace) -> int:
     from voxint.config import SettingsError, get_settings
     from voxint.db.models import DiarizationTurn, PipelineRun, RunStatus
     from voxint.db.session import build_session_factory
-    from voxint.speakers.auto_enroll import auto_enroll_run
+    from voxint.speakers.auto_enroll import auto_enroll_run, voided_auto_enroll_exists
     from voxint.speakers.matching import gates_from_settings
 
     try:
@@ -1972,6 +1972,9 @@ def _speakers_auto_enroll_backfill(args: argparse.Namespace) -> int:
                 .where(
                     DiarizationTurn.pipeline_run_id == PipelineRun.id,
                     _label_unresolved(PipelineRun.id, DiarizationTurn.label),
+                    # Not re-enrollable yet (see voided_auto_enroll_exists): a
+                    # run whose only open voices are these has nothing to do.
+                    ~voided_auto_enroll_exists(PipelineRun.id, DiarizationTurn.label),
                 )
                 .correlate(PipelineRun)
                 .exists(),
