@@ -5,7 +5,7 @@
  * here is the real component; only the transcript player is a stand-in that
  * shows each line's speaker button.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MediaEditor } from "./MediaEditor";
@@ -13,6 +13,7 @@ import type { LabelsResult, SpeakerRail as RealSpeakerRail } from "./SpeakerRail
 import type { Segment, TranscriptPlayerProps } from "./TranscriptPlayer";
 
 const apiFetch = vi.hoisted(() => vi.fn());
+const playerSpies = vi.hoisted(() => ({ playSegment: vi.fn(), previewSegment: vi.fn() }));
 vi.mock("../lib/api-client", async (original) => ({
   ...await original<typeof import("../lib/api-client")>(),
   apiFetch: (url: string, init?: RequestInit) => {
@@ -54,7 +55,8 @@ vi.mock("./TranscriptPlayer", async () => {
     TranscriptPlayer: (props: TranscriptPlayerProps & { ref?: React.Ref<unknown> }) => {
       useImperativeHandle(props.ref, () => ({
         pausePlayback: vi.fn(), playRange: vi.fn(), revealSegment: vi.fn(),
-        playSegment: vi.fn(), previewSegment: vi.fn(), focusCursorRow: vi.fn(() => null),
+        playSegment: playerSpies.playSegment, previewSegment: playerSpies.previewSegment,
+        focusCursorRow: vi.fn(() => null),
       }));
       return (
         <div>{props.segments.map((seg, index) => (
@@ -209,6 +211,29 @@ it("Start reviewing on a phone goes to the first voice card, not a line (#880)",
   expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(card);
   // The line cursor stays where it was.
   expect(screen.getByText("Line at 0.00s")).toBeTruthy();
+});
+
+it("Hear this voice on a phone plays in place, without leaving the card (#880 review H1)", () => {
+  stubStacked(true);
+  setup();
+  playerSpies.playSegment.mockClear();
+  playerSpies.previewSegment.mockClear();
+  const card = screen.getByRole("group", { name: "Voice 2" });
+  fireEvent.click(within(card).getByRole("button", { name: "Hear this voice" }));
+  expect(playerSpies.previewSegment).toHaveBeenCalledWith(1);
+  expect(playerSpies.playSegment).not.toHaveBeenCalled();
+  // The line cursor stays where it was, so nothing scrolls to the line.
+  expect(screen.getByText("Line at 0.00s")).toBeTruthy();
+});
+
+it("Hear this voice at desktop width still moves to the voice's line", () => {
+  stubStacked(false);
+  setup();
+  playerSpies.previewSegment.mockClear();
+  const card = screen.getByRole("group", { name: "Voice 2" });
+  fireEvent.click(within(card).getByRole("button", { name: "Hear this voice" }));
+  expect(playerSpies.previewSegment).not.toHaveBeenCalled();
+  expect(screen.getByText("Line at 10.00s")).toBeTruthy();
 });
 
 it("Start reviewing at desktop width still opens the first line that shows the voice", () => {

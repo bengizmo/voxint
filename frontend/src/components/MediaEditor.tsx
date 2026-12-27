@@ -656,7 +656,10 @@ export function MediaEditor({
     (label: string) => {
       const index = segments.findIndex((segment) => segment.label === label);
       if (index >= 0) {
-        jumpTo(index);
+        // Stacked, the line sits below the cards: play it in place, or the
+        // page scrolls away from the card being named (#880 review H1).
+        if (isStackedEditor()) playerRef.current?.previewSegment(index);
+        else jumpTo(index);
         return;
       }
       const silent = silentVoices.get(label);
