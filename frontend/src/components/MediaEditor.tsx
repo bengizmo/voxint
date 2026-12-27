@@ -6,6 +6,7 @@ import {
   type AnnotationShape,
   type AnnotationTagShape,
 } from "../lib/annotations";
+import { isStackedEditor } from "../lib/stacked-layout";
 import { createVoiceSamplePlayer, type VoiceSamplePlayer } from "../lib/voice-sample";
 import { ApiError, apiFetch } from "../lib/api-client";
 import {
@@ -651,7 +652,10 @@ export function MediaEditor({
     (label: string) => {
       const index = segments.findIndex((segment) => segment.label === label);
       if (index >= 0) {
-        jumpTo(index);
+        // Stacked, the line sits below the cards: play it in place, or the
+        // page scrolls away from the card being named (#880 review H1).
+        if (isStackedEditor()) playerRef.current?.previewSegment(index);
+        else jumpTo(index);
         return;
       }
       const silent = silentVoices.get(label);
@@ -2334,8 +2338,18 @@ export function MediaEditor({
             <button
               type="button"
               disabled={busy}
-              onClick={() => {
+              onClick={(event) => {
+                // Opens a speaker menu, as a line's speaker button does: keep
+                // the click off the menu's outside-click listener, which the
+                // browser attaches before the click reaches the document.
+                event.stopPropagation();
                 if (busyRef.current) return;
+                // Stacked (a phone): the cards sit above the transcript, so go
+                // to the first one rather than a line below them (#880).
+                if (firstVoiceNeedingYou && isStackedEditor()) {
+                  showVoiceCard(firstVoiceNeedingYou.label);
+                  return;
+                }
                 // The first line that shows such a voice; a voice with no line
                 // of its own is reached through its card.
                 const index = ownedLineIndexes[0];
