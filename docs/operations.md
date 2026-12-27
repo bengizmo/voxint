@@ -1709,11 +1709,19 @@ The same API serves a browser console (HTTP Basic, `VOXINT_USER` /
   to the restart button; the editor has a **Run details** link to that page.
   Each option in the dropdown reflects the stage-aware
   impact: blocked stages are disabled with a "(blocked)" suffix, stages with
-  label-scope risk show "(label risk)" and require a checkbox acknowledgment,
-  DIARIZE_EMBED and ENHANCE_MATCH over reviewed lines show "(reviewed lines
-  may change)" (with label risk too: "(label risk, reviewed lines may
-  change)") and require the editorial checkbox, and ENHANCE_MATCH and FINALIZE
-  are always available. The default
+  label-scope risk show "(names may move)" and require a checkbox
+  acknowledgment, stages that must void decisions show "(clears your speaker
+  choices)", or "(suggestions lose their links)" when the run has no speaker
+  choice and only suggestion links force the void, stages that delete corrections, verifications or clean-up marks
+  show "(deletes your edits)", DIARIZE_EMBED and ENHANCE_MATCH over reviewed
+  lines show "(reviewed lines may change)" (with label risk too: "(names may
+  move, reviewed lines may change)") and require the editorial checkbox, and
+  ENHANCE_MATCH and FINALIZE are always available. The warning sentences
+  beside each checkbox come from the same helpers in `voxint.ingest.service`
+  as the 409 detail and the `voxint restart` warnings
+  (`restart_void_text`, `restart_label_risk_text`,
+  `restart_editorial_loss_text`, `review_lines_rewritten_text`), so the three
+  surfaces say the same thing (#872). The default
   "The beginning (all stages)" option applies the full-restart blocker matrix.
   Selecting a later stage and clicking Restart posts the `from_stage` field to
   the existing endpoint.
@@ -2690,7 +2698,7 @@ since (another voice assigned to it, or a speaker merged into it), if the
 speaker has reached a recording since that the rename did not list (a pipeline
 match or auto-enroll link), if the recording's ruling changed, or if the
 recording or its ruling has been deleted. A rename that the console's
-**Same speaker across labels?** merge made (merging voices into a new name
+**Are two of these voices the same person?** merge made (merging voices into a new name
 renames the one automatically saved placeholder among them) is undone with
 that merge: `undo-name` refuses it while the merge's rulings stand. The event keeps the recording's and
 the ruling's ids with no foreign key, so a name event never blocks deleting a

@@ -38,9 +38,9 @@ const segments: Segment[] = ["😀 um hello.", "uh there"].map((text, i) => ({
   wordStart: null, wordEnd: null, wordRangeSpeakerId: null, corrections: null,
 }));
 const units: WordMarkUnit[] = [
-  { start: 0, end: 1, from: 0, to: 1, removed: null, protected: false, mark: null },
-  { start: 1, end: 2, from: 2, to: 4, removed: "filler", protected: false, mark: null },
-  { start: 2, end: 3, from: 5, to: 11, removed: null, protected: false, mark: null },
+  { start: 0, end: 1, from: 0, to: 1, removed: null, protected: false, mark: null, listRemoves: false },
+  { start: 1, end: 2, from: 2, to: 4, removed: "filler", protected: false, mark: null, listRemoves: true },
+  { start: 2, end: 3, from: 5, to: 11, removed: null, protected: false, mark: null, listRemoves: false },
 ];
 let state: WordMarksPayload;
 let version: number;
@@ -319,10 +319,10 @@ it.each(["mark", "undo"])("preserves an adopted %s when a pre-write focused GET 
 it("leaves split mode on entry, and split entry leaves cleanup; textarea suppresses keys", async () => {
   setup();
   fireEvent.click(screen.getByRole("button", { name: "Split" }));
-  await screen.findByText("Split mode on — click a word to cut the segment before it.");
+  await screen.findByText("Split mode is on. Click a word to cut the line before it.");
   await enter();
   expect(screen.getByRole("button", { name: "Split" }).getAttribute("aria-pressed")).toBe("false");
-  const textarea = screen.getByRole("textbox", { name: "Corrected transcript text for this segment" });
+  const textarea = screen.getByRole("textbox", { name: "Corrected transcript text for this line" });
   textarea.focus();
   for (const k of ["c", "f", "o", "v", "j", "k", "Escape"]) key(k, textarea);
   expect(screen.getByRole("region", { name: "Clean-up mode" })).toBeTruthy();
@@ -563,6 +563,86 @@ it.each(["mark", "undo"].flatMap((action) => [false, true].flatMap((pending) =>
   expect(screen.queryByText("Loading words…")).toBeNull();
   if (pending) await act(async () => { olderRead.resolve(await olderPayload); });
   expect(focusedGets()).toHaveLength(before + 1);
+});
+
+it("says what Keep and Omit do, with keys for a keyboard (#872)", async () => {
+  setup(); await enter();
+  const help = screen.getByRole("region", { name: "Clean-up mode" }).querySelector("[data-cleanup-help]");
+  expect(help?.textContent).toMatch(/Keep keeps\s+an underlined filler word in, and Omit leaves the word out/);
+  expect(help?.textContent).toContain("the saved transcript does not change");
+  expect(help?.textContent).toMatch(/Keys: f keep, o omit/);
+});
+
+it("explains clean-up mode by touch, without keys (#872)", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(pointer: coarse)", media: query,
+    addEventListener: () => {}, removeEventListener: () => {},
+  }));
+  setup();
+  fireEvent.click(screen.getByRole("button", { name: /Clean up/ }));
+  const region = await screen.findByRole("region", { name: "Clean-up mode" });
+  const help = region.querySelector("[data-cleanup-help]");
+  expect(help?.textContent).toContain("Tap a word");
+  expect(help?.textContent).toContain("Tap Done when you are finished.");
+  expect(help?.textContent).not.toContain("Keys:");
+  vi.unstubAllGlobals();
+});
+
+// #872 review L5: with the real TranscriptPlayer, the line itself takes focus
+// after a verify or a save leaves focus nowhere, not just a mocked call.
+it("moves focus to the next line after a verify from the page body", async () => {
+  const { container } = setup();
+  await screen.findByDisplayValue(segments[0].text);
+  act(() => (document.activeElement as HTMLElement | null)?.blur());
+  expect(document.activeElement).toBe(document.body);
+
+  fireEvent.keyDown(document.body, { key: "v" });
+
+  await waitFor(() => expect(writes().some(([url]) => url.endsWith("/verify"))).toBe(true));
+  await screen.findByDisplayValue(segments[1].text);
+  await waitFor(() =>
+    expect(document.activeElement).toBe(container.querySelector('[data-seg-index="1"]')));
+});
+
+it("puts focus on the edited line after Ctrl+Enter saves it", async () => {
+  const { container } = setup();
+  await screen.findByDisplayValue(segments[0].text);
+  const textarea = screen.getByRole("textbox");
+  act(() => textarea.focus());
+  fireEvent.change(textarea, { target: { value: "Edited words." } });
+
+  fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
+
+  await screen.findByDisplayValue("Edited words.");
+  await waitFor(() =>
+    expect(document.activeElement).toBe(container.querySelector('[data-seg-index="0"]')));
+});
+
+// #872 delta review M1 (maintainer decision): Keep on an omitted word the
+// filler list does not remove sends clear, so it gets no "kept" mark; on an
+// omitted filler word it sends keep.
+it("Keep on an omitted ordinary word clears the omit; on an omitted filler it keeps", async () => {
+  setup();
+  const um = await enter();
+  key("ArrowRight", um);
+  const hello = screen.getByRole("button", { name: "hello." });
+  expect(document.activeElement).toBe(hello);
+  key("o", hello);
+  const omitted = await screen.findByRole("button", { name: "hello.: omitted" });
+  await readyAction("Keep f");
+  key("f", omitted);
+  await screen.findByRole("button", { name: "hello." });
+  const last = () => Object.fromEntries(new URLSearchParams(String(writes().at(-1)?.[1]?.body)));
+  expect(last()).toMatchObject({ action: "clear", start: "2", end: "3" });
+
+  const filler = screen.getByRole("button", { name: "um: removed by filler clean-up" });
+  await readyAction("Omit o");
+  act(() => filler.focus()); key("o", filler);
+  const omittedFiller = await screen.findByRole("button", { name: "um: omitted" });
+  await readyAction("Keep f");
+  act(() => omittedFiller.focus()); key("f", omittedFiller);
+  await screen.findByRole("button", { name: "um: kept" });
+  expect(last()).toMatchObject({ action: "keep", start: "1", end: "2" });
 });
 
 it("keeps the download menu's marked-words note current (#872)", async () => {

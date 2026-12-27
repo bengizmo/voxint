@@ -438,8 +438,11 @@ def _restart(args: argparse.Namespace) -> int:
     from voxint.ingest import (
         IngestError,
         RestartPrerequisiteError,
+        restart_editorial_loss_text,
         restart_impact,
+        restart_label_risk_text,
         restart_run,
+        restart_void_text,
         review_lines_rewritten_text,
     )
     from voxint.pipeline.transitions import InvalidTransitionError, StaleRevisionError
@@ -476,21 +479,7 @@ def _restart(args: argparse.Namespace) -> int:
                 return 2
             impact = restart_impact(session, run_id, from_stage=parsed_stage)
             if impact.requires_void and not args.acknowledge_void:
-                parts: list[str] = []
-                if impact.segment_scope_decisions > 0:
-                    parts.append(
-                        f"{impact.segment_scope_decisions} segment/word-range"
-                        " adjudication decision(s)"
-                    )
-                if impact.enrichment_evidence > 0:
-                    parts.append(f"{impact.enrichment_evidence} enrichment evidence row(s)")
-                if impact.derived_embeddings > 0:
-                    parts.append(f"{impact.derived_embeddings} derived speaker embedding(s)")
-                detail = ", ".join(parts)
-                print(
-                    f"warning: restart will void all adjudication decisions,"
-                    f" detach {detail}, and delete derived speaker embeddings."
-                )
+                print(f"warning: {restart_void_text(impact)}")
                 if args.yes:
                     print("error: pass --acknowledge-void to acknowledge")
                     return 2
@@ -505,11 +494,7 @@ def _restart(args: argparse.Namespace) -> int:
                 and not args.acknowledge_void
                 and not args.acknowledge_label_risk
             ):
-                print(
-                    f"warning: {impact.label_scope_decisions} label-scope adjudication "
-                    "decision(s) exist. Re-diarization may reassign speaker labels, "
-                    "causing existing rulings to apply to different voices."
-                )
+                print(f"warning: {restart_label_risk_text(impact.label_scope_decisions)}")
                 if args.yes:
                     print("error: pass --acknowledge-label-risk to acknowledge this risk")
                     return 2
@@ -534,12 +519,10 @@ def _restart(args: argparse.Namespace) -> int:
                 args.acknowledge_editorial = True
             if impact.has_editorial_work and not args.acknowledge_editorial:
                 print(
-                    f"warning: restart will permanently delete {impact.corrections} text"
-                    f" correction(s), {impact.verifications} verification(s)"
-                    f" and {impact.word_marks} clean-up mark(s)."
-                    if impact.word_marks else
-                    f"warning: restart will permanently delete {impact.corrections} text"
-                    f" correction(s) and {impact.verifications} verification(s)."
+                    "warning: "
+                    + restart_editorial_loss_text(
+                        impact.corrections, impact.verifications, impact.word_marks
+                    )
                 )
                 if args.yes:
                     print("error: pass --acknowledge-editorial to acknowledge this loss")

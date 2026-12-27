@@ -411,7 +411,7 @@ def test_folder_labels_name_the_project_only_while_the_projects_area_is_on(
     client = _make_client(session_factory, tmp_path, projects_enabled=projects_enabled)
     body = client.get("/media").text
     # Four renderings of the one folder: two pickers, the panel, the assign picker.
-    assert body.count(">interviews<") + body.count(">interviews —") == 4
+    assert body.count(">interviews<") + body.count(">interviews, ") == 4
     assert 'action="/media/assign"' in body
     expected = 4 if projects_enabled else 0
     assert body.count("Oral histories") == expected

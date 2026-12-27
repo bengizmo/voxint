@@ -1154,6 +1154,39 @@
     @keyframes gt-row-finished { from { background: var(--accent-soft); } to { background: transparent; } }
     .gt-row.is-just-finished > * { animation: gt-row-finished 2.5s ease-out; }
     @media (prefers-reduced-motion: reduce) { .gt-row.is-just-finished > * { animation: none; } }
+    /* Phones (#872): below about 600px a wide table (Media, Runs) would push
+       its Review chip and Open link off screen, so each row stacks into a
+       small card: the name on its own line, then the rest wrapping under it,
+       the action on the right. The header row is hidden; each cell reads on
+       its own. */
+    /* The restart menu sizes to its longest option's note; capped to its row
+       so a phone does not scroll sideways. The full note shows in the open
+       menu and the warning. */
+    .restart-stage-select { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
+    /* Shown only below 37.5rem, where it stands in for a hidden table header. */
+    .gt-phone-only { display: none; }
+    .lib-select-all { align-items: center; gap: var(--space-1); margin: var(--space-2) 0;
+                font-size: var(--t-sm); color: var(--ink-2); }
+    @media (max-width: 37.5rem) {
+      .grid-table.gt-stack { display: block; overflow-x: visible; }
+      .grid-table.gt-stack .gt-header { display: none; }
+      .grid-table.gt-stack .gt-row:not([hidden]) { display: flex; flex-wrap: wrap;
+                  align-items: center; gap: var(--space-1) var(--space-3);
+                  padding: var(--space-2) var(--space-2);
+                  border-bottom: 1px solid var(--line-subtle); }
+      .grid-table.gt-stack .gt-row > * { padding: 0; border-bottom: 0; text-align: left; }
+      .grid-table.gt-stack .gt-row > .gt-primary { flex: 1 1 calc(100% - 3rem); min-width: 0;
+                  overflow-wrap: anywhere; }
+      .grid-table.gt-stack .gt-row > .gt-narrow-hide { display: none; }
+      .grid-table.gt-stack .gt-row > .gt-action { margin-left: auto; }
+      .grid-table.gt-stack .gt-child-indent { padding-left: var(--space-3); }
+      /* The header row is hidden here, so a cell whose bare value would not say
+         what it is ("3m", "2 h ago", "12") carries its column name. */
+      .grid-table.gt-stack .gt-row > [data-label]::before { content: attr(data-label) ": ";
+                  color: var(--ink-2); }
+      .gt-phone-only { display: inline-flex; }
+      .restart-stage-select { flex: 1 1 100%; width: 100%; }
+    }
 
     /* Runs page: collapsible filter and aux-jobs disclosures (#381). */
     details.runs-filters { margin: .6rem 0; }
@@ -1365,6 +1398,13 @@
     .filter-tabs a[aria-current="true"] { color: var(--ink); font-weight: 500;
                 border-bottom-color: var(--accent); }
     .filter-tabs .ft-spacer { flex: 1; }
+    /* Phones (#872): the tabs wrap and the side note gets its own line, so the
+       Settings pages stay as wide as the screen. */
+    @media (max-width: 37.5rem) {
+      .filter-tabs { flex-wrap: wrap; }
+      .filter-tabs .ft-spacer { display: none; }
+      .filter-tabs > .oc-muted { flex-basis: 100%; padding: var(--space-1) var(--space-3); }
+    }
 
     /* --- R6 Settings status ---------------------------------------- */
     .status-banner { display: flex; align-items: center; gap: var(--space-4);
@@ -1400,6 +1440,14 @@
     .component-row .cr-state { flex: 1; font-size: var(--t-sm);
                 color: var(--ink-2); }
     .component-row .cr-action { font-size: var(--t-sm); white-space: nowrap; }
+    /* A terminal command (docker compose restart ...) wraps rather than
+       widening the Status page on a phone (#872). */
+    .component-row .cr-hint { white-space: normal; overflow-wrap: anywhere;
+                font-family: var(--font-mono); }
+    @media (max-width: 37.5rem) {
+      .component-row { flex-wrap: wrap; }
+      .component-row .cr-action { white-space: normal; flex-basis: 100%; min-width: 0; }
+    }
     .component-row .cr-action a:not(.cb-btn) { color: var(--accent); text-decoration: none; }
     .component-row .cr-action a:not(.cb-btn):hover { text-decoration: underline; }
 

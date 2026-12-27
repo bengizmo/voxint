@@ -70,6 +70,7 @@ from voxint.adjudication.merge import (
     MergeError,
     MergeNamingChanged,
     apply_merge,
+    lines_moved,
     plan_merge_naming,
     preview_merge,
     undo_inline_merge,
@@ -848,6 +849,16 @@ def merge_preview(
             "speakerId": str(target_speaker.id) if target_speaker else None,
             "speakerName": target_speaker.display_name if target_speaker else display_name,
             "turnsMoved": preview.total_turns,
+            # The editor lines whose speaker the merge changes (#872), counted
+            # per line and split piece: see merge.lines_moved.
+            "linesMoved": lines_moved(
+                session,
+                run_id,
+                [impact.label for impact in preview.labels],
+                target_speaker.id
+                if target_speaker is not None
+                else (naming.speaker_id if naming is not None else None),
+            ),
             "expected": json.loads(expected),
             "naming": _plan_json(naming, settings) if naming is not None else None,
         }
@@ -1469,7 +1480,7 @@ def mark_segment_word(
             emissions = [e for e in before["emissions"] if e["segmentId"] == str(segment_id)]
             if not any(e["markable"] for e in emissions):
                 reason = emissions[0]["reason"] if emissions else (
-                    "This segment has no recorded word timings, so its words cannot be marked."
+                    "This line has no recorded word timings, so its words cannot be marked."
                 )
                 raise HTTPException(status_code=409, detail=reason)
             unit = next((
@@ -1478,9 +1489,11 @@ def mark_segment_word(
             ), None)
             if unit is None:
                 raise HTTPException(status_code=422, detail="choose a whole word")
-            if action == "keep" and not (
-                unit["removed"] in ("filler", "phrase") or unit["protected"]
-            ):
+            # Only a word the filler list removes can be kept. listRemoves also
+            # covers a kept word and an omitted filler word (#872), so a keep
+            # supersedes an omit there; an omitted ordinary word is brought
+            # back with clear instead, leaving no keep behind.
+            if action == "keep" and not unit["listRemoves"]:
                 raise HTTPException(
                     status_code=409, detail="Only a word the filler list removes can be kept.",
                 )

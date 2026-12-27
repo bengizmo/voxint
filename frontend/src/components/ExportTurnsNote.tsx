@@ -24,7 +24,7 @@ export function ExportTurnsNote({
         </span>
       ))}
       {"."}
-      {advice ? " Translations and highlights keep it whole. To keep it whole everywhere, assign a speaker to just this segment; to move the change, split the line." : ""}
+      {advice ? " Translations and highlights keep it whole. To keep it whole everywhere, assign a speaker to just this line; to move the change, split the line." : ""}
     </span>
   );
 }

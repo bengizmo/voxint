@@ -1525,6 +1525,10 @@ def test_restart_impact_counts_one_override_per_scope(
         with pytest.raises(RunRestartVoidRequiredError) as exc_info:
             restart_run(session, run_id)
         assert exc_info.value.impact.segment_scope_decisions == 3
+        # The warning counts lines (#872): segment 0's whole-line and
+        # word-range choices are one line, plus segment 2.
+        assert exc_info.value.impact.segment_scope_lines == 2
+        assert "for just 2 lines." in str(exc_info.value)
 
 
 def test_restart_blocked_by_enrichment_evidence(

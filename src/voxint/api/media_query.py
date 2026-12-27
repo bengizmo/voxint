@@ -595,6 +595,51 @@ def media_library(
     return MediaPage(items=rows, next_cursor=next_cursor, total_count=total_count)
 
 
+@dataclass(frozen=True)
+class MediaLabelRow:
+    """The fields :func:`~voxint.api.presentation.disambiguated_media_labels`
+    compares, for one recording anywhere in the library (#872)."""
+
+    id: uuid.UUID
+    source_title: str | None
+    source_path: str
+    added_at: datetime
+    folder_path: str | None
+
+
+def media_label_rows(session: Session, *, trashed: bool = False) -> list[MediaLabelRow]:
+    """Every recording in the list the operator is browsing: the Trash, or the
+    library (whose archived view lists the same recordings), unfiltered and
+    unpaginated, so a same-named recording on another page or outside a search
+    still counts (#872). One narrow query: the name fields, the time added and
+    the settings folder, no run or review joins."""
+    stmt = (
+        sa_select(
+            MediaItem.id,
+            MediaSourceMetadata.title,
+            MediaItem.source_path,
+            MediaItem.created_at,
+            MediaFolder.path,
+        )
+        .outerjoin(MediaSourceMetadata, MediaSourceMetadata.media_item_id == MediaItem.id)
+        .outerjoin(MediaFolder, MediaFolder.id == MediaItem.media_folder_id)
+        .where(
+            MediaItem.trashed_at.is_not(None) if trashed else MediaItem.trashed_at.is_(None),
+            MediaItem.purged_at.is_(None),
+        )
+    )
+    return [
+        MediaLabelRow(
+            id=row_id,
+            source_title=title,
+            source_path=source_path,
+            added_at=created_at,
+            folder_path=folder_path,
+        )
+        for row_id, title, source_path, created_at, folder_path in session.execute(stmt)
+    ]
+
+
 def media_library_count(
     session: Session,
     *,

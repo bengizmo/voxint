@@ -55,14 +55,14 @@
 {% macro media_card(row) %}
   <li>
     <input type="checkbox" name="media_id" value="{{ row.id }}" class="media-card-check"
-           aria-label="Select {{ friendly_media_label(row.source_title, row.source_path) }}"
+           aria-label="Select {{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}"
            {% if (row.id|string) in selected_ids %}checked{% endif %}>
     <input type="hidden" name="run_baseline" value="{{ row.id }}:{{ row.latest_run_id or 'none' }}">
     <span class="media-card-duration">{{ format_duration(row.duration_seconds) }}</span>
     {% if row.latest_run_id %}
-    <a class="media-card-title" href="/media/{{ row.id }}/editor">{{ friendly_media_label(row.source_title, row.source_path) }}</a>
+    <a class="media-card-title" href="/media/{{ row.id }}/editor">{{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}</a>
     {% else %}
-    <span class="media-card-title">{{ friendly_media_label(row.source_title, row.source_path) }}</span>
+    <span class="media-card-title">{{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}</span>
     {% endif %}
     <div class="media-card-chips">
       {{ media_status(row) }}
@@ -95,14 +95,14 @@
         <input type="checkbox" class="folder-check" data-folder-check="{{ group.folder_id }}"
                aria-label="Select all in {{ folder_display_name(group.folder_path) }}">
       </span>
-      <span class="gt-folder-name">
+      <span class="gt-folder-name gt-primary">
         <button type="button" class="folder-toggle" data-expand="{{ group.folder_id }}"
                 aria-expanded="false" aria-label="Expand {{ folder_display_name(group.folder_path) }}">▸</button>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="var(--ink-2)" aria-hidden="true"><path d="M1.5 2A1.5 1.5 0 000 3.5v9A1.5 1.5 0 001.5 14h13a1.5 1.5 0 001.5-1.5V5a1.5 1.5 0 00-1.5-1.5H7.71L6.85 2.64A1.5 1.5 0 005.57 2H1.5z"/></svg>
         <span>{{ folder_display_name(group.folder_path) }}</span>
         {% if not archived and not trashed %}{{ chip("watched") }}{% endif %}
       </span>
-      <span class="num">{{ group.item_count }}</span>
+      <span class="num" data-label="Items">{{ group.item_count }}</span>
       <span class="num">{{ format_compact_duration(group.total_duration_seconds) }}</span>
       <span>
         {% if group.failed_count %}
@@ -125,18 +125,18 @@
       <span>
         <input type="checkbox" name="media_id" value="{{ row.id }}"
                data-child-of="{{ group.folder_id }}"
-               aria-label="Select {{ friendly_media_label(row.source_title, row.source_path) }}"
+               aria-label="Select {{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}"
                {% if (row.id|string) in selected_ids %}checked{% endif %}>
         <input type="hidden" name="run_baseline" value="{{ row.id }}:{{ row.latest_run_id or 'none' }}">
       </span>
-      <span class="gt-child-indent">
-        {{ friendly_media_label(row.source_title, row.source_path) }}
+      <span class="gt-child-indent gt-primary">
+        {{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}
         {{ file_missing_notice(row) }}
       </span>
-      <span class="num">—</span>
+      <span class="num gt-narrow-hide">—</span>
       <span class="num">{{ format_duration(row.duration_seconds) }}</span>
       <span>{{ media_status(row) }}</span>
-      <span class="num">
+      <span class="num"{% if trashed %} data-label="Trashed"{% endif %}>
         {% if trashed and row.trashed_at %}{{ format_age(row.trashed_at, now=now) }}
         {% else %}{{ format_age(row.added_at, now=now) }}{% endif %}
       </span>
@@ -151,21 +151,21 @@
   <div class="gt-row">
     <span>
       <input type="checkbox" name="media_id" value="{{ row.id }}"
-             aria-label="Select {{ friendly_media_label(row.source_title, row.source_path) }}"
+             aria-label="Select {{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}"
              {% if (row.id|string) in selected_ids %}checked{% endif %}>
       <input type="hidden" name="run_baseline" value="{{ row.id }}:{{ row.latest_run_id or 'none' }}">
     </span>
-    <span>
-      {{ friendly_media_label(row.source_title, row.source_path) }}
+    <span class="gt-primary">
+      {{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}
       {% if paginated and row.folder_path %}
       <span class="chip chip-neutral" style="margin-left:var(--space-1)">{{ folder_display_name(row.folder_path) }}</span>
       {% endif %}
       {{ file_missing_notice(row) }}
     </span>
-    <span class="num">—</span>
+    <span class="num gt-narrow-hide">—</span>
     <span class="num">{{ format_duration(row.duration_seconds) }}</span>
     <span>{{ media_status(row) }}</span>
-    <span class="num">
+    <span class="num"{% if trashed %} data-label="Trashed"{% endif %}>
       {% if trashed and row.trashed_at %}{{ format_age(row.trashed_at, now=now) }}
       {% else %}{{ format_age(row.added_at, now=now) }}{% endif %}
     </span>
@@ -181,12 +181,12 @@
       <span>
         <input type="checkbox" name="media_id" value="{{ row.id }}"
                data-child-of="{{ active_folder.folder_id }}"
-               aria-label="Select {{ friendly_media_label(row.source_title, row.source_path) }}"
+               aria-label="Select {{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}"
                {% if (row.id|string) in selected_ids %}checked{% endif %}>
         <input type="hidden" name="run_baseline" value="{{ row.id }}:{{ row.latest_run_id or 'none' }}">
       </span>
-      <span>
-        {{ friendly_media_label(row.source_title, row.source_path) }}
+      <span class="gt-primary">
+        {{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}
         {{ file_missing_notice(row) }}
       </span>
       <span class="num">{{ format_duration(row.duration_seconds) }}</span>

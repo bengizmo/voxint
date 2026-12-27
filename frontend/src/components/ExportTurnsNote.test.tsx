@@ -27,7 +27,7 @@ it("adds how to change the split where the reviewer edits the line", () => {
   expect(screen.getByRole("note").textContent).toBe(
     "Transcript downloads split this line: Alex, then Sam from “thanks” (0:01.8). " +
       "Translations and highlights keep it whole. To keep it whole everywhere, assign a " +
-      "speaker to just this segment; to move the change, split the line.",
+      "speaker to just this line; to move the change, split the line.",
   );
 });
 

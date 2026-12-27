@@ -244,7 +244,7 @@ def test_broker_down_submit_leaves_run_queued_and_flags_banner(
 
     # The library tells the operator the run is queued and will start later.
     library = client.get(_DEFERRED).text
-    assert "It will start when the worker is available." in library
+    assert "Added to the library. Transcription will start when the worker is available." in library
 
 
 # --- size cap -----------------------------------------------------------------

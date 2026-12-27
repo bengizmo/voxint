@@ -88,7 +88,7 @@ const SIMILAR_STATE_COPY: Record<string, string> = {
   off: "The semantic index is disabled, so similar passages are unavailable.",
   unavailable: "The semantic model is not installed, so similar passages are unavailable.",
   indexing: "Passages are still being indexed. Try again once processing finishes.",
-  not_found: "This row's segment no longer exists.",
+  not_found: "This line no longer exists.",
   empty_text: "This row has no text to match against.",
 };
 
@@ -311,7 +311,7 @@ export function ExploreIsland({
   const terms = termStats ?? [];
   const tags = tagStats ?? [];
   const statTiles = [
-    [integerFormatter.format(stats.total_segments), "segments"],
+    [integerFormatter.format(stats.total_segments), "lines"],
     [integerFormatter.format(stats.total_runs), "recordings"],
     [integerFormatter.format(stats.total_speakers), "speakers"],
     audioTileParts(stats.total_hours * 3600),
@@ -375,7 +375,7 @@ export function ExploreIsland({
         </div>
       ) : (
         <>
-          <div className="max-w-full overflow-x-auto">
+          <div className="relative max-w-full overflow-x-auto">
             <table
               className="w-full border-collapse text-sm"
               role="grid"

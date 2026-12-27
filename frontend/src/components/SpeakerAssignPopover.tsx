@@ -413,7 +413,7 @@ export function SpeakerAssignPopover({
             checked={scope === "label"}
             onChange={() => setScope("label")}
           />
-          <span>All segments with this voice ({labelSegmentCount})</span>
+          <span>All lines with this voice ({labelSegmentCount})</span>
         </label>
         <label>
           <input
@@ -423,7 +423,7 @@ export function SpeakerAssignPopover({
             checked={scope === "segment"}
             onChange={() => setScope("segment")}
           />
-          <span>Just this segment</span>
+          <span>Just this line</span>
         </label>
       </fieldset>
     </div>,

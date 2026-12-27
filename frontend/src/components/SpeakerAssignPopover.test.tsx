@@ -59,7 +59,7 @@ describe("SpeakerAssignPopover", () => {
     const { props } = setup();
     expect(document.activeElement).toBe(screen.getByRole("combobox"));
     expect(
-      (screen.getByRole("radio", { name: /All segments/ }) as HTMLInputElement)
+      (screen.getByRole("radio", { name: /All lines/ }) as HTMLInputElement)
         .checked,
     ).toBe(true);
     expect(screen.queryByRole("button", { name: /Rename/ })).toBeNull();
@@ -73,11 +73,11 @@ describe("SpeakerAssignPopover", () => {
     expect(
       (
         screen.getByRole("radio", {
-          name: "Just this segment",
+          name: "Just this line",
         }) as HTMLInputElement
       ).checked,
     ).toBe(true);
-    fireEvent.click(screen.getByRole("radio", { name: /All segments/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /All lines/ }));
     fireEvent.click(screen.getByRole("button", { name: /Reset/ }));
     expect(props.onReset).toHaveBeenCalledWith("label");
   });
@@ -146,7 +146,7 @@ describe("SpeakerAssignPopover", () => {
 
   it("closes only for outside clicks, not internal interactions", () => {
     const { props } = setup();
-    fireEvent.click(screen.getByRole("radio", { name: "Just this segment" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Just this line" }));
     expect(props.onClose).not.toHaveBeenCalled();
     fireEvent.click(document.body);
     expect(props.onClose).toHaveBeenCalledOnce();
@@ -158,7 +158,7 @@ describe("SpeakerAssignPopover", () => {
     // click would land outside the popover and close it.
     setup();
     for (const control of [
-      screen.getByRole("radio", { name: "Just this segment" }),
+      screen.getByRole("radio", { name: "Just this line" }),
       screen.getByRole("button", { name: /Reset/ }),
     ]) {
       fireEvent.mouseDown(control);
@@ -297,7 +297,7 @@ describe("SpeakerAssignPopover", () => {
     const outside = document.createElement("button");
     document.body.append(outside);
     const { props, unmount } = setup();
-    screen.getByRole("radio", { name: "Just this segment" }).focus();
+    screen.getByRole("radio", { name: "Just this line" }).focus();
     flushFrames();
     expect(props.onClose).not.toHaveBeenCalled();
     outside.focus();

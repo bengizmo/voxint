@@ -71,7 +71,7 @@ def test_restart_refusal_attributes_and_acknowledged_cascade(
             restart_run(session, run_id)
         error = caught.value
         assert error.word_marks == 2 and error.corrections == error.verifications == 0
-        assert "2 clean-up mark(s)" in str(error)
+        assert "your 2 clean-up marks" in str(error)
         assert session.get(TranscriptSegment, segment_id) is not None
         restart_run(session, run_id, acknowledge_editorial=True)
         session.commit()
@@ -89,7 +89,7 @@ def test_restart_template_reports_marks_on_deleting_stages(
     assert response.status_code == 200
     assert 'data-word-marks="2"' in response.text
     assert 'data-word-marks="0"' in response.text
-    assert "clean-up mark(s)" in response.text
+    assert "your 2 clean-up marks" in response.text
     assert "opt.dataset.wordMarks" in response.text
     assert "verifications > 0 || wordMarks > 0" in response.text
     from html.parser import HTMLParser
@@ -123,7 +123,7 @@ def test_cli_restart_warning_and_bulk_consumers(
     monkeypatch.setattr("voxint.db.session.build_engine", lambda: engine)
     assert main(["restart", str(run_id), "--yes"]) == 2
     out = capsys.readouterr().out
-    assert "2 clean-up mark(s)" in out and "--acknowledge-editorial" in out
+    assert "your 2 clean-up marks" in out and "--acknowledge-editorial" in out
     with session_factory() as session:
         assert restart_impact(session, run_id).word_marks == 2
     assert main(["restart", "--all", "--dry-run"]) == 0
