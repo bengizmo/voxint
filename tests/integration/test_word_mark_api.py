@@ -15,6 +15,12 @@ from tests.integration import test_segment_undo
 from tests.integration.test_segment_undo import _CSRF_KEY, _claim
 from tests.integration.test_word_mark_surfaces import mark, seed_markable
 from voxint.adjudication.review_state import set_correction
+from voxint.adjudication.turns import (
+    UNMARKABLE_CORRECTED,
+    UNMARKABLE_EDITED,
+    UNMARKABLE_NO_TIMINGS,
+    UNMARKABLE_REWORDED,
+)
 from voxint.adjudication.word_marks import effective_marks
 from voxint.api.csrf import CSRF_CLAIM, mint_csrf_token
 from voxint.api.transcript_view import _run_island_segments
@@ -171,7 +177,8 @@ def test_unmarkable_reason_and_write_refusal(
         session.commit()
     emission = get_marks(mark_client, run_id)["emissions"][0]
     assert emission["markable"] is False and emission["units"] == []
-    assert ("no recorded word timings" if missing else "changed too much") in emission["reason"]
+    # #880: an edited line's refusal names the operator's edit as the cause.
+    assert emission["reason"] == (UNMARKABLE_NO_TIMINGS if missing else UNMARKABLE_EDITED)
     response = post_mark(mark_client, seeded, _claim(mark_client, run_id), "omit")
     assert response.status_code == 409 and response.json()["detail"] == emission["reason"]
 
@@ -588,3 +595,27 @@ def test_an_omitted_ordinary_word_is_brought_back_by_clear_not_kept(
     assert export(mark_client, run_id) == original
     with session_factory() as session:
         assert effective_marks(session, run_id) == {}
+
+
+@pytest.mark.parametrize("cause", ["rule", "reworded"])
+def test_unmarkable_reason_names_an_automatic_change(
+    mark_client: TestClient, session_factory: sessionmaker[Session],
+    seeded: tuple[uuid.UUID, uuid.UUID], cause: str,
+) -> None:
+    """#880: a line Voxint changed by itself never reads as the operator's doing,
+    and its refusal says what they can still do."""
+    run_id, segment_id = seeded
+    with session_factory() as session:
+        segment = session.get(TranscriptSegment, segment_id)
+        assert segment is not None
+        segment.enhanced_text = "Entirely different words here now."
+        segment.correction_trace = {
+            "version": 1, "input_base": "raw",
+            "entries": [{"id": "r1", "from": "x", "to": "y", "span": [0, 1]}]
+            if cause == "rule" else [],
+        }
+        session.commit()
+    reason = get_marks(mark_client, run_id)["emissions"][0]["reason"]
+    assert reason == (UNMARKABLE_CORRECTED if cause == "rule" else UNMARKABLE_REWORDED)
+    assert "You changed" not in reason and "domain" not in reason
+    assert "You can still edit or verify the line." in reason
