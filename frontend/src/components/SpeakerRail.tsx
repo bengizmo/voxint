@@ -26,6 +26,7 @@ import {
   isHumanRuling,
   partition,
   suggestionName,
+  shownName,
   summary,
   voiceCardId,
   whyExplanation,
@@ -1105,13 +1106,17 @@ export function SpeakerRail({
             <div
               key={state.label}
               id={voiceCardId(state.label)}
+              // The editor's "Go to" and "Start reviewing" focus this wrapper
+              // (#872): it needs a name to announce and a ring a mouse user sees.
+              role="group"
+              aria-label={shownName(state)}
               ref={
                 reviewMode && index === reviewIndex ? focusCardRef : undefined
               }
               className={
                 reviewMode && index === reviewIndex
-                  ? "rail-review-focus"
-                  : undefined
+                  ? "rail-voice-card rail-review-focus"
+                  : "rail-voice-card"
               }
               tabIndex={-1}
             >

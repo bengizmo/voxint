@@ -11,6 +11,8 @@ import {
   lineOwners,
   needsYouText,
   partition,
+  shownName,
+  unfinishedVoices,
   suggestionName,
   summary,
   TOO_SHORT_REASONS,
@@ -224,9 +226,56 @@ describe("needsYouText and allLinesChecked", () => {
   it("count the same voices in the same words", () => {
     expect(needsYouText(1)).toBe("1 voice needs you");
     expect(needsYouText(3)).toBe("3 voices need you");
-    expect(allLinesChecked(0)).toBe("You have checked every line.");
-    expect(allLinesChecked(1)).toBe("All lines checked. 1 voice still has no name.");
-    expect(allLinesChecked(2)).toBe("All lines checked. 2 voices still have no name.");
+    expect(allLinesChecked([])).toBe("You have checked every line.");
+    expect(allLinesChecked([make()])).toBe("All lines checked. 1 voice still has no name.");
+    expect(allLinesChecked([make(), make()])).toBe(
+      "All lines checked. 2 voices still have no name.",
+    );
+  });
+
+  it("never says no name for a voice that has one (#872 review L4)", () => {
+    // A confirmable auto-saved voice whose saved name was changed on Speakers:
+    // it still waits for a check, but it has a name.
+    const renamed = make({
+      resolution: "auto_enroll", speakerId: "s1", speakerName: "Alice", displayName: "Alice",
+      candidatePromptAllowed: true, candidateSpeakerId: "known-1",
+    });
+    expect(allLinesChecked([renamed])).toBe("All lines checked. 1 voice still needs you.");
+    expect(allLinesChecked([renamed, make()])).toBe(
+      "All lines checked. 2 voices still need you.",
+    );
+  });
+});
+
+describe("unfinishedVoices", () => {
+  it("leaves out a voice whose every line went to someone else (#872 review M1)", () => {
+    const states = [
+      make({ label: "SPEAKER_00", resolution: "human_assign", speakerId: "bob" }),
+      make({ label: "SPEAKER_01", matchReason: "below_cosine" }),
+      make({ label: "SPEAKER_02", matchReason: "below_cosine" }),
+    ];
+    const owners = lineOwners(
+      [
+        { label: "SPEAKER_00", wordRangeSpeakerId: null, segmentSpeakerId: null },
+        { label: "SPEAKER_01", wordRangeSpeakerId: null, segmentSpeakerId: "bob" },
+        { label: "SPEAKER_02", wordRangeSpeakerId: null, segmentSpeakerId: null },
+      ],
+      states,
+    );
+    const rail = partition(states, owners);
+    // Voice 2 can still be compared, so it stays under Needs you, but no line
+    // or download shows it, so the finish line does not wait on it.
+    expect(rail.needsYou.map((state) => state.label)).toEqual(["SPEAKER_01", "SPEAKER_02"]);
+    expect(unfinishedVoices(rail, owners).map((state) => state.label)).toEqual(["SPEAKER_02"]);
+  });
+});
+
+describe("shownName", () => {
+  it("keeps the saved-voice mark the card shows (#846)", () => {
+    expect(shownName(make({ displayName: "Voice 3" }))).toBe("Voice 3");
+    expect(shownName(make({ displayName: "Voice 3", displayQualifier: "saved voice" }))).toBe(
+      "Voice 3 (saved voice)",
+    );
   });
 });
 

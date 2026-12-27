@@ -2031,6 +2031,59 @@ describe("one count of the voices that need you (#872)", () => {
     }
   });
 
+  it("does not wait on a voice whose every line went to someone else (review M1)", () => {
+    // Voice 2 can be compared, so it stays under Needs you, but its only line
+    // now shows Alice: nothing the operator downloads says "Voice 2".
+    const comparable = { ...shortVoice, matchDecision: "rejected", matchReason: "below_cosine" };
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio"
+      segments={[
+        line(0, "VOICE/A", "Alice", 1, { verified: true }),
+        line(1, "VOICE/B", "Alice", 9, { verified: true, segmentSpeakerId: "alice" }),
+      ]}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 20 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim"
+      initialProgress={{ verified: 2, total: 2 }}
+      speakers={roster} labelStates={[states[0], comparable]} claimCsrf="claim-csrf"
+    />);
+    expect(screen.getByText(/You have checked every line\./)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Go to / })).toBeNull();
+    expect([...(rail.props?.lineOwners ?? [])]).toEqual(["VOICE/A"]);
+  });
+
+  it("names the voice as its card does, saved-voice mark included (review L3)", () => {
+    const marked = { ...shortVoice, displayQualifier: "saved voice" };
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio"
+      segments={[
+        line(0, "VOICE/A", "Alice", 1, { verified: true }),
+        line(1, "VOICE/B", "Voice 2", 9, { verified: true }),
+      ]}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 20 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim"
+      initialProgress={{ verified: 2, total: 2 }}
+      speakers={roster} labelStates={[states[0], marked]} claimCsrf="claim-csrf"
+    />);
+    expect(screen.getByRole("button", { name: "Go to Voice 2 (saved voice)" })).toBeTruthy();
+  });
+
+  it("offers no jump in a read-only view, where the card can't be acted on (review L5)", () => {
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio"
+      segments={[
+        line(0, "VOICE/A", "Alice", 1, { verified: true }),
+        line(1, "VOICE/B", "Voice 2", 9, { verified: true }),
+      ]}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 20 }}
+      lowConfidenceThreshold={0.5} reviewToken={null}
+      initialProgress={{ verified: 2, total: 2 }}
+      speakers={roster} labelStates={states} claimCsrf="claim-csrf"
+    />);
+    expect(screen.getByText(/All lines checked\. 1 voice still has no name\./)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Go to / })).toBeNull();
+    expect(screen.getByRole("link", { name: "Download transcript" }).className).toBe("btn-primary");
+  });
+
   it("keeps the plain finish when every voice has a name", () => {
     render(<MediaEditor
       mediaId="media" runId="run" mediaUrl="/audio"

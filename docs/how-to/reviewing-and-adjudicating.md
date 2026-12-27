@@ -467,10 +467,14 @@ as a steady loop: **read a line, confirm it, move to the next.**
 A counter at the top keeps score, for example **"7 of 32 lines verified · 25
 left"**. When every line is checked it reads "You have checked every line.", and
 two buttons appear: **Download transcript** and **Back to the library**. If a
-voice still has no name, it reads "All lines checked. 1 voice still has no
-name." instead, and a **Go to Voice 3** button (named for that voice) comes
-first. It takes you to the voice's card in the rail, so you can name it before
-you download.
+line still shows a voice with no name, it reads "All lines checked. 1 voice
+still has no name." instead, and a **Go to Voice 3** button (named for that
+voice) comes first. It takes you to the voice's card in the rail, so you can
+name it before you download; otherwise that line downloads as "Voice 3". If
+the voice already has a name but still waits for your check, the counter says
+it "still needs you". A voice whose lines you all gave to someone else does not
+hold up the finish, since no line or download shows it, though its card stays
+under **Needs you** until you rule on it.
 
 ![The editor with auto-advance on: a counter reading "0 of 10 lines verified", the
 Auto-advance, Split and Shortcuts buttons, a line counting the voices that

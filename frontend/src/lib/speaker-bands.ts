@@ -305,13 +305,37 @@ export function needsYouText(count: number): string {
   return count === 1 ? "1 voice needs you" : `${count} voices need you`;
 }
 
-/** The progress line once every line is checked: it names the voices still
- *  waiting for a name, since their lines download as "Voice N" (#872). */
-export function allLinesChecked(needsYou: number): string {
-  if (needsYou === 0) {
+/** The voices the finish line still waits on (#872): those that need you
+ *  AND that a line or piece shows, so the download would print them as
+ *  "Voice N". A comparable voice whose every line went to someone else stays
+ *  under Needs you in the rail, but nothing downloaded names it. */
+export function unfinishedVoices(
+  rail: RailPartition,
+  owners: ReadonlySet<string>,
+): LabelStateShape[] {
+  return rail.needsYou.filter((state) => owners.has(state.label));
+}
+
+/** The progress line once every line is checked, given unfinishedVoices().
+ *  "No name" only when none of them has one: a confirmable auto-saved voice
+ *  can carry a name changed on Speakers, so then it "still needs you". */
+export function allLinesChecked(voices: readonly LabelStateShape[]): string {
+  const count = voices.length;
+  if (count === 0) {
     return "You have checked every line.";
   }
-  return `All lines checked. ${needsYou} voice${needsYou === 1 ? " still has" : "s still have"} no name.`;
+  if (voices.every((state) => state.speakerName == null)) {
+    return `All lines checked. ${count} voice${count === 1 ? " still has" : "s still have"} no name.`;
+  }
+  return `All lines checked. ${count} voice${count === 1 ? " still needs" : "s still need"} you.`;
+}
+
+/** A voice's name as its card and lines show it, "(saved voice)" mark
+ *  included when two voices in the recording read the same (#846). */
+export function shownName(state: LabelStateShape): string {
+  return state.displayQualifier
+    ? `${state.displayName} (${state.displayQualifier})`
+    : state.displayName;
 }
 
 // Voices in "Too little speech to identify": none owns a line, so they are

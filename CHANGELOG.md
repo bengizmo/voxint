@@ -17,10 +17,13 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   speaks a line is never tucked into the closed **Too little speech to
   identify** group, which now holds only voices with no line of their own; the
   rail counts those apart ("1 more voice speaks too little to identify").
-  When every line is checked but a voice still has no name, the counter reads
-  "All lines checked. 1 voice still has no name." and a **Go to Voice 3**
-  button takes you to its card, where before it said "You have checked every
-  line." while that voice's lines downloaded as "Voice 3".
+  When every line is checked but a line still shows a voice with no name, the
+  counter reads "All lines checked. 1 voice still has no name." and a **Go to
+  Voice 3** button takes you to its card, where before it said "You have
+  checked every line." while that line downloaded as "Voice 3". A voice whose
+  lines you all gave to someone else does not hold up the finish, and a
+  waiting voice that already has a name "still needs you". The card you jump
+  to is outlined and announced by its name. A read-only view shows no jump.
 - **Home and Speakers say what their voice counts mean** (#872). Home's
   "voices without a name" counts each recording waiting for review on its own,
   so one person in two recordings counts twice; its note now says "counted

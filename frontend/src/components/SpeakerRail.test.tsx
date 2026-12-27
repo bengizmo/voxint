@@ -268,7 +268,11 @@ it("keeps a short voice that owns a line under Needs you, with one count (#872)"
   )).toBeTruthy();
   const heading = document.getElementById("rail-needs-you");
   expect(heading?.textContent).toMatch(/Needs you \(1\)/);
-  expect(document.getElementById("rail-voice-SPEAKER_00")).not.toBeNull();
+  // The editor's jump target: named for the voice, ringed on any focus (#872).
+  const card = screen.getByRole("group", { name: "Voice 1" });
+  expect(card.id).toBe("rail-voice-SPEAKER_00");
+  expect(card.className).toContain("rail-voice-card");
+  expect(card.tabIndex).toBe(-1);
   // Only the voice with no line of its own sits under the collapsed section.
   const tooShort = screen.getByText(/Too little speech to identify/).closest("details");
   expect(tooShort?.textContent).toContain("Voice 2");

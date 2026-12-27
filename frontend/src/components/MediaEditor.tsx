@@ -34,6 +34,8 @@ import {
   lineOwners,
   needsYouText,
   partition,
+  shownName,
+  unfinishedVoices,
   voiceCardId,
   type LabelStateShape,
 } from "../lib/speaker-bands";
@@ -472,8 +474,9 @@ export function MediaEditor({
   // banner, the rail and the all-lines-checked message read this partition.
   // A voice a line shows is never filed under "Too little speech".
   const owners = useMemo(() => lineOwners(segments, labelStates), [segments, labelStates]);
-  const { needsYou, ownedLineIndexes } = useMemo(() => {
-    const { needsYou } = partition(labelStates, owners);
+  const { needsYou, unfinished, ownedLineIndexes } = useMemo(() => {
+    const rail = partition(labelStates, owners);
+    const { needsYou } = rail;
     const needsYouLabels = new Set(needsYou.map((state) => state.label));
     // The lines and pieces that show a voice that needs you, in order.
     const ownedLineIndexes: number[] = [];
@@ -485,7 +488,7 @@ export function MediaEditor({
         }
       }
     });
-    return { needsYou, ownedLineIndexes };
+    return { needsYou, unfinished: unfinishedVoices(rail, owners), ownedLineIndexes };
   }, [labelStates, owners, segments]);
   const unresolvedCount = needsYou.length;
   const affectedLineCount = ownedLineIndexes.length;
@@ -1885,7 +1888,11 @@ export function MediaEditor({
     });
     card.focus({ preventScroll: true });
   }, []);
+  // What Start reviewing falls back to when no line shows a voice that needs you.
   const firstVoiceNeedingYou = needsYou[0] ?? null;
+  // The finish line's jump: a voice a line still shows, and only where the
+  // operator can act on its card.
+  const jumpVoice = writable ? (unfinished[0] ?? null) : null;
   // Shown with the lost-claim notice, since the edit box needs the claim.
   const lostClaimEdit =
     claimLost && current !== null && editText !== (current.text ?? "");
@@ -1965,7 +1972,7 @@ export function MediaEditor({
             <p aria-live="polite" aria-atomic="true">
               <strong>{progress.verified}</strong> of{" "}
               <strong>{progress.total}</strong> lines verified
-              {done ? `. ${allLinesChecked(unresolvedCount)}` : ` · ${remaining} left`}
+              {done ? `. ${allLinesChecked(unfinished)}` : ` · ${remaining} left`}
             </p>
             <span className="progress-track" aria-hidden="true">
               <span
@@ -2155,17 +2162,17 @@ export function MediaEditor({
 
         {done && (
           <div className="review-done card-actions">
-            {firstVoiceNeedingYou && (
+            {jumpVoice && (
               <button
                 type="button"
                 className="primary"
-                onClick={() => showVoiceCard(firstVoiceNeedingYou.label)}
+                onClick={() => showVoiceCard(jumpVoice.label)}
               >
-                Go to {firstVoiceNeedingYou.displayName}
+                Go to {shownName(jumpVoice)}
               </button>
             )}
             <a
-              className={firstVoiceNeedingYou ? undefined : "btn-primary"}
+              className={jumpVoice ? undefined : "btn-primary"}
               href="#export-menu"
             >
               Download transcript
