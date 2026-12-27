@@ -634,8 +634,8 @@ def restore_backup(
             )
         if info.others:
             raise Refused(
-                "Voxint is still running, so the backup was not restored. Stop it "
-                "first, then run the restore again:\n" + _stop_instructions(install_kind)
+                "Voxint is still running, so nothing was changed. Stop it first, "
+                "then run the restore again:\n" + _stop_instructions(install_kind)
             )
         try:
             ensure_private_dir(backups_dir)

@@ -346,3 +346,16 @@ def test_missing_or_old_tools_are_refused(tmp_path: Path, monkeypatch: pytest.Mo
     with pytest.raises(Refused, match="version 16, older than the database server"):
         require_tools(("pg_dump",), 17)
     assert require_tools(("pg_dump",), 16)["pg_dump"].version == "16.4"
+
+
+def test_sigterm_unwinds_like_ctrl_c_and_removes_the_partial(tmp_path: Path) -> None:
+    import signal
+
+    from voxint.backup.run import sigterm_as_interrupt
+
+    path = unique_path(tmp_path, "voxint-backup-x")
+    with pytest.raises(KeyboardInterrupt), sigterm_as_interrupt(), ArchiveWriter(path) as writer:
+        writer.write_dump(b"x" * 100)
+        os.kill(os.getpid(), signal.SIGTERM)
+    assert list(tmp_path.iterdir()) == []
+    assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL

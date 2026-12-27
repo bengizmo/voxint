@@ -660,7 +660,7 @@ def test_refuses_while_another_session_is_connected(
             do_restore(dst, backup, tmp_path, monkeypatch)
     finally:
         eng.dispose()
-    assert "Voxint is still running" in str(exc.value)
+    assert "Voxint is still running, so nothing was changed" in str(exc.value)
     assert "docker compose stop" in str(exc.value)
 
 

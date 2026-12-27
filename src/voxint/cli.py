@@ -2772,10 +2772,15 @@ def _backup(args: argparse.Namespace) -> int:
     if settings is None:
         return 2
     output = args.output if args.output is not None else settings.media_root / "backups"
+    from voxint.backup.run import sigterm_as_interrupt
+
     try:
-        result = create_backup(
-            database_url=settings.database_url, output_dir=output, reporter=Reporter()
-        )
+        # SIGTERM (docker stop, launchd) unwinds like Ctrl-C, so the partial file
+        # is deleted rather than left behind.
+        with sigterm_as_interrupt():
+            result = create_backup(
+                database_url=settings.database_url, output_dir=output, reporter=Reporter()
+            )
     except BackupError as exc:
         print(str(exc), file=sys.stderr)
         return exc.exit_code
@@ -2863,7 +2868,7 @@ def _restore(args: argparse.Namespace) -> int:
     except Refused as exc:
         message = str(exc)
         if "changed" not in message:
-            message += " Nothing was changed."
+            message += "\nNothing was changed."
         print(message, file=sys.stderr)
         return exc.exit_code
     except BackupError as exc:
