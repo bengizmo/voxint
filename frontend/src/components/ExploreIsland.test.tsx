@@ -74,3 +74,16 @@ it("keeps the words nearest the hit visible in the left context (#880)", () => {
   expect(left.className).toContain("[direction:rtl]");
   expect(left.querySelector("span[dir='ltr']")?.textContent).toBe("and then");
 });
+
+it("joins the hit to following punctuation without a space on the phone card (#880)", () => {
+  const row = { ...props.rows[0], hit: "everybody", right_context: ", thanks for joining." };
+  render(<ExploreIsland {...props} rows={[row]} />);
+  expect(screen.getByTestId("kwic-card-quote").textContent).toBe(
+    "and then everybody, thanks for joining.",
+  );
+});
+
+it("keeps a space before ordinary words after the hit on the phone card (#880)", () => {
+  render(<ExploreIsland {...props} />);
+  expect(screen.getByTestId("kwic-card-quote").textContent).toBe("and then um we went");
+});

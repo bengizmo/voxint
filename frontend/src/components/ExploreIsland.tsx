@@ -4,6 +4,13 @@ import { TermBarChart } from "./TermBarChart";
 import { WordCloud, type TermDatum } from "./WordCloud";
 import { audioTileParts, formatTime } from "../lib/format";
 
+/** The words after a hit, with a joining space unless they open with
+ * punctuation ("everybody, thanks", not "everybody , thanks"). */
+function joinRight(right: string): string {
+  if (!right) return "";
+  return /^[.,;:!?\u2026)\]}"'\u2019\u201d%-]/.test(right) ? right : ` ${right}`;
+}
+
 export interface KWICRow {
   left_context: string;
   hit: string;
@@ -448,7 +455,7 @@ export function ExploreIsland({
                         <mark className="rounded-sm bg-[var(--accent-soft)] px-0.5 font-semibold text-[var(--accent)]">
                           {row.hit}
                         </mark>
-                        {row.right_context ? ` ${row.right_context}` : ""}
+                        {joinRight(row.right_context)}
                       </td>
                       <td className="whitespace-nowrap px-2 py-1 text-[length:var(--t-micro)] max-[600px]:min-w-0 max-[600px]:whitespace-normal">
                         {row.speaker_name ? (
