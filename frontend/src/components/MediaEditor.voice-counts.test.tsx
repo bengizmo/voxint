@@ -1,0 +1,193 @@
+// @vitest-environment jsdom
+/**
+ * The banner above the transcript and the real speaker rail count the same
+ * voices through a reassign, its undo and a merge (#872, review L1). The rail
+ * here is the real component; only the transcript player is a stand-in that
+ * shows each line's speaker button.
+ */
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ComponentProps } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { MediaEditor } from "./MediaEditor";
+import type { LabelsResult, SpeakerRail as RealSpeakerRail } from "./SpeakerRail";
+import type { Segment, TranscriptPlayerProps } from "./TranscriptPlayer";
+
+const apiFetch = vi.hoisted(() => vi.fn());
+vi.mock("../lib/api-client", async (original) => ({
+  ...await original<typeof import("../lib/api-client")>(),
+  apiFetch: (url: string, init?: RequestInit) => {
+    if (url.endsWith("/voice-samples")) {
+      return Promise.resolve({ json: async () => ({ speakerIds: [] }) } as Response);
+    }
+    if (url.includes("/word-marks")) {
+      return Promise.resolve({ json: async () => ({
+        runId: "run", version: "0.empty", emissions: [], stale: [],
+        fillerListDefault: true, detectionError: null,
+      }) } as Response);
+    }
+    return apiFetch(url, init);
+  },
+}));
+vi.mock("./AnnotationLayer", () => ({
+  useAnnotations: () => ({ reload: vi.fn(), toolbar: null, panel: null }),
+}));
+vi.mock("./OutlinePanel", () => ({ OutlinePanel: () => null }));
+vi.mock("./KeymapHelp", () => ({ KeymapHelp: () => null }));
+// The real rail, with its props kept so a merge's result can be adopted the
+// way its merge panel hands it over.
+const rail = vi.hoisted(() => ({
+  props: null as ComponentProps<typeof RealSpeakerRail> | null,
+}));
+vi.mock("./SpeakerRail", async (original) => {
+  const actual = await original<typeof import("./SpeakerRail")>();
+  return {
+    ...actual,
+    SpeakerRail: (props: ComponentProps<typeof RealSpeakerRail>) => {
+      rail.props = props;
+      return <actual.SpeakerRail {...props} />;
+    },
+  };
+});
+vi.mock("./TranscriptPlayer", async () => {
+  const { useImperativeHandle } = await import("react");
+  return {
+    TranscriptPlayer: (props: TranscriptPlayerProps & { ref?: React.Ref<unknown> }) => {
+      useImperativeHandle(props.ref, () => ({
+        pausePlayback: vi.fn(), playRange: vi.fn(), revealSegment: vi.fn(),
+        playSegment: vi.fn(), previewSegment: vi.fn(), focusCursorRow: vi.fn(() => null),
+      }));
+      return (
+        <div>{props.segments.map((seg, index) => (
+          <button key={index} onClick={() => props.onSpeakerClick?.(index, new DOMRect(0, 0, 100, 20))}>
+            Line {index}: {seg.speaker}
+          </button>
+        ))}</div>
+      );
+    },
+  };
+});
+
+function lineAt(index: number, label: string, speaker: string, extra: Partial<Segment> = {}): Segment {
+  return {
+    start: index * 10, end: index * 10 + 9, speaker, label, text: `Text ${index}`,
+    segmentId: `seg-${index}`, sourceSegmentId: `seg-${index}`, reviewTarget: true,
+    verified: false, corrected: false, wordStart: null, wordEnd: null,
+    wordRangeSpeakerId: null, segmentSpeakerId: null, paletteIndex: null,
+    confidence: null, corrections: null, ...extra,
+  };
+}
+function state(label: string, over: Record<string, unknown> = {}) {
+  return {
+    label, displayName: label, paletteIndex: 0, turnCount: 1, totalSeconds: 9,
+    resolution: "unresolved", speakerId: null, speakerName: null,
+    cosineConfidence: null, cosineSpeakerId: null, cosineSpeakerName: null,
+    cosineGrounded: false, llmHintName: null, band: null, bandReason: null,
+    candidatePromptAllowed: false, candidateSpeakerId: null, candidateSpeakerName: null,
+    matchDecision: "ineligible", matchReason: null, matchSimilarity: null,
+    matchMargin: null, matchVoteAgreement: null, matchEligibleSeconds: 0, ...over,
+  };
+}
+const alice = state("A", {
+  displayName: "Alice", resolution: "human_assign", speakerId: "alice", speakerName: "Alice",
+});
+// Voice 2 speaks a whole line, too little for the matcher to compare.
+const voice2 = state("B", { displayName: "Voice 2", matchReason: "too_little_speech" });
+const lines = [lineAt(0, "A", "Alice"), lineAt(1, "B", "Voice 2")];
+const progress = { verified: 0, total: 2 };
+const respond = (value: unknown) => ({ json: async () => value } as Response);
+
+function banner(): string | null {
+  return screen.queryByRole("region", { name: "Unresolved voices" })?.textContent ?? null;
+}
+function railSummary(): string {
+  return document.querySelector(".rail-summary")?.textContent ?? "";
+}
+function railHeading(): string | null {
+  return document.getElementById("rail-needs-you")?.textContent ?? null;
+}
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("CSS", { escape: (s: string) => s.replaceAll(":", "\\:") });
+  Element.prototype.scrollIntoView ??= () => {};
+  vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+  apiFetch.mockReset();
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function setup() {
+  render(<MediaEditor
+    mediaId="media" runId="run" mediaUrl="/audio" segments={lines}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 20 }}
+    lowConfidenceThreshold={0.5} reviewToken="claim" initialProgress={progress}
+    speakers={[{ id: "alice", displayName: "Alice" }]}
+    labelStates={[alice, voice2]} claimCsrf="csrf"
+  />);
+}
+
+it("keeps the banner and the real rail in step through a reassign, its undo and a merge", async () => {
+  setup();
+  expect(banner()).toContain("1 voice needs you, in 1 line");
+  expect(railSummary()).toBe("1 voice needs you. 0 matched automatically.");
+  expect(railHeading()).toMatch(/Needs you \(1\)/);
+
+  // Reassign Voice 2's only line to Alice: Voice 2 then owns no line, so it
+  // moves to Too little speech, and neither count asks for it.
+  const expiresAt = new Date(Date.now() + 300_000).toISOString();
+  const reassigned = [lines[0], lineAt(1, "B", "Alice", { segmentSpeakerId: "alice" })];
+  apiFetch
+    .mockResolvedValueOnce(respond({
+      segments: reassigned, progress, undo: { kind: "relabel", decisionId: "dec-1", expiresAt },
+    }))
+    .mockResolvedValueOnce(respond({ segments: lines, progress, labels: [alice, voice2] }));
+  fireEvent.click(screen.getByRole("button", { name: "Line 1: Voice 2" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Just this line" }));
+  fireEvent.click(screen.getByRole("option", { name: "Alice" }));
+  await screen.findByRole("button", { name: "Line 1: Alice" });
+  expect(banner()).toBeNull();
+  expect(railHeading()).toBeNull();
+  expect(railSummary()).toBe(
+    "No voice needs you. 1 voice speaks too little to identify. 0 matched automatically.",
+  );
+
+  // Undo puts the line back with Voice 2, and both counts come back together.
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await screen.findByRole("button", { name: "Line 1: Voice 2" });
+  expect(banner()).toContain("1 voice needs you, in 1 line");
+  expect(railSummary()).toBe("1 voice needs you. 0 matched automatically.");
+  expect(railHeading()).toMatch(/Needs you \(1\)/);
+
+  // A merge of Voice 2 into Alice, adopted the way the merge panel hands it on.
+  const merged: LabelsResult = {
+    labels: [alice, { ...voice2, resolution: "human_assign", speakerId: "alice", speakerName: "Alice", displayName: "Alice" }],
+    segments: [lines[0], lineAt(1, "B", "Alice")],
+    progress,
+  };
+  act(() => rail.props?.onLabelsChanged(merged));
+  await waitFor(() => expect(banner()).toBeNull());
+  expect(railHeading()).toBeNull();
+  expect(railSummary()).toBe("Every voice has a ruling.");
+  // A long flow through the real rail: room for a busy machine.
+}, 20_000);
+
+it("Start reviewing reaches a voice with no line through its card", () => {
+  // Voice 2 can be compared but has no line of its own (a silent voice).
+  const silent = state("B", { displayName: "Voice 2", matchDecision: "rejected", matchReason: "below_cosine" });
+  render(<MediaEditor
+    mediaId="media" runId="run" mediaUrl="/audio" segments={[lines[0]]}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 20 }}
+    lowConfidenceThreshold={0.5} reviewToken="claim" initialProgress={{ verified: 0, total: 1 }}
+    speakers={[{ id: "alice", displayName: "Alice" }]}
+    labelStates={[alice, silent]} claimCsrf="csrf"
+  />);
+  expect(banner()).toContain("1 voice needs you");
+  expect(banner()).not.toContain("in ");
+  fireEvent.click(screen.getByRole("button", { name: "Start reviewing" }));
+  const card = screen.getByRole("group", { name: "Voice 2" });
+  expect(document.activeElement).toBe(card);
+  expect(card.id).toBe("rail-voice-B");
+});
