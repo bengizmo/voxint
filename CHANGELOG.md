@@ -101,14 +101,18 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   same way** (#880). A word you marked Omit in clean-up mode was left out of
   the editor's downloads but still showed in the reading view, and the reading
   view's subtitle, data and timed `.txt` links kept it, until **Remove filler
-  words** was on. The reading view now always leaves out the words you marked,
-  and every reviewed download in its menu does too, as in the editor. The
+  words** was on. The reading view's corrected tab now always leaves out the
+  words you marked, and every reviewed download in its menu does too, as in
+  the editor. Its enhanced and raw tabs and downloads show every word, with
+  no marks and no filler or repeat filter on the downloads. A word you marked
+  in a line that changed later no longer makes a no-filler download fail; the
+  word stays in, as the menu says. The
   menu note now reads "Reviewed downloads leave out 1 word you marked.",
   since the raw and enhanced copies keep every word. Filler words stay in
   every file unless you ask: the editor's menu has a **Remove filler words**
   checkbox, off each time the page loads, that leaves them out of the reviewed
-  reading `.txt`, the two Markdown copies and **Read on screen**, and says the
-  timed `.txt`, subtitles and data files keep them. The reading view's menu
+  reading `.txt`, the two Markdown copies and **Read on screen**, and says
+  every other file keeps them, translations included. The reading view's menu
   shows whether its own **Remove filler words** link is on, with the same
   link, rather than a second switch. A copy without filler words is now named
   for it, such as `interview - reading, no fillers.txt`. In clean-up mode an

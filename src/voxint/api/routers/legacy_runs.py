@@ -185,8 +185,8 @@ from voxint.export.fillers import UnplaceableWordMarkError
 from voxint.export.reading import layout_turns
 from voxint.export.service import (
     WordMarkPlacementError,
+    marks_in_turns,
     omit_marks,
-    omits_in_turns,
     parse_filter_value,
     recording_name,
 )
@@ -1447,18 +1447,22 @@ def run_transcript(
                 turns if variant is TranscriptText.CORRECTED
                 else project_turns(emissions, spans, states, text=TranscriptText.CORRECTED)
             )
-            # #880: the page always leaves out the words marked Omit, as the
-            # reviewed downloads in its menu do. With the filler switch on,
-            # the filler pass applies every mark (a Keep overrides the list)
-            # and refuses one it cannot place; with it off, the Omit marks
-            # alone apply and one the shown text cannot place is skipped.
+            # #880: the reviewed page always leaves out the words marked Omit,
+            # as the reviewed downloads in its menu do. With the filler switch
+            # on, the filler pass applies every mark (a Keep overrides the
+            # list). Either way a mark the shown text cannot place is skipped,
+            # as marks=apply skips it. The raw and enhanced pages show the
+            # words as transcribed, so no mark applies there, as in their
+            # downloads; their filler toggle still works on screen.
+            reviewed = variant is TranscriptText.CORRECTED
             if filler_list is not None:
                 filtered = apply_turn_filters(
                     turns, fillers=filler_list, drop_repeats=drop_repeats,
-                    marks=effective_marks(session, run_id),
+                    marks=marks_in_turns(turns, effective_marks(session, run_id))
+                    if reviewed else None,
                 )
             else:
-                omits = omits_in_turns(turns, omit_marks(session, run_id))
+                omits = marks_in_turns(turns, omit_marks(session, run_id)) if reviewed else {}
                 filtered = apply_turn_filters(
                     turns, fillers=NO_FILLER_LIST if omits else None,
                     drop_repeats=drop_repeats, marks=omits or None,

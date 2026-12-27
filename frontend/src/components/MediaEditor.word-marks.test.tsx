@@ -673,6 +673,27 @@ it("keeps the download menu's marked-words note current (#872)", async () => {
   }
 });
 
+it("reveals and wires the download menu's filler switch (#880)", async () => {
+  const menu = document.createElement("div");
+  menu.innerHTML = '<div id="export-fillers" hidden><input type="checkbox" id="export-fillers-switch" disabled>'
+    + '<p id="export-fillers-note">Filler words stay in every file.</p></div>'
+    + '<a id="fl" href="/review/R/export.md?text=corrected&amp;marks=apply" data-filler-link>md</a>'
+    + '<a id="srt" href="/review/R/export.srt?text=corrected&amp;marks=apply">srt</a>';
+  document.body.append(menu);
+  try {
+    setup();
+    const box = document.getElementById("export-fillers")!;
+    const input = document.getElementById("export-fillers-switch") as HTMLInputElement;
+    await waitFor(() => expect(box.hidden).toBe(false));
+    expect(input.disabled).toBe(false);
+    act(() => { input.checked = true; input.dispatchEvent(new Event("change")); });
+    expect(document.getElementById("fl")!.getAttribute("href")).toBe("/review/R/export.md?text=corrected&marks=apply&fillers=drop");
+    expect(document.getElementById("srt")!.getAttribute("href")).toBe("/review/R/export.srt?text=corrected&marks=apply");
+  } finally {
+    menu.remove();
+  }
+});
+
 it("keeps a read-only menu's notes free of editing advice (#872)", async () => {
   const menu = document.createElement("div");
   menu.innerHTML = '<p id="export-marks-note" data-can-edit="false" hidden></p>'

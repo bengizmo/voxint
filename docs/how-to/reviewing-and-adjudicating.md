@@ -733,8 +733,9 @@ reading copies, the timed transcript, the subtitles and the data file. The
 menu says how many, for example "Reviewed downloads leave out 1 word you
 marked." Nothing else changes: filler words you did not mark stay in those
 files unless you turn on **Remove filler words**. The **Other text variants**
-downloads (enhanced and raw) keep every word. The reading view always leaves
-out the words you marked; with **Remove filler words** on, it also leaves out
+downloads (enhanced and raw) keep every word. The reading view's corrected tab
+always leaves out the words you marked (its enhanced and raw tabs show every
+word); with **Remove filler words** on, it also leaves out
 the filler list's words, except the fillers you chose to keep.
 
 > ⚠️ **Leaving out a word is not redaction.** The word is still in the saved

@@ -473,7 +473,7 @@ def test_the_reading_view_menu_mirrors_the_page_filler_toggle(
     assert "Filler words stay on this page and in every file." in off
     assert f'href="{base.replace("&", "&amp;")}&amp;fillers=drop">Remove filler words</a>' in off
     on = _menu(client.get(base + "&fillers=drop").text)
-    assert "The timed .txt, subtitles and data files keep them." in on
+    assert "data files, other text variants and translations keep them." in on
     assert f'href="{base.replace("&", "&amp;")}">Show filler words</a>' in on
     for menu in (off, on):
         assert 'type="checkbox"' not in menu and "data-filler-link" not in menu
@@ -489,7 +489,10 @@ def test_the_editor_filler_switch_is_inert_without_javascript(
         media_id, run_id, _ids = _seed(session)
     menu = _menu(_editor(_client(session_factory), media_id))
     assert '<div class="export-fillers text-sm" id="export-fillers" hidden>' in menu
-    assert '<input type="checkbox" id="export-fillers-switch" disabled>' in menu
+    assert (
+        '<input type="checkbox" id="export-fillers-switch" autocomplete="off"'
+        ' aria-describedby="export-fillers-note" disabled>'
+    ) in menu
     assert "fillers=drop" not in menu
     marked = sorted(
         link.replace("&amp;", "&")
@@ -815,3 +818,85 @@ def test_a_viewer_menu_gives_no_editing_advice(
     assert "1 marked word no longer matches its line, so it is left in." in menu
     assert "Press Clear" not in menu and "you marked" not in menu
     assert 'data-can-edit="false"' in menu
+
+
+# ------------------------------------------------------------------ review M1-M3 (#880)
+
+
+@pytest.mark.parametrize(("fmt", "query"), [
+    ("txt", "text=corrected&style=reading"),
+    ("md", "text=corrected&timestamps=false"),
+    ("md", "text=corrected"),
+])
+def test_the_filler_switch_skips_a_stale_mark(
+    session_factory: sessionmaker[Session], fmt: str, query: str,
+) -> None:
+    """The console's filler links send ``fillers=drop&marks=apply``; a mark the
+    text cannot place is skipped (its word left in, as the stale note says),
+    not a 409. ``fillers=drop`` alone still refuses (pinned above)."""
+    with session_factory() as session:
+        _media, run_id = _fitting_and_stale(session)
+    client = _client(session_factory)
+    response = client.get(f"/review/{run_id}/export.{fmt}?{query}&fillers=drop&marks=apply")
+    assert response.status_code == 200, response.text
+    body = " ".join(response.text.split())
+    assert "basically" not in body and "Um" not in body
+    assert STALE_SECOND in body
+
+
+def test_the_reading_view_with_fillers_on_skips_a_stale_mark(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        _media, run_id = _fitting_and_stale(session)
+    response = _client(session_factory).get(
+        f"/runs/{run_id}/transcript?read=1&text=corrected&timestamps=false&fillers=drop"
+    )
+    assert response.status_code == 200
+    body = " ".join(response.text.split('<div class="read-mode">', 1)[1].split())
+    assert "basically" not in body and STALE_SECOND in body
+    # Every filler-capable link in its menu downloads too.
+    for link in _menu_links(response.text):
+        if "fillers=drop" in link and "/review/" in link:
+            assert _client(session_factory).get(link.replace("&amp;", "&")).status_code == 200
+
+
+def test_the_reading_view_raw_and_enhanced_links_take_no_filters(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Raw and enhanced are the words as transcribed, in both menus: no marks
+    and no filler or repeat filter on their links."""
+    with session_factory() as session:
+        _media, run_id, (first, _second) = _seed(session)
+        mark(session, run_id, first, 1, WordMarkAction.OMIT)
+    client = _client(session_factory)
+    url = (
+        f"/runs/{run_id}/transcript?read=1&text=corrected&timestamps=false"
+        "&fillers=drop&repeats=drop"
+    )
+    links = _menu_links(client.get(url).text)
+    variant = [link for link in links if "text=raw" in link or "text=enhanced" in link]
+    assert variant
+    assert not [link for link in variant if "fillers=" in link or "repeats=" in link
+                or "marks=" in link]
+    raw = client.get(f"/review/{run_id}/export.txt?text=raw&style=reading")
+    assert "basically" in raw.text and "Um" in raw.text
+
+
+@pytest.mark.parametrize("fillers", ["", "&fillers=drop"])
+def test_the_raw_reading_view_shows_marked_words(
+    session_factory: sessionmaker[Session], fillers: str,
+) -> None:
+    """Omit marks apply to the reviewed text only (#880): the raw page shows the
+    marked word, as the raw downloads do; its filler toggle still works."""
+    with session_factory() as session:
+        _media, run_id, (first, _second) = _seed(session)
+        mark(session, run_id, first, 1, WordMarkAction.OMIT)
+    response = _client(session_factory).get(
+        f"/runs/{run_id}/transcript?read=1&text=raw&timestamps=false{fillers}"
+    )
+    assert response.status_code == 200
+    body = response.text.split('<div class="read-mode">', 1)[1]
+    assert "asically" in body
+    assert ("Um" in body) is (not fillers)
+    assert "Words you left out" not in response.text

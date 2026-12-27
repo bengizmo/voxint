@@ -11,7 +11,7 @@
 
 export const FILLERS_KEPT_NOTE = "Filler words stay in every file.";
 export const FILLERS_REMOVED_NOTE =
-  "The reviewed reading .txt and Markdown copies leave out filler words. Every other file keeps them.";
+  "The reviewed reading .txt, the Markdown copies and Read on screen leave out filler words. Every other file keeps them, translations included.";
 
 /** One href with `fillers=drop` added or removed, every other parameter kept in order. */
 export function withFillers(href: string, drop: boolean): string {

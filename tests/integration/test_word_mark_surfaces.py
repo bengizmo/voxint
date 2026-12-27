@@ -251,7 +251,9 @@ def test_unplaceable_marks_refuse_every_surface(
         f"/runs/{run_id}/transcript",
         params={"read": "1", "text": "enhanced", "fillers": "drop"},
     )
-    assert read.status_code == 409 and read.json()["detail"] == message
+    # #880: the enhanced reading view shows the words as transcribed, with no
+    # marks, so there is nothing left to refuse.
+    assert read.status_code == 200 and "A rewritten sentence." in read.text
     # Keeping fillers remains available even when the selected text cannot place a mark.
     kept = surface_client.get(
         f"/review/{run_id}/export.md",
@@ -323,7 +325,8 @@ def test_read_with_fillers_kept_ignores_keep_marks(
     repeats: str,
 ) -> None:
     """With fillers kept a Keep mark has nothing to protect, so the page stays
-    byte-identical and the effective (Keep-aware) marks are never loaded."""
+    byte-identical. The route never asks for the Keep-aware marks itself; the
+    Omit lookup (``omit_marks``) still reads every mark and keeps the Omits."""
     with session_factory() as session:
         run_id, segment_id = seed_markable(session)
     url = f"/runs/{run_id}/transcript?read=1&fillers=keep&repeats={repeats}"
@@ -332,7 +335,7 @@ def test_read_with_fillers_kept_ignores_keep_marks(
         mark(session, run_id, segment_id, 0, WordMarkAction.KEEP)
 
     def forbidden(*args: object) -> None:
-        pytest.fail("reading with fillers kept must not load the Keep-aware marks")
+        pytest.fail("reading with fillers kept must not ask for the Keep-aware marks")
 
     monkeypatch.setattr("voxint.api.routers.legacy_runs.effective_marks", forbidden)
     after = surface_client.get(url)

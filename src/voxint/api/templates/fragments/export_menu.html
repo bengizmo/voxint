@@ -48,9 +48,9 @@
    Filler words (#880) stay in every file unless the operator asks otherwise,
    and only the reading .txt and the Markdown copies (plus "Read on screen")
    can leave them out; the timed .txt, subtitles and data files always keep
-   them. The state lives in the URL alone and starts off. The editor's switch
-   leaves the raw and enhanced variants verbatim; the reading view's filters
-   apply to them as before.
+   them. The state lives in the URL alone and starts off. The raw and enhanced
+   variants are the words as transcribed: neither menu adds marks or filters
+   to their links (#880).
    - `filler_switch` (the editor) renders a "Remove filler words" checkbox,
      hidden and disabled until the editor island reveals it, so with
      JavaScript off nothing looks operable that does nothing. The island
@@ -95,11 +95,11 @@
         {%- endif %}
       </p>
       {% endif %}{% if filler_switch %}<div class="export-fillers text-sm" id="export-fillers" hidden>
-        <label><input type="checkbox" id="export-fillers-switch" disabled> Remove filler words (Reading .txt and Markdown only)</label>
+        <label><input type="checkbox" id="export-fillers-switch" autocomplete="off" aria-describedby="export-fillers-note" disabled> Remove filler words (Reading .txt, Markdown and Read on screen only)</label>
         <p class="muted" id="export-fillers-note" aria-live="polite">Filler words stay in every file.</p>
       </div>
       {% endif %}{% if filler_toggle_href %}<p class="text-sm" id="export-fillers-state">
-        {%- if fillers_on %}This page, the reading .txt and the Markdown copies leave out filler words. The timed .txt, subtitles and data files keep them. <a href="{{ filler_toggle_href }}">Show filler words</a>
+        {%- if fillers_on %}This page, the reviewed reading .txt and the Markdown copies leave out filler words. The timed .txt, subtitles, data files, other text variants and translations keep them. <a href="{{ filler_toggle_href }}">Show filler words</a>
         {%- else %}Filler words stay on this page and in every file. <a href="{{ filler_toggle_href }}">Remove filler words</a> from this page, the reading .txt and the Markdown copies.{% endif -%}
       </p>
       {% endif %}{% if filter_suffix and (filters.repeats or not filler_toggle_href) %}<p class="muted text-sm">Reading copies leave out the same words as this page.</p>
@@ -219,9 +219,9 @@
         <ul class="export-format-list text-sm">
           <li>
             Reading copy <code>.txt</code>:
-            {% if has_enhanced %}<a href="/review/{{ run.id }}/export.txt?text=enhanced&amp;style=reading{{ filter_suffix }}" download>enhanced</a>
+            {% if has_enhanced %}<a href="/review/{{ run.id }}/export.txt?text=enhanced&amp;style=reading" download>enhanced</a>
             /
-            {% endif %}<a href="/review/{{ run.id }}/export.txt?text=raw&amp;style=reading{{ filter_suffix }}" download>raw</a>
+            {% endif %}<a href="/review/{{ run.id }}/export.txt?text=raw&amp;style=reading" download>raw</a>
           </li>
           <li>
             Timed <code>.txt</code>:
@@ -231,15 +231,15 @@
           </li>
           <li>
             Markdown <code>.md</code> (reading copy):
-            {% if has_enhanced %}<a href="/review/{{ run.id }}/export.md?text=enhanced&amp;timestamps=false{{ filter_suffix }}" download>enhanced</a>
+            {% if has_enhanced %}<a href="/review/{{ run.id }}/export.md?text=enhanced&amp;timestamps=false" download>enhanced</a>
             /
-            {% endif %}<a href="/review/{{ run.id }}/export.md?text=raw&amp;timestamps=false{{ filter_suffix }}" download>raw</a>
+            {% endif %}<a href="/review/{{ run.id }}/export.md?text=raw&amp;timestamps=false" download>raw</a>
           </li>
           <li>
             Markdown <code>.md</code> (with times):
-            {% if has_enhanced %}<a href="/review/{{ run.id }}/export.md?text=enhanced{{ filter_suffix }}" download>enhanced</a>
+            {% if has_enhanced %}<a href="/review/{{ run.id }}/export.md?text=enhanced" download>enhanced</a>
             /
-            {% endif %}<a href="/review/{{ run.id }}/export.md?text=raw{{ filter_suffix }}" download>raw</a>
+            {% endif %}<a href="/review/{{ run.id }}/export.md?text=raw" download>raw</a>
           </li>
           <li>
             Subtitles <code>.srt</code>:

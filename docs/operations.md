@@ -1326,10 +1326,12 @@ How it is built:
   it. The download menus in the editor and in read mode (#880) add
   `marks=apply` to their reviewed text links and say how many words they leave
   out (a read-only viewer gets the counts without the editing advice); the
-  enhanced and raw variants, RTTM and translations take no marks. Read mode's
-  page text always applies the omit marks, skipping one the shown text cannot
-  place; with `fillers=drop` it applies every effective mark with the filler
-  list, as before. The editor's menu also has a "Remove filler words" checkbox,
+  enhanced and raw variants, RTTM and translations take no marks, and neither
+  menu adds `fillers=` or `repeats=` to their links. Read mode's page text on
+  `text=corrected` always applies the omit marks; with `fillers=drop` it
+  applies every effective mark with the filler list. Either way it skips a
+  mark the shown text cannot place. `text=raw` and `text=enhanced` read mode
+  applies no marks (the filters still work on screen). The editor's menu also has a "Remove filler words" checkbox,
   off on each page load, that adds `fillers=drop` to the reviewed reading
   `txt`, the two reviewed `md` links and "Read on screen" only; it is hidden
   until the editor island loads. Read mode's menu mirrors that page's own
@@ -1358,7 +1360,9 @@ How it is built:
     (`m:ss`, or `h:mm:ss` from an hour). The console lists such a stale mark
     on its line with **Clear**. `marks=apply` never refuses: it skips an omit
     mark the requested text cannot place, so that word stays in the file, and
-    applies the marks that still fit. The editor's download menu says how many
+    applies the marks that still fit. With `fillers=drop` and `marks=apply`
+    together (what the console menus send, #880), an unplaceable keep or omit
+    mark is skipped the same way; `fillers=drop` alone still refuses. The editor's download menu says how many
     marks were skipped.
   - Effective marks count as editorial work in every restart warning.
 
