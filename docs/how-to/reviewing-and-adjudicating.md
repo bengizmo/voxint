@@ -276,6 +276,15 @@ Use the actions on the card:
 | **Not a person** | This "voice" is background noise, music, a TV, or someone you do not want in the results. Leaves it out. |
 | **Can't tell** | You genuinely cannot tell who this is. An honest ruling that settles the voice; you can change it later. |
 
+Saving a voice as a new person keeps a voice sample of it. When Voxint has no
+usable sample of a voice, the card says why before you type, for example
+"Every turn of this voice is too short to take a voice sample from." Its
+picker then reads **Choose who this is…** and offers only people already
+named. If Voxint refuses a name for any other reason, the reason shows inside
+that voice's card and the picker starts over, ready for another try. When you
+name or rule a voice with the keyboard, focus moves to the next voice that
+needs you, or to the line above the cards when none is left.
+
 ### Check automatic matches and earlier rulings
 
 Open **Matched automatically** to see voices already shown as a known person.
@@ -430,6 +439,9 @@ example "Priya (Voice 1, 4 turns)":
 3. Press **Preview merge…** to see the **exact change** Voxint will make (how
    many lines change speaker, for example "1 line changes speaker") before
    anything happens. A line that already shows that person is not counted.
+   A new name needs a voice sample from at least one of the ticked voices.
+   If none has one, the preview says so in the panel; choose someone already
+   named instead.
 4. Press **Confirm merge**.
 
 When you type a new name and one of the ticked voices is a **Voice N** that
@@ -648,10 +660,10 @@ speakers changed and need a fresh listen.
   piece. These are two changes. The **Undo** note that stays on screen is the
   piece's: it puts back the speaker the piece had before, and the voice keeps
   its new name. To change the name, rename the voice from its card. A voice
-  with too little clear speech to save as a person isn't listed. If naming
-  still fails for that reason, Voxint says so; choose someone already named
-  for the piece instead. If the name you type belongs to someone already, the
-  box closes so you can choose that person in the menu.
+  Voxint has no voice sample of can't be saved as a new person, so it isn't
+  listed. If naming still fails for that reason, Voxint says why; choose
+  someone already named for the piece instead. If the name you type belongs to
+  someone already, the box closes so you can choose that person in the menu.
 - **Fixing the words of a split line.** A piece's words can't be edited. Join
   the line back into one line, edit it, then split it again.
 - **A line you edited can't be split.** Split cuts a line at the words as they

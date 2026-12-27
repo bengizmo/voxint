@@ -16,6 +16,7 @@ import { countNoun, formatTime } from "../lib/format";
 import type { SilentVoice } from "../lib/silent-voices";
 import { heardNameBlockedText, heardNameKey, type HeardNameView } from "../lib/heard-name";
 import type { SpeakerGroup } from "../lib/speaker-groups";
+import { canSaveAsNewPerson, noSampleNote, sampleProblemOf } from "../lib/sample-problems";
 import { makeNonce } from "../lib/nonce";
 import { SpeakerCombobox } from "./SpeakerCombobox";
 import {
@@ -144,6 +145,8 @@ function RulingRow({
   onDecide,
   onEnroll,
   mode,
+  canCreate,
+  resetKey,
 }: {
   state: LabelStateShape;
   speakers: Speaker[];
@@ -152,6 +155,12 @@ function RulingRow({
   onDecide: Decide;
   onEnroll: Enroll;
   mode: "needs-you" | "change";
+  // False when a typed new name can't save this voice as a new person (no
+  // voice sample, #880): the picker then lists only people already named.
+  canCreate: boolean;
+  // Changes after a refusal, so the picker starts over closed and empty
+  // instead of staying on Create "Name" (#880).
+  resetKey: number;
 }) {
   const confirmable = isConfirmable(state);
   const placeholder =
@@ -159,7 +168,9 @@ function RulingRow({
       ? "Reassign to…"
       : confirmable
         ? "Someone else…"
-        : "Name this voice…";
+        : canCreate
+          ? "Name this voice…"
+          : "Choose who this is…";
   // The accessible name says what the box does here, like its placeholder
   // (#872): beside "Confirm Priya" it picks someone other than Priya.
   const voice = humanizeLabel(state.label);
@@ -168,7 +179,10 @@ function RulingRow({
       ? `Reassign ${voice}`
       : confirmable
         ? `Someone else for ${voice}, not ${state.candidateSpeakerName ?? "the suggestion"}`
-        : `Name this voice (${voice})`;
+        : canCreate
+          ? `Name this voice (${voice})`
+          : `Choose who this voice is (${voice})`;
+  const listed = groups ? groups.some((group) => group.speakers.length > 0) : speakers.length > 0;
 
   return (
     <>
@@ -194,17 +208,20 @@ function RulingRow({
         </button>
       )}
       <div className="card-actions my-1">
-        <SpeakerCombobox
-          speakers={speakers}
-          groups={groups}
-          mode="command"
-          label={comboboxLabel}
-          placeholder={placeholder}
-          hint="Pick someone or type a new name"
-          disabled={busy}
-          onSelect={(id) => onDecide(state.label, "assign", id)}
-          onCreate={(name) => onEnroll(state.label, name)}
-        />
+        {(canCreate || listed) && (
+          <SpeakerCombobox
+            key={resetKey}
+            speakers={speakers}
+            groups={groups}
+            mode="command"
+            label={comboboxLabel}
+            placeholder={placeholder}
+            hint={canCreate ? "Pick someone or type a new name" : "Pick someone already named"}
+            disabled={busy}
+            onSelect={(id) => onDecide(state.label, "assign", id)}
+            onCreate={canCreate ? (name) => onEnroll(state.label, name) : undefined}
+          />
+        )}
         <button
           type="button"
           className="text-sm secondary"
@@ -225,6 +242,42 @@ function RulingRow({
         </button>
       </div>
     </>
+  );
+}
+
+/** A refusal for one voice, shown inside its card (#880). */
+export interface CardNotice {
+  label: string;
+  message: string;
+  // The typed name belongs to someone already: offer them.
+  taken?: NameTaken;
+}
+
+function CardNoticeView({
+  notice,
+  busy,
+  onChooseTaken,
+}: {
+  notice: CardNotice;
+  busy: boolean;
+  onChooseTaken: (notice: CardNotice) => void;
+}) {
+  return (
+    <div className="rail-card-notice text-sm">
+      <p role="alert" style={{ color: "var(--error)" }}>
+        {notice.message}
+      </p>
+      {notice.taken && (
+        <button
+          type="button"
+          className="text-sm secondary"
+          disabled={busy}
+          onClick={() => onChooseTaken(notice)}
+        >
+          Choose {notice.taken.name}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -339,6 +392,9 @@ function SpeakerCard({
   heard,
   onPlayLine,
   onDismissHeard,
+  notice,
+  resetKey = 0,
+  onChooseTaken,
 }: {
   state: LabelStateShape;
   reviewToken: string | null;
@@ -354,12 +410,22 @@ function SpeakerCard({
   heard?: HeardNameView;
   onPlayLine?: (index: number) => void;
   onDismissHeard?: (heard: HeardNameView) => void;
+  notice?: CardNotice;
+  resetKey?: number;
+  onChooseTaken?: (notice: CardNotice) => void;
 }) {
   const copy = headline(state);
   const explanation = whyExplanation(state);
+  const canCreate = canSaveAsNewPerson(state, speakers);
+  const problem = canCreate ? null : sampleProblemOf(state);
+  const someoneNamed = groups
+    ? groups.some((group) => group.speakers.length > 0)
+    : speakers.some((s) => !s.placeholder);
+  const cardRef = useResetFocus(resetKey);
 
   return (
     <div
+      ref={cardRef}
       className={`label-card${state.paletteIndex != null ? ` spk-${state.paletteIndex}` : ""}`}
     >
       <h3>
@@ -418,12 +484,15 @@ function SpeakerCard({
         <HeardNameNote
           heard={heard}
           state={state}
-          canName={writable && reviewToken != null}
+          canName={writable && reviewToken != null && (canCreate || isNamed(speakers, heard.name))}
           busy={busy}
           onEnroll={onEnroll}
           onPlayLine={onPlayLine}
           onDismiss={onDismissHeard}
         />
+      )}
+      {problem && writable && reviewToken && (
+        <p className="muted text-sm rail-no-sample">{noSampleNote(problem, someoneNamed)}</p>
       )}
       {explanation && (
         <details className="match-why">
@@ -456,10 +525,37 @@ function SpeakerCard({
           onDecide={onDecide}
           onEnroll={onEnroll}
           mode="needs-you"
+          canCreate={canCreate}
+          resetKey={resetKey}
         />
+      )}
+      {notice && onChooseTaken && (
+        <CardNoticeView notice={notice} busy={busy} onChooseTaken={onChooseTaken} />
       )}
     </div>
   );
+}
+
+/** Whether a name is an active, named person's (case aside). */
+function isNamed(speakers: readonly Speaker[], name: string): boolean {
+  const wanted = name.trim().toLowerCase();
+  return speakers.some((s) => !s.placeholder && s.displayName.toLowerCase() === wanted);
+}
+
+/** After a refusal resets a card (resetKey changes), put focus on its picker
+ *  so a retry needs no click; the refusal is announced as an alert (#880). */
+function useResetFocus(resetKey: number) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  const firstKey = useRef(resetKey);
+  useEffect(() => {
+    if (resetKey === firstKey.current) return;
+    const card = cardRef.current;
+    const target =
+      card?.querySelector<HTMLElement>(".speaker-combobox-trigger") ??
+      card?.querySelector<HTMLElement>("button:not([disabled])");
+    target?.focus();
+  }, [resetKey]);
+  return cardRef;
 }
 
 /** "(saved voice)" when another voice in this recording reads the same (#846). */
@@ -484,6 +580,9 @@ function ResolvedRow({
   heard,
   onPlayLine,
   onDismissHeard,
+  notice,
+  resetKey = 0,
+  onChooseTaken,
 }: {
   state: LabelStateShape;
   reviewToken: string | null;
@@ -496,9 +595,14 @@ function ResolvedRow({
   heard?: HeardNameView;
   onPlayLine?: (index: number) => void;
   onDismissHeard?: (heard: HeardNameView) => void;
+  notice?: CardNotice;
+  resetKey?: number;
+  onChooseTaken?: (notice: CardNotice) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const copy = headline(state);
+  const canCreate = canSaveAsNewPerson(state, speakers);
+  const cardRef = useResetFocus(resetKey);
   const pill = isHumanRuling(state)
     ? "your ruling"
     : state.resolution === "auto_enroll"
@@ -507,6 +611,7 @@ function ResolvedRow({
 
   return (
     <div
+      ref={cardRef}
       className={`label-card rail-row${state.paletteIndex != null ? ` spk-${state.paletteIndex}` : ""}`}
     >
       <h3>
@@ -546,7 +651,7 @@ function ResolvedRow({
         <HeardNameNote
           heard={heard}
           state={state}
-          canName={writable && reviewToken != null}
+          canName={writable && reviewToken != null && (canCreate || isNamed(speakers, heard.name))}
           busy={busy}
           onEnroll={onEnroll}
           onPlayLine={onPlayLine}
@@ -562,7 +667,14 @@ function ResolvedRow({
           onDecide={onDecide}
           onEnroll={onEnroll}
           mode="change"
+          canCreate={canCreate}
+          resetKey={resetKey}
         />
+      )}
+      {notice && onChooseTaken && (
+        <div className="rail-row-notice" style={{ gridColumn: "1 / -1" }}>
+          <CardNoticeView notice={notice} busy={busy} onChooseTaken={onChooseTaken} />
+        </div>
       )}
     </div>
   );
@@ -701,7 +813,7 @@ function MergePanel({
         // A ruling changed one of these labels after the preview. The claim is
         // fine; the operator previews again to see the current impact (#728).
         setPreview(null);
-        setError("These labels changed since the preview. Preview again before merging.");
+        setError("These voices changed since the preview. Preview again before merging.");
       } else {
         setError(err instanceof ApiError ? err.detail : "Merge failed.");
       }
@@ -729,24 +841,29 @@ function MergePanel({
         </p>
         <fieldset className="merge-labels">
           <legend className="text-sm">Same person:</legend>
+          {/* One voice per row, its checkbox before its own name (#880). */}
           {labelStates.map((s) => (
             <label
               key={s.label}
               className={`text-sm${s.paletteIndex != null ? ` spk-${s.paletteIndex}` : ""}`}
+              style={{ display: "flex", alignItems: "baseline", gap: ".375rem", margin: ".25rem 0" }}
             >
               <input
                 type="checkbox"
                 checked={selected.has(s.label)}
                 disabled={busy || mergeBusy}
                 onChange={() => toggleLabel(s.label)}
-              />{" "}
-              {s.displayName}
-              <span className="muted">
-                {" "}
-                ({s.displayName !== humanizeLabel(s.label)
-                  ? `${humanizeLabel(s.label)}, `
-                  : ""}
-                {countNoun(s.turnCount, "turn")})
+                style={{ flex: "none" }}
+              />
+              <span>
+                {s.displayName}
+                <span className="muted">
+                  {" "}
+                  ({s.displayName !== humanizeLabel(s.label)
+                    ? `${humanizeLabel(s.label)}, `
+                    : ""}
+                  {countNoun(s.turnCount, "turn")})
+                </span>
               </span>
             </label>
           ))}
@@ -874,7 +991,18 @@ export function SpeakerRail({
   const localBusyRef = useRef(false);
   const busyRef = writeGuard?.busyRef ?? localBusyRef;
   const busy = localBusy || (writeGuard?.busy ?? false);
-  const [error, setError] = useState<string | null>(null);
+  // A refusal for one voice, shown inside that voice's card (#880).
+  const [notice, setNotice] = useState<CardNotice | null>(null);
+  // Bumped per voice on a refusal, so its card's picker starts over.
+  const [resetKeys, setResetKeys] = useState<Readonly<Record<string, number>>>({});
+  const refuse = useCallback((label: string, message: string, taken?: NameTaken) => {
+    setNotice({ label, message, taken });
+    setResetKeys((prev) => ({ ...prev, [label]: (prev[label] ?? 0) + 1 }));
+  }, []);
+  // Set when a card's action succeeds: its card may leave "Needs you", and
+  // focus then goes to the next voice instead of the page (#880 item 14).
+  const refocusAfterRef = useRef<{ index: number } | null>(null);
+  const summaryRef = useRef<HTMLParagraphElement>(null);
   const [reviewMode, setReviewMode] = useState<boolean>(false);
   const [reviewIndex, setReviewIndex] = useState<number>(0);
   const [reviewComplete, setReviewComplete] = useState<boolean>(false);
@@ -915,13 +1043,23 @@ export function SpeakerRail({
     [applyPalette, onLabelsChanged],
   );
 
+  // Remember where the acting card sat under "Needs you" (0 for any other
+  // card), for the focus move after the write.
+  const markRefocus = useCallback(
+    (label: string) => {
+      const index = partition(labelStates, lineOwners).needsYou.findIndex((s) => s.label === label);
+      refocusAfterRef.current = { index: Math.max(0, index) };
+    },
+    [labelStates, lineOwners],
+  );
+
   const decide = useCallback(
     async (label: string, action: string, speakerId?: string) => {
       if (!reviewToken || busyRef.current) return;
       busyRef.current = true;
       setBusy(true);
       writeGuard?.setBusy(true);
-      setError(null);
+      setNotice(null);
       try {
         const body: Record<string, string> = {
           token: reviewToken,
@@ -941,6 +1079,7 @@ export function SpeakerRail({
           },
         );
         const data = (await res.json()) as LabelsResult;
+        markRefocus(label);
         adoptResult(data);
         if (action === "assign" && speakerId) {
           onAssignment?.(label, speakerId, data.labels);
@@ -949,7 +1088,7 @@ export function SpeakerRail({
         if (err instanceof ApiError && err.conflictKind === "claim") {
           onClaimLost();
         } else {
-          setError(err instanceof ApiError ? err.detail : "Decision failed.");
+          refuse(label, err instanceof ApiError ? err.detail : "Decision failed.");
         }
       } finally {
         busyRef.current = false;
@@ -957,27 +1096,24 @@ export function SpeakerRail({
         writeGuard?.setBusy(false);
       }
     },
-    [reviewToken, runId, onClaimLost, adoptResult, onAssignment, busyRef, writeGuard],
+    [reviewToken, runId, onClaimLost, adoptResult, onAssignment, busyRef, writeGuard, refuse, markRefocus],
   );
 
   // Naming goes through the shared path: an auto-saved "Voice N" is renamed
   // in place after a confirm that names the other recordings it is in.
   const naming = useNamingFlow(runId, reviewToken);
-  // A typed name that belongs to someone already: offer them instead.
-  const [taken, setTaken] = useState<(NameTaken & { label: string }) | null>(null);
 
   const enroll = useCallback(
     async (label: string, displayName: string): Promise<boolean> => {
       if (!reviewToken || busyRef.current) return false;
       if (!claimCsrf) {
-        setError("Could not name this voice: reload the page to refresh the security token.");
+        refuse(label, "Could not name this voice: reload the page to refresh the security token.");
         return false;
       }
       busyRef.current = true;
       setBusy(true);
       writeGuard?.setBusy(true);
-      setError(null);
-      setTaken(null);
+      setNotice(null);
       try {
         const outcome = await naming.submit(
           `/labels/${encodeURIComponent(label)}/name-plan`,
@@ -986,17 +1122,17 @@ export function SpeakerRail({
         );
         switch (outcome.kind) {
           case "done":
+            markRefocus(label);
             adoptResult(withEnrolledName(outcome.data, label, displayName));
             return true;
           case "claim-lost":
             onClaimLost();
             return false;
           case "taken":
-            setError(outcome.message);
-            setTaken({ ...outcome.taken, label });
+            refuse(label, outcome.message, outcome.taken);
             return false;
           case "error":
-            setError(enrollErrorText(new ApiError(400, outcome.message), displayName));
+            refuse(label, enrollErrorText(new ApiError(400, outcome.message), displayName));
             return false;
           default:
             return false;
@@ -1007,10 +1143,34 @@ export function SpeakerRail({
         writeGuard?.setBusy(false);
       }
     },
-    [reviewToken, claimCsrf, naming, onClaimLost, adoptResult, busyRef, writeGuard],
+    [reviewToken, claimCsrf, naming, onClaimLost, adoptResult, busyRef, writeGuard, refuse, markRefocus],
   );
 
   const groups = partition(labelStates, lineOwners);
+
+  // After a card's action lands, focus left on the page (its card gone)
+  // moves to the voice now in its place under "Needs you", else to the
+  // summary line: the keyboard user keeps their place (#880 item 14).
+  useEffect(() => {
+    const pending = refocusAfterRef.current;
+    if (!pending) return;
+    refocusAfterRef.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    const next = groups.needsYou[Math.min(pending.index, groups.needsYou.length - 1)];
+    const target = next ? document.getElementById(voiceCardId(next.label)) : summaryRef.current;
+    target?.focus({ preventScroll: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [labelStates]);
+
+  const chooseTaken = useCallback(
+    (offer: CardNotice) => {
+      if (!offer.taken) return;
+      setNotice(null);
+      void decide(offer.label, "assign", offer.taken.speakerId);
+    },
+    [decide],
+  );
   const reviewContext = useRef({
     needsYou: groups.needsYou,
     reviewIndex,
@@ -1071,7 +1231,7 @@ export function SpeakerRail({
 
   return (
     <div className="lib-sidebar" role="complementary" aria-label="Speaker rail">
-      <p className="rail-summary" aria-live="polite">
+      <p className="rail-summary" aria-live="polite" ref={summaryRef} tabIndex={-1}>
         {summary(groups, coverage(labelStates))}
       </p>
       {reviewComplete && groups.needsYou.length === 0 && (
@@ -1140,6 +1300,9 @@ export function SpeakerRail({
                 heard={heardFor(state.label)}
                 onPlayLine={onPlayLine}
                 onDismissHeard={hideHeard}
+                notice={notice?.label === state.label ? notice : undefined}
+                resetKey={resetKeys[state.label] ?? 0}
+                onChooseTaken={chooseTaken}
               />
             </div>
           ))}
@@ -1172,6 +1335,9 @@ export function SpeakerRail({
               heard={heardFor(state.label)}
               onPlayLine={onPlayLine}
               onDismissHeard={hideHeard}
+              notice={notice?.label === state.label ? notice : undefined}
+              resetKey={resetKeys[state.label] ?? 0}
+              onChooseTaken={chooseTaken}
             />
           ))}
         </details>
@@ -1198,6 +1364,9 @@ export function SpeakerRail({
               heard={heardFor(state.label)}
               onPlayLine={onPlayLine}
               onDismissHeard={hideHeard}
+              notice={notice?.label === state.label ? notice : undefined}
+              resetKey={resetKeys[state.label] ?? 0}
+              onChooseTaken={chooseTaken}
             />
           ))}
         </details>
@@ -1219,6 +1388,9 @@ export function SpeakerRail({
               busy={busy}
               onDecide={decideFromRow}
               onEnroll={enrollFromRow}
+              notice={notice?.label === state.label ? notice : undefined}
+              resetKey={resetKeys[state.label] ?? 0}
+              onChooseTaken={chooseTaken}
             />
           ))}
         </details>
@@ -1235,26 +1407,6 @@ export function SpeakerRail({
           onMerge={adoptResult}
           onClaimLost={onClaimLost}
         />
-      )}
-      {error && (
-        <p role="alert" className="text-sm" style={{ color: "var(--error)" }}>
-          {error}
-        </p>
-      )}
-      {taken && writable && reviewToken && (
-        <button
-          type="button"
-          className="text-sm secondary"
-          disabled={busy}
-          onClick={() => {
-            const offer = taken;
-            setTaken(null);
-            setError(null);
-            void decide(offer.label, "assign", offer.speakerId);
-          }}
-        >
-          Choose {taken.name}
-        </button>
       )}
       {naming.dialog}
     </div>

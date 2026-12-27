@@ -52,6 +52,29 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Fixed
 
+- **Naming refusals show in the voice card, and say the real reason** (#880).
+  A refused name used to leave the card stuck on Create "Name", with the
+  message at the foot of the rail, often off screen. The message now shows
+  inside that card, and the picker starts over. Voxint now says up front when
+  it has no voice sample of a voice, and why, instead of offering Create and
+  then refusing it: for example "Every turn of this voice is too short to take
+  a voice sample from." The old refusal, "too little clear speech", read as
+  false for a voice with 45 seconds of speech whose recording had no voice
+  samples at all; the refusal now names that cause. Each voice in the editor's
+  data carries the reason as a `sampleProblem` code, and a naming refusal
+  carries it as `reason`. The merge tool's preview now runs the same check as
+  the merge, so a merge into a new name that would be refused says so in the
+  merge box before Confirm, in plain words, instead of "none of the selected
+  labels have speaker audio to create a new identity from".
+- **The merge tool lists one voice per row** (#880). The "Same person:"
+  checkboxes ran together on one line, each box right after the previous
+  voice's name. Each voice now has its own row, with its checkbox before its
+  name.
+- **Naming a voice from its card with the keyboard keeps your place** (#880).
+  Focus dropped to the page once the card left **Needs you**. It now moves to
+  the next voice that needs you, or to the line above the cards when none is
+  left.
+
 - **The editor counts the voices that need you one way** (#872). The line
   above the transcript, the rail's sentence and its **Needs you** heading used
   three rules, so one screen could say "1 unidentified voice", "3 voices need
