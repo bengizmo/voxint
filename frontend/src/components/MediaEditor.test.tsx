@@ -154,7 +154,7 @@ beforeEach(() => {
   vi.stubGlobal("CSS", { escape: (s: string) => s.replaceAll(":", "\\:") });
   vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
   wordMarks.mockReset().mockResolvedValue({ json: async () => ({
-    runId: "run", version: "0.empty", emissions: [], stale: [], fillerListDefault: true, detectionError: null,
+    runId: "run", version: "0.empty", emissions: [], stale: [], exportTurns: {}, fillerListDefault: true, detectionError: null,
   }) });
   availability.mockReset().mockResolvedValue({ json: async () => ({ speakerIds: [] }) });
   // clearAllMocks keeps queued Once implementations; reset so none can leak.
@@ -1574,7 +1574,7 @@ describe("a line whose words were edited (#872)", () => {
 
   it("says a clean-up mark can go when the edited line has one (review L3)", async () => {
     wordMarks.mockResolvedValue({ json: async () => ({
-      runId: "run", version: "1.m", stale: [], fillerListDefault: true, detectionError: null,
+      runId: "run", version: "1.m", stale: [], exportTurns: {}, fillerListDefault: true, detectionError: null,
       emissions: [{
         segmentId: "seg-0", wordStart: null, wordEnd: null, markable: true, reason: null,
         units: [{ start: 0, end: 4, from: 0, to: 4, removed: "omit", protected: false, mark: "omit" }],

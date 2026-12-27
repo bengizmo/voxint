@@ -30,7 +30,7 @@ from voxint.adjudication.transcript import (
     TranscriptText,
     attributed_transcript,
 )
-from voxint.adjudication.turns import load_turn_inputs, project_turns, segment_turn_slices
+from voxint.adjudication.turns import load_turn_inputs, project_turns, walk_lines
 from voxint.adjudication.voice_names import run_voice_names
 from voxint.api.annotation_view import annotation_limits, annotations_payload
 from voxint.api.csrf import (
@@ -86,6 +86,7 @@ from voxint.enrichment.translation_jobs import (
     translation_gates_open,
 )
 from voxint.enrichment.translations import current_translations
+from voxint.export.service import marked_export_turns, omit_marks
 from voxint.media.clips import (
     ClipBoundsError,
     ClipSourceError,
@@ -203,12 +204,17 @@ def media_detail_page(
             )
 
             # One turn walk feeds both the editor's turn notes and the
-            # download menu's unnamed-voice note.
+            # download menu's unnamed-voice note. The turn notes follow the
+            # editor's own downloads, which apply the Omit marks (#872).
             turn_states, spans, emissions = load_turn_inputs(session, run_id)
             turns = project_turns(emissions, spans, turn_states, text=TranscriptText.CORRECTED)
             island_props = _transcript_island_props(
                 session, run_id, lines, palette, capability, settings,
-                export_turns=segment_turn_slices(turns),
+                export_turns=marked_export_turns(
+                    emissions,
+                    walk_lines(emissions, turns, text=TranscriptText.CORRECTED),
+                    omit_marks(session, run_id),
+                ),
             )
             menu_facts = export_menu_facts(
                 session, selected_run_obj, emissions, turns, count_marks=True,

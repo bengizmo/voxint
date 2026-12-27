@@ -780,8 +780,20 @@ def export_walk(
     on the same walk (#872).
     """
     states, spans, emissions = load_turn_inputs(session, run_id)
+    turns = project_turns(emissions, spans, states, text=text)
+    return emissions, walk_lines(emissions, turns, text=text)
+
+
+def walk_lines(
+    emissions: Sequence[Emission], turns: Iterable[SpeakerTurn], *, text: TranscriptText,
+) -> list[TranscriptLine]:
+    """:func:`export_walk`'s lines from a walk the caller already projected.
+
+    ``turns`` must be ``project_turns`` over these ``emissions`` with the same
+    ``text``.
+    """
     lines = transcript_lines(emissions, text=text)
-    runs = _segment_runs(project_turns(emissions, spans, states, text=text))
+    runs = _segment_runs(turns)
     out: list[TranscriptLine] = []
     for emission, line in zip(emissions, lines, strict=True):
         segment_runs = runs.get(emission.seg.id) if emission.child is None else None
@@ -793,7 +805,7 @@ def export_walk(
                 for _, speaker, pieces in segment_runs
             ]) if segment_runs else (),
         ))
-    return emissions, out
+    return out
 
 
 def export_lines(

@@ -7,7 +7,7 @@ import type { WordMarksPayload } from "./word-marks";
 
 vi.mock("./api-client", async (original) => ({ ...await original<typeof import("./api-client")>(), apiFetch: vi.fn() }));
 afterEach(() => { cleanup(); vi.mocked(apiFetch).mockReset(); });
-const payload: WordMarksPayload = { runId: "run", version: "1.hash", detectionError: null, fillerListDefault: true, emissions: [], stale: [] };
+const payload: WordMarksPayload = { runId: "run", version: "1.hash", detectionError: null, fillerListDefault: true, emissions: [], stale: [], exportTurns: {} };
 const response = (data: unknown) => ({ json: async () => data }) as Response;
 function deferred() {
   let resolve!: (value: Response) => void;

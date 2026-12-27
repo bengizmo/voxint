@@ -213,7 +213,10 @@ part at the time their first word was recorded. The editor says so in one short
 line under the line, for example *Transcript downloads split this line:
 Alex, then Sam from “thanks” (0:01.8).* To keep the line whole, assign a speaker to **Just
 this segment**; to move where it divides, split the line yourself. After you
-change a line's text, the note comes back the next time the page loads.
+change a line's text, the note comes back the next time the page loads. The
+editor's downloads leave out the words you mark Omit, and the note follows
+them: if you omit every word one person says in the line, the downloads print
+it whole under the other person and the note goes away.
 
 A translated copy or an LLM clean-up copy has new words that no longer match
 the recording's word timings, so its timed files keep each line whole under

@@ -16,6 +16,7 @@ from voxint.adjudication.transcript import (
     attributed_transcript,
 )
 from voxint.adjudication.turns import (
+    SegmentTurnSlice,
     WordMarkKey,
     attributed_turns,
     emission_anchors,
@@ -208,37 +209,85 @@ def _lines_without_omits(
 ) -> list[TranscriptLine]:
     """Each emission's line with its Omit-marked words removed under the omit rules.
 
-    The same F2-F4 punctuation and capitalisation as the speaker-turn exports
-    (:func:`~voxint.export.fillers.delete_spans`), one line at a time; a line
-    left with no words is dropped, as the turn exports drop an empty turn.
-    When the line's first or last words go, its times narrow to the kept
-    words' (:func:`word_unit_times`), as the turns exports time a turn by its
-    pieces; a split piece or an overridden line keeps its interval there and
-    here. ``omits`` holds only marks the text places (the caller filters them).
+    See :func:`_line_without_omits`; a line left with no words is dropped, as
+    the turn exports drop an empty turn. ``omits`` holds only marks the text
+    places (the caller filters them).
     """
     out: list[TranscriptLine] = []
     for line, emission in zip(lines, emissions, strict=True):
-        anchors = emission_anchors(emission, text=text).anchors
-        keys = [(a.segment_id, a.token_start, a.token_end) for a in anchors]
-        mine = [key for key in keys if key in omits]
-        if not mine:
-            out.append(line)
+        kept = _line_without_omits(emission, line, omits, text)
+        if kept is not None:
+            out.append(kept)
+    return out
+
+
+def _line_without_omits(
+    emission: Emission,
+    line: TranscriptLine,
+    omits: Mapping[WordMarkKey, Literal["omit"]],
+    text: TranscriptText,
+) -> TranscriptLine | None:
+    """One line with its Omit-marked words removed, or ``None`` when none are left.
+
+    The same F2-F4 punctuation and capitalisation as the speaker-turn exports
+    (:func:`~voxint.export.fillers.delete_spans`). When the line's first or
+    last words go, its times narrow to the kept words'
+    (:func:`word_unit_times`), as the turns exports time a turn by its pieces;
+    a split piece or an overridden line keeps its interval there and here.
+    """
+    anchors = emission_anchors(emission, text=text).anchors
+    keys = [(a.segment_id, a.token_start, a.token_end) for a in anchors]
+    mine = [key for key in keys if key in omits]
+    if not mine:
+        return line
+    body = delete_spans(line.text, anchors, mine)
+    if not any(char.isalnum() for char in body):
+        return None
+    start, end = line.start_seconds, line.end_seconds
+    times = word_unit_times(emission)
+    kept = [key for key in keys if key not in omits]
+    if times and kept:
+        if keys[0] in omits:
+            start = kept_word_time(times, kept[0][1:])[0]
+        if keys[-1] in omits:
+            end = kept_word_time(times, kept[-1][1:])[1]
+    return filter_export_line(
+        replace(line, text=body, start_seconds=start, end_seconds=end),
+        omitted={(key[1], key[2]) for key in mine},
+    )
+
+
+def marked_export_turns(
+    emissions: Sequence[Emission],
+    lines: Sequence[TranscriptLine],
+    omits: Mapping[WordMarkKey, Literal["omit"]],
+) -> dict[uuid.UUID, tuple[SegmentTurnSlice, ...]]:
+    """Where the editor's downloads split a whole segment between voices (#872).
+
+    The editor's links ask for the reviewed text with ``marks=apply``, so its
+    note follows the lines those downloads print: ``lines`` from the same walk
+    (:func:`~voxint.adjudication.turns.walk_lines`, reviewed text) with the
+    Omit marks removed by :func:`_line_without_omits`. A segment appears only
+    while its line still has two or more voice parts; once the marks leave one
+    voice, the download prints it whole and there is no split to name. Each
+    slice starts where its part does in the files. ``omits`` are the run's
+    effective Omit marks; any the reviewed text cannot place are skipped, as
+    the downloads skip them.
+    """
+    text = TranscriptText.CORRECTED
+    placed = placed_keys(emissions, text) if omits else set()
+    placeable = {key: action for key, action in omits.items() if key in placed}
+    out: dict[uuid.UUID, tuple[SegmentTurnSlice, ...]] = {}
+    for emission, line in zip(emissions, lines, strict=True):
+        if emission.child is not None or not line.voice_parts:
             continue
-        body = delete_spans(line.text, anchors, mine)
-        if not any(char.isalnum() for char in body):
+        shown = _line_without_omits(emission, line, placeable, text) if placeable else line
+        if shown is None or len(shown.voice_parts) < 2:
             continue
-        start, end = line.start_seconds, line.end_seconds
-        times = word_unit_times(emission)
-        kept = [key for key in keys if key not in omits]
-        if times and kept:
-            if keys[0] in omits:
-                start = kept_word_time(times, kept[0][1:])[0]
-            if keys[-1] in omits:
-                end = kept_word_time(times, kept[-1][1:])[1]
-        out.append(filter_export_line(
-            replace(line, text=body, start_seconds=start, end_seconds=end),
-            omitted={(key[1], key[2]) for key in mine},
-        ))
+        out[emission.seg.id] = tuple(
+            SegmentTurnSlice(part.speaker, part.text, part.start_seconds)
+            for part in shown.voice_parts
+        )
     return out
 
 

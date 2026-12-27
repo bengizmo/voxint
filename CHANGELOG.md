@@ -46,7 +46,9 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   leave out the words you marked, each speaker's part leaves them out too
   and takes the kept words' times; a part with no word left disappears,
   and the subtitles are cut from the kept words only. The editor's note under such a line is now one short line, with
-  the how-to-change advice only in the edit panel.
+  the how-to-change advice only in the edit panel. It follows the editor's
+  downloads as you mark words: once your marks leave only one speaker in the
+  line, the downloads print it whole and the note goes away.
 
 ### Fixed
 

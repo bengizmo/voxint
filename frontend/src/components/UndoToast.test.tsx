@@ -584,7 +584,7 @@ describe("UndoToast", () => {
 });
 
 it("posts a word-mark undo and dispatches its marks payload separately", async () => {
-  const payload = { runId: "run-1", version: "2.hash", emissions: [], stale: [], detectionError: null, fillerListDefault: true };
+  const payload = { runId: "run-1", version: "2.hash", emissions: [], stale: [], exportTurns: {}, detectionError: null, fillerListDefault: true };
   vi.mocked(apiFetch).mockResolvedValue(jsonResponse(payload));
   const order: string[] = [];
   const onMarksUndone = vi.fn(() => { order.push("adopt"); });

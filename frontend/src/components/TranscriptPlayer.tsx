@@ -305,6 +305,9 @@ export interface TranscriptPlayerProps {
   cleanupFocusKey?: string | null;
   onFocusUnit?: (unit: WordMarkUnit) => void;
   staleWordMarks?: Map<number, StaleWordMark[]>;
+  // Per-line split notes that replace each segment's own (the editor's,
+  // which follow its marks-applied downloads, #872).
+  exportTurnsByLine?: Map<number, ExportTurn[] | null | undefined>;
   onClearStaleMark?: (mark: StaleWordMark) => void;
   wordMarksBusy?: boolean;
   annotationSpans?: Map<number, AnnotationLineSpan[]>;
@@ -415,6 +418,7 @@ interface TranscriptRowProps {
   cleaning: boolean;
   onFocusUnit?: TranscriptPlayerProps["onFocusUnit"];
   staleMarks?: StaleWordMark[];
+  exportTurns: ExportTurn[] | null | undefined;
   onClearStaleMark?: TranscriptPlayerProps["onClearStaleMark"];
   wordMarksBusy?: boolean;
   lineSpans: AnnotationLineSpan[] | undefined;
@@ -452,6 +456,7 @@ const TranscriptRow = memo(function TranscriptRow({
   cleaning,
   onFocusUnit,
   staleMarks,
+  exportTurns,
   onClearStaleMark,
   wordMarksBusy,
   lineSpans,
@@ -625,7 +630,7 @@ const TranscriptRow = memo(function TranscriptRow({
         {onClearStaleMark && <button type="button" disabled={wordMarksBusy}
           onClick={(event) => { event.stopPropagation(); onClearStaleMark(mark); }}>Clear</button>}
       </span>)}
-      <ExportTurnsNote turns={seg.exportTurns} />
+      <ExportTurnsNote turns={exportTurns} />
       {translationLine ? (
         // Interleaved translated line (issue #133): same texts the
         // JS-off fallback renders, so hydration changes nothing.
@@ -725,6 +730,7 @@ export const TranscriptPlayer = forwardRef<
     cleanupFocusKey,
     onFocusUnit,
     staleWordMarks,
+    exportTurnsByLine,
     onClearStaleMark,
     wordMarksBusy,
     annotationSpans,
@@ -1186,6 +1192,7 @@ export const TranscriptPlayer = forwardRef<
               cleaning={cleanupIndex === i}
               onFocusUnit={onFocusUnit}
               staleMarks={staleWordMarks?.get(i)}
+              exportTurns={exportTurnsByLine ? exportTurnsByLine.get(i) : seg.exportTurns}
               onClearStaleMark={onClearStaleMark}
               wordMarksBusy={wordMarksBusy}
               lineSpans={annotationSpans?.get(i)}

@@ -12,12 +12,15 @@ import json
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from tests.integration.test_editor_export_turns import _seed
+from tests.integration.test_editor_api import CREDS
+from tests.integration.test_editor_api import _app as _editor_app
+from tests.integration.test_editor_export_turns import _editor_segments, _seed
 from tests.integration.test_translation_view_export import _build_client
 from tests.integration.test_word_mark_surfaces import mark
 from voxint.adjudication.ledger import record_decision
@@ -465,3 +468,91 @@ def test_default_exports_ignore_the_marks(session_factory: sessionmaker[Session]
     after = {fmt: client.get(f"/review/{run_id}/export.{fmt}").text
              for fmt in ("txt", "srt", "vtt", "json", "md")}
     assert after == before
+
+
+# ---- The editor's split note follows its own downloads (marks=apply) ------
+
+ABA = [
+    {"speaker": "Alex", "text": "One two,", "start": 0.0},
+    {"speaker": "Sam", "text": "three four.", "start": 1.1},
+    {"speaker": "Alex", "text": "Five six", "start": 2.1},
+]
+
+
+def _editor_notes(
+    session_factory: sessionmaker[Session], run_id: uuid.UUID,
+) -> tuple[list[Any], Any, str]:
+    """The editor page's per-line note turns, and the word-marks payload's."""
+    with session_factory() as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        media_id = run.media_item_id
+        segment_id = session.scalars(select(TranscriptSegment.id).where(
+            TranscriptSegment.pipeline_run_id == run_id, TranscriptSegment.segment_index == 0,
+        )).one()
+    client = _editor_app(session_factory)
+    page = [s["exportTurns"] for s in _editor_segments(client, media_id)]
+    response = client.get(f"/review/{run_id}/word-marks", auth=CREDS)
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    turns = payload["exportTurns"]
+    assert set(turns) <= {str(segment_id)}
+    return page, turns.get(str(segment_id)), payload["version"]
+
+
+def test_the_editor_note_matches_the_unmarked_split_without_marks(
+    session_factory: sessionmaker[Session],
+) -> None:
+    run_id = _seed_aba(session_factory, assign=True)
+    page, marked, _ = _editor_notes(session_factory, run_id)
+    assert page == [ABA, None]
+    assert marked == ABA
+
+
+def test_the_editor_note_follows_a_part_the_marks_shorten(
+    session_factory: sessionmaker[Session],
+) -> None:
+    # Omit "three": the downloads start Sam's part at "four." (1.5 s).
+    run_id = _seed_aba(session_factory, assign=True)
+    _mark_omit(session_factory, run_id, 2)
+    page, marked, _ = _editor_notes(session_factory, run_id)
+    expected = [ABA[0], {"speaker": "Sam", "text": "four.", "start": 1.5}, ABA[2]]
+    assert page == [expected, None]
+    assert marked == expected
+
+
+def test_the_editor_note_goes_when_the_marks_leave_one_voice(
+    session_factory: sessionmaker[Session],
+) -> None:
+    # Browser lane bug: with all of Sam's words omitted the editor's downloads
+    # print the line whole under Alex, so neither note may claim a split.
+    run_id = _seed_aba(session_factory, assign=True)
+    _mark_omit(session_factory, run_id, 2)
+    _mark_omit(session_factory, run_id, 3)
+    page, marked, _ = _editor_notes(session_factory, run_id)
+    assert page == [None, None]
+    assert marked is None
+    assert "voices" not in json.loads(_get(session_factory, run_id, "json"))[0]
+
+
+def test_a_ruling_alone_moves_the_word_marks_version(
+    session_factory: sessionmaker[Session],
+) -> None:
+    # The island skips a payload whose version it has seen, so a change to the
+    # split note with no mark or text change must still move the version.
+    run_id = _seed_aba(session_factory, assign=True)
+    _, before, version = _editor_notes(session_factory, run_id)
+    assert before == ABA
+    with session_factory() as session:
+        segment = session.scalars(select(TranscriptSegment).where(
+            TranscriptSegment.pipeline_run_id == run_id, TranscriptSegment.segment_index == 0,
+        )).one()
+        alex = session.scalars(select(Speaker).where(Speaker.display_name == "Alex")).first()
+        assert alex is not None
+        record_decision(session, pipeline_run_id=run_id, diarization_label="SPEAKER_00",
+                        transcript_segment_id=segment.id, decision=Decision.ASSIGN,
+                        speaker_id=alex.id, operator="test", idempotency_key=str(uuid.uuid4()))
+        session.commit()
+    _, after, moved = _editor_notes(session_factory, run_id)
+    assert after is None
+    assert moved != version

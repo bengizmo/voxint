@@ -21,6 +21,7 @@ from voxint.adjudication.turns import (
     load_turn_inputs,
     project_turns,
     selected_text,
+    walk_lines,
 )
 from voxint.adjudication.word_marks import effective_marks
 from voxint.app_settings import resolve_run_filler_list
@@ -28,6 +29,7 @@ from voxint.config import Settings
 from voxint.db.models import SegmentWordMark, TranscriptSegment
 from voxint.export.filler_lists import FillerListError
 from voxint.export.fillers import Protected, RemovalCause
+from voxint.export.service import marked_export_turns
 from voxint.export.turn_filters import apply_turn_filters
 
 
@@ -113,11 +115,24 @@ def build_word_marks_payload(
             key=lambda key: (segment_starts[key[0]], key[1], key[2], str(key[0])),
         )
     ]
+    # Where the editor's own downloads (reviewed text, marks=apply) split a
+    # whole segment between voices, so its split note can follow each mark.
+    export_turns = {
+        str(segment_id): [
+            {"speaker": part.speaker, "text": part.text, "start": part.start_seconds}
+            for part in slices
+        ]
+        for segment_id, slices in marked_export_turns(
+            emissions,
+            walk_lines(emissions, projected, text=TranscriptText.CORRECTED),
+            {key: "omit" for key, action in marks.items() if action == "omit"},
+        ).items()
+    }
     payload: dict[str, Any] = {
         "runId": str(run_id),
         "fillerListDefault": filler_list.is_default if filler_list is not None else None,
         "detectionError": detection_error,
-        "emissions": rendered, "stale": stale,
+        "emissions": rendered, "stale": stale, "exportTurns": export_turns,
     }
     # The shown text is hashed too: an edit can leave every unit's status alone.
     texts = [
@@ -126,7 +141,8 @@ def build_word_marks_payload(
         for e, item in zip(emissions, anchors, strict=True)
     ]
     canonical = json.dumps(
-        [state, stale, texts, payload["fillerListDefault"], detection_error],
+        # The split note can change with a ruling alone (no mark, no text).
+        [state, stale, texts, payload["fillerListDefault"], detection_error, export_turns],
         sort_keys=True, separators=(",", ":"), ensure_ascii=False,
     )
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]

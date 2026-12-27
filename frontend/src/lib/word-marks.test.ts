@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { downloadMarksNote, emissionKey, indexEmissions, markedWordCounts, marksClearedNotice, staleMarksNote, toggleWordMark, WordMarksRequestGuard,
+import { downloadMarksNote, emissionKey, indexEmissions, markedExportTurns, markedWordCounts, marksClearedNotice, staleMarksNote, toggleWordMark, WordMarksRequestGuard,
   type WordMarksPayload, type WordMarkUnit } from "./word-marks";
 
 const unit: WordMarkUnit = { start: 1, end: 2, from: 2, to: 4, removed: null, protected: false, mark: null };
-const payload: WordMarksPayload = { runId: "run", version: "1.hash", fillerListDefault: true, detectionError: null, emissions: [], stale: [] };
+const payload: WordMarksPayload = { runId: "run", version: "1.hash", fillerListDefault: true, detectionError: null, emissions: [], stale: [], exportTurns: {} };
 
 describe("word mark toggles", () => {
   it.each([
@@ -84,5 +84,25 @@ describe("the notes for someone who cannot edit marks (#872)", () => {
     expect(staleMarksNote(1, false)).toBe("1 marked word no longer matches its line, so it is left in.");
     expect(staleMarksNote(3, false)).toBe("3 marked words no longer match their lines, so they are left in.");
     expect(staleMarksNote(0, false)).toBeNull();
+  });
+});
+
+describe("the editor's split note under marks (#872)", () => {
+  const turns = [{ speaker: "Alex", text: "One", start: 0 }, { speaker: "Sam", text: "two", start: 1 }];
+  const seg = { sourceSegmentId: "seg", wordStart: null, exportTurns: turns };
+  it("keeps the line's own note until the marks load", () => {
+    expect(markedExportTurns(seg, undefined)).toBe(turns);
+  });
+  it("takes the downloads' split from the marks payload", () => {
+    const shorter = [turns[0], { ...turns[1], text: "too", start: 1.5 }];
+    expect(markedExportTurns(seg, { ...payload, exportTurns: { seg: shorter } })).toBe(shorter);
+  });
+  it("shows no note once the marks leave one voice", () => {
+    expect(markedExportTurns(seg, { ...payload, exportTurns: {} })).toBeNull();
+  });
+  it("never adds a note the line itself does not carry", () => {
+    // A stale payload must not revive a note a text save or ruling dropped.
+    const plain = { ...seg, exportTurns: null };
+    expect(markedExportTurns(plain, { ...payload, exportTurns: { seg: turns } })).toBeNull();
   });
 });
