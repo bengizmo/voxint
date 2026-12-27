@@ -116,20 +116,30 @@ recording into voices and calls each one **Voice 1**, **Voice 2** and so on
 until you name it. Once a voice has a name, the transcript, the speaker timeline
 and the merge panel all use that name. The
 sentence at the top of the rail tells you how much work remains, for example "2
-voices need you, 1 with very little speech. 3 matched automatically." When you
-are done it reads "Every voice has a ruling." If matching never ran on the
-recording, or you had not added any people yet when it ran, the sentence says
-that instead, so an empty result is never mistaken for a clean one.
+voices need you. 1 more voice speaks too little to identify. 3 matched
+automatically." When you are done it reads "Every voice has a ruling." If
+matching never ran on the recording, or you had not added any people yet when
+it ran, the sentence says that instead, so an empty result is never mistaken
+for a clean one.
 
-Above the transcript, a line such as "2 unidentified voices, 5 lines
-affected" offers a **Start reviewing** link. It jumps to the first line spoken
-by a voice that needs you and opens the speaker menu for that line.
+A voice needs you when it has no name and no ruling from you yet, and either a
+line of the transcript shows it or Voxint could compare it with the people you
+know. The rail's sentence, its **Needs you** heading and the line above the
+transcript all count the same voices.
+
+Above the transcript, a line such as "2 voices need you, in 5 lines" offers a
+**Start reviewing** link. It jumps to the first line that shows one of those
+voices and opens the speaker menu for that line. A voice with no line of its own
+is reached through its card in the rail instead.
 
 The rail puts voices into these groups:
 
-- **Needs you** is open. These voices need your decision.
-- **Too little speech to identify** is closed at first. These voices still need
-  a ruling, so open the group and review them.
+- **Needs you** is open. These voices need your decision. A voice that speaks
+  a line is always here, even when it has too little speech for Voxint to
+  compare, because its line downloads as "Voice N" until you name it.
+- **Too little speech to identify** is closed at first. It holds only voices
+  that have no line of their own and too little speech to compare. You can
+  still name them or rule on them here.
 - **Matched automatically** is closed while work remains. These voices are
   settled by a strong voice match or an automatic save.
 - **Voices you settled** is also closed while work remains. It holds decisions
@@ -456,11 +466,21 @@ as a steady loop: **read a line, confirm it, move to the next.**
 
 A counter at the top keeps score, for example **"7 of 32 lines verified · 25
 left"**. When every line is checked it reads "You have checked every line.", and
-two buttons appear: **Download transcript** and **Back to the library**.
+two buttons appear: **Download transcript** and **Back to the library**. If a
+line still shows a voice with no name, it reads "All lines checked. 1 voice
+still has no name." instead, and a **Go to Voice 3** button (named for that
+voice) comes first. It takes you to the voice's card in the rail, so you can
+name it before you download; otherwise that line downloads as "Voice 3". A
+voice Voxint saved on its own, such as "Voice 4", still has no name. Only a
+voice whose saved name you already changed on **Speakers**, but that still
+waits for your check, makes the counter say it "still needs you". A voice whose
+lines you all gave to someone else does not hold up the finish, since no line
+or download shows it, though its card stays under **Needs you** until you rule
+on it.
 
 ![The editor with auto-advance on: a counter reading "0 of 10 lines verified", the
-Auto-advance, Split and Shortcuts buttons, a line counting the unidentified
-voices with a Start reviewing link, an edit box for the current line with
+Auto-advance, Split and Shortcuts buttons, a line counting the voices that
+need you with a Start reviewing link, an edit box for the current line with
 Verify & next, Save edit, Skip and Replay, a colored per-speaker waveform strip
 under the audio player, and the transcript lines
 below.](../images/transcript-review.png)

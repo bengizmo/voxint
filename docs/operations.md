@@ -2554,7 +2554,7 @@ agreement) are skipped and left for manual review.
 
 Auto-enrollment is on by default (`AUTO_ENROLL=true` in `.env`). Set
 `AUTO_ENROLL=false` to disable it and leave all labels for human adjudication.
-Auto-enrolled speakers appear in the roster's "Waiting for a name" section with
+Auto-enrolled speakers appear in the roster's "Saved voices waiting for a name" section with
 sequential display names (named but unverified speakers sit under "Named, not
 yet confirmed"). They carry full embeddings and participate in
 cross-run matching the same way manually enrolled speakers do.
@@ -2925,7 +2925,7 @@ by their per-run claim token.
 |---|---|
 | `GET /healthz` | Liveness (no DB access; schema readiness is the migrate gate's job) |
 | `GET /metrics` | Prometheus text exposition (aggregate DB gauges plus `voxint_gpu_*` / `voxint_service_admission_*` hardware gauges; authenticated, scrape with `basic_auth` in single-operator mode; in multi-user mode the shared credential is inactive, so metrics scraping requires a session cookie or a reverse-proxy allowlist) |
-| `GET /` | Home: needs-attention cards (continue review, unidentified voices, failed runs), quick actions, windowed activity counts (`?window=hour|day|week|all`), recent activity |
+| `GET /` | Home: needs-attention cards (continue review, voices without a name, failed runs), quick actions, windowed activity counts (`?window=hour|day|week|all`), recent activity |
 | `GET /dashboard` | Permanent 303 redirect to `/` (the dashboard folded into Home) |
 | `GET /resources` | Permanent 303 redirect to `/settings/status` (the hardware view folded into Settings) |
 | `GET /runs` | Canonical lifecycle browser: `view=needs_attention\|active\|failed\|all` tabs, collapsible filters, and a pipeline health summary |

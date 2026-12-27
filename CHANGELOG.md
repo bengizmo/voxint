@@ -52,6 +52,29 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Fixed
 
+- **The editor counts the voices that need you one way** (#872). The line
+  above the transcript, the rail's sentence and its **Needs you** heading used
+  three rules, so one screen could say "1 unidentified voice", "3 voices need
+  you" and "Needs you (1)". They now count the same voices: those with no name
+  and no ruling yet that a line shows or that Voxint could compare. The line
+  above the transcript reads "1 voice needs you, in 1 line". A voice that
+  speaks a line is never tucked into the closed **Too little speech to
+  identify** group, which now holds only voices with no line of their own; the
+  rail counts those apart ("1 more voice speaks too little to identify").
+  When every line is checked but a line still shows a voice with no name, the
+  counter reads "All lines checked. 1 voice still has no name." and a **Go to
+  Voice 3** button takes you to its card, where before it said "You have
+  checked every line." while that line downloaded as "Voice 3". A voice whose
+  lines you all gave to someone else does not hold up the finish. A voice
+  Voxint saved on its own as "Voice 4" still counts as having no name; only a
+  waiting voice whose saved name you changed on Speakers "still needs you".
+  The card you jump to is outlined until you move on and is announced by its
+  name. A read-only view shows no jump.
+- **Home and Speakers say what their voice counts mean** (#872). Home's
+  "voices without a name" counts each recording waiting for review on its own,
+  so one person in two recordings counts twice; its note now says so ("a
+  voice in two recordings counts twice"). The Speakers group that lists each
+  saved voice once is now headed **Saved voices waiting for a name**.
 - **A line you edited now says how to split it** (#872). Split mode used to
   answer "this segment has an operator correction; clear it to split", with no
   way to clear it short of emptying the box and saving. It now says that Split

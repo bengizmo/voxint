@@ -1,3 +1,5 @@
+import { overrideSpeakerId, type LineSpeakerIds } from "./speaker-groups";
+
 export interface LabelStateShape {
   label: string;
   // This recording's name for the voice, by the server's transcript rule
@@ -88,7 +90,14 @@ export function isAmbiguous(state: LabelStateShape): boolean {
   return !isHumanRuling(state) && state.band === "review" && !state.candidatePromptAllowed;
 }
 
-export function groupOf(state: LabelStateShape): Group {
+/**
+ * The rail group a voice belongs to. "needsYou" is the editor's one meaning of
+ * "a voice that needs you" (#872): the banner, the rail's headline and heading,
+ * and the all-lines-checked message all count this group. "tooShort" holds
+ * only voices the matcher could not compare AND that own no line: a voice
+ * whose name a line shows (`ownsLine`) is never tucked away there.
+ */
+export function groupOf(state: LabelStateShape, ownsLine = false): Group {
   if (isHumanRuling(state)) {
     return "yourRulings";
   }
@@ -98,10 +107,44 @@ export function groupOf(state: LabelStateShape): Group {
   if (state.resolution === "auto_enroll") {
     return isConfirmable(state) ? "needsYou" : "matchedAutomatically";
   }
-  if (!isConfirmable(state) && state.matchReason !== null && TOO_SHORT_REASONS.has(state.matchReason)) {
+  if (
+    !ownsLine &&
+    !isConfirmable(state) &&
+    state.matchReason !== null &&
+    TOO_SHORT_REASONS.has(state.matchReason)
+  ) {
     return "tooShort";
   }
   return "needsYou";
+}
+
+export interface OwnedLine extends LineSpeakerIds {
+  label: string | null;
+}
+
+/**
+ * The voices (labels) whose speaker the transcript shows on at least one line
+ * or split piece (#872). A line that follows its label belongs to that label;
+ * a line or piece given to a speaker belongs to the voices that resolve to that
+ * speaker, never to the label it was diarized under. A payload older than
+ * segmentSpeakerId has only the label to go on.
+ */
+export function lineOwners(
+  lines: readonly OwnedLine[],
+  states: readonly LabelStateShape[],
+): Set<string> {
+  const owners = new Set<string>();
+  for (const line of lines) {
+    const override = overrideSpeakerId(line);
+    if (override == null) {
+      if (line.label != null) owners.add(line.label);
+      continue;
+    }
+    for (const state of states) {
+      if (state.speakerId === override) owners.add(state.label);
+    }
+  }
+  return owners;
 }
 
 export interface RailPartition {
@@ -124,7 +167,12 @@ function needsYouRank(state: LabelStateShape): number {
   return 3;
 }
 
-export function partition(states: LabelStateShape[]): RailPartition {
+/** Sort voices into the rail's groups. `owners` is lineOwners() over the
+ *  editor's lines: required, so every count of "needs you" agrees (#872). */
+export function partition(
+  states: readonly LabelStateShape[],
+  owners: ReadonlySet<string>,
+): RailPartition {
   const result: RailPartition = {
     needsYou: [],
     tooShort: [],
@@ -133,7 +181,7 @@ export function partition(states: LabelStateShape[]): RailPartition {
   };
 
   for (const state of states) {
-    result[groupOf(state)].push(state);
+    result[groupOf(state, owners.has(state.label))].push(state);
   }
 
   result.needsYou.sort(
@@ -143,6 +191,16 @@ export function partition(states: LabelStateShape[]): RailPartition {
   result.matchedAutomatically.sort((left, right) => left.label.localeCompare(right.label));
   result.yourRulings.sort((left, right) => left.label.localeCompare(right.label));
   return result;
+}
+
+/** The DOM id of a voice's card under "Needs you", for jumping to it (#872). */
+export function voiceCardId(label: string): string {
+  return `rail-voice-${label}`;
+}
+
+/** The id of the name in that card's heading, which names the card. */
+export function voiceCardNameId(label: string): string {
+  return `rail-voice-name-${label}`;
 }
 
 export interface Headline {
@@ -247,9 +305,64 @@ export function coverage(states: LabelStateShape[]): Coverage {
   return { kind: "ok" };
 }
 
+/** "1 voice needs you" / "3 voices need you": the editor's one count (#872). */
+export function needsYouText(count: number): string {
+  return count === 1 ? "1 voice needs you" : `${count} voices need you`;
+}
+
+/** The voices the finish line still waits on (#872): those that need you
+ *  AND that a line or piece shows, so the download would print them as
+ *  "Voice N". A comparable voice whose every line went to someone else stays
+ *  under Needs you in the rail, but nothing downloaded names it. */
+export function unfinishedVoices(
+  rail: RailPartition,
+  owners: ReadonlySet<string>,
+): LabelStateShape[] {
+  return rail.needsYou.filter((state) => owners.has(state.label));
+}
+
+/** The progress line once every line is checked, given unfinishedVoices().
+ *  A voice has no name while it is unresolved or its speaker is an auto-saved
+ *  placeholder ("Voice 4", `placeholderIds`): its line downloads as "Voice N".
+ *  When any of them has a real name (a confirmable auto-saved voice renamed on
+ *  Speakers), the line says they "still need you" instead. */
+export function allLinesChecked(
+  voices: readonly LabelStateShape[],
+  placeholderIds: ReadonlySet<string>,
+): string {
+  const count = voices.length;
+  if (count === 0) {
+    return "You have checked every line.";
+  }
+  const unnamed = (state: LabelStateShape): boolean =>
+    state.speakerName == null || (state.speakerId != null && placeholderIds.has(state.speakerId));
+  if (voices.every(unnamed)) {
+    return `All lines checked. ${count} voice${count === 1 ? " still has" : "s still have"} no name.`;
+  }
+  return `All lines checked. ${count} voice${count === 1 ? " still needs" : "s still need"} you.`;
+}
+
+/** A voice's name as its card and lines show it, "(saved voice)" mark
+ *  included when two voices in the recording read the same (#846). */
+export function shownName(state: LabelStateShape): string {
+  return state.displayQualifier
+    ? `${state.displayName} (${state.displayQualifier})`
+    : state.displayName;
+}
+
+// Voices in "Too little speech to identify": none owns a line, so they are
+// counted apart from the voices that need you ("1 more" when both show).
+function tooShortText(count: number, more: boolean): string {
+  const amount = more ? `${count} more` : `${count}`;
+  return count === 1
+    ? `${amount} voice speaks too little to identify`
+    : `${amount} voices speak too little to identify`;
+}
+
 export function summary(rail: RailPartition, matchCoverage: Coverage): string {
-  const needsYou = rail.needsYou.length + rail.tooShort.length;
-  if (needsYou === 0) {
+  const needsYou = rail.needsYou.length;
+  const tooShort = rail.tooShort.length;
+  if (needsYou === 0 && tooShort === 0) {
     return "Every voice has a ruling.";
   }
   if (matchCoverage.kind === "not_run") {
@@ -258,10 +371,9 @@ export function summary(rail: RailPartition, matchCoverage: Coverage): string {
   if (matchCoverage.kind === "no_roster") {
     return "No known speakers were on your roster when this recording was matched. Add people below so Voxint can recognise their voices on later recordings.";
   }
-  const short = rail.tooShort.length
-    ? `, ${rail.tooShort.length} with very little speech`
-    : "";
-  return `${needsYou} voice${needsYou === 1 ? "" : "s"} need${needsYou === 1 ? "s" : ""} you${short}. ${rail.matchedAutomatically.length} matched automatically.`;
+  const lead = needsYou === 0 ? "No voice needs you." : `${needsYouText(needsYou)}.`;
+  const short = tooShort === 0 ? "" : ` ${tooShortText(tooShort, needsYou > 0)}.`;
+  return `${lead}${short} ${rail.matchedAutomatically.length} matched automatically.`;
 }
 
 export interface WhyExplanation {
