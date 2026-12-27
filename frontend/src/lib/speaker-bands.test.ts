@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  allLinesChecked,
   coverage,
   groupOf,
   headline,
   isAmbiguous,
   isConfirmable,
   isHumanRuling,
+  lineOwners,
+  needsYouText,
   partition,
+  shownName,
+  unfinishedVoices,
   suggestionName,
   summary,
   TOO_SHORT_REASONS,
@@ -153,7 +158,7 @@ describe("partition", () => {
       make({ label: "Echo", resolution: "auto_enroll" }),
       make({ label: "Alpha", resolution: "human_unknown" }),
       make({ label: "Able", matchReason: "no_eligible_turns" }),
-    ]);
+    ], new Set());
 
     expect(result.needsYou.map((state) => state.label)).toEqual([
       "Able",
@@ -164,6 +169,136 @@ describe("partition", () => {
     expect(result.tooShort.map((state) => state.label)).toEqual(["Able", "Charlie"]);
     expect(result.matchedAutomatically.map((state) => state.label)).toEqual(["Alpha", "Echo"]);
     expect(result.yourRulings.map((state) => state.label)).toEqual(["Alpha", "Zulu"]);
+  });
+
+  it("never files a voice that owns a line under too little speech (#872)", () => {
+    // Voice 3 speaks a whole 9 s line but is under the matcher's speech gate:
+    // its line downloads as "Voice 3", so it needs the operator.
+    const states = [
+      make({ label: "SPEAKER_02", matchReason: "too_little_speech" }),
+      make({ label: "SPEAKER_03", matchReason: "too_few_turns" }),
+    ];
+    const result = partition(states, new Set(["SPEAKER_02"]));
+    expect(result.needsYou.map((state) => state.label)).toEqual(["SPEAKER_02"]);
+    expect(result.tooShort.map((state) => state.label)).toEqual(["SPEAKER_03"]);
+  });
+});
+
+describe("lineOwners", () => {
+  const states = [
+    make({ label: "SPEAKER_00", resolution: "human_assign", speakerId: "alice" }),
+    make({ label: "SPEAKER_01" }),
+    make({ label: "SPEAKER_02", resolution: "auto_enroll", speakerId: "voice-3" }),
+  ];
+  const line = (overrides: {
+    label?: string | null;
+    wordRangeSpeakerId?: string | null;
+    segmentSpeakerId?: string | null;
+  }) => ({ label: null, wordRangeSpeakerId: null, segmentSpeakerId: null, ...overrides });
+
+  it("credits a line to its label while it follows the label", () => {
+    expect([...lineOwners([line({ label: "SPEAKER_01" })], states)]).toEqual(["SPEAKER_01"]);
+    // A payload older than segmentSpeakerId has only the label to go on.
+    expect([...lineOwners([{ label: "SPEAKER_01", wordRangeSpeakerId: null }], states)]).toEqual([
+      "SPEAKER_01",
+    ]);
+  });
+
+  it("credits a line given to someone else to that voice, not its label", () => {
+    expect([
+      ...lineOwners([line({ label: "SPEAKER_01", segmentSpeakerId: "alice" })], states),
+    ]).toEqual(["SPEAKER_00"]);
+  });
+
+  it("credits a split piece to the voice it was given to", () => {
+    expect([
+      ...lineOwners([line({ label: "SPEAKER_00", wordRangeSpeakerId: "voice-3" })], states),
+    ]).toEqual(["SPEAKER_02"]);
+  });
+
+  it("credits no voice of this recording for a person from elsewhere", () => {
+    expect(lineOwners([line({ label: "SPEAKER_01", segmentSpeakerId: "bob" })], states).size).toBe(0);
+    expect(lineOwners([line({ label: null })], states).size).toBe(0);
+  });
+});
+
+const NO_PLACEHOLDERS: ReadonlySet<string> = new Set();
+
+describe("needsYouText and allLinesChecked", () => {
+  it("count the same voices in the same words", () => {
+    expect(needsYouText(1)).toBe("1 voice needs you");
+    expect(needsYouText(3)).toBe("3 voices need you");
+    expect(allLinesChecked([], NO_PLACEHOLDERS)).toBe("You have checked every line.");
+    expect(allLinesChecked([make()], NO_PLACEHOLDERS)).toBe("All lines checked. 1 voice still has no name.");
+    expect(allLinesChecked([make(), make()], NO_PLACEHOLDERS)).toBe(
+      "All lines checked. 2 voices still have no name.",
+    );
+  });
+
+  it("never says no name for a voice that has one (#872 review L4)", () => {
+    // A confirmable auto-saved voice whose saved name was changed on Speakers:
+    // it still waits for a check, but it has a name.
+    const renamed = make({
+      resolution: "auto_enroll", speakerId: "s1", speakerName: "Alice", displayName: "Alice",
+      candidatePromptAllowed: true, candidateSpeakerId: "known-1",
+    });
+    expect(allLinesChecked([renamed], NO_PLACEHOLDERS)).toBe("All lines checked. 1 voice still needs you.");
+    expect(allLinesChecked([renamed, make()], NO_PLACEHOLDERS)).toBe(
+      "All lines checked. 2 voices still need you.",
+    );
+  });
+});
+
+describe("allLinesChecked with an auto-saved placeholder (#872 delta D1)", () => {
+  it("counts an auto-saved \"Voice 4\" as having no name", () => {
+    // The server shows the placeholder's stored name, so speakerName is
+    // "Voice 4", yet the line still downloads as "Voice 4": no real name.
+    const voice4 = make({
+      resolution: "auto_enroll", speakerId: "v4", speakerName: "Voice 4", displayName: "Voice 4",
+      candidatePromptAllowed: true, candidateSpeakerId: "known-1",
+    });
+    expect(allLinesChecked([voice4], new Set(["v4"]))).toBe(
+      "All lines checked. 1 voice still has no name.",
+    );
+    expect(allLinesChecked([voice4, make()], new Set(["v4"]))).toBe(
+      "All lines checked. 2 voices still have no name.",
+    );
+    // Without the placeholder mark it reads as named, which it is not.
+    expect(allLinesChecked([voice4], NO_PLACEHOLDERS)).toBe(
+      "All lines checked. 1 voice still needs you.",
+    );
+  });
+});
+
+describe("unfinishedVoices", () => {
+  it("leaves out a voice whose every line went to someone else (#872 review M1)", () => {
+    const states = [
+      make({ label: "SPEAKER_00", resolution: "human_assign", speakerId: "bob" }),
+      make({ label: "SPEAKER_01", matchReason: "below_cosine" }),
+      make({ label: "SPEAKER_02", matchReason: "below_cosine" }),
+    ];
+    const owners = lineOwners(
+      [
+        { label: "SPEAKER_00", wordRangeSpeakerId: null, segmentSpeakerId: null },
+        { label: "SPEAKER_01", wordRangeSpeakerId: null, segmentSpeakerId: "bob" },
+        { label: "SPEAKER_02", wordRangeSpeakerId: null, segmentSpeakerId: null },
+      ],
+      states,
+    );
+    const rail = partition(states, owners);
+    // Voice 2 can still be compared, so it stays under Needs you, but no line
+    // or download shows it, so the finish line does not wait on it.
+    expect(rail.needsYou.map((state) => state.label)).toEqual(["SPEAKER_01", "SPEAKER_02"]);
+    expect(unfinishedVoices(rail, owners).map((state) => state.label)).toEqual(["SPEAKER_02"]);
+  });
+});
+
+describe("shownName", () => {
+  it("keeps the saved-voice mark the card shows (#846)", () => {
+    expect(shownName(make({ displayName: "Voice 3" }))).toBe("Voice 3");
+    expect(shownName(make({ displayName: "Voice 3", displayQualifier: "saved voice" }))).toBe(
+      "Voice 3 (saved voice)",
+    );
   });
 });
 
@@ -321,7 +456,7 @@ describe("summary", () => {
     ).toBe("2 voices need you. 3 matched automatically.");
   });
 
-  it("includes voices with very little speech", () => {
+  it("counts voices with too little speech apart from the ones that need you", () => {
     expect(
       summary(
         emptyPartition({
@@ -331,7 +466,12 @@ describe("summary", () => {
         }),
         { kind: "ok" },
       ),
-    ).toBe("2 voices need you, 1 with very little speech. 3 matched automatically.");
+    ).toBe(
+      "1 voice needs you. 1 more voice speaks too little to identify. 3 matched automatically.",
+    );
+    expect(
+      summary(emptyPartition({ tooShort: [make(), make()], yourRulings: [make()] }), { kind: "ok" }),
+    ).toBe("No voice needs you. 2 voices speak too little to identify. 0 matched automatically.");
   });
 
   it("reports the finish line", () => {
@@ -381,7 +521,7 @@ describe("summary", () => {
         }),
       ),
     ];
-    expect(summary(partition(states), coverage(states))).toBe(
+    expect(summary(partition(states, new Set()), coverage(states))).toBe(
       "2 voices need you. 1 matched automatically.",
     );
   });

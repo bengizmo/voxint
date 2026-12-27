@@ -56,7 +56,7 @@ const enrollPlan = {
 function setup() {
   const writeGuard = { busy: false, busyRef: { current: false }, setBusy: vi.fn() };
   const props: ComponentProps<typeof SpeakerRail> = {
-    runId: "run", reviewToken: "token", writable: true, labelStates: labels,
+    runId: "run", reviewToken: "token", writable: true, labelStates: labels, lineOwners: new Set<string>(),
     speakers: [{ id: "alice", displayName: "Alice" }],
     onClaimLost: vi.fn(), writeGuard, claimCsrf: "csrf",
     onLabelsChanged: vi.fn(() => { guardAtAdopt.push(writeGuard.busyRef.current); }),
@@ -242,12 +242,46 @@ it("says 1 turn, not 1 turns", () => {
   const writeGuard = { busy: false, busyRef: { current: false }, setBusy: vi.fn() };
   render(
     <SpeakerRail
-      runId="run" reviewToken="token" writable labelStates={[{ ...labels[0], turnCount: 1, totalSeconds: 3 }]}
+      runId="run" reviewToken="token" writable lineOwners={new Set<string>()} labelStates={[{ ...labels[0], turnCount: 1, totalSeconds: 3 }]}
       speakers={[]} onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} writeGuard={writeGuard}
     />,
   );
   expect(screen.getByText(/1 turn, 3s\./)).toBeTruthy();
   expect(screen.queryByText(/1 turns/)).toBeNull();
+});
+
+it("keeps a short voice that owns a line under Needs you, with one count (#872)", () => {
+  const writeGuard = { busy: false, busyRef: { current: false }, setBusy: vi.fn() };
+  const short = labels.map((state) => ({
+    ...state, matchDecision: "ineligible", matchReason: "too_little_speech",
+  }));
+  render(
+    <SpeakerRail
+      runId="run" reviewToken="token" writable lineOwners={new Set(["SPEAKER_00"])} labelStates={short}
+      speakers={[]} onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} writeGuard={writeGuard}
+    />,
+  );
+  // SPEAKER_00 shows on a line: it needs the operator, and the headline and
+  // the heading count the same one voice.
+  expect(screen.getByText(
+    "1 voice needs you. 1 more voice speaks too little to identify. 0 matched automatically.",
+  )).toBeTruthy();
+  const heading = document.getElementById("rail-needs-you");
+  expect(heading?.textContent).toMatch(/Needs you \(1\)/);
+  // The editor's jump target: named for the voice, ringed on any focus (#872).
+  const card = screen.getByRole("group", { name: "Voice 1" });
+  expect(card.id).toBe("rail-voice-SPEAKER_00");
+  expect(card.tabIndex).toBe(-1);
+  // Named by the card's own heading, so the name is not announced twice
+  // (delta D3), and no ring on an ordinary click inside it (delta D2).
+  expect(card.hasAttribute("aria-label")).toBe(false);
+  const nameId = card.getAttribute("aria-labelledby");
+  expect(nameId && document.getElementById(nameId)?.textContent).toBe("Voice 1");
+  expect(card.className).not.toContain("rail-voice-jumped");
+  // Only the voice with no line of its own sits under the collapsed section.
+  const tooShort = screen.getByText(/Too little speech to identify/).closest("details");
+  expect(tooShort?.textContent).toContain("Voice 2");
+  expect(tooShort?.textContent).not.toContain("Voice 1");
 });
 
 it("names the created person on the enroll undo so the toast can say who", async () => {
@@ -277,7 +311,7 @@ describe("a voice with no line of its own (audit B3)", () => {
     const writeGuard = { busy: false, busyRef: { current: false }, setBusy: vi.fn() };
     render(
       <SpeakerRail
-        runId="run" reviewToken="token" writable labelStates={labels}
+        runId="run" reviewToken="token" writable lineOwners={new Set<string>()} labelStates={labels}
         speakers={[]} onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} writeGuard={writeGuard}
         onHearVoice={onHearVoice} hearableLabels={new Set(["SPEAKER_00", "SPEAKER_01"])}
         silentVoices={new Map([["SPEAKER_01", { ...silent, ...over }]])}
@@ -356,7 +390,7 @@ it("names voices in the merge tool by this recording's names, never raw labels",
   const writeGuard = { busy: false, busyRef: { current: false }, setBusy: vi.fn() };
   render(
     <SpeakerRail
-      runId="run" reviewToken="token" writable labelStates={named}
+      runId="run" reviewToken="token" writable lineOwners={new Set<string>()} labelStates={named}
       speakers={[{ id: "alice", displayName: "Alice" }]} onClaimLost={vi.fn()}
       onLabelsChanged={vi.fn()} writeGuard={writeGuard}
     />,
@@ -472,7 +506,7 @@ describe("heard-name suggestion (#833)", () => {
   ) {
     const onPlayLine = vi.fn();
     const props: ComponentProps<typeof SpeakerRail> = {
-      runId: "run", reviewToken: "token", writable: true, labelStates: labels,
+      runId: "run", reviewToken: "token", writable: true, labelStates: labels, lineOwners: new Set<string>(),
       speakers: [{ id: "alice", displayName: "Alice" }],
       onClaimLost: vi.fn(), onLabelsChanged: vi.fn(), claimCsrf: "csrf",
       heardNames: new Map([["SPEAKER_00", { ...heard, ...view }]]),
@@ -647,7 +681,7 @@ it("marks the saved voice when two voices read the same (#846)", () => {
   };
   render(
     <SpeakerRail
-      runId="run" reviewToken="token" writable labelStates={[saved, labels[1]]}
+      runId="run" reviewToken="token" writable lineOwners={new Set<string>()} labelStates={[saved, labels[1]]}
       speakers={[]} onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} claimCsrf="csrf"
     />,
   );
@@ -664,7 +698,7 @@ it("keeps the qualifier off a suggested match's name (#846)", () => {
   };
   render(
     <SpeakerRail
-      runId="run" reviewToken="token" writable labelStates={[saved, labels[1]]}
+      runId="run" reviewToken="token" writable lineOwners={new Set<string>()} labelStates={[saved, labels[1]]}
       speakers={[]} onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} claimCsrf="csrf"
     />,
   );
@@ -679,7 +713,7 @@ it("names the someone-else box for what it does beside a suggestion (#872)", () 
   };
   render(
     <SpeakerRail
-      runId="run" reviewToken="token" writable labelStates={[suggested, labels[1]]}
+      runId="run" reviewToken="token" writable lineOwners={new Set<string>()} labelStates={[suggested, labels[1]]}
       speakers={[]} onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} claimCsrf="csrf"
     />,
   );
