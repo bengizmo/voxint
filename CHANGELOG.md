@@ -51,6 +51,24 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   line, the downloads print it whole and the note goes away.
 
 ### Fixed
+- **Undo no longer files a recording as reviewed** (#880). After a voice
+  ruling and its Undo, Media and Runs showed the recording as reviewed, the
+  Runs row offered "View" instead of "Review", and the **Needs review** filter
+  dropped it, while the editor and Home still counted the voice as open. The
+  counts behind Media, Runs, their review filters and speaker search now
+  ignore an undone ruling the way the editor does. This covers a name, "Not a
+  person", "Can't tell", a saved voice, a confirmed suggestion and a merge.
+  An undone voice counts as never decided, so `voxint speakers
+  auto-enroll-backfill` now gives it a "Voice N" placeholder like any other
+  unnamed voice. Before, the backfill skipped that voice, and logged an error
+  for it when the recording had other open voices. A voice whose auto-saved
+  placeholder was cleared by restarting a recording from transcription is
+  still left alone for now: it can't be saved again yet.
+- **A split line counts once above the transcript** (#880). After a split, the
+  line above the transcript counted each piece, so it could read "5 voices
+  need you, in 31 lines" under "2 of 30 lines verified". It now counts lines
+  the way the verified counter does. "Assigned N lines to ..." and "All lines
+  with this voice (N)" count lines the same way.
 
 - **Explore finds common words and phrases** (#880). Word search skips very
   common words such as "the", "I" and "had", so searching "the" or "I had"

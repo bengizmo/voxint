@@ -4,7 +4,8 @@ Machine proposals and human rulings are never merged in storage — this module
 is where they meet, at read time:
 
 - The **effective decision** for a (run, label) is the newest ledger row
-  (``created_at DESC, id DESC`` — corrections are appends, never edits).
+  (``created_at DESC, id DESC`` — corrections are appends, never edits),
+  ignoring REVOKE rows and the rulings they void (undo is an append too).
 - A human decision always beats machine evidence. Without one, only a
   *grounded* cosine proposal counts as identity; an ``llm_hint`` name is
   surfaced as a suggestion, never as attribution.
@@ -68,16 +69,85 @@ RunIdRef: TypeAlias = "ColumnExpressionArgument[uuid.UUID] | uuid.UUID"
 _K = TypeVar("_K")
 
 
+def active_label_ruling(row: type[AdjudicationDecision]) -> ColumnElement[bool]:
+    """SQL mirror of :func:`effective_decisions`' filter for one ledger row.
+
+    True when ``row`` is a LABEL-scope ruling that still counts: not a REVOKE,
+    and not voided by one. Undo (a plain decision, an enrollment, a merge, a
+    rename) appends a REVOKE naming the ruling it takes back, so both rows drop
+    out and the label falls back to whatever was effective before (issue #880).
+    ``row`` is :class:`AdjudicationDecision` or an alias of it from the
+    enclosing query; the void lookup is pinned to it and uses the partial
+    ``ix_adjudication_decisions_voids`` index.
+    """
+    revoke = aliased(AdjudicationDecision)
+    return and_(
+        row.transcript_segment_id.is_(None),
+        row.decision != Decision.REVOKE.value,
+        ~(
+            select(1)
+            .where(
+                # Same run as the ruling, as effective_decisions scopes its
+                # voids: it also keeps the planner on a per-run lookup instead
+                # of an anti-join over every REVOKE in the ledger.
+                revoke.pipeline_run_id == row.pipeline_run_id,
+                revoke.voids_decision_id == row.id,
+                revoke.decision == Decision.REVOKE.value,
+            )
+            .correlate(row)
+            .exists()
+        ),
+    )
+
+
+def _effective_label_ruling(
+    run_id: RunIdRef,
+    label: ColumnExpressionArgument[str],
+    row: type[AdjudicationDecision],
+) -> ColumnElement[bool]:
+    """True when ``row`` is THE effective ruling of (run, label).
+
+    It is active (:func:`active_label_ruling`) and no other active label-scope
+    ruling of the same label is newer, "newer" being the exact
+    ``(created_at DESC, id DESC)`` order :func:`effective_decisions` reduces by.
+    ``row`` must be bound to the run and label by the caller.
+    """
+    newer = aliased(AdjudicationDecision)
+    return and_(
+        active_label_ruling(row),
+        ~(
+            select(1)
+            .where(
+                newer.pipeline_run_id == run_id,
+                newer.diarization_label == label,
+                active_label_ruling(newer),
+                or_(
+                    newer.created_at > row.created_at,
+                    and_(newer.created_at == row.created_at, newer.id > row.id),
+                ),
+            )
+            # Pin every outer level: the run/turn (as _label_unresolved warns)
+            # AND the candidate row, or SQLAlchemy folds adjudication_decisions
+            # back into this FROM and the newest-row guard collapses.
+            .correlate(PipelineRun, DiarizationTurn, row)
+            .exists()
+        ),
+    )
+
+
 def _label_unresolved(
     run_id: RunIdRef, label: ColumnExpressionArgument[str]
 ) -> ColumnElement[bool]:
     """SQL mirror of ``label_states``' resolved/unresolved binary for one label.
 
-    A (run, label) is UNRESOLVED when it has neither a human decision nor a
-    grounded cosine proposal. *Any* decision kind (assign/exclude/unknown)
-    resolves the label, so the append-only newest-wins precedence is irrelevant
-    to this binary -- presence of a single decision row is enough. Kept beside
-    the Python resolver so the two definitions move together.
+    A (run, label) is UNRESOLVED when it has neither an active decision nor a
+    grounded cosine proposal. *Any* active decision kind (assign/exclude/
+    unknown/auto_enroll) resolves the label, so the newest-wins precedence is
+    irrelevant to this binary -- presence of a single active row is enough.
+    "Active" is :func:`active_label_ruling`: REVOKE rows and the rulings they
+    void are ignored, exactly as :func:`effective_decisions` drops them, so an
+    undone decision reopens the label here too (issue #880). Kept beside the
+    Python resolver so the two definitions move together.
 
     This predicate covers label-resolution only (gate-independent). For queue
     membership and surface filtering use ``review_needed_label_exists`` /
@@ -94,9 +164,10 @@ def _label_unresolved(
         .where(
             AdjudicationDecision.pipeline_run_id == run_id,
             AdjudicationDecision.diarization_label == label,
-            # LABEL scope only: a segment-scope override (issue #54 Phase B) rules
-            # one segment, not the label, so it must NOT mark the label resolved.
-            AdjudicationDecision.transcript_segment_id.is_(None),
+            # LABEL scope only (inside the helper): a segment-scope override
+            # (issue #54 Phase B) rules one segment, not the label, so it must
+            # NOT mark the label resolved.
+            active_label_ruling(AdjudicationDecision),
         )
         .correlate(PipelineRun, DiarizationTurn)
         .exists()
@@ -151,21 +222,20 @@ def _confirmable_auto_enroll(
 ) -> ColumnElement[bool]:
     """Whether a label's effective auto-enroll has acceptable active evidence.
 
-    Two documented approximations relative to the Python resolver:
+    One documented approximation relative to the Python resolver, **merge
+    chains**: Python follows multi-level merge chains via ``canonical()``
+    before checking active status. This SQL uses a direct join (single-level),
+    which is conservative: it is slightly under-inclusive for merged speakers
+    whose target is active.
 
-    1. **Merge chains**: Python follows multi-level merge chains via
-       ``canonical()`` before checking active status. This SQL uses a direct
-       join (single-level), which is conservative: it is slightly
-       under-inclusive for merged speakers whose target is active.
-    2. **REVOKE rows**: this predicate (and ``_label_unresolved``) treats a
-       REVOKE row as a decision that supersedes the auto-enroll. Python's
-       ``effective_decisions()`` voids both the revoke and its target,
-       restoring the label to unresolved. This divergence surfaces only when
-       an auto-enroll is explicitly revoked, which is rare at single-operator
-       scale. A shared effective-decision SQL builder would fix both
-       predicates.
+    REVOKE rows are handled exactly as in Python: the auto-enroll must be the
+    effective ruling (:func:`_effective_label_ruling`), which ignores REVOKE
+    rows and every ruling they void. Undoing the operator's Confirm therefore
+    brings the confirmable auto-enroll back into the count, and a voided
+    auto-enroll leaves the label unresolved instead. Until issue #880 this
+    predicate and ``_label_unresolved`` counted REVOKE rows as decisions, so
+    every Undo filed the voice as reviewed on Media and Runs.
     """
-    newer = aliased(AdjudicationDecision)
     return (
         select(1)
         .select_from(AdjudicationDecision)
@@ -181,24 +251,7 @@ def _confirmable_auto_enroll(
             AdjudicationDecision.pipeline_run_id == run_id,
             AdjudicationDecision.diarization_label == label,
             AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
-            AdjudicationDecision.transcript_segment_id.is_(None),
-            ~(
-                select(1)
-                .where(
-                    newer.pipeline_run_id == run_id,
-                    newer.diarization_label == label,
-                    newer.transcript_segment_id.is_(None),
-                    or_(
-                        newer.created_at > AdjudicationDecision.created_at,
-                        and_(
-                            newer.created_at == AdjudicationDecision.created_at,
-                            newer.id > AdjudicationDecision.id,
-                        ),
-                    ),
-                )
-                .correlate(PipelineRun, DiarizationTurn, AdjudicationDecision)
-                .exists()
-            ),
+            _effective_label_ruling(run_id, label, AdjudicationDecision),
             MatchCandidate.similarity.is_not(None),
             MatchCandidate.vote_agreement.is_not(None),
             MatchCandidate.similarity >= gates.min_cosine,
@@ -272,8 +325,10 @@ def speaker_attributed_exists(
     branch demands the effective row — no strictly newer ledger row exists,
     "newer" being the exact ``(created_at DESC, id DESC)`` tuple order
     ``effective_decisions`` uses. The cosine branch counts only when NO
-    decision of any kind exists (any decision suppresses machine evidence)
-    and the proposal is grounded.
+    active decision of any kind exists (any decision suppresses machine
+    evidence) and the proposal is grounded. Both branches ignore REVOKE rows
+    and the rulings they void (:func:`active_label_ruling`), so an undone
+    assign stops matching (issue #880).
 
     ``speaker_ids`` must be pre-expanded through the merge map
     (``roster.alias_ids``): ledger rows keep merged sources' ids, so matching
@@ -282,7 +337,6 @@ def speaker_attributed_exists(
     exactly as ``label_states`` does.
     """
     ids = list(speaker_ids)
-    newer = aliased(AdjudicationDecision)
     effective_assign = (
         select(1)
         .where(
@@ -292,34 +346,11 @@ def speaker_attributed_exists(
                 [Decision.ASSIGN.value, Decision.AUTO_ENROLL.value]
             ),
             AdjudicationDecision.speaker_id.in_(ids),
-            # LABEL scope only (issue #54 Phase B): speaker search stays a
-            # label-grain fact. Segment-scope overrides are deliberately not
-            # surfaced here (documented v1 limitation); both this row and the
-            # `newer` tie-break below must exclude them, or a segment INHERIT
-            # could appear to "supersede" a label assign in the SQL mirror while
-            # the Python resolver disagrees.
-            AdjudicationDecision.transcript_segment_id.is_(None),
-            ~(
-                select(1)
-                .where(
-                    newer.pipeline_run_id == run_id,
-                    newer.diarization_label == DiarizationTurn.label,
-                    newer.transcript_segment_id.is_(None),
-                    or_(
-                        newer.created_at > AdjudicationDecision.created_at,
-                        and_(
-                            newer.created_at == AdjudicationDecision.created_at,
-                            newer.id > AdjudicationDecision.id,
-                        ),
-                    ),
-                )
-                # Pin every outer level: the run/turn (as _label_unresolved
-                # warns) AND the candidate decision row, or SQLAlchemy folds
-                # adjudication_decisions back into this FROM and the
-                # newest-row guard collapses.
-                .correlate(PipelineRun, DiarizationTurn, AdjudicationDecision)
-                .exists()
-            ),
+            # LABEL scope only (issue #54 Phase B), enforced inside the helper:
+            # speaker search stays a label-grain fact. Segment-scope overrides
+            # are deliberately not surfaced here (documented v1 limitation), and
+            # a segment INHERIT must not appear to "supersede" a label assign.
+            _effective_label_ruling(run_id, DiarizationTurn.label, AdjudicationDecision),
         )
         .correlate(PipelineRun, DiarizationTurn)
         .exists()
@@ -329,7 +360,7 @@ def speaker_attributed_exists(
         .where(
             AdjudicationDecision.pipeline_run_id == run_id,
             AdjudicationDecision.diarization_label == DiarizationTurn.label,
-            AdjudicationDecision.transcript_segment_id.is_(None),
+            active_label_ruling(AdjudicationDecision),
         )
         .correlate(PipelineRun, DiarizationTurn)
         .exists()
