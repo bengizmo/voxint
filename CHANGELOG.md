@@ -101,6 +101,10 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   line, the downloads print it whole and the note goes away.
 
 ### Fixed
+- **Start reviewing opens the speaker menu again.** In the wide editor it
+  moved to the first line with a voice that needs you but left that line's
+  speaker menu shut: the click that opened the menu also counted as a click
+  outside it and closed it straight away.
 - **Undo no longer files a recording as reviewed** (#880). After a voice
   ruling and its Undo, Media and Runs showed the recording as reviewed, the
   Runs row offered "View" instead of "Review", and the **Needs review** filter
@@ -114,6 +118,12 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   for it when the recording had other open voices. A voice whose auto-saved
   placeholder was cleared by restarting a recording from transcription is
   still left alone for now: it can't be saved again yet.
+- **On a phone, the voice cards come before the transcript** (#880). Below
+  about 768 px wide the editor shows one column, and the "Who is this?" cards
+  sat under every transcript line, so a long recording put them many screens
+  down. They now come first, and **Start reviewing** takes you to the first
+  voice that needs you. On a wider screen nothing changes: the cards stay
+  beside the transcript and **Start reviewing** still opens the first line.
 - **A split line counts once above the transcript** (#880). After a split, the
   line above the transcript counted each piece, so it could read "5 voices
   need you, in 31 lines" under "2 of 30 lines verified". It now counts lines
@@ -183,6 +193,64 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   right of a sideways-scrolling table. At every width the source reads
   "Council meeting · 0:15", the recording's name and minutes:seconds, instead
   of its folder path and "15.0s". **More like this** shows times the same way.
+- **Lines Voxint corrected by itself say so in plain words** (#880). The
+  editor's green "corrected by domain pack (1)" chip now reads
+  "auto-corrected (1)", and opening it lists what changed ("Changed
+  "acme" to "ACME"") with the correction rule beside it. Split and clean-up
+  explain a refusal in the console's words and say what you can still do:
+  a line a correction rule changed reads "A correction rule changed this
+  line's words automatically, so it can't be split. You can still edit its
+  words, verify it, or change its speaker." in place of "a domain-pack
+  correction was applied here; splitting is disabled". Clean-up no longer
+  tells you "This line's text was changed too much" when you changed
+  nothing: it names your edit, a correction rule, or Voxint's own rewording,
+  whichever it was. A line with no word timings, one word, or timings that
+  don't match its text each get their own reason. Split and clean-up still
+  can't be used on a corrected line.
+- **The guided tour matches the screen and says what you did** (#880).
+  Step 2 now names the voice cards' buttons (**It's Priya**, **Name this
+  voice…**, **Not a person**, **Can't tell**) instead of "assign an existing
+  speaker, enroll a new one". The tutorial recording is now marked as English,
+  so Voice 2's "I'm Priya" offers **It's Priya**. Its run page says the
+  language was set for the sample, not detected, and shows no detection
+  score. A tutorial set up before this
+  release gets the language the next time it is set up, with **Finish setup
+  & start tutorial** or `voxint tutorial seed`; **Replay tutorial** alone
+  does not change it. The finish
+  message no longer says "You have completed one full run end to end": it
+  says how many of the three voices you decided on and how many still need
+  you, for example "You decided on 1 of the 3 voices. Voxint matched 1 by
+  itself. 1 still needs you, and you can finish the sample any time from
+  Media."
+- **The setup wizard starts in plain words** (#880). Readiness rows read
+  "Transcription: not running yet" or "Database: ready", with a plain note on
+  what a part that isn't running stops. Service names, Postgres and Redis,
+  the compose overlay files, environment keys such as `LLM_API_KEY`, and the
+  per-folder domain-pack picker sit under **Advanced details**. The saved
+  voices check and the web-link download check appear only when something is
+  wrong with them. A GPU sharing check that fails reads "GPU sharing: not
+  working" and says recordings may wait without being processed. Right after
+  an install, before the GPU sharing task has checked in, it reads
+  "GPU sharing: starting". A model service reads "paused while the GPU does
+  other work" only while GPU sharing is confirmed working; otherwise it reads
+  "not running yet" and points at the GPU sharing row. The download
+  check, which looks for Deno, still appears only when downloads from a URL
+  are turned on. The wizard's copy has no em dashes.
+- **Smaller wording fixes** (#880). The reading view's header names the
+  recording ("media / Council meeting") instead of a run id, keeps Media
+  selected in the sidebar, links **Back to the editor** (and **Run details**,
+  as the editor calls the run page), and says what the corrected, enhanced and raw
+  versions are. Clean-up mode's help and a line's refusal are separate
+  lines instead of running on as "Escape done.Clean-up marks". A speaker's
+  page says "LINES" and "BEST VOICE MATCH" (it shows the best match, never
+  an average) instead of "SEGMENTS" and "AVG MATCH", and its recordings
+  tile and Explore's stat tiles say "1 recording", "1 line" and "1 speaker".
+  The "uncertain" chip's tooltip reads "The transcriber was not sure of these
+  words. They may still be right." in place of "Low ASR confidence". After
+  **Not a person**, **Can't tell** or picking a person, the undo toast says
+  what was decided ("Voice 2 is now Priya.") instead of "Decision applied.",
+  and undoing a merge now confirms it ("Merge undone. The voices are separate
+  again."). Joining a split line back still has no undo.
 - **The editor counts the voices that need you one way** (#872). The line
   above the transcript, the rail's sentence and its **Needs you** heading used
   three rules, so one screen could say "1 unidentified voice", "3 voices need

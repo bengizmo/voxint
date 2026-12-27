@@ -103,8 +103,8 @@ touch the network:
   `play()` rather than relying on audible playback.)
 - **click-to-edit:** click a transcript line
   (`p.tp-line:has-text("<line text>")`) → the edit textarea
-  (`aria-label="Corrected transcript text for this segment"`) loads that
-  segment's text and "Cursor on segment at X.X seconds, speaker SN" updates.
+  (`aria-label="Corrected transcript text for this line"`) loads that
+  line's text and "Cursor on line at X.X seconds, speaker SN" updates.
   Verified lines are re-reachable this way.
 - **discard warning (warn-then-advance):** with a segment loaded, type into the
   textarea (makes it dirty), press **Escape** to blur (the keymap is suppressed
@@ -140,11 +140,12 @@ so it never fires and no line carries it (the editor lists only rules that fired
 #674). All server-side tests stay green without this, so assert it in the browser:
 
 - **Marker present + distinct from "edited".** Navigate to segment 0 (click its
-  transcript line, or step there). A `button.tp-corrected-chip` reading "corrected by
-  domain pack (1)" is present in the current-segment header. It is **not** the
+  transcript line, or step there). A `button.tp-corrected-chip` reading
+  "auto-corrected (1)" is present in the current-line header. It is **not** the
   `.spk-badge` "edited" chip (that one appears only after an operator save) — the two
   are different affordances. Click the chip → its `aria-expanded` flips to `true` and
-  the `#editor-provenance-body` list shows the rule `everyone → everybody`.
+  the `#editor-provenance-body` list reads `Changed "everyone" to "everybody"`
+  (correction rule `greet`).
 - **Marker absent on an untouched segment.** Move to segment 2 (high-confidence, no
   correction): **no** `.tp-corrected-chip` in the header.
 - **Operator edit supersedes provenance.** With segment 0 focused, type a genuine
@@ -158,7 +159,7 @@ so it never fires and no line carries it (the editor lists only rules that fired
 
 Note: `aria-current` on `p.tp-line` tracks the audio **playback** highlight, not
 the review cursor — assert the review cursor via the edit box's value and the
-"Cursor on segment at …" line, not `aria-current` (which stays put when the
+"Cursor on line at …" line, not `aria-current` (which stays put when the
 headless browser cannot play the audio element).
 
 ### Waveform strip (#57)
@@ -174,7 +175,7 @@ regions. Assert:
 - **Region click → selection (+ seek):** via `browser_evaluate`, compute the
   midpoint x of segment 2's span
   (`(2.5 * 5.0 / duration) * canvas.getBoundingClientRect().width`) and
-  dispatch a click there → "Cursor on segment at 10.0 seconds, speaker S0" appears, the
+  dispatch a click there → "Cursor on line at 10.0 seconds, speaker S0" appears, the
   container's `data-cursor-index` is `2`, and (instrumented as for `p` above)
   the audio element's `currentTime` lands inside `[10, 15)`. **No** `/verify`
   or `/text` request fires — a region click is selection + playback, never a
@@ -224,7 +225,7 @@ the rail mounts as `[aria-label="Speaker rail"]`. Assert, in order:
   raw numbers (0.65 / 0.12 / 0.80) and no percent sign.
 - **Hear this voice.** Instrument `play()` as for `p`, click S1's button → one
   `play()` call at `currentTime` 10 (S1's first line), the `[aria-live="polite"]`
-  line reads "Cursor on segment at 10.0 seconds, speaker S1", and **no** `/labels/`
+  line reads "Cursor on line at 10.0 seconds, speaker S1", and **no** `/labels/`
   or `/segments/` request fires.
 - **Confirm.** Click S1's Confirm → exactly one `POST …/labels/S1/decision`
   (200); S1 moves to `Voices you settled`, the summary drops to "4 voices need you…",
@@ -283,7 +284,7 @@ Here the headless browser does decode the clip, so assert the `playing` event.
 - **Preview.** Type into the edit box first (an unsaved edit). Click Dana: one
   `GET …/editor/voice-sample/<id>` → 200 `audio/wav`, `no-store`, 160,044 bytes;
   the main element gets `pause()`, the sample element `play()` then `playing`
-  with `duration` 5. The menu stays open, the "Cursor on segment…" line and the
+  with `duration` 5. The menu stays open, the "Cursor on line…" line and the
   edit text are unchanged, and no unsaved-edit warning appears.
 - **Main player takes over.** Click `Hear Blair Roster` (in-recording): the main
   element plays and the sample element is paused.

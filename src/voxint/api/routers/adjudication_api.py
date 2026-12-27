@@ -108,12 +108,13 @@ from voxint.adjudication.slots import (
 )
 from voxint.adjudication.split_join import SplitDriftError, join_split, split_revision
 from voxint.adjudication.splits import (
+    UNSPLITTABLE_NO_TIMINGS,
     SplitReplayConflictError,
     UnsplittableError,
     active_cut_indices,
     record_split,
     splittable_words,
-    trace_has_entries,
+    unsplittable_reason,
 )
 from voxint.adjudication.transcript import (
     TranscriptLine,
@@ -122,7 +123,11 @@ from voxint.adjudication.transcript import (
     effective_text,
     parse_transcript_text,
 )
-from voxint.adjudication.turns import emission_anchors, load_turn_inputs
+from voxint.adjudication.turns import (
+    UNMARKABLE_NO_TIMINGS,
+    emission_anchors,
+    load_turn_inputs,
+)
 from voxint.adjudication.undo import (
     UndoArchivedSpeakerError,
     UndoDriftError,
@@ -1494,9 +1499,7 @@ def mark_segment_word(
             before = _word_marks_payload(session, run_id, settings, focus_segment_id=segment_id)
             emissions = [e for e in before["emissions"] if e["segmentId"] == str(segment_id)]
             if not any(e["markable"] for e in emissions):
-                reason = emissions[0]["reason"] if emissions else (
-                    "This line has no recorded word timings, so its words cannot be marked."
-                )
+                reason = emissions[0]["reason"] if emissions else UNMARKABLE_NO_TIMINGS
                 raise HTTPException(status_code=409, detail=reason)
             unit = next((
                 u for e in emissions for u in e["units"]
@@ -1584,10 +1587,7 @@ def segment_words(
     if words is None:
         # The real cause, even when the line is also edited: undoing an edit
         # would not make it splittable, so the console must not offer that.
-        if trace_has_entries(segment.correction_trace):
-            reason = "a domain-pack correction was applied here; splitting is disabled"
-        else:
-            reason = "no aligned word timings for this segment (or its text was enhanced)"
+        reason = unsplittable_reason(segment) or UNSPLITTABLE_NO_TIMINGS
         return JSONResponse(
             {
                 "segmentId": str(segment_id),

@@ -331,19 +331,21 @@ console surfaces the provenance the pipeline persisted, at **read-time** and wit
 **no new migration**: it is reconstructed from the per-segment `correction_trace` + the
 run's frozen `domain_pack` snapshot each time the page loads.
 
-- **"corrected by domain pack" marker.** A corrected segment shows a marker
+- **"auto-corrected (N)" marker.** A corrected segment shows a marker
   **distinct from the "edited" badge**: "edited" is *your* change; this marker is a
-  change the domain pack made automatically. Expanding it lists the exact rule(s)
-  that fired on that segment as `match → replace`, with the pack name and rule id. A
-  rule id present in the trace but missing from the snapshot stays visible as
-  "unresolved rule `<id>`", never silently dropped.
+  change the domain pack made automatically. Expanding it lists each change in plain
+  words, `Changed "from" to "to"` (or `Removed "from"` for a deletion rule), with the
+  rule id beside it and the pack name as its tooltip. A rule id present in the trace
+  but missing from the snapshot is still listed, never silently dropped. When the
+  trace was recorded by a different corrector version, the marker says its details
+  can't be shown (#880).
 - **Comparing against the raw text.** The media editor has no per-line raw
   compare or reset-to-raw (retired with the legacy review page in #158; #674). To
   see the immutable raw ASR text, open **Download transcript**, then **Read on
   screen**, and pick the reading view's `raw` tab, or download a raw file from
   **Other text variants** in the same menu.
 - **Operator edit supersedes provenance.** Once you save your own text for a
-  segment, the "corrected by domain pack" marker clears: the trace's spans described
+  segment, the "auto-corrected" marker clears: the trace's spans described
   the *pipeline's* enhanced text, not your edit, so showing them against your text
   would be misleading.
 - **Splitting stays honest.** A materially-corrected segment is unsplittable (above);

@@ -5,14 +5,16 @@
  * here is the real component; only the transcript player is a stand-in that
  * shows each line's speaker button.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
+import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MediaEditor } from "./MediaEditor";
 import type { LabelsResult, SpeakerRail as RealSpeakerRail } from "./SpeakerRail";
 import type { Segment, TranscriptPlayerProps } from "./TranscriptPlayer";
 
 const apiFetch = vi.hoisted(() => vi.fn());
+const playerSpies = vi.hoisted(() => ({ playSegment: vi.fn(), previewSegment: vi.fn() }));
 vi.mock("../lib/api-client", async (original) => ({
   ...await original<typeof import("../lib/api-client")>(),
   apiFetch: (url: string, init?: RequestInit) => {
@@ -54,13 +56,17 @@ vi.mock("./TranscriptPlayer", async () => {
     TranscriptPlayer: (props: TranscriptPlayerProps & { ref?: React.Ref<unknown> }) => {
       useImperativeHandle(props.ref, () => ({
         pausePlayback: vi.fn(), playRange: vi.fn(), revealSegment: vi.fn(),
-        playSegment: vi.fn(), previewSegment: vi.fn(), focusCursorRow: vi.fn(() => null),
+        playSegment: playerSpies.playSegment, previewSegment: playerSpies.previewSegment,
+        focusCursorRow: vi.fn(() =>
+          document.querySelector<HTMLElement>(`[data-line="${props.cursorIndex}"]`)),
       }));
       return (
         <div>{props.segments.map((seg, index) => (
-          <button key={index} onClick={() => props.onSpeakerClick?.(index, new DOMRect(0, 0, 100, 20))}>
-            Line {index}: {seg.speaker}
-          </button>
+          <p key={index} data-line={index}>
+            <button className="tp-speaker-btn" onClick={() => props.onSpeakerClick?.(index, new DOMRect(0, 0, 100, 20))}>
+              Line {index}: {seg.speaker}
+            </button>
+          </p>
         ))}</div>
       );
     },
@@ -190,6 +196,87 @@ it("Start reviewing reaches a voice with no line through its card", () => {
   const card = screen.getByRole("group", { name: "Voice 2" });
   expect(document.activeElement).toBe(card);
   expect(card.id).toBe("rail-voice-SPEAKER_01");
+});
+
+function stubStacked(stacked: boolean): void {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(max-width: 48rem)" ? stacked : false,
+    media: query, addEventListener: () => {}, removeEventListener: () => {},
+  }));
+}
+
+it("Start reviewing on a phone goes to the first voice card, not a line (#880)", () => {
+  stubStacked(true);
+  setup();
+  fireEvent.click(screen.getByRole("button", { name: "Start reviewing" }));
+  const card = screen.getByRole("group", { name: "Voice 2" });
+  expect(document.activeElement).toBe(card);
+  expect(card.id).toBe("rail-voice-SPEAKER_01");
+  expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(card);
+  // The line cursor stays where it was.
+  expect(screen.getByText("Line at 0.00s")).toBeTruthy();
+});
+
+it("Hear this voice on a phone plays in place, without leaving the card (#880 review H1)", () => {
+  stubStacked(true);
+  setup();
+  playerSpies.playSegment.mockClear();
+  playerSpies.previewSegment.mockClear();
+  const card = screen.getByRole("group", { name: "Voice 2" });
+  fireEvent.click(within(card).getByRole("button", { name: "Hear this voice" }));
+  expect(playerSpies.previewSegment).toHaveBeenCalledWith(1);
+  expect(playerSpies.playSegment).not.toHaveBeenCalled();
+  // The line cursor stays where it was, so nothing scrolls to the line.
+  expect(screen.getByText("Line at 0.00s")).toBeTruthy();
+});
+
+it("Hear this voice at desktop width still moves to the voice's line", () => {
+  stubStacked(false);
+  setup();
+  playerSpies.previewSegment.mockClear();
+  const card = screen.getByRole("group", { name: "Voice 2" });
+  fireEvent.click(within(card).getByRole("button", { name: "Hear this voice" }));
+  expect(playerSpies.previewSegment).not.toHaveBeenCalled();
+  expect(screen.getByText("Line at 10.00s")).toBeTruthy();
+});
+
+it("Start reviewing at desktop width still opens the first line that shows the voice", () => {
+  stubStacked(false);
+  setup();
+  fireEvent.click(screen.getByRole("button", { name: "Start reviewing" }));
+  expect(document.activeElement).not.toBe(screen.getByRole("group", { name: "Voice 2" }));
+  // The cursor moved to Voice 2's line.
+  expect(screen.getByText("Line at 10.00s")).toBeTruthy();
+});
+
+it("Start reviewing opens the speaker menu on the first line that needs you", async () => {
+  render(<MediaEditor
+    mediaId="media" runId="run" mediaUrl="/audio" segments={lines}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 20 }}
+    lowConfidenceThreshold={0.5} reviewToken="claim" initialProgress={progress}
+    speakers={[{ id: "alice", displayName: "Alice" }]}
+    labelStates={[alice, voice2]} claimCsrf="csrf"
+  />);
+  // In a browser, a real click runs React's queued work (the menu opening and
+  // its outside-click listener) between listeners, before the click bubbles
+  // on to the document. jsdom only does that once dispatch is over, and
+  // fireEvent's act() holds it even longer, so a body listener runs it here.
+  const flag = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const runQueued = () => flushSync(() => {});
+  flag.IS_REACT_ACT_ENVIRONMENT = false;
+  document.body.addEventListener("click", runQueued);
+  try {
+    screen.getByRole("button", { name: "Start reviewing" })
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  } finally {
+    document.body.removeEventListener("click", runQueued);
+    flag.IS_REACT_ACT_ENVIRONMENT = true;
+  }
+  await act(async () => {});
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  // An outside click after that still closes it.
+  fireEvent.click(document.body);
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 // Line 1 is split into two pieces, both still Voice 2's; line 2 is whole.

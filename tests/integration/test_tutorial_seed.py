@@ -705,3 +705,96 @@ def test_cli_tutorial_seed_is_idempotent(
     assert first == second
     with session_factory() as session:
         assert _count(session, PipelineRun) == 1
+
+
+def test_tutorial_run_offers_the_heard_name_button(
+    session_factory: sessionmaker[Session],
+    client_and_run: tuple[TestClient, uuid.UUID],
+) -> None:
+    # #880: the heard-name rule runs only on English recordings, so the seed
+    # records English; Voice 2's "I'm Priya" then offers "It's Priya" (an
+    # unblocked heardName), and the other two voices offer none.
+    client, run_id = client_and_run
+    with session_factory() as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        assert run.detected_language == "en"
+        # Set for the sample, not detected: no detection score is invented.
+        assert run.detected_language_probability is None
+        media_id = run.media_item_id
+    layout = resources.load_layout()
+    states = {s["label"]: s for s in _editor_props(client, media_id)["labelStates"]}
+    heard = states[layout["heard_name"]["label"]]["heardName"]
+    assert heard is not None
+    assert heard["name"] == "Priya"
+    assert heard["blocked"] is None
+    assert states[layout["unresolved_label"]]["heardName"] is None
+    assert states[layout["roster_speaker"]["label"]]["heardName"] is None
+
+
+def test_reseed_records_english_on_an_older_tutorial(
+    session_factory: sessionmaker[Session], settings: Settings
+) -> None:
+    # A tutorial seeded before #880 has no language; re-seeding repairs it in
+    # place without a score, and a recorded language is never overwritten.
+    run_id = _seed(session_factory, settings)
+    with session_scope(session_factory) as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        run.detected_language = None
+    assert _seed(session_factory, settings) == run_id
+    with session_scope(session_factory) as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        assert (run.detected_language, run.detected_language_probability) == ("en", None)
+        run.detected_language = "fr"
+    assert _seed(session_factory, settings) == run_id
+    with session_factory() as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        assert run.detected_language == "fr"
+
+
+def test_tutorial_run_detail_says_its_language_was_set_not_detected(
+    client_and_run: tuple[TestClient, uuid.UUID],
+) -> None:
+    # #880: the run page never presents the sample's language as a detection.
+    client, run_id = client_and_run
+    page = client.get(f"/runs/{run_id}").text
+    assert "<h2>Language</h2>" in page and "<h2>Detected language</h2>" not in page
+    assert "This sample recording is marked as English" in page
+    assert "Voxint did not detect its language" in page
+    assert "model's own assessment" not in page
+
+
+def test_a_real_detection_on_the_tutorial_run_is_treated_as_one(
+    session_factory: sessionmaker[Session],
+    client_and_run: tuple[TestClient, uuid.UUID],
+) -> None:
+    # #880 delta D1: after the tutorial run is processed again in place, its
+    # language is Whisper's detection, not the seeded one. The heard-name bar
+    # (0.8) applies again and the run page shows the real score.
+    client, run_id = client_and_run
+    with session_scope(session_factory) as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        assert seed_module.language_set_for_sample(session, run)
+        run.detected_language_probability = 0.55
+        media_id = run.media_item_id
+    with session_factory() as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        assert not seed_module.language_set_for_sample(session, run)
+    layout = resources.load_layout()
+    states = {s["label"]: s for s in _editor_props(client, media_id)["labelStates"]}
+    assert states[layout["heard_name"]["label"]]["heardName"] is None
+    page = client.get(f"/runs/{run_id}").text
+    assert "<h2>Detected language</h2>" in page
+    assert "This sample recording is marked as" not in page
+    assert "Language detection confidence:" in page
+    # Another language with no score is never "marked as" by the sample either.
+    with session_scope(session_factory) as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        run.detected_language, run.detected_language_probability = "fr", None
+        assert not seed_module.language_set_for_sample(session, run)

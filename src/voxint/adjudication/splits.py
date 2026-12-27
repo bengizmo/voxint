@@ -182,6 +182,48 @@ def splittable_words(seg: TranscriptSegment) -> list[WordToken] | None:
     return words
 
 
+# Why a line can't be split, in the console's words (#880). Each names the real
+# cause, none implies the operator changed the line, and each says what the
+# operator can still do with it.
+_STILL_CAN = "You can still edit its words, verify it, or change its speaker."
+UNSPLITTABLE_NO_TIMINGS = (
+    f"This line has no recorded word timings, so it can't be split. {_STILL_CAN}"
+)
+UNSPLITTABLE_ONE_WORD = (
+    f"This line has only one word, so there is nowhere to split it. {_STILL_CAN}"
+)
+UNSPLITTABLE_CORRECTED = (
+    "A correction rule changed this line's words automatically, so it can't be "
+    f"split. {_STILL_CAN}"
+)
+UNSPLITTABLE_MISALIGNED = (
+    f"This line's word timings don't match its text, so it can't be split. {_STILL_CAN}"
+)
+UNSPLITTABLE_REWORDED = (
+    "Voxint reworded this line after transcription, so its words no longer line "
+    f"up with the recording and it can't be split. {_STILL_CAN}"
+)
+
+
+def unsplittable_reason(seg: TranscriptSegment) -> str | None:
+    """Why :func:`splittable_words` refuses ``seg``, in plain words, or ``None``
+    when it is splittable. Checks run in the same order as that function, so
+    the reason is always the first obstacle it hits."""
+    if validated_words(seg, min_words=2) is None:
+        if validated_words(seg, min_words=1) is not None:
+            return UNSPLITTABLE_ONE_WORD
+        return UNSPLITTABLE_NO_TIMINGS
+    if trace_has_entries(seg.correction_trace):
+        return UNSPLITTABLE_CORRECTED
+    if splittable_words(seg) is not None:
+        return None
+    words = validated_words(seg, min_words=2)
+    assert words is not None  # checked above
+    if not reconcatenates(words, seg.raw_text):
+        return UNSPLITTABLE_MISALIGNED
+    return UNSPLITTABLE_REWORDED
+
+
 def word_count(seg: TranscriptSegment) -> int | None:
     """The number of splittable word tokens, or ``None`` when unsplittable. The
     legal interior cuts are ``0 < word_index < word_count``."""
@@ -291,11 +333,7 @@ def record_split(
             return False
     count = word_count(parent)
     if count is None:
-        raise UnsplittableError(
-            "segment cannot be split at a word boundary "
-            "(no aligned word timings, its text was enhanced, or a "
-            "domain-pack correction applied)"
-        )
+        raise UnsplittableError(unsplittable_reason(parent) or UNSPLITTABLE_NO_TIMINGS)
     if not 0 < word_index < count:
         raise UnsplittableError(
             f"split word_index must be in (0, {count}); got {word_index}"

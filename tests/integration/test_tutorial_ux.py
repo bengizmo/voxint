@@ -885,3 +885,37 @@ def test_admin_last_step_has_finish_and_hides_manage(
     assert resp.status_code == 200
     assert 'action="/settings/tutorial/complete"' in resp.text
     assert MANAGE not in resp.text
+
+
+def _finish(client: TestClient) -> str:
+    resp = client.post(
+        "/settings/tutorial/complete",
+        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_TUTORIAL)},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+    return client.get("/settings?tutorial=done").text
+
+
+def test_finish_message_says_what_was_done_when_nothing_was(
+    client: TestClient, tutorial_run_id: uuid.UUID
+) -> None:
+    # #880: clicking straight through the tour must not read as a full run.
+    page = _finish(client)
+    assert "You finished the tutorial" in page
+    assert "You have completed one full run" not in page
+    assert "You have not decided on any of the 3 voices yet." in page
+    assert "Voxint matched 1 by itself." in page
+    assert "2 still need you, and you can finish the sample any time from Media." in page
+
+
+def test_finish_message_counts_the_voices_decided(
+    client: TestClient, tutorial_run_id: uuid.UUID
+) -> None:
+    token = _token(_claim(client, tutorial_run_id))
+    _decide(client, tutorial_run_id, UNRESOLVED_LABEL, token, "unknown")
+    page = _finish(client)
+    assert "You decided on 1 of the 3 voices." in page
+    assert "1 still needs you" in page
+    _decide(client, tutorial_run_id, HEARD_LABEL, token, "exclude")
+    assert "Every voice in the sample is settled." in client.get("/settings?tutorial=done").text

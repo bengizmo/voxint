@@ -2207,6 +2207,56 @@ it("offers Save edit on an ordinary line", () => {
   expect(screen.getByRole("button", { name: /^Save edit/ })).toBeTruthy();
 });
 
+describe("auto-corrected lines (#880)", () => {
+  const corrected = segments.map((seg, index) => index === 0 ? {
+    ...seg,
+    corrections: {
+      status: "shown" as const, version: 1, inputBase: "raw",
+      entries: [{
+        id: "acme", from: "acme", to: "ACME", span: [0, 4] as [number, number],
+        pack: "generic", match: "acme", replace: "ACME", resolved: true,
+      }],
+    },
+  } : seg);
+
+  it("says auto-corrected, not domain pack, and shows what changed", () => {
+    setup({ segments: corrected });
+    const chip = screen.getByRole("button", { name: /^auto-corrected \(1\)/ });
+    expect(document.body.textContent).not.toMatch(/domain pack/);
+    fireEvent.click(chip);
+    expect(document.body.textContent).toContain("Changed \u201cacme\u201d to \u201cACME\u201d");
+  });
+
+  it("words a deletion rule as a removal (#880)", () => {
+    setup({
+      segments: segments.map((seg, index) => index === 0 ? {
+        ...seg,
+        corrections: {
+          status: "shown" as const, version: 1, inputBase: "raw",
+          entries: [{
+            id: "drop-um", from: "um", to: "", span: [0, 2] as [number, number],
+            pack: "generic", match: "um", replace: "", resolved: true,
+          }],
+        },
+      } : seg),
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^auto-corrected \(1\)/ }));
+    expect(document.body.textContent).toContain("Removed \u201cum\u201d");
+    expect(document.body.textContent).not.toContain("to \u201c\u201d");
+  });
+
+  it("words an unavailable record without corrector versions", () => {
+    setup({
+      segments: segments.map((seg, index) => index === 0 ? {
+        ...seg,
+        corrections: { status: "unavailable" as const, reason: "version", recordedVersion: 7 },
+      } : seg),
+    });
+    expect(screen.getByText(/^auto-corrected \(a different version of Voxint/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/corrector v7|provenance/);
+  });
+});
+
 describe("the whole-line menu lists this recording's unnamed voices (#880)", () => {
   const voiceB = {
     ...defaultLabelStates[0], label: "VOICE/B", displayName: "Voice 2", paletteIndex: 1,
