@@ -439,6 +439,8 @@ def _label_state_shape(
 
     ``displayName`` is the name the transcript shows, qualifier included;
     ``displayQualifier`` repeats the qualifier alone so a card can style it.
+    ``savedAsName`` is the speakers-list name of an unnamed auto-saved voice
+    that ``displayName`` shows by this recording's own "Voice N" (#880).
     ``suggestion_from`` names the recording an unnamed suggested match was
     saved from (#872, :func:`unnamed_suggestion_sources`). ``sample_problem``
     is why the voice has no voice sample to save as a new person, or None
@@ -471,6 +473,7 @@ def _label_state_shape(
         "matchEligibleSeconds": s.match_eligible_seconds,
         "heardName": heard_name,
         "displayQualifier": names.label_qualifier(s),
+        "savedAsName": names.saved_as(s),
         "sampleProblem": sample_problem,
     }
 

@@ -339,7 +339,7 @@ function HeardNameNote({
             disabled={busy}
             title={
               heard.placeholder
-                ? `Renames ${state.speakerName ?? voice} to ${heard.name} in every recording it is saved in, after you confirm. You can undo it.`
+                ? `Renames ${state.savedAsName ? `the saved voice \u201c${state.savedAsName}\u201d` : (state.speakerName ?? voice)} to ${heard.name} in every recording it is saved in, after you confirm. You can undo it.`
                 : `Names this voice ${heard.name}, the same as typing the name and choosing Create. You can undo it.`
             }
             onClick={() => void onEnroll(state.label, heard.name)}
@@ -908,7 +908,8 @@ function MergePanel({
           <div className="my-1" aria-live="polite">
             <p className="text-sm">
               Merge {preview.labels.map((label) => nameOf(label)).join(", ")} →{" "}
-              {preview.speakerName} (
+              {labelStates.find((s) => s.savedAsName && s.speakerId === preview.speakerId)
+                ?.displayName ?? preview.speakerName} (
               {preview.linesMoved === 0
                 ? "no line changes speaker"
                 : `${countNoun(preview.linesMoved, "line")} ${preview.linesMoved === 1 ? "changes" : "change"} speaker`}

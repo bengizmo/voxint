@@ -555,7 +555,9 @@ def test_own_current_name_noop(session_factory: sessionmaker[Session]) -> None:
         rule(s, run, speaker, Decision.AUTO_ENROLL)
         s.commit()
         before = snapshot(s)
-    assert invoke(run, voice="Voice 3", name="Voice 3") == 0
+    # The unnamed auto-saved "Voice 3" is listed as its own label's "Voice 1"
+    # (#880); typing its stored name keeps it as it is.
+    assert invoke(run, voice="Voice 1", name="Voice 3") == 0
     with session_factory() as s:
         assert snapshot(s) == before
         assert list(s.scalars(select(ActivityEvent))) == []

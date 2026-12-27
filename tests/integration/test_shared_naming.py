@@ -41,7 +41,7 @@ from voxint.adjudication.naming import (
 )
 from voxint.adjudication.resolver import Resolution, label_states
 from voxint.adjudication.undo import UndoDriftError, UndoError, UndoExpiredError, undo_enrollment
-from voxint.adjudication.voice_names import SAVED_VOICE_QUALIFIER, run_voice_names
+from voxint.adjudication.voice_names import run_voice_names
 from voxint.api.app import create_app
 from voxint.api.csrf import CSRF_CLAIM, CSRF_ROSTER_RENAME, mint_csrf_token
 from voxint.cli import main
@@ -589,9 +589,9 @@ def test_search_index_labels_follow_rename_and_undo(
         _index_run(s, run)
         _index_run(s, other)
         s.commit()
-        # #846: SPEAKER_01 is unnamed, so it also reads "Voice 2" and the
-        # saved voice carries the qualifier until the clash ends.
-        assert _labels(s, run) == ["Voice 2 (saved voice)", "Voice 3", "Voice 2"]
+        # #880: the unnamed auto-saved "Voice 2" reads as its own label,
+        # "Voice 1", so it no longer clashes with SPEAKER_01's "Voice 2".
+        assert _labels(s, run) == ["Voice 1", "Voice 3", "Voice 2"]
         outcome = confirmed(s, run, "Priya")
         s.commit()
         # Only the renamed voice's chunk changes; the namesake keeps its label.
@@ -599,8 +599,9 @@ def test_search_index_labels_follow_rename_and_undo(
         assert _labels(s, other) == ["Priya", "Voice 3", "Voice 2"]
         undo(s, outcome.event_id, run_id=run)
         s.commit()
-        assert _labels(s, run) == ["Voice 2 (saved voice)", "Voice 3", "Voice 2"]
-        assert _labels(s, other) == ["Voice 2 (saved voice)", "Voice 3", "Voice 2"]
+        # Unnamed again, the saved voice reads as its own label once more.
+        assert _labels(s, run) == ["Voice 1", "Voice 3", "Voice 2"]
+        assert _labels(s, other) == ["Voice 1", "Voice 3", "Voice 2"]
 
 
 def test_regrouped_paragraphs_are_left_for_the_next_rebuild(
@@ -649,19 +650,35 @@ def test_a_stale_index_is_left_for_the_next_rebuild(
         assert _labels(s, run) == ["Somebody", "Voice 2"]
 
 
-def test_qualifier_marks_the_saved_voice_in_a_clash(
+def test_a_saved_voice_on_its_own_label_needs_no_qualifier(
     session_factory: sessionmaker[Session],
 ) -> None:
+    """#880: the unnamed auto-saved "Voice 2" shows its own label, "Voice 1",
+    so it never reads like the unnamed SPEAKER_01's "Voice 2". Named, it
+    shows the name."""
     with session_factory() as s:
         run, _placeholder, _ = placeholder_in(s, name="Voice 2", linked_runs=0)
         names = run_voice_names(s, run)
-        assert {st.label: names.label_qualifier(st) for st in label_states(s, run)} == {
-            "SPEAKER_00": SAVED_VOICE_QUALIFIER,
+        states = label_states(s, run)
+        assert names.qualifiers == {}
+        assert {st.label: names.label(st, st.label) for st in states} == {
+            "SPEAKER_00": "Voice 1",
+            "SPEAKER_01": "Voice 2",
+        }
+        assert {st.label: names.saved_as(st) for st in states} == {
+            "SPEAKER_00": "Voice 2",
             "SPEAKER_01": None,
         }
         confirmed(s, run, "Priya")
         s.commit()
-        assert run_voice_names(s, run).qualifiers == {}
+        names = run_voice_names(s, run)
+        states = label_states(s, run)
+        assert names.qualifiers == {}
+        assert {st.label: names.label(st, st.label) for st in states} == {
+            "SPEAKER_00": "Priya",
+            "SPEAKER_01": "Voice 2",
+        }
+        assert {names.saved_as(st) for st in states} == {None}
 
 
 def test_name_events_are_append_only(session_factory: sessionmaker[Session]) -> None:
@@ -682,6 +699,19 @@ def test_name_events_are_append_only(session_factory: sessionmaker[Session]) -> 
 # ---- CLI --------------------------------------------------------------------
 
 
+def person_called_voice_2(s: Session) -> uuid.UUID:
+    """A run whose SPEAKER_00 is a person someone called "Voice 2", next to
+    the unnamed SPEAKER_01's own "Voice 2". (An unnamed auto-saved "Voice 2"
+    would show its own label instead, #880, so it would not clash.)"""
+    run = _seed_completed_run(s)
+    person = Speaker(display_name="Voice 2")
+    s.add(person)
+    s.flush()
+    rule(s, run, person, Decision.ASSIGN)
+    s.commit()
+    return run
+
+
 def case_twins(s: Session) -> uuid.UUID:
     """A run whose two voices are people named "Priya" and "priya": shown
     names that differ only in case, which the qualifier leaves alone (#846)."""
@@ -699,7 +729,7 @@ def test_cli_refuses_casefold_ambiguity_even_everywhere(
     session_factory: sessionmaker[Session], capsys: pytest.CaptureFixture[str]
 ) -> None:
     with session_factory() as s:
-        run, _placeholder, _ = placeholder_in(s, name="Voice 2", linked_runs=0)
+        run = person_called_voice_2(s)
     for voice in ("Voice 2", "voice 2"):
         assert main(["speakers", "name", str(run), voice, "Priya", "--everywhere"]) == 2
         out = capsys.readouterr().out

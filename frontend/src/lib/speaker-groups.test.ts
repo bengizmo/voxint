@@ -331,3 +331,49 @@ describe("lineMenuGroups (#880 review H1)", () => {
     });
   });
 });
+
+describe("an auto-saved voice in the line menu (#880)", () => {
+  const roster = [{ id: "ada", displayName: "Ada" }, { id: "v1", displayName: "Voice 1", placeholder: true }];
+  const saved = {
+    resolution: "auto_enroll",
+    speakerId: "v1",
+    speakerName: "Voice 1",
+    savedAsName: "Voice 1",
+  };
+  const lines = [
+    { label: "SPEAKER_05", speaker: "Voice 6", wordRangeSpeakerId: null, segmentSpeakerId: null },
+    { label: "SPEAKER_02", speaker: "Voice 6", wordRangeSpeakerId: null, segmentSpeakerId: null },
+  ];
+
+  it("lists the voice by this recording's number, not its speakers-list one", () => {
+    const voices = [state({ label: "SPEAKER_05", displayName: "Voice 6", ...saved })];
+    const rows = lineMenuGroups(roster, voices, lines).flatMap((g) => g.speakers);
+    expect(rows.find((s) => s.id === "v1")?.displayName).toBe("Voice 6");
+  });
+
+  it("says a voice given to it was given to Voice 6", () => {
+    const voices = [
+      state({ label: "SPEAKER_05", displayName: "Voice 6", ...saved }),
+      state({ label: "SPEAKER_02", displayName: "Voice 6", ...saved, resolution: "human_assign" }),
+    ];
+    const rows = lineMenu(null, roster, voices, lines).groups.flatMap((g) => g.speakers);
+    expect(rows.map((s) => s.displayName)).toContain("Voice 6");
+    expect(rows.map((s) => s.displayName).join("|")).not.toContain("Voice 1");
+  });
+});
+
+describe("an auto-saved voice in the merge picker (#880)", () => {
+  it("lists it under this recording by its own number", () => {
+    const voices = [
+      state({
+        label: "SPEAKER_05", displayName: "Voice 6", resolution: "auto_enroll",
+        speakerId: "v2", speakerName: "Voice 2", savedAsName: "Voice 2",
+      }),
+    ];
+    const groups = groupSpeakers(roster, voices, [line("Voice 6", "SPEAKER_05")]);
+    expect(groups[0]).toEqual({
+      heading: "In this recording",
+      speakers: [{ id: "v2", displayName: "Voice 6", placeholder: true }],
+    });
+  });
+});

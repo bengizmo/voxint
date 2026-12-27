@@ -20,7 +20,9 @@ export function findMergeCandidates(
 
   for (const ls of labels) {
     if (ls.label === assignedLabel) {
-      speakerName = ls.speakerName;
+      // This recording's name for the speaker: an unnamed auto-saved voice
+      // reads as its own "Voice N", not its speakers-list number (#880).
+      speakerName = ls.savedAsName ? ls.displayName : ls.speakerName;
       continue;
     }
     if (isHumanRuling(ls)) continue;

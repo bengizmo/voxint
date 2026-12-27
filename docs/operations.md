@@ -946,12 +946,18 @@ transcript, the editor and its JSON, every export format except `rttm`, the run
 assets' source and hash, the search index, `/api/v1` and `voxint speakers
 name`) goes through one function, `voxint.adjudication.voice_names`. When two
 voices in one run would read the same, compared with `str.casefold`, it adds a
-qualifier to the roster side:
+qualifier to the roster side. Before that, an unnamed auto-saved placeholder
+that a label of the run resolves to shows that recording's own `Voice N`, not
+its stored name (#880): when several labels resolve to it, the label the
+auto-enroll ruling is on, else the lowest-numbered one. The label payloads carry
+its stored name as `savedAsName`, the naming plan carries the shown name as
+`shownName`, and once a person renames it, it shows its name. A placeholder
+that only a per-line override names keeps its stored name and the rule below.
 
 | Voices that read the same | Shown |
 |---|---|
-| An unnamed label ("Voice 2" from `SPEAKER_01`) and a roster speaker named "Voice 2" (a placeholder or a person's chosen name) | the label keeps `Voice 2`; every such roster speaker shows `Voice 2 (saved voice)` |
-| Only roster speakers, an unnamed auto-saved placeholder among them (stored names are unique, so they differ in case) | the placeholder shows `(saved voice)`; a name a person chose stays plain |
+| An unnamed label ("Voice 2" from `SPEAKER_01`), or a placeholder shown by its label, and a roster speaker named "Voice 2" (a person's chosen name, or a placeholder only an override names) | the label keeps `Voice 2`; every such roster speaker shows `Voice 2 (saved voice)` |
+| Only roster speakers, an unnamed auto-saved placeholder only an override names among them (stored names are unique, so they differ in case) | the placeholder shows `(saved voice)`; a name a person chose stays plain |
 | Only roster speakers a person named, differing in case | no qualifier (the text already differs) |
 | A roster speaker whose stored name already ends in ` (saved voice)` (saved before such names were refused), beside another voice that reads the same once that ending is set aside | it gets the qualifier too: `Voice 2 (saved voice) (saved voice)` |
 | An excluded or unknown voice (`(excluded) Voice 2`, `Unknown (Voice 2)`) | not a clash |

@@ -75,7 +75,7 @@ from voxint.adjudication.undo import (
 from voxint.adjudication.voice_names import (
     VoiceNames,
     auto_created_decisions,
-    label_display_name,
+    build_voice_names,
     placeholder_name,
     run_voice_names,
     unnamed_placeholder_ids,
@@ -164,7 +164,7 @@ def resolve_voice(states: list[LabelState], voice: str, names: VoiceNames) -> La
         for s in states
         if s.label != voice
         and folded
-        in (label_display_name(s, s.label).casefold(), names.label(s, s.label).casefold())
+        in (names.plain(s, s.label).casefold(), names.label(s, s.label).casefold())
     ]
     if len(matches) == 1:
         return matches[0]
@@ -229,9 +229,12 @@ def qualified_voice(
     return matches[0] if matches else None
 
 
-def _shown_speaker_id(state: LabelState) -> uuid.UUID | None:
+def _shown_speaker_id(state: LabelState, names: VoiceNames) -> uuid.UUID | None:
     """The roster speaker whose name ``state`` shows, or None when it shows a
-    name built from its label number (see ``label_display_name``)."""
+    name built from a label number (see ``label_display_name``), as an
+    unnamed placeholder does (#880)."""
+    if names.saved_as(state) is not None:
+        return None
     if state.speaker_name and state.resolution in (
         Resolution.HUMAN_ASSIGN,
         Resolution.GROUNDED_COSINE,
@@ -281,11 +284,12 @@ def refuse_ambiguous_name(
                 f'"{name}" is the label of another voice in this recording; '
                 "give this voice a different name"
             )
+    names = build_voice_names(session, states, ())
     for state in states:
-        shown_name = label_display_name(state, state.label)
+        shown_name = names.plain(state, state.label)
         if joining or shown_name.casefold() != folded:
             continue
-        shown = _shown_speaker_id(state)
+        shown = _shown_speaker_id(state, names)
         if state.label == target.label:
             if shown is None:
                 would_join = (
@@ -316,16 +320,20 @@ def refuse_ambiguous_name(
     if plan.action == "rename" and plan.speaker_id is not None:
         renamed = alias_ids(session, plan.speaker_id)
         for other in plan.others:
-            for state in label_states(session, other.run_id):
+            other_states = label_states(session, other.run_id)
+            other_names = build_voice_names(session, other_states, ())
+            for state in other_states:
                 if state.label.casefold() == folded:
                     raise NamingError(
                         f'"{name}" is the label of a voice in "{other.title}" '
                         f"({other.run_id}), which this rename reaches; give this voice "
                         "a different name"
                     )
-                if label_display_name(state, state.label).casefold() != folded:
+                if other_names.plain(state, state.label).casefold() != folded:
                     continue
-                if _shown_speaker_id(state) in renamed:
+                # A voice of the renamed speaker shows the new name afterwards,
+                # even one shown by its label while it was a placeholder.
+                if _shown_speaker_id(state, VoiceNames()) in renamed:
                     continue
                 raise NamingError(
                     f'renaming it "{name}" would make two voices read "{name}" in '
@@ -525,6 +533,10 @@ class NamingPlan:
     others: tuple[OtherRecording, ...]
     assets: tuple[AssetState, ...]
     fingerprint: str
+    # What the voice reads as in this recording when that differs from
+    # ``old_name``: an unnamed auto-saved voice shows its own label's
+    # "Voice N" (#880). Display only, so not in the fingerprint.
+    shown_name: str | None = None
 
     @property
     def asset_runs(self) -> int:
@@ -543,6 +555,7 @@ class NamingPlan:
             "action": self.action,
             "speakerId": str(self.speaker_id) if self.speaker_id else None,
             "oldName": self.old_name,
+            "shownName": self.shown_name,
             "placeholder": self.placeholder,
             "needsConfirmation": self.needs_confirmation,
             "otherRecordings": [
@@ -720,6 +733,7 @@ def _label_plan(
     placeholder = False
     others: set[uuid.UUID] = set()
     old_name: str | None = None
+    shown_name: str | None = None
     if owner is not None:
         if not is_active(owner):
             raise NamingError(describe_name_owner(owner))
@@ -735,6 +749,8 @@ def _label_plan(
         action, target, placeholder = "rename", speaker, True
         old_name = speaker.display_name
         others = other_run_ids(session, run_id, speaker.id)
+        shown = run_voice_names(session, run_id).plain(state, state.label)
+        shown_name = shown if shown != old_name else None
     else:
         action, target = "enroll", None
     assets = _asset_states(session, {run_id} | others) if action == "rename" else ()
@@ -748,6 +764,7 @@ def _label_plan(
         placeholder=placeholder,
         others=_recordings(session, others),
         assets=assets,
+        shown_name=shown_name,
         fingerprint=_fingerprint(
             run_id=run_id,
             label=state.label,

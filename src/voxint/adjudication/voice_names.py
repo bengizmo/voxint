@@ -27,6 +27,17 @@ The rule, comparing names with ``str.casefold`` as the CLI does:
   "Voice 2"), the unnamed auto-saved placeholders get "(saved voice)" and a
   name a person chose stays as it is.
 
+An unnamed auto-saved placeholder is a voice with no name yet, so in a
+recording it shows that recording's own "Voice N" rather than the number
+auto-enrollment gave it in the speakers list (#880): a voice saved as "Voice 1"
+from this recording's ``SPEAKER_05`` reads "Voice 6" on its card, its lines, the
+merge list and every export, and the card adds where it is saved. When several
+labels resolve to the same placeholder they are one voice and share one name:
+the label auto-enrollment ruled on, else the lowest-numbered one. Once a person
+renames the placeholder it is no longer one and shows its name. A placeholder
+that only a per-line override names has no label here, so it keeps its stored
+name and the clash rule below.
+
 The rule reads only who the voices are, never their order, so the same state
 always gives the same text. With no clash every name is the plain one, byte for
 byte, and stored names never change: a qualifier appears while the clash exists
@@ -111,33 +122,62 @@ def _qualified(plain: str, qualifier: str | None) -> str:
     return f"{plain} ({qualifier})" if qualifier else plain
 
 
+def _named_speaker(state: LabelState | None) -> uuid.UUID | None:
+    """The roster speaker whose name ``state`` would show, or None."""
+    if (
+        state is None
+        or state.resolution not in NAMED_RESOLUTIONS
+        or state.speaker_id is None
+        or not state.speaker_name
+    ):
+        return None
+    return state.speaker_id
+
+
 @dataclass(frozen=True)
 class VoiceNames:
-    """One recording's qualifiers, keyed by the roster speaker they mark.
+    """One recording's qualifiers, keyed by the roster speaker they mark, and
+    the unnamed placeholders it shows by one of its own labels.
 
     Only roster speakers are ever qualified; an unnamed label keeps its
-    "Voice N". Empty when nothing clashes, so every name is the plain one.
+    "Voice N". Empty when nothing clashes and no placeholder is shown here,
+    so every name is the plain one.
     """
 
     qualifiers: Mapping[uuid.UUID, str] = field(default_factory=dict)
+    # Unnamed placeholder speaker -> the label of this recording whose
+    # "Voice N" it shows (#880).
+    placeholder_labels: Mapping[uuid.UUID, str] = field(default_factory=dict)
 
     def label_qualifier(self, state: LabelState | None) -> str | None:
         """The qualifier a label's shown name carries, or None."""
-        if (
-            state is None
-            or state.resolution not in NAMED_RESOLUTIONS
-            or state.speaker_id is None
-            or not state.speaker_name
-        ):
-            return None
-        return self.qualifiers.get(state.speaker_id)
+        speaker_id = _named_speaker(state)
+        return self.qualifiers.get(speaker_id) if speaker_id is not None else None
+
+    def plain(self, state: LabelState | None, label: str | None) -> str:
+        """A label's shown name without the clash qualifier."""
+        speaker_id = _named_speaker(state)
+        if speaker_id is not None and speaker_id in self.placeholder_labels:
+            return humanize_label(self.placeholder_labels[speaker_id])
+        return label_display_name(state, label)
 
     def label(self, state: LabelState | None, label: str | None) -> str:
         """The name a label shows in this recording."""
-        return _qualified(label_display_name(state, label), self.label_qualifier(state))
+        return _qualified(self.plain(state, label), self.label_qualifier(state))
+
+    def saved_as(self, state: LabelState | None) -> str | None:
+        """The speakers-list name of the unnamed placeholder a label shows by
+        this recording's own "Voice N" (#880), or None when it shows that
+        name itself."""
+        speaker_id = _named_speaker(state)
+        if state is None or speaker_id is None or speaker_id not in self.placeholder_labels:
+            return None
+        return state.speaker_name
 
     def override(self, override: SegmentOverride, seg: TranscriptSegment) -> str:
         """The name a per-line override shows in this recording."""
+        if override.speaker_name and override.speaker_id in self.placeholder_labels:
+            return humanize_label(self.placeholder_labels[override.speaker_id])
         qualifier = self.qualifiers.get(override.speaker_id) if override.speaker_name else None
         return _qualified(segment_speaker(override, seg), qualifier)
 
@@ -156,7 +196,10 @@ def build_voice_names(
     counts as an unnamed voice.
     """
     rows = list(states)
-    unnamed_labels: set[str] = set()
+    placeholder_labels = _placeholder_labels(session, rows)
+    unnamed_labels: set[str] = {
+        humanize_label(label).casefold() for label in placeholder_labels.values()
+    }
     speakers: dict[uuid.UUID, str] = {}
     for state in rows:
         if state.resolution in _NOT_A_CLASH:
@@ -166,7 +209,8 @@ def build_voice_names(
             and state.speaker_id is not None
             and state.speaker_name
         ):
-            speakers[state.speaker_id] = state.speaker_name
+            if state.speaker_id not in placeholder_labels:
+                speakers[state.speaker_id] = state.speaker_name
         else:
             unnamed_labels.add(label_display_name(state, state.label).casefold())
     with_state = {state.label for state in rows}
@@ -174,7 +218,7 @@ def build_voice_names(
         if (label or "") not in with_state:
             unnamed_labels.add(label_display_name(None, label).casefold())
     for override in overrides:
-        if override.speaker_name:
+        if override.speaker_name and override.speaker_id not in placeholder_labels:
             speakers[override.speaker_id] = override.speaker_name
 
     # A name stored before 0.54 can end in the qualifier ("Voice 2 (saved
@@ -199,7 +243,35 @@ def build_voice_names(
     if roster_only:
         placeholders = unnamed_placeholder_ids(session, roster_only)
         qualifiers.update(dict.fromkeys(placeholders, SAVED_VOICE_QUALIFIER))
-    return VoiceNames(qualifiers)
+    return VoiceNames(qualifiers, placeholder_labels)
+
+
+def _label_order(label: str) -> tuple[float, str]:
+    """Sort key for labels: by label number, then as text."""
+    m = _SPEAKER_RE.match(label)
+    return (int(m.group(1)) if m else float("inf"), label)
+
+
+def _placeholder_labels(session: Session, rows: list[LabelState]) -> dict[uuid.UUID, str]:
+    """Each unnamed placeholder a label of this recording resolves to, with
+    the label whose "Voice N" it shows: the one auto-enrollment ruled on
+    (the voice it was saved from, or matched), else the lowest-numbered."""
+    by_speaker: dict[uuid.UUID, list[LabelState]] = {}
+    for state in rows:
+        speaker_id = _named_speaker(state)
+        if speaker_id is not None and state.speaker_name and placeholder_name(state.speaker_name):
+            by_speaker.setdefault(speaker_id, []).append(state)
+    if not by_speaker:
+        return {}
+    unnamed = unnamed_placeholder_ids(session, by_speaker)
+    return {
+        speaker_id: min(
+            states,
+            key=lambda s: (s.resolution is not Resolution.AUTO_ENROLL, *_label_order(s.label)),
+        ).label
+        for speaker_id, states in by_speaker.items()
+        if speaker_id in unnamed
+    }
 
 
 def _base_name(name: str) -> str:

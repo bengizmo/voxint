@@ -22,6 +22,9 @@ export interface NamingPlan {
   action: "noop" | "assign" | "rename" | "enroll";
   speakerId: string | null;
   oldName: string | null;
+  // What the voice reads as in this recording when that is not oldName: an
+  // unnamed auto-saved voice shows its own "Voice N" here (#880).
+  shownName?: string | null;
   placeholder: boolean;
   needsConfirmation: boolean;
   otherRecordings: OtherRecording[];
@@ -77,9 +80,22 @@ function undoWindow(minutes: number): string {
     : `${minutes} minutes`;
 }
 
+/** How the copy names the voice: as this recording shows it, plus its
+ *  speakers-list name when that differs (#880). */
+function savedVoice(plan: NamingPlan): { shown: string; saved: string } {
+  const old = plan.oldName ?? "This voice";
+  if (plan.shownName && plan.oldName && plan.shownName !== plan.oldName) {
+    return {
+      shown: plan.shownName,
+      saved: `${plan.shownName} is a voice Voxint saved automatically, as \u201c${plan.oldName}\u201d in your speakers list.`,
+    };
+  }
+  return { shown: old, saved: `${old} is a voice Voxint saved automatically.` };
+}
+
 /** The confirm step for a placeholder rename, in plain words. */
 export function confirmCopy(plan: NamingPlan, undoMinutes: number): ConfirmCopy {
-  const old = plan.oldName ?? "This voice";
+  const { shown: old, saved } = savedVoice(plan);
   const others = plan.otherRecordings;
   const lines: string[] = [];
   if (others.length > 0) {
@@ -88,7 +104,7 @@ export function confirmCopy(plan: NamingPlan, undoMinutes: number): ConfirmCopy 
     );
   } else {
     lines.push(
-      `${old} is a voice Voxint saved automatically. No other recording uses it now; recordings that match this voice later will use the new name.`,
+      `${saved} No other recording uses it now; recordings that match this voice later will use the new name.`,
     );
   }
   if (plan.assetRecordings > 0) {
@@ -125,7 +141,7 @@ export interface MergeRenameCopy {
  * auto-saved voice instead of adding a second person (#856).
  */
 export function mergeRenameCopy(plan: NamingPlan): MergeRenameCopy {
-  const old = plan.oldName ?? "This voice";
+  const { shown: old, saved } = savedVoice(plan);
   const others = plan.otherRecordings;
   const lines: string[] = [];
   if (others.length > 0) {
@@ -134,7 +150,7 @@ export function mergeRenameCopy(plan: NamingPlan): MergeRenameCopy {
     );
   } else {
     lines.push(
-      `${old} is a voice Voxint saved automatically. Merging renames it to ${plan.name}, so there is one ${plan.name}, not two.`,
+      `${saved} Merging renames it to ${plan.name}, so there is one ${plan.name}, not two.`,
     );
   }
   if (plan.assetRecordings > 0) {

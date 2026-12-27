@@ -40,6 +40,18 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   [Back up and restore](docs/operations.md#back-up-and-restore).
 
 ### Changed
+
+- **A voice Voxint saved automatically keeps this recording's number** (#880).
+  Auto-saved voices are numbered across all your recordings, so a voice that is
+  Voice 6 in a recording could be saved as "Voice 1", and its lines, the merge
+  list, the merge prompt and the downloads called it Voice 1 while its card
+  said Voice 6. Inside a recording it now reads Voice 6 everywhere, and its
+  card adds that it is saved as "Voice 1" in your speakers list. The download
+  menu counts it among the voices with no name yet, by the name the files
+  use. Your speakers list and saved names do not change, and once you name
+  the voice, its name shows as before. Because the name in their text
+  changed, summaries and topic lists already made for such recordings show as
+  out of date until you make them again.
 - **Subtitle files now come out in shorter captions** (#872). `.srt` and
   `.vtt` used to give each transcript line one caption, which could run 17
   seconds and 230 characters on a single line. Each line is now cut at the

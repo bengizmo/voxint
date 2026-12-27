@@ -123,3 +123,21 @@ describe("reading the server's refusals", () => {
     expect(nameTakenFrom(new ApiError(400, "x"))).toBeNull();
   });
 });
+
+describe("an auto-saved voice this recording shows by its own number (#880)", () => {
+  const shown = plan({ label: "SPEAKER_05", oldName: "Voice 1", shownName: "Voice 6" });
+
+  it("asks to name Voice 6 and says where Voice 1 comes from", () => {
+    const copy = confirmCopy(shown, 5);
+    expect(copy.title).toBe("Name Voice 6 Priya?");
+    expect(copy.lines[0]).toBe(
+      "Voice 6 is a voice Voxint saved automatically, as \u201cVoice 1\u201d in your speakers list. No other recording uses it now; recordings that match this voice later will use the new name.",
+    );
+  });
+
+  it("says the same in the merge preview", () => {
+    expect(mergeRenameCopy(shown).lines[0]).toBe(
+      "Voice 6 is a voice Voxint saved automatically, as \u201cVoice 1\u201d in your speakers list. Merging renames it to Priya, so there is one Priya, not two.",
+    );
+  });
+});

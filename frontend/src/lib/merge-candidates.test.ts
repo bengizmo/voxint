@@ -107,4 +107,19 @@ describe("findMergeCandidates", () => {
     const result = findMergeCandidates(labels, "SPEAKER_00", SPEAKER_ID);
     expect(result?.targetSpeakerName).toBe("speaker");
   });
+
+  it("names an auto-saved target by this recording's own number (#880)", () => {
+    const labels = [
+      make({
+        label: "SPEAKER_05",
+        displayName: "Voice 6",
+        resolution: "human_assign",
+        speakerId: SPEAKER_ID,
+        speakerName: "Voice 1",
+        savedAsName: "Voice 1",
+      }),
+      make({ label: "SPEAKER_02", displayName: "Voice 3", cosineSpeakerId: SPEAKER_ID }),
+    ];
+    expect(findMergeCandidates(labels, "SPEAKER_05", SPEAKER_ID)?.targetSpeakerName).toBe("Voice 6");
+  });
 });

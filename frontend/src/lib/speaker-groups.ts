@@ -127,7 +127,19 @@ export function groupSpeakers<S extends PickerSpeaker>(
       if (id) present.add(id);
     }
   }
-  const inRecording = speakers.filter((speaker) => present.has(speaker.id));
+  // An unnamed auto-saved voice reads as this recording numbers it (#880).
+  const shownHere = new Map<string, string>();
+  for (const state of labelStates) {
+    if (state.speakerId && state.savedAsName && !shownHere.has(state.speakerId)) {
+      shownHere.set(state.speakerId, state.displayName);
+    }
+  }
+  const inRecording = speakers
+    .filter((speaker) => present.has(speaker.id))
+    .map((speaker) => {
+      const here = shownHere.get(speaker.id);
+      return here === undefined ? speaker : { ...speaker, displayName: here };
+    });
   const named = speakers.filter((speaker) => !present.has(speaker.id) && !speaker.placeholder);
   return [
     { heading: "In this recording", speakers: inRecording },
@@ -324,11 +336,13 @@ export function lineMenu<S extends PickerSpeaker>(
       : undefined;
     if (person && !shown.has(person.id) && !personSlots.has(person.id)) {
       shown.add(person.id);
-      here.push(person);
+      // An unnamed auto-saved voice reads as this recording names it, not by
+      // its number in the speakers list (#880).
+      here.push(state.savedAsName ? { ...person, displayName: state.displayName } : person);
       continue;
     }
     const givenTo = state.speakerId != null && NAMED_RESOLUTIONS.has(state.resolution)
-      ? (person?.displayName ?? state.speakerName)
+      ? (state.savedAsName ? state.displayName : (person?.displayName ?? state.speakerName))
       : null;
     here.push(heldVoiceRow(id, slot.voice, state, givenTo));
   }

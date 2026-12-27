@@ -746,3 +746,47 @@ describe("the saved voice's mark on a suggestion card (#846)", () => {
     expect(copy.detail).toBe("Saved as Voice 2 (saved voice) for now. Confirm if this is Ada.");
   });
 });
+
+describe("an auto-saved voice shown by this recording's own number (#880)", () => {
+  const saved = {
+    label: "SPEAKER_05",
+    displayName: "Voice 6",
+    speakerId: "spk-auto",
+    speakerName: "Voice 1",
+    savedAsName: "Voice 1",
+  };
+
+  it("says where a confirmable voice is saved, without reading as Voice 1 here", () => {
+    const copy = headline(
+      make({
+        ...saved,
+        resolution: "auto_enroll",
+        candidatePromptAllowed: true,
+        candidateSpeakerId: "known-1",
+        candidateSpeakerName: "Blair Roster",
+      }),
+    );
+    expect(copy.title).toBe("Possibly Blair Roster");
+    expect(copy.detail).toBe(
+      "Saved automatically as \u201cVoice 1\u201d in your speakers list. Confirm if this is Blair Roster.",
+    );
+  });
+
+  it("names the speakers list for an automatic save, a voice match and a ruling", () => {
+    expect(headline(make({ ...saved, resolution: "auto_enroll" })).title).toBe(
+      "Saved as \u201cVoice 1\u201d in your speakers list",
+    );
+    expect(headline(make({ ...saved, resolution: "grounded_cosine" })).title).toBe(
+      "Matches \u201cVoice 1\u201d in your speakers list",
+    );
+    const ruled = headline(make({ ...saved, resolution: "human_assign" }));
+    expect(ruled.title).toBe("Same voice as \u201cVoice 1\u201d in your speakers list");
+    expect(ruled.linkSpeakerId).toBe("spk-auto");
+  });
+
+  it("keeps the old copy once the voice has a real name", () => {
+    expect(
+      headline(make({ resolution: "human_assign", speakerId: "spk-auto", speakerName: "Blair" })).title,
+    ).toBe("Blair");
+  });
+});
