@@ -98,3 +98,19 @@ def test_disposition_for_a_name_with_no_ascii_letters() -> None:
     value = export_disposition("media/日本語.wav", "srt")
     assert 'filename="transcript.srt"' in value
     assert unquote(value.split("''", 1)[1]) == "日本語.srt"
+
+
+def test_a_copy_without_fillers_says_so() -> None:
+    """#880: a ``fillers=drop`` copy never shares a name with the one that keeps them."""
+    assert export_filename("media/interview.wav", "txt", timestamps=False, no_fillers=True) == (
+        "interview - reading, no fillers.txt"
+    )
+    assert export_filename(
+        "media/interview.wav", "md", timestamps=True, variant="raw", no_fillers=True,
+    ) == "interview - timed, no fillers (raw).md"
+    # Only txt and md take the filter, so only they carry the words.
+    assert export_filename("media/interview.wav", "srt", no_fillers=True) == "interview.srt"
+    value = export_disposition(
+        "media/Entrevista José.wav", "txt", timestamps=False, no_fillers=True,
+    )
+    assert value.startswith('attachment; filename="Entrevista Jose - reading, no fillers.txt"; ')

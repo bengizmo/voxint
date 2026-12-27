@@ -74,7 +74,10 @@
   It is a working translation, not a certified one.</p>
 {% endif %}
 
-{{ export_menu(run, text, translation_ctx.fresh, {"fillers": drop_fillers, "repeats": drop_repeats} if read else none, cleanup=cleanup_offered, facts=menu_facts, naming_href=("/media/" ~ run.media_item_id ~ "/editor?run=" ~ run.id) if shell.can_write else none) }}
+{#- #880: every reviewed download applies the Omit marks, as this page does,
+   and the menu mirrors the page's one "Remove filler words" toggle. #}
+{%- set filler_toggle_href = "/runs/" ~ run.id ~ "/transcript?text=" ~ text.value ~ "&read=1&timestamps=" ~ ('true' if read_timestamps else 'false') ~ ('' if drop_fillers else '&fillers=drop') ~ ('&repeats=drop' if drop_repeats else '') if read else none %}
+{{ export_menu(run, text, translation_ctx.fresh, {"fillers": drop_fillers, "repeats": drop_repeats} if read else none, cleanup=cleanup_offered, facts=menu_facts, naming_href=("/media/" ~ run.media_item_id ~ "/editor?run=" ~ run.id) if shell.can_write else none, honour_marks=read, can_edit_marks=shell.can_write, filler_toggle_href=filler_toggle_href, editor_href=("/media/" ~ run.media_item_id ~ "/editor?run=" ~ run.id) if shell.can_write else none) }}
 
 {# "your filler list" links to its settings section only for someone who can open
    Settings (admin-only); a reviewer in a multi-user install sees plain text. #}

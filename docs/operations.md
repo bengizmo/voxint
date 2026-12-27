@@ -1329,10 +1329,19 @@ How it is built:
   with no words is dropped, and `srt` cues are numbered again. Keep marks change nothing without a filler
   list. With `fillers=drop` the marks apply already, so adding `marks=apply`
   changes nothing. A run with no omit mark gives the same bytes with or without
-  it. The editor's download menu adds `marks=apply` to its reviewed text links
-  and says how many words they leave out (a read-only viewer gets the counts
-  without the editing advice); the enhanced and raw variants, RTTM
-  and translations take no marks. `/api/v1` and `voxint export` do not take
+  it. The download menus in the editor and in read mode (#880) add
+  `marks=apply` to their reviewed text links and say how many words they leave
+  out (a read-only viewer gets the counts without the editing advice); the
+  enhanced and raw variants, RTTM and translations take no marks, and neither
+  menu adds `fillers=` or `repeats=` to their links. Read mode's page text on
+  `text=corrected` always applies the omit marks; with `fillers=drop` it
+  applies every effective mark with the filler list. Either way it skips a
+  mark the shown text cannot place. `text=raw` and `text=enhanced` read mode
+  applies no marks (the filters still work on screen). The editor's menu also has a "Remove filler words" checkbox,
+  off on each page load, that adds `fillers=drop` to the reviewed reading
+  `txt`, the two reviewed `md` links and "Read on screen" only; it is hidden
+  until the editor island loads. Read mode's menu mirrors that page's own
+  filler toggle instead of offering a second one. `/api/v1` and `voxint export` do not take
   the option. Every export without `fillers=drop` or `marks=apply` is
   unchanged, and the stored text never changes. Marks live in the append-only `segment_word_marks` table
   (keep, omit, clear and undo rows, each naming its operator; the database
@@ -1357,7 +1366,9 @@ How it is built:
     (`m:ss`, or `h:mm:ss` from an hour). The console lists such a stale mark
     on its line with **Clear**. `marks=apply` never refuses: it skips an omit
     mark the requested text cannot place, so that word stays in the file, and
-    applies the marks that still fit. The editor's download menu says how many
+    applies the marks that still fit. With `fillers=drop` and `marks=apply`
+    together (what the console menus send, #880), an unplaceable keep or omit
+    mark is skipped the same way; `fillers=drop` alone still refuses. The editor's download menu says how many
     marks were skipped.
   - Effective marks count as editorial work in every restart warning.
 
@@ -1531,7 +1542,9 @@ The rules both profiles share:
   `txt`.
 - **File names.** A console download of `reading` is named
   `<recording> - reading.txt` and one of `clock` `<recording> - timed.txt`,
-  whatever `timestamps` says.
+  whatever `timestamps` says. A console `txt` or `md` download with
+  `fillers=drop` adds `, no fillers` (#880): `<recording> - reading, no
+  fillers.txt`, `<recording> - timed, no fillers.md`.
 
 ### Checking a run's LLM clean-up over the API
 

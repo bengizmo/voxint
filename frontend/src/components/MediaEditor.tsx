@@ -24,6 +24,7 @@ import {
 } from "../lib/editor-mutations";
 import { useEnrichmentPolling } from "../lib/enrichment-polling";
 import { useWordMarks } from "../lib/use-word-marks";
+import { wireFillerSwitch } from "../lib/filler-switch";
 import { downloadMarksNote, emissionKey, markedExportTurns, markedExportTurnsByLine, markedWordCounts, marksClearedNotice, staleMarksByLine,
   staleMarksNote, toggleWordMark, wordMarksByLine, type WordMarkAction, type WordMarkUnit, type WordMarksResult } from "../lib/word-marks";
 import { makeNonce } from "../lib/nonce";
@@ -889,6 +890,9 @@ export function MediaEditor({
   // The split notes follow the editor's downloads, which apply the marks.
   const exportTurnsByLine = useMemo(() => marksSnapshot
     ? markedExportTurnsByLine(segments, marksSnapshot.payload) : undefined, [segments, marksSnapshot]);
+  // The download menu's "Remove filler words" switch (#880) is inert server
+  // markup until the island reveals and wires it.
+  useEffect(() => wireFillerSwitch() ?? undefined, []);
   useEffect(() => {
     // The server-rendered download menu (#872) says how many marked words its
     // downloads leave out; keep that note current as marks change here.

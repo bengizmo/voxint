@@ -71,7 +71,7 @@ function setup(reviewToken: string | null = "claim", lines = segments) {
 function key(key: string, target: HTMLElement | Window = window) { fireEvent.keyDown(target, { key }); }
 async function enter() {
   key("c");
-  const um = await screen.findByRole("button", { name: "um: removed by filler clean-up" });
+  const um = await screen.findByRole("button", { name: "um: filler word, kept in downloads unless you turn on Remove filler words" });
   // Finding the DOM alone did not guarantee the mount focus/selection had
   // settled. Subsequent actions depend on that actual state transition.
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "😀" })));
@@ -133,7 +133,7 @@ it("fetches mount detection, toggles c/f/o, updates styles directly and undoes",
   expect(writes()[0][0]).toBe("/review/run/segments/seg-0/word-marks");
   expect(Object.fromEntries(new URLSearchParams(String(writes()[0][1]?.body)))).toMatchObject({ token: "claim", action: "keep", start: "1", end: "2" });
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-  const restored = await screen.findByRole("button", { name: "um: removed by filler clean-up" });
+  const restored = await screen.findByRole("button", { name: "um: filler word, kept in downloads unless you turn on Remove filler words" });
   await readyAction("Omit o");
   key("ArrowRight", restored);
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "hello." }));
@@ -155,12 +155,12 @@ it("keeps navigation and verify active from unit buttons and refreshes focus par
   const um = await enter();
   expect(focusedGets()).toEqual(["/review/run/word-marks?segment=seg-0"]);
   key("j", um);
-  await screen.findByRole("button", { name: "uh: removed by filler clean-up" });
+  await screen.findByRole("button", { name: "uh: filler word, kept in downloads unless you turn on Remove filler words" });
   expect(focusedGets()).toEqual([
     "/review/run/word-marks?segment=seg-0", "/review/run/word-marks?segment=seg-1",
   ]);
   key("k", document.activeElement as HTMLElement);
-  const current = await screen.findByRole("button", { name: "um: removed by filler clean-up" });
+  const current = await screen.findByRole("button", { name: "um: filler word, kept in downloads unless you turn on Remove filler words" });
   expect(focusedGets()).toEqual([
     "/review/run/word-marks?segment=seg-0", "/review/run/word-marks?segment=seg-1",
     "/review/run/word-marks?segment=seg-0",
@@ -206,9 +206,9 @@ it.each(["mark", "undo"])("fetches the new cursor's marks once when a %s finishe
   await waitFor(() => expect(focusedGets()).toEqual([
     "/review/run/word-marks?segment=seg-0", "/review/run/word-marks?segment=seg-1",
   ]));
-  expect(screen.queryByRole("button", { name: "uh: removed by filler clean-up" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "uh: filler word, kept in downloads unless you turn on Remove filler words" })).toBeNull();
   await act(async () => { nextRead.resolve(await nextPayload); });
-  await screen.findByRole("button", { name: "uh: removed by filler clean-up" });
+  await screen.findByRole("button", { name: "uh: filler word, kept in downloads unless you turn on Remove filler words" });
   await readyAction("Omit o");
   expect(vi.mocked(apiFetch).mock.calls.filter(([url, init]) =>
     url === "/review/run/word-marks?segment=seg-1" && init?.method !== "POST")).toHaveLength(1);
@@ -269,7 +269,7 @@ it.each([
     .toBe((action === "mark" && saved) || (action === "undo" && !saved) ? "um" : null);
   if (!saved) expect(screen.getByText("write failed")).toBeTruthy();
   await act(async () => { read.resolve(await readPayload); });
-  await screen.findByRole("button", { name: "uh: removed by filler clean-up" });
+  await screen.findByRole("button", { name: "uh: filler word, kept in downloads unless you turn on Remove filler words" });
   expect(focusedGets()).toHaveLength(2);
 });
 
@@ -305,7 +305,7 @@ it.each(["mark", "undo"])("preserves an adopted %s when a pre-write focused GET 
   else key("f", um);
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Keep f" }).disabled).toBe(true);
   await act(async () => { await finishWrite(); });
-  const expectedName = action === "mark" ? "um: kept" : "um: removed by filler clean-up";
+  const expectedName = action === "mark" ? "um: kept" : "um: filler word, kept in downloads unless you turn on Remove filler words";
   const adopted = await screen.findByRole("button", { name: expectedName });
   await readyAction("Keep f");
   expect(document.activeElement).toBe(adopted);
@@ -491,7 +491,7 @@ it("preserves word focus through j/k row animation frames between cached split c
   const emoji = await screen.findByRole("button", { name: "😀" });
   await waitFor(() => expect(document.activeElement).toBe(emoji));
   key("j", emoji);
-  const um = await screen.findByRole("button", { name: "um: removed by filler clean-up" });
+  const um = await screen.findByRole("button", { name: "um: filler word, kept in downloads unless you turn on Remove filler words" });
   expect(document.activeElement).toBe(um);
   expect(frames.size).toBeGreaterThan(0);
   act(() => { for (const [id, callback] of [...frames]) { frames.delete(id); callback(0); } });
@@ -559,7 +559,7 @@ it.each(["mark", "undo"].flatMap((action) => [false, true].flatMap((pending) =>
   expect(focusedGets()).toHaveLength(before + 1);
   expect(focusedAndUnfocusedGets().at(-1)?.[1]?.signal).toBeUndefined();
   await act(async () => { replacement.resolve(await replacementPayload); });
-  await screen.findByRole("button", { name: action === "undo" ? "um: kept" : "um: removed by filler clean-up" });
+  await screen.findByRole("button", { name: action === "undo" ? "um: kept" : "um: filler word, kept in downloads unless you turn on Remove filler words" });
   expect(screen.queryByText("Loading words…")).toBeNull();
   if (pending) await act(async () => { olderRead.resolve(await olderPayload); });
   expect(focusedGets()).toHaveLength(before + 1);
@@ -635,7 +635,7 @@ it("Keep on an omitted ordinary word clears the omit; on an omitted filler it ke
   const last = () => Object.fromEntries(new URLSearchParams(String(writes().at(-1)?.[1]?.body)));
   expect(last()).toMatchObject({ action: "clear", start: "2", end: "3" });
 
-  const filler = screen.getByRole("button", { name: "um: removed by filler clean-up" });
+  const filler = screen.getByRole("button", { name: "um: filler word, kept in downloads unless you turn on Remove filler words" });
   await readyAction("Omit o");
   act(() => filler.focus()); key("o", filler);
   const omittedFiller = await screen.findByRole("button", { name: "um: omitted" });
@@ -665,9 +665,30 @@ it("keeps the download menu's marked-words note current (#872)", async () => {
     key("o", document.activeElement as HTMLElement);
     await screen.findByRole("button", { name: "hello.: omitted" });
     await waitFor(() => expect(note.hidden).toBe(false));
-    expect(note.textContent).toBe("Downloads leave out 1 word you marked.");
+    expect(note.textContent).toBe("Reviewed downloads leave out 1 word you marked.");
     // The write's payload has no stale marks left.
     expect(stale.hidden).toBe(true);
+  } finally {
+    menu.remove();
+  }
+});
+
+it("reveals and wires the download menu's filler switch (#880)", async () => {
+  const menu = document.createElement("div");
+  menu.innerHTML = '<div id="export-fillers" hidden><input type="checkbox" id="export-fillers-switch" disabled>'
+    + '<p id="export-fillers-note">Filler words stay in every file.</p></div>'
+    + '<a id="fl" href="/review/R/export.md?text=corrected&amp;marks=apply" data-filler-link>md</a>'
+    + '<a id="srt" href="/review/R/export.srt?text=corrected&amp;marks=apply">srt</a>';
+  document.body.append(menu);
+  try {
+    setup();
+    const box = document.getElementById("export-fillers")!;
+    const input = document.getElementById("export-fillers-switch") as HTMLInputElement;
+    await waitFor(() => expect(box.hidden).toBe(false));
+    expect(input.disabled).toBe(false);
+    act(() => { input.checked = true; input.dispatchEvent(new Event("change")); });
+    expect(document.getElementById("fl")!.getAttribute("href")).toBe("/review/R/export.md?text=corrected&marks=apply&fillers=drop");
+    expect(document.getElementById("srt")!.getAttribute("href")).toBe("/review/R/export.srt?text=corrected&marks=apply");
   } finally {
     menu.remove();
   }

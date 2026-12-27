@@ -4,7 +4,7 @@ import enum
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import Literal, TypeVar
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -16,7 +16,9 @@ from voxint.adjudication.transcript import (
     attributed_transcript,
 )
 from voxint.adjudication.turns import (
+    EffectiveMarks,
     SegmentTurnSlice,
+    SpeakerTurn,
     WordMarkKey,
     attributed_turns,
     emission_anchors,
@@ -172,6 +174,29 @@ def omit_marks(session: Session, run_id: uuid.UUID) -> dict[WordMarkKey, Literal
     """
     return {key: "omit" for key, action in effective_marks(session, run_id).items()
             if action == "omit"}
+
+
+_Action = TypeVar("_Action", bound=str)
+
+
+def marks_in_turns(
+    turns: Sequence[SpeakerTurn], marks: Mapping[WordMarkKey, _Action],
+) -> dict[WordMarkKey, _Action]:
+    """The marks these turns' pieces can place; ``marks=apply`` skips the rest.
+
+    The reading view's text uses the same rule (#880), and so does
+    ``marks=apply`` with ``fillers=drop`` (Keep marks included), so a mark the
+    shown text can no longer place is skipped. The menu's stale note counts
+    the skipped Omit marks only: a skipped Keep mark lets the filler list
+    remove its word without a note.
+    """
+    if not marks:
+        return {}
+    in_pieces = {
+        (anchor.segment_id, anchor.token_start, anchor.token_end)
+        for turn in turns for piece in turn.pieces for anchor in piece.anchors
+    }
+    return {key: action for key, action in marks.items() if key in in_pieces}
 
 
 def placed_keys(emissions: Sequence[Emission], text: TranscriptText) -> set[WordMarkKey]:
@@ -499,18 +524,23 @@ def render_run_transcript_report(
                 turns = translated_turns(session, run_id, translated_texts)
             except ValueError as exc:
                 raise TranslationMismatchError from exc
-        in_pieces = {
-            (anchor.segment_id, anchor.token_start, anchor.token_end)
-            for turn in turns for piece in turn.pieces for anchor in piece.anchors
-        } if marked else set()
-        omits = {key: action for key, action in marked.items() if key in in_pieces}
+        omits = marks_in_turns(turns, marked)
+        if fillers is None:
+            turn_marks: EffectiveMarks | None = omits or None
+        elif apply_marks:
+            # #880: the console's links send marks=apply with fillers=drop, and
+            # skip a mark the text cannot place, as marks=apply alone does.
+            turn_marks = marks_in_turns(turns, effective_marks(session, run_id))
+        else:
+            # fillers=drop alone (/api/v1, the CLI) still refuses such a mark.
+            turn_marks = effective_marks(session, run_id)
         try:
             filtered = apply_turn_filters(
                 turns,
                 # Marks alone: the filler pass with every filler kept applies them.
                 fillers=NO_FILLER_LIST if omits else fillers,
                 drop_repeats=drop_repeats,
-                marks=effective_marks(session, run_id) if fillers is not None else omits or None,
+                marks=turn_marks,
             )
         except UnplaceableWordMarkError as exc:
             raise WordMarkPlacementError(session, exc) from exc

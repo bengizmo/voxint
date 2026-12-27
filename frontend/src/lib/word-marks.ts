@@ -94,7 +94,9 @@ export function wordMarkStyle(unit: WordMarkUnit): { className: string; title: s
   if (unit.mark === "omit") return { className: "wm-omit", title: "omitted" };
   if (unit.mark === "keep") return { className: "wm-keep", title: "kept" };
   if (unit.removed === "filler" || unit.removed === "phrase") {
-    return { className: "wm-removed", title: "removed by filler clean-up" };
+    // #880: downloads keep filler words unless the menu's switch is on, so the
+    // title says what is true by default rather than "removed".
+    return { className: "wm-removed", title: "filler word, kept in downloads unless you turn on Remove filler words" };
   }
   return null;
 }
@@ -130,8 +132,8 @@ export function downloadMarksNote(omitted: number, canEdit = true): string | nul
   if (omitted <= 0) return null;
   const words = omitted === 1 ? "word" : "words";
   return canEdit
-    ? `Downloads leave out ${omitted} ${words} you marked.`
-    : `Downloads leave out ${omitted} marked ${words}.`;
+    ? `Reviewed downloads leave out ${omitted} ${words} you marked.`
+    : `Reviewed downloads leave out ${omitted} marked ${words}.`;
 }
 export function staleMarksNote(stale: number, canEdit = true): string | null {
   if (stale <= 0) return null;

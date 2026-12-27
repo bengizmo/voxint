@@ -725,13 +725,14 @@ your own recordings.
 ### Keep a filler word, or leave out a word (clean-up mode)
 
 When you download a reading copy with filler words removed (the **Remove filler
-words** link in the reading view, or a Markdown copy made from it), Voxint leaves
-out words such as `um` and `uh`. Sometimes one of those words matters: a
+words** switch in the download menu, or the link of the same name in the
+reading view), Voxint leaves out words such as `um` and `uh`. Sometimes one of those words matters: a
 hesitation that shows someone was unsure, for example. Other times you want to
 drop a stray word the filler list does not cover. Clean-up mode lets you decide
 word by word.
 
-In the transcript, words that filler removal will leave out are **underlined**.
+In the transcript, words that filler removal would leave out are **underlined**.
+They stay in every download unless you turn on **Remove filler words**.
 A filler you chose to keep shows in **bold** with an accent line under it, and a
 word you chose to leave out is **struck through**. The words themselves never
 change: the saved transcript stays exactly as it is.
@@ -754,13 +755,16 @@ each one, and the bar's **Keep**, **Omit** and **Clear** buttons do the same as
 the keys for mouse users. Moving to another line (`j`, `k`, or a click) keeps you
 in clean-up mode on the new line.
 
-Words you leave out are left out of every download in the editor's
-**Download transcript** menu: the reading copies, the timed transcript, the
-subtitles and the data file. The menu says how many, for example "Downloads
-leave out 1 word you marked." Nothing else changes: filler words you did not
-mark stay in those files. The **Other text variants** downloads (enhanced and
-raw) keep every word. In the reading view, your choices apply when **Remove
-filler words** is on, together with the filler list.
+Words you leave out are left out of every reviewed download in the
+**Download transcript** menu, in the editor and in the reading view: the
+reading copies, the timed transcript, the subtitles and the data file. The
+menu says how many, for example "Reviewed downloads leave out 1 word you
+marked." Nothing else changes: filler words you did not mark stay in those
+files unless you turn on **Remove filler words**. The **Other text variants**
+downloads (enhanced and raw) keep every word. The reading view's corrected tab
+always leaves out the words you marked (its enhanced and raw tabs show every
+word); with **Remove filler words** on, it also leaves out
+the filler list's words, except the fillers you chose to keep.
 
 > ⚠️ **Leaving out a word is not redaction.** The word is still in the saved
 > transcript, in the audio, in the other text versions and in every download
