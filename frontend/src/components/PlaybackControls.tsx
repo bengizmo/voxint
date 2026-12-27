@@ -177,7 +177,7 @@ export function CapabilityBanner({
           <strong>This recording&rsquo;s audio is unavailable.</strong>
         ) : (
           <>
-            <strong>Per-segment playback is unavailable for this run.</strong>{" "}
+            <strong>Playing one line at a time is unavailable for this recording.</strong>{" "}
             You can still scrub the audio manually.
           </>
         )}

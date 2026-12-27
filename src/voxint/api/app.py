@@ -85,6 +85,7 @@ from voxint.api.routers.settings import (
 )
 from voxint.api.routers.settings import router as settings_router
 from voxint.api.routers.speakers import router as speakers_router
+from voxint.api.settings_view import install_kind
 from voxint.config import Settings, get_settings
 from voxint.plugins import PluginError, PluginRegistry, load_plugins
 from voxint.plugins.boot import validate_boot
@@ -336,9 +337,76 @@ def _error_page_values(status_code: int, detail: Any) -> tuple[str, str]:
     return "Request error", str(detail)
 
 
-def _html_error_response(request: Request, status_code: int, detail: Any) -> Response:
+# The sign-in page a browser gets when the single-operator HTTP Basic prompt
+# fails or is cancelled (#872). The browser shows it after the prompt closes, so
+# it says where the password came from and how to set a new one.
+_SIGN_IN_TITLE = "You are not signed in"
+_SIGN_IN_DETAIL = (
+    "Voxint did not accept that username and password, or the sign-in box was"
+    " closed. Reload the page to try again."
+)
+# The reset steps depend on where the install keeps the password, read from the
+# packaging's VOXINT_INSTALL_KIND marker (settings_view.install_kind). Docker:
+# the installer writes VOXINT_PASSWORD='...' into .env (dotenv_squote), which
+# cannot hold a ' or end in a backslash. Native macOS: the launcher generates
+# it into ~/.voxint-native/state.env and strips one pair of quotes on read.
+# Without a marker (running from source) the page names both places.
+_SIGN_IN_ADVICE: dict[str, tuple[str, ...]] = {
+    "docker": (
+        "The password is the one you chose when you installed Voxint. The username"
+        " is admin, unless the VOXINT_USER line in Voxint's .env file says otherwise.",
+        "Forgot the password? Open the file named .env in your Voxint folder and"
+        " change the line that starts with VOXINT_PASSWORD= so it reads"
+        " VOXINT_PASSWORD='your-new-password'. Keep the quote marks, and don't put a"
+        " ' in the password or end it with a backslash. Save the file, run"
+        " docker compose up -d in that folder, and sign in with the new password.",
+    ),
+    "native": (
+        "The username is admin. The password is on the line that starts with"
+        " VOXINT_PASSWORD= in the file ~/.voxint-native/state.env. To open it, run"
+        " open -e ~/.voxint-native/state.env in Terminal.",
+        "To set a new password, change that line to"
+        " VOXINT_PASSWORD=your-new-password, typed without quote marks, and save the"
+        " file. Then run scripts/native/voxint-native.sh up in your Voxint folder"
+        " and sign in with the new password.",
+    ),
+    "unknown": (
+        "The username is admin, unless VOXINT_USER is set. The password is the"
+        " VOXINT_PASSWORD setting Voxint was started with.",
+        "Forgot the password? Change the VOXINT_PASSWORD line where your install"
+        " keeps it: the .env file in your Voxint folder for a Docker install, or"
+        " ~/.voxint-native/state.env for the macOS install. Then restart Voxint and"
+        " sign in with the new password.",
+    ),
+}
+
+
+def _sign_in_advice(request: Request) -> tuple[str, ...]:
+    """The reset steps for this install (see ``_SIGN_IN_ADVICE``)."""
+    settings = getattr(request.app.state, "settings", None)
+    kind = install_kind(settings) if settings is not None else "unknown"
+    return _SIGN_IN_ADVICE[kind]
+
+
+def _is_basic_challenge(exc: HTTPException) -> bool:
+    """A 401 from the single-operator HTTP Basic check (it carries the
+    ``WWW-Authenticate: Basic`` challenge that makes the browser prompt)."""
+    challenge = (exc.headers or {}).get("WWW-Authenticate", "")
+    return exc.status_code == 401 and challenge.lower().startswith("basic ")
+
+
+def _html_error_response(
+    request: Request,
+    status_code: int,
+    detail: Any,
+    *,
+    sign_in: bool = False,
+) -> Response:
     """Render the standalone error template, with a resilient text fallback."""
-    title, safe_detail = _error_page_values(status_code, detail)
+    if sign_in:
+        title, safe_detail = _SIGN_IN_TITLE, _SIGN_IN_DETAIL
+    else:
+        title, safe_detail = _error_page_values(status_code, detail)
     try:
         response: HTMLResponse = templates.TemplateResponse(
             request,
@@ -347,6 +415,9 @@ def _html_error_response(request: Request, status_code: int, detail: Any) -> Res
                 "status_code": status_code,
                 "title": title,
                 "detail": safe_detail,
+                "advice": _sign_in_advice(request) if sign_in else (),
+                # A reload re-opens the browser's sign-in box; "Go back" would not.
+                "reload_link": sign_in,
             },
             status_code=status_code,
         )
@@ -373,7 +444,9 @@ async def _http_exception_handler(request: Request, exc: HTTPException) -> Respo
         return response
     detail: Any = "Internal Server Error" if exc.status_code >= 500 else exc.detail
     if _wants_html(request):
-        response = _html_error_response(request, exc.status_code, detail)
+        response = _html_error_response(
+            request, exc.status_code, detail, sign_in=_is_basic_challenge(exc)
+        )
     else:
         response = Response(
             json.dumps({"detail": detail}),

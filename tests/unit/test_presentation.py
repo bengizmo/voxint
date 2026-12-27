@@ -1,5 +1,7 @@
 """Pure display helpers for the operator console (issue #56) — no DB."""
 
+import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -7,6 +9,7 @@ import pytest
 from voxint.api.home_query import ActivityItem
 from voxint.api.presentation import (
     confidence_band,
+    disambiguated_media_labels,
     folder_display_name,
     folder_label,
     format_age,
@@ -680,3 +683,95 @@ def test_format_total_duration_joins_value_and_unit() -> None:
     assert format_total_duration(11) == "11 s"
     assert format_total_duration(8 * 60) == "8 min"
     assert format_total_duration(2.5 * 3600) == "2.5 hours"
+
+
+# ---- disambiguated_media_labels (#872) ---------------------------------------
+
+
+@dataclass(frozen=True)
+class _Row:
+    id: uuid.UUID
+    source_title: str | None
+    source_path: str
+    added_at: datetime
+    folder_path: str | None = None
+
+
+def _row(
+    path: str, at: datetime, title: str | None = None, folder: str | None = None
+) -> _Row:
+    return _Row(uuid.uuid4(), title, path, at, folder)
+
+
+def test_unique_names_are_unchanged() -> None:
+    at = datetime(2026, 12, 26, 14, 5, tzinfo=UTC)
+    a, b = _row("x/one.wav", at), _row("y/two.wav", at)
+    assert disambiguated_media_labels([a, b]) == {a.id: "one.wav", b.id: "two.wav"}
+
+
+def test_shared_names_gain_the_time_added() -> None:
+    at = datetime(2026, 12, 26, 14, 5, 30, tzinfo=UTC)
+    a = _row("x/smoke.wav", at)
+    b = _row("y/smoke.wav", at + timedelta(hours=1))
+    # A fetched title can collide with a file name too; this one was added in
+    # the same minute as a, so both show seconds while b keeps minutes.
+    c = _row("z/other.wav", at + timedelta(seconds=15), title="smoke.wav")
+    labels = disambiguated_media_labels([a, b, c])
+    assert labels[a.id] == "smoke.wav (added 26 Dec 2026, 14:05:30 UTC)"
+    assert labels[c.id] == "smoke.wav (added 26 Dec 2026, 14:05:45 UTC)"
+    assert labels[b.id] == "smoke.wav (added 26 Dec 2026, 15:05 UTC)"
+
+
+def test_same_minute_shows_seconds() -> None:
+    at = datetime(2026, 12, 6, 9, 0, 1, tzinfo=UTC)
+    a = _row("x/smoke.wav", at)
+    b = _row("y/smoke.wav", at + timedelta(seconds=20))
+    labels = disambiguated_media_labels([a, b])
+    assert labels[a.id] == "smoke.wav (added 6 Dec 2026, 09:00:01 UTC)"
+    assert labels[b.id] == "smoke.wav (added 6 Dec 2026, 09:00:21 UTC)"
+
+
+def test_shared_names_in_different_folders_name_the_folder() -> None:
+    """A folder scan registers both files in one go; the folder, not the
+    time, is what tells them apart."""
+    at = datetime(2026, 12, 6, 9, 0, 1, tzinfo=UTC)
+    a = _row("day1/talk.wav", at, folder="day1")
+    b = _row("day2/talk.wav", at, folder="day2")
+    root = _row("talk.wav", at, folder=".")
+    labels = disambiguated_media_labels([a, b, root])
+    assert labels[a.id] == "talk.wav (in day1)"
+    assert labels[b.id] == "talk.wav (in day2)"
+    assert labels[root.id] == "talk.wav (in Media folder)"
+
+
+def test_a_shared_folder_or_an_upload_falls_back_to_the_time() -> None:
+    at = datetime(2026, 12, 6, 9, 0, 1, tzinfo=UTC)
+    a = _row("day1/talk.wav", at, folder="day1")
+    upload = _row("incoming/u/talk.wav", at + timedelta(hours=2))
+    labels = disambiguated_media_labels([a, upload])
+    assert labels[a.id] == "talk.wav (added 6 Dec 2026, 09:00 UTC)"
+    assert labels[upload.id] == "talk.wav (added 6 Dec 2026, 11:00 UTC)"
+
+
+def test_same_second_adds_a_count_in_the_order_added() -> None:
+    """Two same-named files in one upload batch can land in the same second."""
+    at = datetime(2026, 12, 6, 9, 0, 1, tzinfo=UTC)
+    first, second = sorted(
+        [_row("incoming/a/take.wav", at), _row("incoming/b/take.wav", at)],
+        key=lambda r: r.id,
+    )
+    later = _row("incoming/c/take.wav", at + timedelta(minutes=5))
+    labels = disambiguated_media_labels([second, later, first])
+    assert labels[first.id] == "take.wav (added 6 Dec 2026, 09:00:01 UTC, 1 of 2)"
+    assert labels[second.id] == "take.wav (added 6 Dec 2026, 09:00:01 UTC, 2 of 2)"
+    assert labels[later.id] == "take.wav (added 6 Dec 2026, 09:05 UTC)"
+
+
+def test_only_limits_the_result_but_not_the_comparison() -> None:
+    """The route passes the whole library and asks for the page's rows: a
+    same-named file on another page still qualifies this one."""
+    at = datetime(2026, 12, 6, 9, 0, 1, tzinfo=UTC)
+    here = _row("x/smoke.wav", at)
+    elsewhere = _row("y/smoke.wav", at + timedelta(hours=1))
+    labels = disambiguated_media_labels([here, elsewhere], only={here.id})
+    assert labels == {here.id: "smoke.wav (added 6 Dec 2026, 09:00 UTC)"}

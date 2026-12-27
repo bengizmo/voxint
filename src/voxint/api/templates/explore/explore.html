@@ -132,6 +132,7 @@
   <form method="get" action="/explore" class="explore-search-form">
     <div class="search-row">
       <input type="search" name="q" value="{{ query|e }}"
+             aria-label="Search all transcripts"
              placeholder="Search across all transcripts…"
              class="explore-search-input" autofocus>
       <button type="submit" class="primary">Search</button>
@@ -139,7 +140,7 @@
 
     <div class="explore-filters">
       {% if projects %}
-      <select name="project" class="explore-filter-select">
+      <select name="project" class="explore-filter-select" aria-label="Project">
         <option value="">All projects</option>
         {% for p in projects %}
         <option value="{{ p.id }}"{% if filters.project_id and filters.project_id|string == p.id|string %} selected{% endif %}>{{ p.name }}</option>
@@ -148,7 +149,7 @@
       {% endif %}
 
       {% if speakers %}
-      <select name="speaker" class="explore-filter-select">
+      <select name="speaker" class="explore-filter-select" aria-label="Speaker">
         <option value="">All speakers</option>
         {% for s in speakers %}
         <option value="{{ s.id }}"{% if filters.speaker_id and filters.speaker_id|string == s.id|string %} selected{% endif %}>{{ s.display_name }}</option>

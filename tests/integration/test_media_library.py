@@ -719,3 +719,162 @@ def test_media_root_folder_reads_as_media_folder_and_opens(
     opened = client.get(f"/media?view=cards&open={root_id}")
     assert opened.status_code == 200
     assert ">.<" not in opened.text
+
+
+# ---- same-name recordings and the upload panel copy (#872) -------------------
+
+
+@pytest.mark.parametrize("view", ["table", "cards"])
+def test_two_recordings_with_one_name_show_when_each_was_added(
+    client: TestClient, session_factory: sessionmaker[Session], view: str
+) -> None:
+    first = datetime(2026, 12, 26, 14, 5, tzinfo=UTC)
+    with session_factory() as session:
+        a = _add_media(session, source_path="incoming/aaa/smoke.wav", created_at=first)
+        b = _add_media(
+            session,
+            source_path="incoming/bbb/smoke.wav",
+            created_at=first + timedelta(minutes=9),
+        )
+        _add_media(session, source_path="incoming/ccc/only.wav", created_at=first)
+        for media in (a, b):
+            _add_run(session, media, status=RunStatus.COMPLETED)
+        session.commit()
+
+    page = client.get(f"/media?view={view}")
+
+    assert page.status_code == 200
+    assert "smoke.wav (added 26 Dec 2026, 14:05 UTC)" in page.text
+    assert "smoke.wav (added 26 Dec 2026, 14:14 UTC)" in page.text
+    assert "only.wav (added" not in page.text
+
+
+def test_upload_panel_copy_is_plain(client: TestClient) -> None:
+    page = client.get("/media?add=upload")
+
+    assert page.status_code == 200
+    assert "Use a folder's settings (optional)" in page.text
+    assert "No folder: use your main settings" in page.text
+    assert "Settings folder (optional)" not in page.text
+    assert "global settings" not in page.text
+    # The upload row reports what it did, not a run state that goes stale
+    # while the library row moves on to Running.
+    assert "'Sent for transcription'" in page.text
+    assert "Queued for transcription" not in page.text
+    # A deferred upload is not counted as sent (review L3): the summary
+    # reports it as waiting for the worker, as its row does.
+    assert "' waiting for the worker'" in page.text
+    # One added file is "it", not "them"; the deferred row ends with a period.
+    assert "' The library below now lists it.'" in page.text
+    assert "so transcription will start on its own later.'" in page.text
+    assert "(queued - waiting) + ' of ' + batch.length + ' sent for transcription'" in page.text
+
+
+# ---- phone layout (#872) -------------------------------------------------------
+
+
+def test_table_view_keeps_select_all_outside_the_hidden_header(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    """Phones hide the table header, so the table view also renders a
+    phone-only Select all above the rows, bound by the same hook."""
+    with session_factory() as session:
+        _add_media(session, source_path="incoming/p1.wav")
+        session.commit()
+    body = client.get("/media?view=table").text
+
+    phone_select = re.search(
+        r'<label class="gt-phone-only[^"]*">\s*<input type="checkbox" data-select-all-box[^>]*>'
+        r"\s*Select all\s*</label>",
+        body,
+    )
+    assert phone_select is not None
+    assert body.count('<input type="checkbox" data-select-all-box') == 2
+    # Every select-all box drives the selection, not only the first one.
+    assert "querySelectorAll('[data-select-all-box]')" in body
+
+
+def test_trash_rows_label_their_age_on_phones(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    with session_factory() as session:
+        media = _add_media(session, source_path="incoming/gone.wav")
+        media.trashed_at = datetime.now(UTC)
+        session.commit()
+    body = client.get("/media?view=table&trashed=1").text
+
+    assert 'data-label="Trashed"' in body
+
+
+def test_folder_rows_label_their_item_count_on_phones(
+    client: TestClient, _seeded_folders: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    body = client.get("/media?view=table").text
+
+    assert re.search(r'<span class="num" data-label="Items">3</span>', body)
+
+
+def test_a_same_named_recording_on_another_page_still_qualifies(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """Kimi review (#872): the match uses the whole library, not the page."""
+    first = datetime(2026, 12, 26, 14, 5, tzinfo=UTC)
+    with session_factory() as session:
+        _add_media(session, source_path="incoming/aaa/smoke.wav", created_at=first)
+        for i in range(3):
+            _add_media(
+                session,
+                source_path=f"incoming/f{i}/filler{i}.wav",
+                created_at=first + timedelta(hours=1 + i),
+            )
+        _add_media(
+            session,
+            source_path="incoming/bbb/smoke.wav",
+            created_at=first + timedelta(hours=9),
+        )
+        session.commit()
+    settings = Settings(
+        voxint_user=CREDS[0],
+        voxint_password=CREDS[1],
+        media_root=tmp_path,
+        media_page_size=2,
+    )
+    client = TestClient(create_app(settings=settings, session_factory=session_factory))
+    client.auth = CREDS
+    seed_onboarded(session_factory)
+
+    page = client.get("/media?view=table").text
+
+    # Newest first: page one holds the later smoke.wav and one filler, so the
+    # earlier smoke.wav is on a later page.
+    assert "smoke.wav (added 26 Dec 2026, 23:05 UTC)" in page
+    assert "14:05 UTC" not in page
+
+
+def test_folder_options_name_the_project_without_an_em_dash(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """Review L6 (#872): "day1, Oral history", not "day1 \u2014 Oral history"."""
+    from voxint.db.models import Project
+
+    with session_factory() as session:
+        project = Project(name="Oral history")
+        session.add(project)
+        session.flush()
+        session.add(MediaFolder(path="day1", project_id=project.id))
+        _add_media(session, source_path="day1/a.wav")
+        session.commit()
+    settings = Settings(
+        voxint_user=CREDS[0],
+        voxint_password=CREDS[1],
+        media_root=tmp_path,
+        console_projects_enabled=True,
+    )
+    client = TestClient(create_app(settings=settings, session_factory=session_factory))
+    client.auth = CREDS
+    seed_onboarded(session_factory)
+
+    page = client.get("/media?add=upload").text
+
+    assert re.search(r"<option value=\"[^\"]+\">day1, Oral history</option>", page)
+    assert "day1 \u2014 Oral history" not in page

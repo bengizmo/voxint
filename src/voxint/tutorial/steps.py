@@ -145,7 +145,7 @@ STEP_COPY: dict[TutorialStep, StepCopy] = {
             "machine match you can accept; one shows a heard name that is only a "
             "guess, and you decide whether to trust it; one has no name at all. "
             "Assign an existing speaker, enroll a new one, or mark a voice excluded "
-            "or unknown. Your rulings update the rail as you go, then continue to "
+            "or unknown. Your choices update the rail as you go, then continue to "
             "checking the words."
         ),
     ),

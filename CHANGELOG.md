@@ -156,6 +156,87 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 - **The download menu's timed .txt hint shows the time the way the file
   does.** It said "such as 1:05", but each line of the `clock` layout starts
   with the time in brackets, such as `[1:05]`.
+- **The merge preview counts the lines that change speaker** (#872). It said
+  "4 turns moved" when only 2 lines moved: it counted every speaking turn of
+  the ticked voices, including a voice already matched to the person you
+  chose. It now reads, for example, "1 line changes speaker". It counts each
+  line the editor shows, so each piece of a split line counts once, a line
+  with its own "Just this line" speaker is left out (the merge does not move
+  it), and when a new name renames an auto-saved voice, that voice's own lines
+  are left out too. The preview reply gains a `linesMoved` field; `turnsMoved`
+  is unchanged.
+- **Keep works on a word you left out** (#872). In clean-up mode, Keep on a
+  word marked Omit did nothing and said only a filler-list word can be kept,
+  although the help says Keep keeps the word in. It now keeps the word in: a
+  filler word is switched to kept (the newest choice for a word wins), and any
+  other word just loses its Omit, so no "kept" mark is left on it. The
+  clean-up payload's units gain a `listRemoves` flag saying whether the filler
+  list removes the word when it has no Omit.
+
+### Changed
+- **The run page's restart warnings say what you lose, in plain words**
+  (#872). The stage menu used to read "(void required)", "(label risk)" and
+  "(editorial loss)", and the warnings talked about "adjudication decisions",
+  "segment rulings", "evidence rows" and "speaker embeddings". The menu now
+  reads "(clears your speaker choices)", "(names may move)" and "(deletes
+  your edits)", and each warning names what goes, with real singular and
+  plural forms. It counts lines, not choices, so three choices for parts of
+  one split line read "1 line", and a run with no speaker choices (only
+  suggestions tied to its lines) is not told it loses any. For example "Starting again from here deletes your 2 text
+  edits, the Verified marks on 3 lines and your 1 clean-up mark. This can't be
+  undone." `voxint restart` and the restart refusal print the same sentences.
+  Exit codes and flags are unchanged.
+- **A failed sign-in says how to get back in** (#872). After a wrong
+  password, or Cancel on the browser's sign-in box, the browser showed
+  "Request error: invalid credentials". It now shows "You are not signed in"
+  and the reset steps for the install it runs on: the `.env` file and
+  `docker compose up -d` for Docker, with the quoting the installer uses;
+  `~/.voxint-native/state.env` and the native launcher for the macOS install;
+  both places when the install type is unknown. The reply keeps its 401 status and `WWW-Authenticate`
+  header, so a reload prompts again. Scripts and other clients that do not
+  ask for HTML still get `{"detail": "invalid credentials"}`.
+- **The upload panel speaks plainly and tells same-name recordings apart**
+  (#872). "Settings folder (optional)" is now **Use a folder's settings
+  (optional)**, and the choice that said "use global settings" is **No
+  folder: use your main settings**; the hint says the recording is transcribed with that
+  folder's vocabulary and corrections and the file stays where it is. A
+  finished upload row said "Queued for transcription" and never changed, so it
+  disagreed with the library once the run started; it now says **Sent for
+  transcription** and leaves the run's progress to the library row (the batch
+  summary reads "5 of 5 sent for transcription.", and a file waiting for the
+  job queue is counted apart: "4 of 5 sent for transcription, 1 waiting for
+  the worker."). A folder that belongs to a project reads "day1, Oral
+  history" in the folder lists. When two recordings in the
+  library have the same name, even on different pages, each also shows its
+  folder, such as "talk.wav (in day1)", or, when that does not tell them apart,
+  when it was added, such as "talk.wav (added 26 Dec 2026, 14:05 UTC)".
+- **The review loop says "lines", not "segments", and its leftover jargon is
+  gone** (#872). The counter reads "7 of 32 lines verified", the speaker menu
+  offers **All lines with this voice** and **Just this line**, and the
+  shortcut list, status messages and line heading follow. The merge panel is
+  now **Are two of these voices the same person?**, with plain instructions,
+  and the undo toasts read "Voices merged." and "Line speaker changed.". The
+  **Your rulings** group is **Voices you settled**. The clean-up bar says what
+  **Keep** and **Omit** do, and on a phone or tablet it says to tap a word
+  instead of listing keys. A split line's pieces no longer show a **Save edit**
+  button they could not use.
+- **Accessibility fixes in the review loop and Explore** (#872). After
+  `Ctrl+Enter` saves an edit, or a verify finishes, focus returns to the
+  current line (the next one after an advance) instead of falling to the page,
+  unless you have moved it elsewhere. The box beside **Confirm Priya** is
+  announced as "Someone else for Voice 1, not Priya" instead of "Name this
+  voice". The Explore search box and its project and speaker filters have
+  labels.
+- **Phone screens no longer cut off the Media and Runs tables** (#872). Below
+  about 600 px wide, each row becomes a small card: the recording's name on its
+  own line, then its length, review status, age and its **Review** or **Open**
+  link, which used to be off the right edge with no sign the table scrolled.
+  A **Select all** box sits above the Media cards, and values that would read
+  as bare numbers are labelled: "Took" and "Created" on Runs, "Items" on a
+  folder, "Trashed" in the Trash. The run page's restart menu no longer
+  widens the page, and Explore's results table scrolls inside its own box.
+  On **Settings > Status**, the `docker compose restart ...` commands and the
+  settings tabs wrap instead of widening the page.
 
 ## [0.53.0] - 2026-12-26
 

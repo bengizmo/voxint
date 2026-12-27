@@ -348,6 +348,29 @@ below.
 
 ### Setup and settings
 
+- **I forgot the console password, or the browser says "You are not signed
+  in".** That page appears after a wrong password, or when you close the
+  browser's sign-in box. Reload the page to try again. The username is `admin`
+  unless you changed it with `VOXINT_USER`. Where the password lives depends on
+  how you installed Voxint, and the page shows the steps for your install.
+
+  If you installed with Docker (the guided installer), the password is the one
+  you chose during the install. To set a new one:
+  1. Open the file named `.env` in your Voxint folder with a text editor.
+  2. Change the line that starts with `VOXINT_PASSWORD=` so it reads
+     `VOXINT_PASSWORD='your-new-password'`. Keep the quote marks. The password
+     can't contain a `'` or end with a backslash (`\`); the installer refuses
+     those too. Save the file.
+  3. In a terminal in that folder, run `docker compose up -d`. Voxint restarts
+     its console with the new password.
+  4. Reload the page and sign in.
+
+  If you use the macOS install without Docker, the launcher made up a password
+  for you during setup. It is on the `VOXINT_PASSWORD=` line of
+  `~/.voxint-native/state.env` (run `open -e ~/.voxint-native/state.env` in
+  Terminal to see it). To set a new one, change that line to
+  `VOXINT_PASSWORD=your-new-password` without quote marks, save the file, run
+  `scripts/native/voxint-native.sh up` in your Voxint folder, and sign in.
 - **The console keeps sending me back to `/setup`.** This is expected until
   onboarding is finished. The gate holds every page there until you complete the
   wizard. Finish it and you are released.

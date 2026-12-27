@@ -954,3 +954,31 @@ def test_console_preview_without_a_placeholder_has_no_naming(
     assert payload["oldName"] is None and payload["otherRecordings"] == 0
     left = (datetime.fromisoformat(payload["expiresAt"]) - datetime.now(UTC)).total_seconds()
     assert 290 < left <= 300
+
+
+def test_console_preview_counts_only_lines_off_the_renamed_placeholder(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    """#872: renaming the placeholder in place keeps its own lines on the same
+    speaker, so only the other voice's lines change speaker."""
+    with session_factory() as s:
+        run, _voice_id, _ = seed(s, placeholder_turns=2, other_turns=3)
+    token = claim_token(client, run)
+    preview = _preview(client, run, token)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["naming"]["action"] == "rename"
+    assert body["linesMoved"] == 3
+
+
+def test_console_preview_without_a_placeholder_moves_every_line(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    with session_factory() as s:
+        run = make_completed_run(s)
+        _voices(s, run, {"SPEAKER_00": 2, "SPEAKER_01": 3})
+        s.commit()
+    token = claim_token(client, run)
+    preview = _preview(client, run, token)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["linesMoved"] == 5

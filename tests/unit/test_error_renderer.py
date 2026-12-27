@@ -191,3 +191,113 @@ def test_nonexistent_route_returns_html_to_browser(app_client: TestClient) -> No
     assert response.headers["content-type"].startswith("text/html")
     assert "Page not found" in response.text
     _assert_security_headers(response)
+
+
+# ------------------------------------------------------- sign-in page (#872)
+
+_CREDS = ("admin", "right-password")
+
+
+def _basic_client(tmp_path, install_kind: str | None) -> TestClient:  # type: ignore[no-untyped-def]
+    settings = Settings(
+        media_root=tmp_path,
+        voxint_user=_CREDS[0],
+        voxint_password=_CREDS[1],
+        voxint_install_kind=install_kind,
+    )
+    return TestClient(create_app(settings=settings), raise_server_exceptions=False)
+
+
+@pytest.fixture()
+def basic_client(tmp_path) -> TestClient:  # type: ignore[no-untyped-def]
+    return _basic_client(tmp_path, "docker")
+
+
+def _sign_in_page(client: TestClient, auth: tuple[str, str] | None) -> str:
+    response = client.get("/review", auth=auth, headers={"accept": "text/html"})
+    assert response.status_code == 401
+    assert response.headers["content-type"].startswith("text/html")
+    assert response.headers["www-authenticate"] == 'Basic realm="voxint-review"'
+    _assert_security_headers(response)
+    return response.text
+
+
+@pytest.mark.parametrize("auth", [None, ("admin", "wrong-password")])
+def test_browser_sign_in_failure_gets_a_plain_html_page(
+    basic_client: TestClient, auth: tuple[str, str] | None
+) -> None:
+    """A wrong password, or Cancel on the browser's prompt (no credentials),
+    shows a page that says where the password came from and how to reset it,
+    and keeps the Basic challenge so the browser can prompt again."""
+    text = _sign_in_page(basic_client, auth)
+
+    assert "You are not signed in" in text
+    assert "invalid credentials" not in text
+    assert '{"detail"' not in text
+
+
+def test_docker_sign_in_page_gives_the_env_steps_with_the_quoting_rule(
+    basic_client: TestClient,
+) -> None:
+    """A Docker install keeps the password in .env, single-quoted by the
+    installer: the steps show that shape and the characters it cannot hold."""
+    text = _sign_in_page(basic_client, ("admin", "wrong"))
+
+    assert "the one you chose when you installed Voxint" in text
+    assert "file named .env in your Voxint folder" in text
+    assert "VOXINT_PASSWORD=&#39;your-new-password&#39;" in text
+    assert "Keep the quote marks" in text
+    assert "end it with a backslash" in text
+    assert "docker compose up -d" in text
+    assert "state.env" not in text
+
+
+def test_native_sign_in_page_points_at_state_env_not_docker(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """The macOS install keeps its generated password in state.env and starts
+    with the native launcher; Docker steps would not exist there."""
+    text = _sign_in_page(_basic_client(tmp_path, "native"), ("admin", "wrong"))
+
+    assert "~/.voxint-native/state.env" in text
+    assert "VOXINT_PASSWORD=your-new-password" in text
+    assert "without quote marks" in text
+    assert "scripts/native/voxint-native.sh up" in text
+    assert "docker compose" not in text
+    assert ".env file" not in text
+    assert "the one you chose when you installed" not in text
+
+
+@pytest.mark.parametrize("kind", [None, "", "something-new"])
+def test_unknown_install_sign_in_page_covers_each_install(
+    tmp_path, kind: str | None  # type: ignore[no-untyped-def]
+) -> None:
+    """With no install marker (running from source), the page does not guess:
+    it names where each install keeps the password and says to restart."""
+    text = _sign_in_page(_basic_client(tmp_path, kind), ("admin", "wrong"))
+
+    assert "VOXINT_PASSWORD" in text
+    assert "the .env file in your Voxint folder" in text
+    assert "~/.voxint-native/state.env" in text
+    assert "restart Voxint" in text
+    assert "docker compose up -d" not in text
+
+
+@pytest.mark.parametrize("accept", ["application/json", "*/*", None])
+def test_api_client_sign_in_failure_keeps_the_json(
+    basic_client: TestClient, accept: str | None
+) -> None:
+    headers = {"accept": accept} if accept else {}
+    response = basic_client.get("/review", auth=("admin", "wrong"), headers=headers)
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "invalid credentials"}
+    assert response.headers["www-authenticate"] == 'Basic realm="voxint-review"'
+
+
+def test_other_html_401_is_not_the_sign_in_page(app_client: TestClient) -> None:
+    """Only the Basic challenge gets the password advice; another 401 (no
+    challenge header) keeps the generic page."""
+    response = app_client.get("/_test/error/401", headers={"accept": "text/html"})
+
+    assert response.status_code == 401
+    assert "VOXINT_PASSWORD" not in response.text
+    assert "Go back" in response.text

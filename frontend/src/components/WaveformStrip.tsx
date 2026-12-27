@@ -430,8 +430,8 @@ export function WaveformStrip({
         style={{ height: STRIP_HEIGHT }}
         title={
           seekEnabled
-            ? "Who spoke when — click to play, drag to select a range"
-            : "Who spoke when — seeking is unavailable, so clicking only shows the segment in the list"
+            ? "Who spoke when. Click to play, drag to select a range"
+            : "Who spoke when. Jumping in the audio is unavailable, so clicking only shows the line in the list"
         }
       >
         {/* Palette probes: resolve the stylesheet's current --spk-accent values

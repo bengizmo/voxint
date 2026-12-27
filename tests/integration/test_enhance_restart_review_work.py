@@ -381,7 +381,7 @@ def test_run_page_marks_the_rewriting_options(
         assert "(reviewed lines may change)" in parsed.text[stage.value]
     for stage in (Stage.ACQUIRE, Stage.PREPARE, Stage.TRANSCRIBE):
         assert parsed.options[stage.value]["data-review-lines"] == "0"
-        assert "(editorial loss)" in parsed.text[stage.value]
+        assert "(deletes your edits)" in parsed.text[stage.value]
     assert parsed.options["finalize"]["data-review-lines"] == "0"
     assert "data-review-msg" not in parsed.options["finalize"]
     # The full restart's own editorial count is unchanged (1 verification).
@@ -416,7 +416,7 @@ def test_run_page_diarize_option_names_both_risks(
     parsed.feed(client.get(f"/runs/{run_id}").text)
     assert parsed.options["diarize_embed"]["data-label-risk"] == "true"
     assert parsed.options["diarize_embed"]["data-review-lines"] == "1"
-    assert "(label risk, reviewed lines may change)" in parsed.text["diarize_embed"]
+    assert "(names may move, reviewed lines may change)" in parsed.text["diarize_embed"]
     assert "(reviewed lines may change)" in parsed.text["enhance_match"]
 
 

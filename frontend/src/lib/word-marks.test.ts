@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { downloadMarksNote, emissionKey, indexEmissions, markedWordCounts, marksClearedNotice, staleMarksNote, toggleWordMark, WordMarksRequestGuard,
   type WordMarksPayload, type WordMarkUnit } from "./word-marks";
 
-const unit: WordMarkUnit = { start: 1, end: 2, from: 2, to: 4, removed: null, protected: false, mark: null };
+const unit: WordMarkUnit = { start: 1, end: 2, from: 2, to: 4, removed: null, protected: false, mark: null, listRemoves: false };
 const payload: WordMarksPayload = { runId: "run", version: "1.hash", fillerListDefault: true, detectionError: null, emissions: [], stale: [] };
 
 describe("word mark toggles", () => {
@@ -13,6 +13,10 @@ describe("word mark toggles", () => {
     [{ ...unit, protected: true }, "f", "keep"],
     [{ ...unit, mark: "omit" as const }, "o", "clear"],
     [unit, "o", "omit"],
+    // #872: Keep on an omitted filler word switches it to kept (newest mark
+    // wins); on an omitted ordinary word it clears the omit, leaving no keep.
+    [{ ...unit, mark: "omit" as const, removed: "omit" as const, listRemoves: true }, "f", "keep"],
+    [{ ...unit, mark: "omit" as const, removed: "omit" as const, listRemoves: false }, "f", "clear"],
   ] as const)("toggles %o via %s", (target, key, action) => {
     expect(toggleWordMark(target, key, null)).toEqual({ action });
   });
@@ -22,6 +26,8 @@ describe("word mark toggles", () => {
     expect(toggleWordMark(unit, "f", "broken").error).toBe("Filler detection is unavailable, so no word can be kept right now.");
     expect(toggleWordMark({ ...unit, mark: "keep" }, "f", "broken").action).toBe("clear");
     expect(toggleWordMark(unit, "o", "broken").action).toBe("omit");
+    // Bringing an omitted word back needs no filler detection.
+    expect(toggleWordMark({ ...unit, mark: "omit", removed: "omit" }, "f", "broken").action).toBe("clear");
   });
 });
 it("keys unsplit null separately from child token zero", () => {
