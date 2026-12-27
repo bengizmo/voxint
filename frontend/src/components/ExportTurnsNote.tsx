@@ -15,7 +15,7 @@ export function ExportTurnsNote({
   if (!turns || turns.length < 2) return null;
   return (
     <span className="tp-export-turns" role="note">
-      {"Downloads split this line: "}
+      {"Transcript downloads split this line: "}
       {turns.map((turn, i) => (
         <span key={`${turn.start}:${i}`}>
           {i > 0 ? ", then " : ""}
@@ -24,7 +24,7 @@ export function ExportTurnsNote({
         </span>
       ))}
       {"."}
-      {advice ? " To keep it whole, assign a speaker to just this segment; to move the change, split the line." : ""}
+      {advice ? " Translations and highlights keep it whole. To keep it whole everywhere, assign a speaker to just this segment; to move the change, split the line." : ""}
     </span>
   );
 }

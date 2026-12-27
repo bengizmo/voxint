@@ -17,7 +17,7 @@ it("names each voice of a split line in one line", () => {
   render(<ExportTurnsNote turns={TURNS} />);
   const note = screen.getByRole("note");
   expect(note.textContent).toBe(
-    "Downloads split this line: Alex, then Sam from “thanks” (0:01.8).",
+    "Transcript downloads split this line: Alex, then Sam from “thanks” (0:01.8).",
   );
   expect([...note.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["Alex", "Sam"]);
 });
@@ -25,8 +25,9 @@ it("names each voice of a split line in one line", () => {
 it("adds how to change the split where the reviewer edits the line", () => {
   render(<ExportTurnsNote turns={TURNS} advice />);
   expect(screen.getByRole("note").textContent).toBe(
-    "Downloads split this line: Alex, then Sam from “thanks” (0:01.8). To keep it whole, " +
-      "assign a speaker to just this segment; to move the change, split the line.",
+    "Transcript downloads split this line: Alex, then Sam from “thanks” (0:01.8). " +
+      "Translations and highlights keep it whole. To keep it whole everywhere, assign a " +
+      "speaker to just this segment; to move the change, split the line.",
   );
 });
 
