@@ -570,21 +570,21 @@ in the **edit box**. Correct the text and press **Save edit** (or **Ctrl+Enter**
 If you run with a [domain pack](../domain-packs.md) that declares corrections, some
 lines are fixed **automatically** before you ever see them: a recurring
 mishearing turned into the right spelling every time. When that happened on the
-current line, a **corrected by domain pack** marker appears next to it, kept
-separate from the **edited** badge, which means a change *you* made. Press the
-marker to see exactly which rule fired: the phrase it matched, what it became,
-and the pack and rule it came from.
+current line, an **auto-corrected** marker appears next to it, with the number
+of changes, kept separate from the **edited** badge, which means a change *you*
+made. Press the marker to see what changed ("Changed "everyone" to "everybody"",
+or "Removed "um"" for a rule that deletes a word) and the name of the rule that
+did it.
 
-![The current line carrying a "corrected by domain pack" marker, expanded to
-show the rule that fired (match → replace) with its pack and rule
-name.](../images/correction-provenance.png)
+![The current line carrying an "auto-corrected" marker, expanded to show
+what changed and the rule that did it.](../images/correction-provenance.png)
 
 - **Compare against the original.** Open the **Download transcript** menu, then
   **Read on screen**. The reading view has a tab for each version of the text:
   **raw** is the exact words the model first heard, and **corrected** is the
-  reviewed version.
+  automatic corrections plus your edits.
 - **Your edit wins.** The moment you save your own wording for a line, the
-  "corrected by domain pack" marker goes away; from then on the line shows *your*
+  "auto-corrected" marker goes away; from then on the line shows *your*
   text, not the pack's automatic edit.
 - **A corrected line can't be split.** Splitting a line at a word (below) is turned
   off once a correction has fired on it; Voxint tells you why rather than offering a
