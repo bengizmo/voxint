@@ -2805,6 +2805,12 @@ def _backup(args: argparse.Namespace) -> int:
             "Also not in the backup: the database's other schemas "
             f"({', '.join(result.left_out_schemas)}), which Voxint does not use."
         )
+    if result.left_out_extensions:
+        print(
+            "Also not in the backup: the Postgres extension(s) "
+            f"{', '.join(result.left_out_extensions)}, which Voxint does not use. "
+            "Anything that depends on them restores only into a database that has them."
+        )
     print("The file includes any API keys saved in Settings, so keep it private.")
     return 0
 
@@ -2887,10 +2893,9 @@ def _restore(args: argparse.Namespace) -> int:
             f"{n} {'voice has' if n == 1 else 'voices have'} no sample to play until the "
             "recordings they came from are back.\nThey still match new recordings."
         )
-    print(
-        "Jobs that were waiting in this Voxint's queue were cleared. Jobs that were\n"
-        "waiting when the backup was made start again when Voxint starts."
-    )
+    if result.queue_cleared:
+        print("Jobs that were waiting in this Voxint's queue were cleared.")
+    print("Jobs that were waiting when the backup was made start again when Voxint starts.")
     print(f"Start Voxint again with:\n  {commands_for(kind).start}")
     return 0
 
@@ -3736,7 +3741,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="replace the database with a backup made by `voxint backup`",
         description=(
             "Restore a backup made by `voxint backup`. Stop Voxint first. Every check "
-            "runs before anything changes, and the restore is all or nothing."
+            "runs before anything changes, and the restore is all or nothing. Only "
+            "restore backup files you made or trust: a backup file can run commands "
+            "on the database server."
         ),
     )
     restore_p.add_argument("file", type=Path, help="the backup .tar file")

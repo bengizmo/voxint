@@ -307,9 +307,11 @@ def test_prelude_and_postlude_sql() -> None:
     assert "lock_timeout = '10s'" in prelude
     assert "deptype = 'e'" in prelude  # extension members (pgvector) are kept
     post = postlude_sql(
-        _manifest(DumpPart(bytes=1, sha256="a" * 64), alembic_revision="00'75"), "n"
+        _manifest(DumpPart(bytes=1, sha256="a" * 64), alembic_revision="00'75"), "n", "d1g'st"
     )
     assert COUNT_MARKER in post
+    assert "'d1g''st'" in post  # the digest from before the replay, as a literal
+    assert "restore_outside" not in post and "restore_outside" not in prelude
     assert "version_num = '00''75'" in post  # quoted, never interpolated raw
     assert 'public."media_items"' in post and "IF n <> 3 THEN" in post
 

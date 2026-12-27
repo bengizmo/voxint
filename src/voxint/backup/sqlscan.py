@@ -31,7 +31,11 @@ _TRANSACTION_WORDS = frozenset(
 #: The only psql commands a dump holds (PostgreSQL 17.6 and later).
 _ALLOWED_META = re.compile(rb"\\(restrict|unrestrict) [A-Za-z0-9]+\s*")
 _COPY_FROM_STDIN = re.compile(rb"\s*COPY\s+[^']+?\s+FROM\s+stdin\s*", re.IGNORECASE | re.DOTALL)
-_WORD = re.compile(rb"\s*([A-Za-z_]+)")
+_WORD = re.compile(rb"[A-Za-z_]+")
+#: Top-level statements pg_dump never writes, which would run code on their own.
+_CODE_WORDS = frozenset({"DO", "CALL"})
+#: The only top-level SELECTs pg_dump writes.
+_ALLOWED_SELECT = re.compile(rb"\s*SELECT\s+pg_catalog\.(set_config|setval)\s*\(", re.IGNORECASE)
 _SENSITIVE_SETTING = re.compile(rb"standard_conforming_strings|client_encoding", re.IGNORECASE)
 _ALLOWED_SETTING = re.compile(
     rb"\s*SET\s+(standard_conforming_strings\s*(=|TO)\s*'?on'?"
@@ -63,29 +67,43 @@ class _Scanner:
         self.tag = b""
         self.depth = 0
         self.stmt = bytearray()
+        #: The statement's first word, kept apart from the (capped) text.
+        self.word: bytes | None = None
+        self.overlong = False
         self.sensitive = False
         self.copy_pending = False
-        self.line_rest_must_be_blank = False
 
     # -- statement text ---------------------------------------------------- #
     def _keep(self, data: bytes) -> None:
         if _SENSITIVE_SETTING.search(data):
             self.sensitive = True
+        if self.word is None:
+            lead = data.lstrip()
+            if lead:
+                m = _WORD.match(lead)
+                self.word = m.group().upper() if m else b""
+        if len(self.stmt) + len(data) > _KEEP:
+            self.overlong = True
         if len(self.stmt) < _KEEP:
             self.stmt += data[: _KEEP - len(self.stmt)]
 
     def _end_statement(self) -> None:
         stmt = bytes(self.stmt)
+        word = (self.word or b"").decode()
+        overlong = self.overlong
+        sensitive = self.sensitive
         self.stmt.clear()
-        sensitive, self.sensitive = self.sensitive, False
-        word_match = _WORD.match(stmt)
-        word = word_match.group(1).upper() if word_match else b""
-        if word.decode() in _TRANSACTION_WORDS:
-            raise _refuse(f"contains its own transaction command ({word.decode()})")
-        if sensitive and not _ALLOWED_SETTING.fullmatch(stmt):
+        self.word, self.overlong, self.sensitive = None, False, False
+        if word in _TRANSACTION_WORDS:
+            raise _refuse(f"contains its own transaction command ({word})")
+        if word in _CODE_WORDS:
+            raise _refuse(f"contains a {word} command")
+        if sensitive and (overlong or not _ALLOWED_SETTING.fullmatch(stmt)):
             raise _refuse("changes a setting that decides how the rest of it is read")
-        if word == b"COPY":
-            if not _COPY_FROM_STDIN.fullmatch(stmt):
+        if word == "SELECT" and not _ALLOWED_SELECT.match(stmt):
+            raise _refuse("contains a SELECT command")
+        if word == "COPY":
+            if overlong or not _COPY_FROM_STDIN.fullmatch(stmt):
                 raise _refuse("contains a COPY command that reads or writes outside the backup")
             self.copy_pending = True
 
@@ -95,6 +113,10 @@ class _Scanner:
             if line.rstrip(b"\r\n") == b"\\.":
                 self.copy = False
             return
+        if b"\0" in line:
+            # psql stops reading a line at a NUL and joins the next one, so
+            # it would run something other than what this scan sees.
+            raise _refuse("contains a NUL byte outside its table data")
         pos = 0
         end = len(line)
         while pos < end:
@@ -121,7 +143,7 @@ class _Scanner:
                 elif tok == b"/*":
                     self.state, self.depth = "comment", 1
                 elif tok == b"\\":
-                    if self.stmt.strip() or not _ALLOWED_META.fullmatch(line[m.start() :]):
+                    if self.word is not None or not _ALLOWED_META.fullmatch(line[m.start() :]):
                         raise _refuse("contains psql commands")
                     return
                 elif tok == b"'":
@@ -200,7 +222,7 @@ class _Scanner:
             return pos
 
     def finish(self) -> None:
-        if self.copy or self.state != "normal" or bytes(self.stmt).strip():
+        if self.copy or self.state != "normal" or self.word is not None:
             raise _refuse("does not end where a statement ends")
 
 

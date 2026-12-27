@@ -183,13 +183,16 @@ class SignalDeferral:
     thread signals cannot be handled here, so it does nothing there.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, on_signal: Callable[[], None] | None = None) -> None:
         self.received: int | None = None
         self._saved: dict[int, object] = {}
+        self._on_signal = on_signal
 
     def _record(self, signum: int, frame: object) -> None:
         if self.received is None:
             self.received = signum
+            if self._on_signal is not None:
+                self._on_signal()
 
     def __enter__(self) -> "SignalDeferral":
         if not self._saved and threading.current_thread() is threading.main_thread():
@@ -234,6 +237,7 @@ class SourceInfo:
     counts: dict[str, int]
     embedding_spaces: dict[str, int]
     other_schemas: tuple[str, ...] = ()
+    other_extensions: tuple[str, ...] = ()
 
     @property
     def server_major(self) -> int:
@@ -246,6 +250,15 @@ OTHER_SCHEMAS_SQL = (
     "SELECT nspname FROM pg_catalog.pg_namespace"
     " WHERE nspname NOT IN ('public', 'pg_catalog', 'information_schema')"
     " AND nspname !~ '^pg_(toast|temp_)' ORDER BY nspname"
+)
+
+
+#: Extensions other than pgvector (left out of every backup and set up first)
+#: and plpgsql (built in, never dumped). Voxint uses none; a backup leaves
+#: them out, as restore refuses a backup that holds one.
+OTHER_EXTENSIONS_SQL = (
+    "SELECT extname FROM pg_catalog.pg_extension"
+    " WHERE extname NOT IN ('vector', 'plpgsql') ORDER BY extname"
 )
 
 
@@ -293,6 +306,7 @@ def _read_source(conn: Connection) -> SourceInfo:
         counts=checks.table_counts(conn),
         embedding_spaces=spaces,
         other_schemas=tuple(str(n) for (n,) in conn.execute(text(OTHER_SCHEMAS_SQL))),
+        other_extensions=tuple(str(n) for (n,) in conn.execute(text(OTHER_EXTENSIONS_SQL))),
     )
 
 
@@ -302,6 +316,7 @@ class BackupResult:
     size: int
     manifest: Manifest
     left_out_schemas: tuple[str, ...] = ()
+    left_out_extensions: tuple[str, ...] = ()
 
 
 def _schema_pattern(name: str) -> str:
@@ -316,6 +331,7 @@ def _stream_dump(
     writer: ArchiveWriter,
     reporter: Reporter,
     left_out: tuple[str, ...] = (),
+    left_out_extensions: tuple[str, ...] = (),
 ) -> None:
     args = [
         tool.path,
@@ -326,6 +342,7 @@ def _stream_dump(
         f"--lock-wait-timeout={DUMP_LOCK_WAIT}",
         f"--snapshot={snapshot}",
         *(f"--exclude-schema={_schema_pattern(n)}" for n in left_out),
+        *(f"--exclude-extension={_schema_pattern(n)}" for n in left_out_extensions),
         "--dbname",
         target.conninfo,
     ]
@@ -428,7 +445,15 @@ def create_backup(
 
                 try:
                     with open_archive(output_dir, f"{stem}-{_stamp()}") as writer:
-                        _stream_dump(tool, target, snapshot, writer, reporter, info.other_schemas)
+                        _stream_dump(
+                            tool,
+                            target,
+                            snapshot,
+                            writer,
+                            reporter,
+                            info.other_schemas,
+                            info.other_extensions,
+                        )
                         final = writer.finish(build)
                 except OSError as exc:
                     if exc.errno == errno.ENOSPC:
@@ -449,6 +474,7 @@ def create_backup(
         size=final.stat().st_size,
         manifest=manifest,
         left_out_schemas=info.other_schemas,
+        left_out_extensions=info.other_extensions,
     )
 
 
@@ -551,6 +577,8 @@ class RestoreResult:
     voices_without_sample: int = 0
     #: False when the file check after the restore could not finish.
     report_complete: bool = True
+    #: True once the old job queue was cleared (after the commit).
+    queue_cleared: bool = False
     warnings: list[str] = field(default_factory=list)
 
 
@@ -666,6 +694,8 @@ class DatabaseXactLookup:
 
 
 _ROLLED_BACK = "The restore failed and was rolled back. Your data is unchanged."
+#: Printed at once when Ctrl-C or SIGTERM arrives while restore holds it.
+HOLD_MESSAGE = "Finishing the restore, please wait. Stopping now could leave it half done."
 
 
 @dataclass(frozen=True)
@@ -676,14 +706,42 @@ class ReplayOutcome:
     interrupted: bool
 
 
-def _not_finished(restore_command: str) -> str:
-    return (
-        "Voxint cannot tell whether the restore was saved: the database did not "
-        "answer in time. Do not start Voxint yet. Once the database is running "
-        "again, run the same restore command again with --replace:\n"
+def _not_finished(restore_command: str, commit_sent: bool) -> str:
+    if commit_sent:
+        head = (
+            "Voxint cannot tell whether the restore was saved: the database did not "
+            "answer in time. "
+        )
+    else:
+        head = (
+            "Voxint cannot tell whether the restore changed anything: the database "
+            "did not answer in time. Restore never sent its final save, so normally "
+            "nothing changed, but it cannot confirm that. "
+        )
+    return head + (
+        "Do not start Voxint yet. Once the database is running again, run the same "
+        "restore command again with --replace:\n"
         f"  {restore_command}\n"
         "That replaces the data from the same file, whichever way this one ended."
     )
+
+
+def _wait_for(psql: "subprocess.Popen[bytes]", err: IO[bytes], marker: str) -> bool:
+    """Wait until psql prints ``marker`` (True) or exits first (False).
+
+    Reads the stderr file with ``pread`` so the offset psql writes at is not
+    moved under it.
+    """
+    needle = marker.encode()
+    fd = err.fileno()
+    while True:
+        exited = psql.poll() is not None
+        data = os.pread(fd, os.fstat(fd).st_size, 0)
+        if needle in data:
+            return True
+        if exited:
+            return False
+        time.sleep(0.05)
 
 
 _PARTIAL = (
@@ -702,8 +760,17 @@ def _replay(
     install_kind: str,
     lookup: XactLookup,
     restore_command: str,
+    deferral: SignalDeferral,
+    outside: str,
 ) -> ReplayOutcome:
-    """The one transaction. Returns only once the server has committed it."""
+    """The one transaction. Returns only once the server has committed it.
+
+    Signals stay live while psql replays the dump, so Ctrl-C then rolls back.
+    Once psql reports it has run everything (the drain marker), ``deferral``
+    holds them, the checks and COMMIT are written, and the outcome is settled.
+    ``deferral`` is left holding on return: the caller releases it only where
+    it can say what a stop means (before the database updates).
+    """
     nonce = secrets.token_hex(8)
     application_name = f"voxint-restore-{nonce}"
     env = target.env({"PGAPPNAME": application_name, "PGCLIENTENCODING": "UTF8"})
@@ -720,7 +787,6 @@ def _replay(
     stream_failed = False
     interrupted = False
     psql_rc: int | None = None
-    deferral = SignalDeferral()
     with tempfile.TemporaryFile() as psql_err, tempfile.TemporaryFile() as restore_err:
         psql = subprocess.Popen(
             psql_args,
@@ -755,13 +821,19 @@ def _replay(
                     stream_failed = True
                     _kill(psql)
                 elif alive:
-                    # From here COMMIT may reach the server: hold signals until
-                    # the outcome is known.
-                    deferral.__enter__()
-                    commit_sent = _write(
-                        psql.stdin,
-                        b"\n" + checks.postlude_sql(manifest, nonce).encode() + b"COMMIT;\n",
-                    )
+                    # Wait, with signals live, until psql has run the whole
+                    # dump (its indexes and keys can take a while). A stop
+                    # until then rolls back.
+                    alive = _write(psql.stdin, checks.drain_sql(nonce).encode())
+                    drained = f"{checks.DRAINED_MARKER} {nonce}"
+                    if alive and _wait_for(psql, psql_err, drained):
+                        # From here COMMIT may reach the server: hold signals
+                        # until the outcome is known.
+                        deferral.__enter__()
+                        commit_sent = _write(
+                            psql.stdin,
+                            checks.postlude_sql(manifest, nonce, outside).encode() + b"COMMIT;\n",
+                        )
                 with suppress(BrokenPipeError):
                     psql.stdin.close()
                 psql_rc = psql.wait()
@@ -771,27 +843,22 @@ def _replay(
                 _kill(psql)
             finally:
                 restore.stdout.close()
-            with deferral:
-                xact, verified = read_markers(_read_all(psql_err), nonce)
-                if psql_rc == 0 and commit_sent and verified:
-                    status = "committed"
-                elif xact is None:
-                    status = "aborted"  # nothing from the backup reached the server
-                else:
-                    if not commit_sent:
-                        lookup.stop_backend(application_name)
-                    status = lookup.status(xact)
-                    if status == "unknown" and not commit_sent:
-                        # Without COMMIT the server cannot commit: the scan
-                        # refused every statement that could end the
-                        # transaction, and the server rolls back a session
-                        # that goes away.
-                        status = "aborted"
+            deferral.__enter__()  # settling the outcome is not interrupted
+            xact, verified = read_markers(_read_all(psql_err), nonce)
+            if psql_rc == 0 and commit_sent and verified:
+                status = "committed"
+            elif xact is None:
+                status = "aborted"  # nothing from the backup reached the server
+            else:
+                if not commit_sent:
+                    lookup.stop_backend(application_name)
+                # Only the server's answer counts: a dump can carry its own
+                # COMMIT, so "no COMMIT sent" does not prove a rollback.
+                status = lookup.status(xact)
             interrupted = interrupted or deferral.received is not None
         except BaseException:
             _kill(restore)
             _kill(psql)
-            deferral.__exit__()
             raise
         if status == "committed":
             if verified:
@@ -799,7 +866,13 @@ def _replay(
             raise Failed(_PARTIAL)
         if status == "unknown":
             unknown = Interrupted if interrupted else Failed
-            raise unknown(_not_finished(restore_command))
+            lost = (
+                "The connection to the database was lost during the restore. The "
+                "database server may have stopped (for example, its disk is full). "
+                if psql_rc == 2
+                else ""
+            )
+            raise unknown(lost + _not_finished(restore_command, commit_sent))
         # Rolled back, as the server confirmed (or nothing reached it).
         detail = error_lines(_read_all(psql_err))
         if interrupted:
@@ -907,9 +980,65 @@ def restore_backup(
     reporter: Reporter,
     lookup: XactLookup | None = None,
 ) -> RestoreResult:
+    """Restore a backup file. See the module docstring for the order of steps.
+
+    A stop that lands in a gap the steps do not cover (between two of them)
+    still gets an honest message: what it means depends on how far it got.
+    """
+    phase = _Phase()
+    try:
+        return _restore_backup(
+            phase=phase,
+            database_url=database_url,
+            file=file,
+            replace=replace,
+            backups_dir=backups_dir,
+            media_root=media_root,
+            alembic_root=alembic_root,
+            install_kind=install_kind,
+            queue=queue,
+            migrate=migrate,
+            reporter=reporter,
+            lookup=lookup,
+        )
+    except KeyboardInterrupt:
+        if phase.migrated:
+            raise Interrupted(
+                "Stopped. The restore finished and the database updates ran. Start "
+                f"Voxint again with:\n  {phase.start}"
+            ) from None
+        if phase.committed:
+            raise Interrupted("Stopped. " + phase.not_migrated) from None
+        raise
+
+
+@dataclass
+class _Phase:
+    committed: bool = False
+    migrated: bool = False
+    not_migrated: str = ""
+    start: str = ""
+
+
+def _restore_backup(
+    *,
+    phase: _Phase,
+    database_url: str,
+    file: Path,
+    replace: bool,
+    backups_dir: Path,
+    media_root: Path,
+    alembic_root: Path,
+    install_kind: str,
+    queue: JobQueue,
+    migrate: Callable[[], None],
+    reporter: Reporter,
+    lookup: XactLookup | None = None,
+) -> RestoreResult:
     target = target_from_url(database_url)
     cmds = commands_for(install_kind)
     lookup = lookup or DatabaseXactLookup(database_url)
+    deferral = SignalDeferral(on_signal=lambda: reporter.stage(HOLD_MESSAGE))
     try:
         fh = file.open("rb")
     except OSError as exc:
@@ -989,16 +1118,15 @@ def restore_backup(
                             f"The safety backup failed, so nothing was changed.\n{exc}"
                         ) from None
                     reporter.stage(f"Safety backup saved: {safety}")
-                # A worker may have started while the safety backup ran.
+                # A worker may have started while the safety backup ran: check
+                # again just before the replay.
                 _check_queue(queue, install_kind, Failed, safety)
+                engine = _engine(database_url)
                 try:
-                    queue.purge()
-                except Exception:
-                    raise Failed(
-                        "Could not clear Voxint's job queue (Redis), so nothing was changed. "
-                        "Check that Redis is running, then try again."
-                        + (f"\nThe safety backup is {safety}." if safety else "")
-                    ) from None
+                    with _connect(engine) as conn:
+                        outside = checks.outside_digest(conn)
+                finally:
+                    engine.dispose()
             except KeyboardInterrupt:
                 raise Interrupted(
                     "Stopped. Your data is unchanged."
@@ -1011,16 +1139,31 @@ def restore_backup(
             )
             try:
                 outcome = _replay(
-                    tools, target, work, manifest, install_kind, lookup, restore_command
+                    tools,
+                    target,
+                    work,
+                    manifest,
+                    install_kind,
+                    lookup,
+                    restore_command,
+                    deferral,
+                    outside,
                 )
             except Failed as exc:
+                deferral.__exit__()
                 if safety is not None:
                     raise type(exc)(f"{exc}\nThe safety backup is {safety}.") from None
+                raise
+            except BaseException:
+                deferral.__exit__()
                 raise
         finally:
             work.unlink(missing_ok=True)
 
     # ---- committed: the database now holds the backup's data ----------------
+    # Signals are still held (the replay left them so): everything up to the
+    # database updates runs before a stop can land, and a stop from here on
+    # gets the updates' instructions, never "nothing was changed".
     result = RestoreResult(
         manifest=manifest, safety_backup=safety, replaced=info.existing, warnings=warnings
     )
@@ -1029,15 +1172,29 @@ def restore_backup(
         "Voxint did not finish. Do not start Voxint yet. To try the updates again, run:\n"
         f"  {cmds.migrate}\n"
     ) + (f"Your data from before the restore is in {safety}." if safety else "")
-    if outcome.interrupted:
-        raise Interrupted("Stopped. " + not_migrated)
-    reporter.stage("Applying database updates...")
+    phase.not_migrated, phase.start, phase.committed = not_migrated, cmds.start, True
     try:
+        # Old jobs name runs in the database just replaced: clear them now that
+        # the replacement is certain. A failure leaves stale jobs, which stop
+        # at once when they find no run, so it is only a note.
+        queue.purge()
+        result.queue_cleared = True
+    except Exception:
+        result.warnings.append(
+            "Voxint could not clear its job queue (Redis). Jobs left there from before "
+            "the restore stop at once when Voxint starts, which does no harm."
+        )
+    try:
+        deferral.__exit__()
+        if outcome.interrupted or deferral.received is not None:
+            raise KeyboardInterrupt
+        reporter.stage("Applying database updates...")
         migrate()
     except KeyboardInterrupt:
         raise Interrupted("Stopped. " + not_migrated) from None
     except Exception:
         raise Failed(not_migrated) from None
+    phase.migrated = True
 
     # ---- best effort from here: the restore itself is finished --------------
     finished = (

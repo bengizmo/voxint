@@ -16,10 +16,12 @@ They reuse the fixtures and helpers of test_backup_restore.py.
 from __future__ import annotations
 
 import errno
+import io
 import os
 import signal
 import struct
 import tarfile
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -42,7 +44,7 @@ from tests.integration.test_backup_restore import (
     seed,
 )
 from voxint.backup.errors import Failed, Refused
-from voxint.backup.run import Interrupted, RestoreResult
+from voxint.backup.run import Interrupted, Reporter, RestoreResult
 
 # The shared fixtures (a migrated template, disposable databases, the client tools).
 pg_bin = base.pg_bin
@@ -358,9 +360,7 @@ def test_lock_timeout_holds_for_the_whole_restore(
         "RAISE EXCEPTION 'lock_timeout is %', current_setting('lock_timeout'); "
         "END IF; END $t$;"
     )
-    fake = _wrapped_pg_restore(
-        tmp_path, pg_bin, f'"$REAL" "$@"; cat <<\'SQL\'\n{check}\nSQL', scan_clean=False
-    )
+    fake = _wrapped_pg_restore(tmp_path, pg_bin, f'"$REAL" "$@"; cat <<\'SQL\'\n{check}\nSQL')
     monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
     do_restore(dst, backup, tmp_path, monkeypatch, replace=True)
     assert fingerprint(dst) == fingerprint(src)
@@ -577,11 +577,249 @@ def test_the_password_never_reaches_a_command_line(
     backup = do_backup(src, tmp_path / "out").path
     # The query form moves to the environment as well.
     u = make_url(dst)
-    query_url = f"postgresql+psycopg://{u.username}@{u.host}:{u.port}/{u.database}?password={password}"
+    query_url = (
+        f"postgresql+psycopg://{u.username}@{u.host}:{u.port}/{u.database}?password={password}"
+    )
     do_restore(query_url, backup, tmp_path, monkeypatch, replace=True)
     recorded = log.read_bytes().split(b"\0")
     tools = {r for r in recorded if r in (b"pg_dump", b"pg_restore", b"psql")}
     assert tools == {b"pg_dump", b"pg_restore", b"psql"}
     assert b"env-ok" in recorded
     assert password.encode() not in log.read_bytes()
+    assert fingerprint(dst) == fingerprint(src)
+
+
+# --------------------------------------------------------------------------- #
+# Round 2 (Kimi C/H2/H3/H4/M, worker H1/M1/L3)
+# --------------------------------------------------------------------------- #
+PWNED = Path("/tmp/voxint-872f-program-ran")
+
+
+@pytest.mark.parametrize(
+    ("make", "message"),
+    [
+        # Kimi C: past the 8 KB the scan keeps, the first word still counts.
+        (lambda sql: sql + b"\n" + b" " * 9000 + b"COMMIT;\nSELECT 1/0;\n", "(COMMIT)"),
+        (
+            lambda sql: (
+                sql
+                + b"\n"
+                + b" " * 9000
+                + f"COPY (SELECT 1) TO PROGRAM 'touch {PWNED}';\n".encode()
+            ),
+            "COPY",
+        ),
+        # Worker H1a: a DO block that runs a program.
+        (
+            lambda sql: (
+                sql
+                + b"\nDO $x$ BEGIN EXECUTE "
+                + f"'COPY (SELECT 1) TO PROGRAM ''touch {PWNED}'''; END $x$;\n".encode()
+            ),
+            "DO command",
+        ),
+    ],
+    ids=["long-commit", "long-copy-program", "do-program"],
+)
+def test_round2_hostile_statements_are_refused(
+    pair: tuple[str, str, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    make: Callable[[bytes], bytes],
+    message: str,
+) -> None:
+    PWNED.unlink(missing_ok=True)
+    _, dst, backup = pair
+    before = fingerprint(dst)
+    hostile = _hostile(backup, tmp_path / "hostile.tar", make)
+    with pytest.raises(Refused) as exc:
+        do_restore(dst, hostile, tmp_path, monkeypatch, replace=True)
+    assert message in str(exc.value)
+    assert fingerprint(dst) == before
+    assert _safety_files(tmp_path) == []
+    assert not PWNED.exists()
+
+
+def test_a_forged_outside_digest_does_not_pass(
+    pair: tuple[str, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pg_bin: str
+) -> None:
+    # Kimi H2 / worker H1b: the dump drops something outside public and resets
+    # the digest it can see. The expected digest is a literal from Python, so
+    # the restore still rolls back. (Replay only: the scan would refuse the
+    # SELECT, and this checks the guard behind it.)
+    from voxint.backup.checks import OUTSIDE_FINGERPRINT_SQL
+
+    _, dst, backup = pair
+    _precious(dst)
+    before = fingerprint(dst)
+    forge = (
+        "DROP TABLE keep_me.precious;\n"
+        f"SELECT pg_catalog.set_config('voxint.restore_outside', {OUTSIDE_FINGERPRINT_SQL}, true);"
+    )
+    script = tmp_path / "forge.sql"
+    script.write_text(forge + "\n")
+    fake = _wrapped_pg_restore(tmp_path, pg_bin, f'"$REAL" "$@"; cat "{script}"')
+    monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
+    with pytest.raises(Failed) as exc:
+        do_restore(dst, backup, tmp_path, monkeypatch, replace=True)
+    assert "outside Voxint's own tables" in str(exc.value)
+    assert _precious_rows(dst) == 1
+    assert fingerprint(dst) == before
+
+
+def test_an_unconfirmed_outcome_before_commit_is_not_called_a_rollback(
+    pair: tuple[str, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pg_bin: str
+) -> None:
+    # Kimi H4: a dump can carry its own COMMIT, so a failure before restore's
+    # COMMIT is "unchanged" only when the server confirms it.
+    _, dst, backup = pair
+    fake = _wrapped_pg_restore(tmp_path, pg_bin, '"$REAL" "$@"; echo "SELECT 1/0;"')
+    monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
+    lookup = FixedLookup("unknown")
+    with pytest.raises(Failed) as exc:
+        do_restore(dst, backup, tmp_path, monkeypatch, replace=True, lookup=lookup)
+    message = str(exc.value)
+    assert lookup.asked
+    assert "cannot tell whether the restore changed anything" in message
+    assert "Do not start Voxint yet" in message
+    assert "unchanged" not in message and "rolled back" not in message
+
+
+class _CountingQueue(base.FakeQueue):
+    def __init__(self, *, fail_purge: bool = False, workers_on_call: int | None = None) -> None:
+        super().__init__()
+        self.fail_purge = fail_purge
+        self.workers_on_call = workers_on_call
+        self.calls = 0
+
+    def running_workers(self) -> list[str]:
+        self.calls += 1
+        return ["celery@voxint"] if self.calls == self.workers_on_call else []
+
+    def purge(self) -> None:
+        if self.fail_purge:
+            raise ConnectionError("redis went away")
+        super().purge()
+
+
+def test_the_queue_is_cleared_only_after_the_commit(
+    pair: tuple[str, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pg_bin: str
+) -> None:
+    # Kimi M: a restore that rolls back must leave the old database's jobs.
+    _, dst, backup = pair
+    fake = _wrapped_pg_restore(tmp_path, pg_bin, '"$REAL" "$@"; echo "SELECT 1/0;"')
+    monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
+    queue = _CountingQueue()
+    with pytest.raises(Failed):
+        do_restore(dst, backup, tmp_path, monkeypatch, replace=True, queue=queue)
+    assert queue.purged == 0
+
+
+def test_a_committed_restore_clears_the_queue(
+    pair: tuple[str, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, dst, backup = pair
+    queue = _CountingQueue()
+    result = do_restore(dst, backup, tmp_path, monkeypatch, replace=True, queue=queue)
+    assert queue.purged == 1 and result.queue_cleared
+
+
+def test_a_failed_purge_after_the_commit_is_a_note(
+    pair: tuple[str, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src, dst, backup = pair
+    result = do_restore(
+        dst, backup, tmp_path, monkeypatch, replace=True, queue=_CountingQueue(fail_purge=True)
+    )
+    assert not result.queue_cleared
+    assert any("could not clear its job queue" in w for w in result.warnings)
+    assert fingerprint(dst) == fingerprint(src)
+    assert revision(dst) == HEAD
+
+
+def test_a_worker_that_starts_during_the_safety_backup_is_caught(
+    pair: tuple[str, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Kimi M: liveness is checked again just before the replay.
+    _, dst, backup = pair
+    before = fingerprint(dst)
+    queue = _CountingQueue(workers_on_call=2)
+    with pytest.raises(Failed) as exc:
+        do_restore(dst, backup, tmp_path, monkeypatch, replace=True, queue=queue)
+    assert "its worker answered" in str(exc.value)
+    assert "The safety backup is" in str(exc.value)
+    assert queue.purged == 0
+    assert fingerprint(dst) == before
+
+
+def test_ctrl_c_after_the_commit_and_before_the_updates_gives_the_update_steps(
+    pair: tuple[str, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Kimi H3: the signal lands in the steps between COMMIT and the database
+    # updates (here, while the queue is cleared). It is held, the operator is
+    # told to wait, and the message gives the update command.
+    src, dst, backup = pair
+
+    class SignalsDuringPurge(_CountingQueue):
+        def purge(self) -> None:
+            os.kill(os.getpid(), signal.SIGINT)
+            super().purge()
+
+    stream = io.StringIO()
+    migrated: list[bool] = []
+    with pytest.raises(Interrupted) as exc:
+        do_restore(
+            dst,
+            backup,
+            tmp_path,
+            monkeypatch,
+            replace=True,
+            queue=SignalsDuringPurge(),
+            reporter=Reporter(stream),
+            migrate=lambda: migrated.append(True),
+        )
+    message = str(exc.value)
+    assert "The backup was restored, but the database updates" in message
+    assert "docker compose run --rm migrate" in message
+    assert "Nothing was changed" not in message and "unchanged" not in message
+    assert "Finishing the restore, please wait" in stream.getvalue()
+    assert migrated == []
+    assert fingerprint(dst) == fingerprint(src)
+
+
+def test_ctrl_c_while_psql_still_builds_indexes_rolls_back(
+    pair: tuple[str, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pg_bin: str
+) -> None:
+    # Worker M1: pg_restore has finished but psql is still running the tail of
+    # the dump (here a 4 s statement). A stop then must roll back, not wait for
+    # the commit.
+    _, dst, backup = pair
+    before = fingerprint(dst)
+    fake = _wrapped_pg_restore(
+        tmp_path,
+        pg_bin,
+        '"$REAL" "$@"; echo "SELECT pg_sleep(4);"; (sleep 1; kill -INT $PPID) >/dev/null 2>&1 &',
+    )
+    monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
+    started = time.monotonic()
+    with pytest.raises(Interrupted) as exc:
+        do_restore(dst, backup, tmp_path, monkeypatch, replace=True)
+    assert "rolled back. Your data is unchanged" in str(exc.value)
+    assert fingerprint(dst) == before
+    assert time.monotonic() - started < 60
+
+
+def test_backup_leaves_out_extensions_voxint_does_not_use(
+    make_db: Callable[[str], str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Worker L3: a backup Voxint wrote must be one it restores.
+    src, dst = make_db("src"), make_db("dst")
+    seed(src, tag="alpha")
+    eng = create_engine(src)
+    with eng.begin() as conn:
+        conn.execute(text("CREATE EXTENSION pg_trgm"))
+    eng.dispose()
+    result = do_backup(src, tmp_path / "out")
+    assert result.left_out_extensions == ("pg_trgm",)
+    do_restore(dst, result.path, tmp_path, monkeypatch)
     assert fingerprint(dst) == fingerprint(src)

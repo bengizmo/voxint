@@ -82,7 +82,8 @@ def test_scan_accepts_what_pg_restore_writes(chunk: int) -> None:
         b"/* a /* nested */ comment; COMMIT; */\n-- COMMIT;\n",
         b"COMMENT ON TABLE public.t IS E'it\\'s; COMMIT;';\n",
         b"CREATE FUNCTION public.f() RETURNS int LANGUAGE sql AS $body$ SELECT 1; $body$;\n",
-        b"SELECT x$y FROM public.t WHERE $1 = 2;\n",
+        b"CREATE VIEW public.v AS SELECT x$y FROM public.t WHERE $1 = 2;\n",
+        b"SELECT pg_catalog.setval('public.s_id_seq', 4, true);\n",
         COPY,
         FOOTER,
         chunk=chunk,
@@ -103,7 +104,9 @@ def test_scan_accepts_what_pg_restore_writes(chunk: int) -> None:
         b"RELEASE SAVEPOINT a;\n",
         b"PREPARE TRANSACTION 'x';\n",
         b"  /* hidden */ COMMIT ;\n",
-        b"SELECT 1; COMMIT;\n",
+        b"CREATE TABLE public.x (a int); COMMIT;\n",
+        b"CREATE TABLE public.x (a int);" + b" " * 9000 + b"\nCOMMIT;\n",
+        b" " * 9000 + b"COMMIT;\n",
     ],
 )
 def test_scan_refuses_transaction_control(statement: bytes) -> None:
@@ -115,7 +118,7 @@ def test_scan_refuses_a_commit_after_a_string_that_ends_early() -> None:
     # Plain strings take '' as the only escape (standard_conforming_strings is
     # on), so the backslash does not hide the quote and COMMIT is top level.
     with pytest.raises(Refused, match="transaction"):
-        _scan(HEADER, b"SELECT 'a\\'; COMMIT; --';\n", FOOTER)
+        _scan(HEADER, b"COMMENT ON TABLE public.t IS 'a\\'; COMMIT; --';\n", FOOTER)
 
 
 @pytest.mark.parametrize(
@@ -141,11 +144,35 @@ def test_scan_refuses_psql_commands(line: bytes) -> None:
         b"COPY public.t (a) TO '/tmp/out';\n",
         b"COPY public.t (a) FROM '/etc/passwd';\n",
         b"COPY public.t (a) FROM stdin; SELECT 1;\n1\n\\.\n",
+        # A statement longer than the text the scan keeps is still checked whole.
+        b" " * 9000 + b"COPY (SELECT 1) TO PROGRAM 'touch /tmp/x';\n",
+        b"COPY public.t (" + b" " * 9000 + b"a) FROM stdin;\n1\n\\.\n",
     ],
 )
 def test_scan_refuses_copy_that_is_not_from_the_dump(statement: bytes) -> None:
     with pytest.raises(Refused, match="COPY"):
         _scan(HEADER, statement, FOOTER)
+
+
+@pytest.mark.parametrize(
+    ("statement", "message"),
+    [
+        (b"DO $$ BEGIN EXECUTE 'COPY (SELECT 1) TO PROGRAM ''id'''; END $$;\n", "DO command"),
+        (b"do $x$ BEGIN NULL; END $x$;\n", "DO command"),
+        (b"CALL public.p();\n", "CALL command"),
+        (b"SELECT pg_catalog.pg_read_file('/etc/passwd');\n", "SELECT command"),
+        (b"SELECT 1;\n", "SELECT command"),
+        (b"CREATE TABLE public.x (a int); /* \x00 */\n", "NUL"),
+        (b"SELECT 1 AS a \x00'\n; COMMIT; --';\n", "NUL"),
+    ],
+)
+def test_scan_refuses_what_pg_dump_never_writes(statement: bytes, message: str) -> None:
+    with pytest.raises(Refused, match=message):
+        _scan(HEADER, statement, FOOTER)
+
+
+def test_scan_allows_escaped_bytes_inside_copy_data() -> None:
+    _scan(HEADER, b"COPY public.t (a) FROM stdin;\nx\\000y\n\\.\n", FOOTER)
 
 
 @pytest.mark.parametrize(
@@ -203,7 +230,7 @@ def test_prelude_and_postlude_carry_the_transaction_guards() -> None:
         embedding_spaces={},
     )
     pre = prelude_sql("n0nce")
-    post = postlude_sql(m, "n0nce")
+    post = postlude_sql(m, "n0nce", "0123abcd")
     assert "set_config('voxint.restore_xact', pg_catalog.pg_current_xact_id()::text, true)" in pre
     assert "voxint-restore-started n0nce" in pre
     assert pre.index("voxint-restore-started") < pre.index("DROP TABLE")
@@ -212,6 +239,10 @@ def test_prelude_and_postlude_carry_the_transaction_guards() -> None:
     assert post.index(GUARD_MARKER) < post.index("voxint-restore-verified")
     # The dump may lower client_min_messages; the marker must still reach psql.
     assert "SET LOCAL client_min_messages = warning" in post
+    # Kimi H2: the expected outside digest is Python's literal, not a setting
+    # the dump could overwrite.
+    assert "IS DISTINCT FROM '0123abcd'" in post
+    assert "voxint.restore_outside" not in pre + post
 
 
 def test_markers_are_safe_inside_sql_strings() -> None:
@@ -437,3 +468,36 @@ def _default_signals() -> Iterator[None]:
     yield
     signal.signal(signal.SIGINT, signal.default_int_handler)
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+
+def test_only_workers_running_voxint_tasks_count() -> None:
+    from voxint.backup.queue import voxint_workers
+
+    replies = {
+        "celery@voxint": ["celery.ping", "voxint.run_pipeline"],
+        "gpu-phase@host": ["voxint.gpu_phase_tick"],
+        "celery@other-app": ["celery.ping", "emails.send"],
+        "celery@empty": [],
+    }
+    assert voxint_workers(replies) == ["celery@voxint", "gpu-phase@host"]
+    assert voxint_workers(None) == []
+
+
+def test_drain_marker_is_a_warning_psql_prints() -> None:
+    from voxint.backup.checks import DRAINED_MARKER, drain_sql
+
+    sql = drain_sql("n0nce")
+    assert f"RAISE WARNING '{DRAINED_MARKER} n0nce'" in sql
+
+
+def test_a_held_signal_says_to_wait_at_once() -> None:
+    from voxint.backup.run import HOLD_MESSAGE, SignalDeferral
+
+    told: list[str] = []
+    deferral = SignalDeferral(on_signal=lambda: told.append(HOLD_MESSAGE))
+    with deferral:
+        os.kill(os.getpid(), signal.SIGINT)
+        os.kill(os.getpid(), signal.SIGTERM)
+    assert deferral.received == signal.SIGINT
+    assert told == [HOLD_MESSAGE]  # once, not per signal
+    assert "please wait" in HOLD_MESSAGE

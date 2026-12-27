@@ -329,6 +329,15 @@ OUTSIDE_MARKER = "voxint-restore: objects outside the Voxint tables changed"
 #: which transaction was its own and whether the final checks passed in it.
 STARTED_MARKER = "voxint-restore-started"
 VERIFIED_MARKER = "voxint-restore-verified"
+#: Printed once psql has run everything the dump sent: restore holds signals
+#: only from then on, while the checks and COMMIT run.
+DRAINED_MARKER = "voxint-restore-drained"
+
+
+def drain_sql(nonce: str) -> str:
+    return f"\nDO $voxint$ BEGIN RAISE WARNING '{DRAINED_MARKER} {nonce}'; END $voxint$;\n"
+
+
 #: How long the restore waits for a lock held by another session before it
 #: gives up and rolls back.
 LOCK_TIMEOUT = "10s"
@@ -393,16 +402,15 @@ def prelude_sql(nonce: str) -> str:
     (``--clean`` alone would leave tables added by newer migrations behind). It
     then checks nothing is left. All of it is undone if the transaction fails.
 
-    First it records this transaction's id and a digest of everything outside
-    ``public`` (both transaction-local, so they vanish if the dump ends the
-    transaction early) and prints the id with ``nonce`` for restore to read.
+    First it records this transaction's id (transaction-local, so it vanishes
+    if the dump ends the transaction early) and prints it with ``nonce`` for
+    restore to read.
     """
     return f"""
 SET LOCAL client_min_messages = warning;
 DO $voxint$
 BEGIN
   PERFORM pg_catalog.set_config('voxint.restore_xact', pg_catalog.pg_current_xact_id()::text, true);
-  PERFORM pg_catalog.set_config('voxint.restore_outside', {OUTSIDE_FINGERPRINT_SQL}, true);
   RAISE WARNING '{STARTED_MARKER} {nonce} %', pg_catalog.pg_current_xact_id();
 END
 $voxint$;
@@ -466,13 +474,23 @@ $voxint$;
 """
 
 
-def postlude_sql(manifest: Manifest, nonce: str) -> str:
+def outside_digest(conn: Connection) -> str:
+    """The digest of everything outside ``public``, read before the replay.
+
+    Restore keeps it in Python and writes it into the postlude as a literal,
+    so nothing the dump runs can change what it is compared with.
+    """
+    return str(conn.execute(text(f"SELECT {OUTSIDE_FINGERPRINT_SQL}")).scalar_one())
+
+
+def postlude_sql(manifest: Manifest, nonce: str, outside: str) -> str:
     """Runs last inside the restore transaction, before COMMIT.
 
     The restored rows must match the counts and revision the manifest recorded
     in the backup's own snapshot; otherwise the whole restore rolls back. It
     first checks it still runs in the prelude's transaction and that nothing
-    outside ``public`` changed, and last prints the transaction id with
+    outside ``public`` changed (``outside`` is :func:`outside_digest`, read by
+    restore before the replay), and last prints the transaction id with
     ``nonce``: restore reads that as proof the checks passed in its own
     transaction, with only COMMIT left.
     """
@@ -496,8 +514,7 @@ BEGIN
      IS DISTINCT FROM pg_catalog.pg_current_xact_id()::text THEN
     RAISE EXCEPTION '{GUARD_MARKER}';
   END IF;
-  IF {OUTSIDE_FINGERPRINT_SQL} IS DISTINCT FROM current_setting('voxint.restore_outside', true)
-  THEN
+  IF {OUTSIDE_FINGERPRINT_SQL} IS DISTINCT FROM {_literal(outside)} THEN
     RAISE EXCEPTION '{OUTSIDE_MARKER}';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.alembic_version

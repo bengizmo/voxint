@@ -148,7 +148,7 @@ def require_tools(names: tuple[str, ...], server_major: int) -> dict[str, Tool]:
             need = f"{major}.{floor}" if floor is not None else "17.6"
             raise Refused(
                 f"The Postgres tool {name} here is version {major}.{minor}. Restoring needs "
-                f"version {need} or newer, which blocks commands hidden in a backup file. "
+                f"version {need} or newer, which refuses psql commands in a backup file. "
                 f"Update the Postgres client tools, then try again."
             )
         found[name] = Tool(name=name, path=path, major=major, minor=minor)

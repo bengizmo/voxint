@@ -91,3 +91,16 @@ def test_settings_shows_every_kind_when_unknown() -> None:
     assert settings_commands("unknown") == (DOCKER, NATIVE, SOURCE)
     assert settings_commands("docker") == (DOCKER,)
     assert settings_commands("native") == (NATIVE,)
+
+
+def test_restore_knows_voxints_workers_by_their_task_names() -> None:
+    # Restore refuses while a worker running a voxint.* task is up. Every task
+    # Voxint's worker registers must carry the prefix, or a worker running
+    # only unprefixed tasks would go unseen.
+    from voxint.backup.queue import VOXINT_TASK_PREFIX
+    from voxint.worker.app import app
+
+    app.loader.import_default_modules()
+    own = [t for t in app.tasks if not t.startswith("celery.")]
+    assert own, "the worker app registered no tasks"
+    assert all(t.startswith(VOXINT_TASK_PREFIX) for t in own), own
