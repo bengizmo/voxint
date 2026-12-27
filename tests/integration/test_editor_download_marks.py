@@ -900,3 +900,25 @@ def test_the_raw_reading_view_shows_marked_words(
     assert "asically" in body
     assert ("Um" in body) is (not fillers)
     assert "Words you left out" not in response.text
+
+
+def test_the_reading_view_stale_note_points_to_the_editor(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """The reading view has no Clear button, so its stale note sends the
+    operator to the editor; the editor keeps its own wording."""
+    with session_factory() as session:
+        media_id, run_id = _fitting_and_stale(session)
+    client = _client(session_factory)
+    read = " ".join(_menu(_read(client, run_id)).split())
+    assert (
+        "1 word you marked no longer matches its line, so it is left in."
+        f' <a href="/media/{media_id}/editor?run={run_id}">Open the editor</a>,'
+        " press Clear on that line, then mark the word again."
+    ) in read
+    editor = " ".join(_menu(_editor(client, media_id)).split())
+    assert (
+        "1 word you marked no longer matches its line, so it is left in."
+        " Press Clear on that line, then mark the word again."
+    ) in editor
+    assert "Open the editor" not in editor
