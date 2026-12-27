@@ -249,7 +249,7 @@ def voided_auto_enroll_exists(
     retry fails on it (ConflictingReplayError, or a replay of the voided row).
     A restart from transcription voids every ruling in place on the same run
     (``_void_run_decisions``), and re-diarization can reuse the label names.
-    Until the key is reworked (follow-up to issue #880, number pending), the
+    Until the key is reworked (see issue #881), the
     backfill and :func:`auto_enroll_run` leave these labels alone, as they
     effectively did before #880, instead of failing on them on every pass.
     """
