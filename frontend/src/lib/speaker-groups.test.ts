@@ -4,6 +4,7 @@ import type { LabelStateShape } from "./speaker-bands";
 import {
   groupSpeakers,
   labelLineName,
+  lineMenuGroups,
   numberedChoices,
   rosterIdForShownName,
   speakerGroupsKey,
@@ -245,5 +246,47 @@ describe("numberedChoices (#880)", () => {
     expect(numberedChoices(groups).map((s) => s.id)).toEqual(["a", "voice:S1", "b"]);
     expect(unnamedVoiceName(groups, "voice:S1")).toBe("Voice 2");
     expect(unnamedVoiceName(undefined, "voice:S9")).toBe("S9");
+  });
+});
+
+describe("lineMenuGroups (#880 review H1)", () => {
+  const roster = [{ id: "ada", displayName: "Ada" }, { id: "blair", displayName: "Blair" }];
+  const voices = [
+    state({ label: "S1", displayName: "S1" }),
+    state({ label: "S0", displayName: "S0" }),
+    state({ label: "S2", displayName: "S2", resolution: "human_exclude" }),
+  ];
+  const lines = [
+    { label: "S0", speaker: "S0", wordRangeSpeakerId: null, segmentSpeakerId: null },
+    { label: "S1", speaker: "S1", wordRangeSpeakerId: null, segmentSpeakerId: null },
+  ];
+  const ids = (groups: ReturnType<typeof lineMenuGroups>) => groups.map((g) => [g.heading, g.speakers.map((s) => s.id)]);
+
+  it("lists this recording's voices by first appearance, then the roster", () => {
+    expect(ids(lineMenuGroups(roster, voices, lines))).toEqual([
+      ["In this recording", ["voice:S0", "voice:S1"]],
+      ["Named people", ["ada", "blair"]],
+    ]);
+  });
+
+  it("keeps everyone in place when a line gets its own speaker", () => {
+    const after = [{ ...lines[0], speaker: "Blair", segmentSpeakerId: "blair" }, lines[1]];
+    expect(ids(lineMenuGroups(roster, voices, after))).toEqual(ids(lineMenuGroups(roster, voices, lines)));
+  });
+
+  it("puts a voice's new name in the voice's own place", () => {
+    const named = [{ ...voices[0], resolution: "human_assign", speakerId: "cy", speakerName: "Cy" }, voices[1], voices[2]];
+    expect(ids(lineMenuGroups([...roster, { id: "cy", displayName: "Cy" }], named, lines))).toEqual([
+      ["In this recording", ["voice:S0", "cy"]],
+      ["Named people", ["ada", "blair"]],
+    ]);
+  });
+
+  it("hides a voice the server says has no voice sample, and roster placeholders", () => {
+    const withProblem = [{ ...voices[0], sampleProblem: "too_short" }, voices[1]];
+    expect(ids(lineMenuGroups([...roster, { id: "v7", displayName: "Voice 7", placeholder: true }], withProblem, lines))).toEqual([
+      ["In this recording", ["voice:S0"]],
+      ["Named people", ["ada", "blair"]],
+    ]);
   });
 });

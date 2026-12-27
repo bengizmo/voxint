@@ -138,9 +138,15 @@ def describe_name_owner(owner: Speaker) -> str:
     """
     name = owner.display_name
     if owner.deleted_at is not None:
-        return f"speaker {name!r} is archived — restore it instead of re-creating it"
+        return (
+            f"{name} is archived. Restore them on the Speakers page if this is them, "
+            "or choose another name."
+        )
     if owner.merged_into_id is not None:
-        return f"speaker {name!r} was merged — use the merge target instead"
+        return (
+            f"{name} was merged into another person. Choose that person instead, "
+            "or choose another name."
+        )
     return f"speaker {name!r} already exists"
 
 

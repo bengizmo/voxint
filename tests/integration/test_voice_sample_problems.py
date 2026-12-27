@@ -52,6 +52,13 @@ def test_each_voice_without_a_sample_gets_its_real_reason(
         _skipped(s, run, 6, "OTHER", "something else")
         # Sampled, but every turn overlaps someone else past the 20% gate.
         add_turn(s, run, 7, "OVER", duration=8.0, overlap_seconds=4.0)
+        # Mixed causes (review L1): one turn too short, the sampled one
+        # overlapped. Neither one-cause sentence is true, so no_sample.
+        _skipped(s, run, 10, "MIXED", "too_short")
+        add_turn(s, run, 11, "MIXED", duration=8.0, overlap_seconds=4.0)
+        # Sampled in two embedding spaces: matching drops the voice.
+        add_turn(s, run, 12, "SPACES", vector=unit(5))
+        add_turn(s, run, 13, "SPACES", vector=unit(6), space="other-space")
         # Sampled within the gate, but the two vectors cancel to zero.
         add_turn(s, run, 8, "ZERO", vector=unit(3))
         add_turn(s, run, 9, "ZERO", vector=[-v for v in unit(3)])
@@ -64,6 +71,8 @@ def test_each_voice_without_a_sample_gets_its_real_reason(
             "OTHER": "no_sample",
             "OVER": "overlapped",
             "ZERO": "unusable",
+            "MIXED": "no_sample",
+            "SPACES": "unusable",
         }
         # The same set enrollment refuses, voice by voice.
         for label in ["OK", *problems]:
@@ -152,3 +161,29 @@ def test_a_voice_with_a_sample_has_no_problem(session_factory: sessionmaker[Sess
         s.flush()
         assert voice_sample_problems(s, run, GATES) == {}
         s.rollback()
+
+
+def test_an_archived_name_is_refused_in_plain_words(
+    client: TestClient,  # noqa: F811
+    session_factory: sessionmaker[Session],
+) -> None:
+    # Review point (b): the card showed "speaker 'Maria Chen' is archived —
+    # restore it instead of re-creating it".
+    import datetime as dt
+
+    with session_factory() as s:
+        run = make_completed_run(s)
+        add_turn(s, run, 0, "SPEAKER_00")
+        s.add(Speaker(display_name="Maria Chen", deleted_at=dt.datetime.now(dt.UTC)))
+        s.commit()
+    token = claim_token(client, run)
+    resp = client.post(
+        f"/review/{run}/labels/SPEAKER_00/name",
+        data=_form(token, display_name="Maria Chen"),
+        headers=JSON,
+    )
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == (
+        "Maria Chen is archived. Restore them on the Speakers page if this is them, "
+        "or choose another name."
+    )

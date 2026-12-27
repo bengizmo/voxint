@@ -37,7 +37,9 @@ describe("noSampleNote (#880)", () => {
     expect(noSampleNote("noisy", true)).toBe(
       "Every turn of this voice has too much background noise to take a voice sample from. This voice can't be saved as a new person, so choose someone already named, or choose Can't tell.",
     );
-    expect(noSampleNote("noisy", false)).toMatch(/so choose Can't tell for now\.$/);
+    expect(noSampleNote("noisy", false)).toMatch(
+      /can't be saved as a new person\. Choose Can't tell, or name another voice first and then choose that person here\.$/,
+    );
   });
   it("words an unknown code as having no sample", () => {
     expect(noSampleNote("future_code", true)).toMatch(/^Voxint has no voice sample of this voice\. /);

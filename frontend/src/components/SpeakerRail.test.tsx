@@ -842,7 +842,7 @@ describe("a voice with no voice sample (#880)", () => {
   it("drops the picker when nobody is named yet", () => {
     setupNoSample("no_samples_in_recording", []);
     expect(screen.getByText(
-      "Voxint took no voice samples from this recording. This voice can't be saved as a new person, so choose Can't tell for now.",
+      "Voxint took no voice samples from this recording. This voice can't be saved as a new person. Choose Can't tell, or name another voice first and then choose that person here.",
     )).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Choose who this voice is (Voice 1)" })).toBeNull();
   });
@@ -857,4 +857,16 @@ it("lays the merge voices out one per row, checkbox first (#880)", () => {
     expect(row.firstElementChild).toBe(box);
     expect(row.style.display).toBe("flex");
   }
+});
+
+it("leaves focus alone after a mouse decision (#880 review L5)", async () => {
+  const ruled = labels.map((s, i) => (i === 0 ? { ...s, resolution: "human_unknown" } : s));
+  vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({ ...data, labels: ruled }));
+  setup();
+  const cantTell = screen.getAllByRole("button", { name: "Can't tell" })[0];
+  fireEvent.pointerDown(cantTell);
+  fireEvent.click(cantTell);
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
+  await act(async () => {});
+  expect(document.activeElement).toBe(document.body);
 });

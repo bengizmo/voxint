@@ -40,6 +40,13 @@ export function PiecePicker({ seg, speakers, groups, busy, onReassign, onNameVoi
     }
   }, [naming]);
 
+  // Named or ruled meanwhile: the voice is no longer a choice (review M1).
+  useEffect(() => {
+    if (naming && !groups?.some((g) => g.speakers.some((s) => s.id === `voice:${naming.label}`))) {
+      setNaming(null);
+    }
+  }, [naming, groups]);
+
   const choose = (id: string) => {
     const label = unnamedVoiceLabel(id);
     if (label == null) {

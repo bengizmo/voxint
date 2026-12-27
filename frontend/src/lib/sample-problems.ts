@@ -53,5 +53,5 @@ export function noSampleNote(code: string, someoneNamed: boolean): string {
   const reason = SAMPLE_PROBLEM_TEXT[code] ?? SAMPLE_PROBLEM_TEXT.no_sample;
   return someoneNamed
     ? `${reason} This voice can't be saved as a new person, so choose someone already named, or choose Can't tell.`
-    : `${reason} This voice can't be saved as a new person, so choose Can't tell for now.`;
+    : `${reason} This voice can't be saved as a new person. Choose Can't tell, or name another voice first and then choose that person here.`;
 }

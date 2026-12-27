@@ -2342,3 +2342,119 @@ describe("the whole-line menu lists this recording's unnamed voices (#880)", () 
     expect(screen.queryByRole("option", { name: 'Create "Mara"' })).toBeNull();
   });
 });
+
+describe("the 1-9 keys keep their person across lines (#880 review H1)", () => {
+  // The e2e seed's shape: three unnamed voices, Ada and Blair on the roster.
+  const voice = (label: string, n: number) => ({
+    ...defaultLabelStates[0], label, displayName: label, paletteIndex: n,
+    resolution: "unresolved", speakerId: null, speakerName: null, sampleProblem: null,
+  });
+  const states = [voice("S0", 0), voice("S1", 1), voice("S2", 2)];
+  const lines = ["S0", "S1", "S2", "S0"].map((label, index) => ({
+    ...segments[0], start: index, end: index + 1, label, speaker: label,
+    segmentId: `seg-${index}`, sourceSegmentId: `seg-${index}`, text: `Text ${index}`,
+  }));
+  function relabelled(index: number) {
+    return lines.map((line, i) =>
+      i <= index ? { ...line, speaker: "Blair", segmentSpeakerId: "blair" } : line,
+    );
+  }
+
+  it("gives the next line to the same person when the same key is pressed", async () => {
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio" segments={lines}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 4 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim" claimCsrf="claim-csrf"
+      initialProgress={{ verified: 0, total: 4 }}
+      speakers={[{ id: "ada", displayName: "Ada" }, { id: "blair", displayName: "Blair" }]}
+      labelStates={states}
+    />);
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce({ json: async () => ({ segments: relabelled(0), progress: { verified: 0, total: 4 } }) } as unknown as Response)
+      .mockResolvedValueOnce({ json: async () => ({ segments: relabelled(1), progress: { verified: 0, total: 4 } }) } as unknown as Response);
+    fireEvent.keyDown(window, { key: "5" });
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(1));
+    expect(body(0).get("speaker_id")).toBe("blair");
+    fireEvent.keyDown(window, { key: "j" });
+    fireEvent.keyDown(window, { key: "5" });
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+    expect(body(1).get("speaker_id")).toBe("blair");
+    // The menu still shows Blair as 5.
+    fireEvent.click(screen.getByRole("button", { name: "Assign a speaker to this whole line" }));
+    expect(screen.getByRole("option", { name: "5. Blair" })).toBeTruthy();
+  });
+
+  it("closes the name box when the voice is named elsewhere (review M1)", async () => {
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio" segments={lines}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 4 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim" claimCsrf="claim-csrf"
+      initialProgress={{ verified: 0, total: 4 }}
+      speakers={[{ id: "ada", displayName: "Ada" }]}
+      labelStates={states}
+    />);
+    fireEvent.keyDown(window, { key: "2" });
+    expect(await screen.findByLabelText("Name S1 to give it this line")).toBeTruthy();
+    act(() => rail.onLabelsChanged?.({
+      labels: [states[0], { ...states[1], resolution: "human_unknown" }, states[2]],
+      segments: lines, progress: { verified: 0, total: 4 },
+    }));
+    await waitFor(() => expect(screen.queryByLabelText("Name S1 to give it this line")).toBeNull());
+  });
+
+  it("gives the line to its own voice's new name when the line has a speaker of its own (review L2)", async () => {
+    const overridden = lines.map((line, i) => (i === 0 ? { ...line, speaker: "Ada", segmentSpeakerId: "ada" } : line));
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio" segments={overridden}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 4 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim" claimCsrf="claim-csrf"
+      initialProgress={{ verified: 0, total: 4 }}
+      speakers={[{ id: "ada", displayName: "Ada" }]}
+      labelStates={states}
+    />);
+    fireEvent.keyDown(window, { key: "1" });
+    const box = await screen.findByLabelText("Name S0 to give it this line");
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(planResponse({ label: "S0", name: "Cy" }))
+      .mockResolvedValueOnce({
+        json: async () => ({
+          labels: [{ ...states[0], resolution: "human_assign", speakerId: "cy", speakerName: "Cy", displayName: "Cy" }, states[1], states[2]],
+          segments: overridden, progress: { verified: 0, total: 4 },
+          speakers: [{ id: "ada", displayName: "Ada" }, { id: "cy", displayName: "Cy" }],
+        }),
+      } as unknown as Response)
+      .mockResolvedValueOnce({ json: async () => ({ segments: overridden, progress: { verified: 0, total: 4 } }) } as unknown as Response);
+    fireEvent.change(box, { target: { value: "Cy" } });
+    fireEvent.click(screen.getByRole("button", { name: "Name and give this line" }));
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(3));
+    expect(String(vi.mocked(apiFetch).mock.calls[2][0])).toBe("/review/run/segments/seg-0/relabel");
+    expect(body(2).get("speaker_id")).toBe("cy");
+  });
+
+  it("says so when the popover's second write fails after naming (review L2)", async () => {
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio" segments={lines}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 4 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim" claimCsrf="claim-csrf"
+      initialProgress={{ verified: 0, total: 4 }}
+      speakers={[{ id: "ada", displayName: "Ada" }]}
+      labelStates={states}
+    />);
+    fireEvent.click(screen.getByRole("button", { name: "Speaker 0: S0" }));
+    fireEvent.click(screen.getByRole("radio", { name: /All lines/ }));
+    fireEvent.click(screen.getByRole("option", { name: "S1 (no name yet)" }));
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(planResponse({ label: "S1", name: "Cy" }))
+      .mockResolvedValueOnce({
+        json: async () => ({
+          labels: [states[0], { ...states[1], resolution: "human_assign", speakerId: "cy", speakerName: "Cy", displayName: "Cy" }, states[2]],
+          segments: lines, progress: { verified: 0, total: 4 },
+        }),
+      } as unknown as Response)
+      .mockRejectedValueOnce(new ApiError(409, "this voice changed since"));
+    fireEvent.change(screen.getByLabelText("Name S1 to give it all lines with this voice"), { target: { value: "Cy" } });
+    fireEvent.click(screen.getByRole("button", { name: "Name and give these lines" }));
+    expect(await screen.findByText(/this voice changed since/)).toBeTruthy();
+    expect(screen.queryByText(/Assigned \d+ lines? to Cy/)).toBeNull();
+  });
+});

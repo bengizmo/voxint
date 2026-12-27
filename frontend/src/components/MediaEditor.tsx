@@ -52,7 +52,7 @@ import {
   speakerGroupsKey,
   unnamedVoiceLabel,
   unnamedVoiceName,
-  withUnnamedVoices,
+  lineMenuGroups,
 } from "../lib/speaker-groups";
 import { canSaveAsNewPerson } from "../lib/sample-problems";
 import { useAnnotations } from "./AnnotationLayer";
@@ -650,7 +650,9 @@ export function MediaEditor({
   // The line, piece and popover menus also list this recording's unnamed
   // voices, which they name before giving them the line or piece (#872,
   // #880). Same identity rule as above.
-  const freshPieceGroups = withUnnamedVoices(speakerGroups, labelStates);
+  // Grouped by voice, never by a line's own speaker, so the 1-9 numbers
+  // hold across line writes (review H1).
+  const freshPieceGroups = lineMenuGroups(speakers, labelStates, segments);
   const pieceGroupsKey = speakerGroupsKey(freshPieceGroups);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const pieceGroups = useMemo(() => freshPieceGroups, [pieceGroupsKey]);
@@ -1590,6 +1592,13 @@ export function MediaEditor({
   useEffect(() => {
     setLineNaming((open) => (open && open.line.sourceSegmentId !== currentLineId ? null : open));
   }, [currentLineId]);
+  // A voice named or ruled elsewhere (its rail card, another tab) is no
+  // longer a choice: its name box closes rather than re-rule it (review M1).
+  useEffect(() => {
+    setLineNaming((open) =>
+      open && !lineChoices.some((choice) => choice.id === `voice:${open.label}`) ? null : open,
+    );
+  }, [lineChoices]);
   const lineMenuRef = useRef<HTMLDivElement>(null);
   const refocusLineMenuRef = useRef(false);
   const closeLineNaming = useCallback(() => {

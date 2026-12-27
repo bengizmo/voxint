@@ -233,6 +233,16 @@ export function SpeakerAssignPopover({
     };
   }, [onClose, anchorRect]);
 
+  // The voice being named was named or ruled meanwhile: drop its box
+  // (review M1).
+  useEffect(() => {
+    if (!namingVoice) return;
+    const listed = speakerGroups?.some((group) =>
+      group.speakers.some((s) => s.id === `voice:${namingVoice.label}`),
+    );
+    if (!listed) setNamingVoice(null);
+  }, [namingVoice, speakerGroups]);
+
   useEffect(() => {
     if (renaming) {
       renameRef.current?.focus();

@@ -1926,16 +1926,21 @@ which takes precedence over the label. A piece's speaker is always a roster
 identity, so the console also lists this recording's unresolved voices in the
 piece's picker ("Voice 2 (no name yet)"), except a voice whose `sampleProblem`
 is set: it has no voice sample to save, so naming would be refused. The whole
-line's **Assign speaker** picker and the line popover list the same voices, and
-the `1`-`9` keys pick that picker's rows in the order it shows them. Each label
+line's **Assign speaker** picker and the line popover list the same voices
+(`lineMenuGroups`): one row per voice, in first-appearance order, showing the
+person it resolves to or the unnamed voice, then the rest of the roster.
+Membership ignores per-line overrides, so a line write never renumbers the
+rows, and the `1`-`9` keys pick that picker's rows in the order it shows them. Each label
 state carries `sampleProblem` (#880), computed by
 `voxint.speakers.sample_problems.voice_sample_problems` with the enrollment's
 own test (eligible turns, then a non-zero centroid): `too_short`, `noisy`,
 `short_or_noisy` (every turn skipped by the embedder for that reason),
-`overlapped` (every embedded turn over the overlap gate),
-`no_samples_in_recording` (no turn in the run has an embedding),
-`no_sample`, or `unusable` (a zero centroid or mixed embedding spaces); null
-means the voice can be saved. The matcher's ineligible reasons (`no_roster`,
+`overlapped` (every turn embedded, each over the overlap gate), `no_sample`
+(a mix of causes, or a skip reason this version doesn't know), `unusable` (a
+zero centroid or mixed embedding spaces), or `no_samples_in_recording` (no
+turn in the run embedded, with unknown skip reasons: only seeded data, since
+`diarize_embed` embeds every turn and the titanet client accepts only
+`too_short` and `low_snr`); null means the voice can be saved. The matcher's ineligible reasons (`no_roster`,
 `too_few_turns`, `too_little_speech`) are its own gates and do not block naming.
 A payload without `sampleProblem` falls back to `matchReason`
 `no_eligible_turns` or `degenerate_centroid`. Choosing one names the voice through

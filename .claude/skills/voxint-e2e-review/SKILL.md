@@ -235,8 +235,11 @@ the rail mounts as `[aria-label="Speaker rail"]`. Assert, in order:
   choose someone already named, or choose Can't tell."), its picker reads
   **Choose who this is…** (button **Choose who this voice is (S2)**), and
   typing a name that is not on the roster offers **no** `Create "<name>"` row
-  and fires no `/name` POST. To exercise a refusal inside a card, type the name
-  of an archived roster speaker on a voice that has a sample: the refusal shows
+  and fires no `/name` POST. To exercise a refusal inside a card you need a
+  voice that has a sample, which the stock seeds lack: give one label's
+  `diarization_turns` rows an embedding (and `embedding_space`, clearing
+  `skip_reason`) with SQL, archive a roster speaker, then type that speaker's
+  name on that voice's card: the refusal shows
   as a `[role="alert"]` inside that card, and the picker starts over with focus on it. The
   integration tests own enrollment itself.
 - **Finish line.** `Can't tell` on S2 → summary "Every voice has a ruling." and

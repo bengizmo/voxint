@@ -17,11 +17,16 @@ same words, pinned by ``tests/contracts/test_sample_problem_copy.py``):
 - ``too_short``: every turn was too short for the voice model to sample.
 - ``noisy``: every turn had too much background noise to sample.
 - ``short_or_noisy``: every turn was one or the other.
-- ``overlapped``: every sampled turn overlaps someone else's speech past the
-  matching gate, so no clean sample is left.
-- ``no_samples_in_recording``: no turn in the whole recording was sampled
-  (voice matching did not run, or skipped everything for another reason).
-- ``no_sample``: this voice has no sample for another reason.
+- ``overlapped``: every turn was sampled, and every one overlaps someone
+  else's speech past the matching gate, so no clean sample is left.
+- ``no_samples_in_recording``: no turn in the whole recording was sampled, and
+  this voice's turns carry a skip reason the embedder never sends. The
+  pipeline always embeds every turn (``diarize_embed``) and the titanet
+  client accepts only ``too_short`` and ``low_snr``, so a real run gets one of
+  the codes above instead; this one covers seeded or hand-made data, such as
+  the browser lane's seeds.
+- ``no_sample``: this voice has no sample for a mix of reasons, or for a skip
+  reason this version doesn't know.
 - ``unusable``: the samples exist but cancel out (a zero centroid), or mix
   two embedding spaces.
 """
@@ -130,7 +135,14 @@ def voice_sample_problems(
         if embedded[label] > 0:
             # Sampled turns exist but none passed: the overlap gate, or
             # vectors that cancel out or mix spaces.
-            problems[label] = "overlapped" if clean[label] == 0 else "unusable"
+            if clean[label] > 0:
+                problems[label] = "unusable"
+            elif skips[label]:
+                # Some turns skipped, the sampled ones overlapped: neither
+                # one-cause sentence is true (review L1).
+                problems[label] = "no_sample"
+            else:
+                problems[label] = "overlapped"
             continue
         reasons = skips[label]
         if reasons == {_SKIP_TOO_SHORT}:

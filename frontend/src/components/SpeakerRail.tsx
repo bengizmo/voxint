@@ -1003,6 +1003,8 @@ export function SpeakerRail({
   // focus then goes to the next voice instead of the page (#880 item 14).
   const refocusAfterRef = useRef<{ index: number } | null>(null);
   const summaryRef = useRef<HTMLParagraphElement>(null);
+  // Whether the last action in the rail came from a pointer, not a key.
+  const pointerActionRef = useRef(false);
   const [reviewMode, setReviewMode] = useState<boolean>(false);
   const [reviewIndex, setReviewIndex] = useState<number>(0);
   const [reviewComplete, setReviewComplete] = useState<boolean>(false);
@@ -1047,6 +1049,10 @@ export function SpeakerRail({
   // card), for the focus move after the write.
   const markRefocus = useCallback(
     (label: string) => {
+      // A mouse or touch decision leaves focus where the browser put it:
+      // Safari focuses no button on click, and moving focus would scroll
+      // the rail under the pointer (review L5).
+      if (pointerActionRef.current) return;
       const index = partition(labelStates, lineOwners).needsYou.findIndex((s) => s.label === label);
       refocusAfterRef.current = { index: Math.max(0, index) };
     },
@@ -1230,7 +1236,17 @@ export function SpeakerRail({
   const enrollFromRow: Enroll = (label, name) => enroll(label, name);
 
   return (
-    <div className="lib-sidebar" role="complementary" aria-label="Speaker rail">
+    <div
+      className="lib-sidebar"
+      role="complementary"
+      aria-label="Speaker rail"
+      onPointerDown={() => {
+        pointerActionRef.current = true;
+      }}
+      onKeyDown={() => {
+        pointerActionRef.current = false;
+      }}
+    >
       <p className="rail-summary" aria-live="polite" ref={summaryRef} tabIndex={-1}>
         {summary(groups, coverage(labelStates))}
       </p>

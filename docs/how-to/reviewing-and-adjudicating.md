@@ -203,9 +203,10 @@ The pickers that name a voice or a line split choices into two groups:
 
 - **In this recording** lists the people this transcript already shows. In
   the **Assign speaker** menu for a whole line, the menu that opens from a
-  line's speaker name, and the menu on a piece of a split line, it also lists
-  this recording's voices that have no name yet, such as "Voice 2 (no name
-  yet)".
+  line's speaker name, and the menu on a piece of a split line, it lists one
+  row per voice in this recording instead: the person the voice is, or the
+  voice itself while it has no name, such as "Voice 2 (no name yet)". Someone
+  you gave only a single line or piece to stays under **Named people** there.
 - **Named people** lists everyone else on your roster that has a name.
 
 Voices Voxint saved automatically from other recordings and that still have a
@@ -213,7 +214,10 @@ placeholder name such as "Voice 7" are left out, so a "Voice 2" in the list is
 never confused with this recording's Voice 2. Type one's exact name to find it
 anyway; it then appears under **Other recordings**. The **Assign speaker** picker under
 the edit box numbers its first nine choices, in the order it lists them, and
-the **1**–**9** keys pick by those numbers.
+the **1**–**9** keys pick by those numbers. Its **In this recording** group
+follows the recording's voices in the order they first speak, so giving a
+line to someone doesn't change the numbers. They change only when you rule on
+a voice, and the menu shows the new numbers.
 
 Open **Why this match?** (or **Why no match?** on a card with no candidate) for
 the reason in plain words, for example "When this recording was processed,

@@ -62,18 +62,22 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   then gives it the line, or every line of the voice when the menu's scope is
   "All lines with this voice". The `1`-`9` keys now pick the menu's rows in
   the order it lists them, and the menu shows each row's number; the
-  shortcut sheet says so.
+  shortcut sheet says so. The order follows the recording's voices, in the
+  order they first speak, then everyone else on your roster, so giving a line
+  to someone never changes which key picks them.
 - **Naming refusals show in the voice card, and say the real reason** (#880).
   A refused name used to leave the card stuck on Create "Name", with the
   message at the foot of the rail, often off screen. The message now shows
   inside that card, and the picker starts over. Voxint now says up front when
   it has no voice sample of a voice, and why, instead of offering Create and
   then refusing it: for example "Every turn of this voice is too short to take
-  a voice sample from." The old refusal, "too little clear speech", read as
-  false for a voice with 45 seconds of speech whose recording had no voice
-  samples at all; the refusal now names that cause. Each voice in the editor's
-  data carries the reason as a `sampleProblem` code, and a naming refusal
-  carries it as `reason`. The merge tool's preview now runs the same check as
+  a voice sample from." The old refusal said "too little clear speech" for
+  every cause; it now names the real one (turns too short, too noisy, or
+  overlapping someone else's speech). Each voice in the editor's data carries
+  the reason as a `sampleProblem` code, and a naming refusal carries it as
+  `reason`. A name that belongs to an archived or merged person is refused in
+  plain words too: "Maria Chen is archived. Restore them on the Speakers page
+  if this is them, or choose another name." The merge tool's preview now runs the same check as
   the merge, so a merge into a new name that would be refused says so in the
   merge box before Confirm, in plain words, instead of "none of the selected
   labels have speaker audio to create a new identity from".

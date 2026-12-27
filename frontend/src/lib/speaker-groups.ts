@@ -200,10 +200,62 @@ export function withUnnamedVoices<S extends PickerSpeaker>(
 }
 
 /**
+ * The groups for the menus that give a line or a piece a speaker: the line's
+ * "Assign speaker" menu (numbered for the 1-9 keys), the line popover and the
+ * split-piece picker (#880). Unlike groupSpeakers, membership depends on the
+ * voices alone, never on a line's own speaker, so giving a line to someone
+ * moves no one and a number keeps naming the same person (review H1).
+ *
+ * "In this recording" has one row per voice, in the order the voices first
+ * speak (voices with no line after, in label order): the person a voice
+ * resolves to, or the voice itself as "Voice 2 (no name yet)" while it waits
+ * for a ruling and has a voice sample (withUnnamedVoices' rule). Naming a
+ * voice keeps its row in place. "Named people" is the rest of the roster in
+ * roster order, placeholders left out. A voice ruled "not a person" or
+ * "can't tell" has no row.
+ */
+export function lineMenuGroups<S extends PickerSpeaker>(
+  speakers: readonly S[],
+  labelStates: readonly LabelStateShape[],
+  segments: readonly { label: string | null }[],
+): SpeakerGroup<S | PickerSpeaker>[] {
+  const first = new Map<string, number>();
+  segments.forEach((segment, index) => {
+    if (segment.label != null && !first.has(segment.label)) first.set(segment.label, index);
+  });
+  const ordered = [...labelStates].sort((a, b) => {
+    const fa = first.get(a.label) ?? Number.POSITIVE_INFINITY;
+    const fb = first.get(b.label) ?? Number.POSITIVE_INFINITY;
+    return fa - fb || a.label.localeCompare(b.label);
+  });
+  const byId = new Map(speakers.map((speaker) => [speaker.id, speaker]));
+  const seen = new Set<string>();
+  const here: (S | PickerSpeaker)[] = [];
+  for (const state of ordered) {
+    if (state.speakerId != null && NAMED_RESOLUTIONS.has(state.resolution)) {
+      const speaker = byId.get(state.speakerId);
+      if (speaker && !seen.has(speaker.id)) {
+        seen.add(speaker.id);
+        here.push(speaker);
+      }
+    } else if (state.resolution === "unresolved" && state.speakerId == null && sampleProblemOf(state) == null) {
+      here.push({ id: `${UNNAMED_VOICE_PREFIX}${state.label}`, displayName: `${state.displayName} (no name yet)` });
+    }
+  }
+  const named = speakers.filter((speaker) => !seen.has(speaker.id) && !speaker.placeholder);
+  return [
+    { heading: "In this recording", speakers: here },
+    { heading: "Named people", speakers: named },
+  ].filter((group) => group.speakers.length > 0);
+}
+
+/**
  * The line menu's choices in the order it lists them (#880): the `1`-`9`
- * keys pick the first nine, and the menu shows each one's number. The order
- * is the same on every line of the recording, so a number names the same
- * choice until a voice is named or ruled.
+ * keys pick the first nine, and the menu shows each one's number. With
+ * lineMenuGroups the order is the same on every line and survives line-level
+ * writes; only a voice-level ruling (a voice ruled out, or given to someone
+ * listed under "Named people") changes it, and the menu shows the new
+ * numbers.
  */
 export function numberedChoices<S extends PickerSpeaker>(
   groups: readonly SpeakerGroup<S>[],
