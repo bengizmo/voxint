@@ -13,3 +13,25 @@ export function withEnrolledName(
   const speakerName = stored ?? typed.trim();
   return speakerName ? { ...data, undo: { ...data.undo, speakerName } } : data;
 }
+
+// Say what a voice decision did on its undo payload (#880), so the toast reads
+// "Voice 2 is now Priya." rather than a bare "Decision applied." The person's
+// name comes from the server's label state after the decision.
+export function withDecisionSummary(
+  data: LabelsResult,
+  label: string,
+  action: string,
+  voice: string,
+): LabelsResult {
+  if (data.undo?.kind !== "decide") return data;
+  let summary: string | null = null;
+  if (action === "assign") {
+    const name = data.labels.find((l) => l.label === label)?.speakerName;
+    summary = name ? `${voice} is now ${name}.` : null;
+  } else if (action === "exclude") {
+    summary = `Marked ${voice} as not a person.`;
+  } else if (action === "unknown") {
+    summary = `Noted that you can't tell who ${voice} is.`;
+  }
+  return summary ? { ...data, undo: { ...data.undo, summary } } : data;
+}

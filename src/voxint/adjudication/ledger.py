@@ -12,7 +12,11 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from voxint.adjudication.splits import word_count
+from voxint.adjudication.splits import (
+    UNSPLITTABLE_NO_TIMINGS,
+    unsplittable_reason,
+    word_count,
+)
 from voxint.db.models import AdjudicationDecision, Decision, TranscriptSegment
 from voxint.idempotency import savepoint_adopt_or_conflict
 
@@ -252,10 +256,7 @@ def _validate_word_range(
         return
     count = word_count(parent)
     if count is None:
-        raise WordRangeError(
-            "segment has no derivable words to range-scope "
-            "(no aligned word timings, or its text was enhanced)"
-        )
+        raise WordRangeError(unsplittable_reason(parent) or UNSPLITTABLE_NO_TIMINGS)
     if end_word_index > count:
         raise WordRangeError(
             f"word-range end {end_word_index} exceeds the segment's {count} words"

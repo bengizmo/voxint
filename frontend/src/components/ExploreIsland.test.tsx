@@ -87,3 +87,19 @@ it("keeps a space before ordinary words after the hit on the phone card (#880)",
   render(<ExploreIsland {...props} />);
   expect(screen.getByTestId("kwic-card-quote").textContent).toBe("and then um we went");
 });
+
+it("uses the singular for one in a stat tile (#880)", () => {
+  render(
+    <ExploreIsland
+      {...props}
+      query=""
+      rows={[]}
+      total={0}
+      stats={{ total_segments: 1, total_runs: 1, total_speakers: 1, total_hours: 1 }}
+    />,
+  );
+  expect(screen.getByText("recording")).toBeTruthy();
+  expect(screen.getByText("line")).toBeTruthy();
+  expect(screen.getByText("speaker")).toBeTruthy();
+  expect(screen.queryByText("recordings")).toBeNull();
+});

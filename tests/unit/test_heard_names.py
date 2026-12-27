@@ -351,3 +351,15 @@ FOLD_CASES = Path(__file__).resolve().parents[2] / "frontend/src/lib/name-fold-c
 def test_fold_name_matches_the_shared_corpus(case: dict[str, str]) -> None:
     # The same file pins the console's foldName (heard-name.test.ts).
     assert fold_name(case["input"]) == case["folded"]
+
+
+def test_language_set_for_a_recording_needs_no_detection_score() -> None:
+    """#880: the tutorial sample's English is set, not detected; the rule takes
+    it as known, and only English."""
+    from voxint.adjudication.heard_names import language_allows
+
+    assert language_allows("en", None, known=True)
+    assert not language_allows("fr", None, known=True)
+    assert not language_allows("en", None)
+    assert not language_allows("en", 0.5)
+    assert language_allows("en", 0.9)
