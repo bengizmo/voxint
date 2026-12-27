@@ -305,6 +305,11 @@ function SaveButton({
   );
 }
 
+// A stat tile's number and its noun, singular for exactly one (#880).
+export function countTileParts(count: number, one: string, many: string): [string, string] {
+  return [integerFormatter.format(count), count === 1 ? one : many];
+}
+
 export function ExploreIsland({
   rows,
   total,
@@ -321,9 +326,9 @@ export function ExploreIsland({
   const terms = termStats ?? [];
   const tags = tagStats ?? [];
   const statTiles = [
-    [integerFormatter.format(stats.total_segments), "lines"],
-    [integerFormatter.format(stats.total_runs), "recordings"],
-    [integerFormatter.format(stats.total_speakers), "speakers"],
+    countTileParts(stats.total_segments, "line", "lines"),
+    countTileParts(stats.total_runs, "recording", "recordings"),
+    countTileParts(stats.total_speakers, "speaker", "speakers"),
     audioTileParts(stats.total_hours * 3600),
   ];
   const [savedSet, setSavedSet] = useState<Set<string>>(() => new Set());

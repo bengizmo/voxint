@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest";
+
+import type { LabelsResult } from "../components/SpeakerRail";
+import { withDecisionSummary } from "./enroll-undo";
+
+function result(undo: LabelsResult["undo"], speakerName: string | null = null): LabelsResult {
+  return {
+    labels: [{ label: "SPEAKER_01", speakerName } as LabelsResult["labels"][number]],
+    progress: { verified: 0, total: 1 },
+    undo,
+  } as LabelsResult;
+}
+
+const decide = { kind: "decide" as const, decisionId: "d1", expiresAt: "2030-01-01T00:00:00Z" };
+
+describe("withDecisionSummary (#880)", () => {
+  it("names the person a voice was assigned to", () => {
+    const out = withDecisionSummary(result(decide, "Priya"), "SPEAKER_01", "assign", "Voice 2");
+    expect(out.undo).toMatchObject({ summary: "Voice 2 is now Priya." });
+  });
+
+  it("says what Not a person and Can't tell did", () => {
+    expect(withDecisionSummary(result(decide), "SPEAKER_01", "exclude", "Voice 2").undo)
+      .toMatchObject({ summary: "Marked Voice 2 as not a person." });
+    expect(withDecisionSummary(result(decide), "SPEAKER_01", "unknown", "Voice 2").undo)
+      .toMatchObject({ summary: "Noted that you can't tell who Voice 2 is." });
+  });
+
+  it("leaves the payload alone when it can't say what happened", () => {
+    const noName = result(decide, null);
+    expect(withDecisionSummary(noName, "SPEAKER_01", "assign", "Voice 2")).toBe(noName);
+    const other = result({ kind: "relabel", decisionId: "d1", expiresAt: decide.expiresAt });
+    expect(withDecisionSummary(other, "SPEAKER_01", "exclude", "Voice 2")).toBe(other);
+  });
+});

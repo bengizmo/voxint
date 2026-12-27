@@ -9,9 +9,11 @@
 {% if tutorial_done %}
 <section class="tutorial-banner" role="note" aria-label="Tutorial complete">
   <h2>You finished the tutorial 🎉</h2>
-  <p>You have completed one full run end to end: submit, attribute the voices,
-     check the words, then export. When you are ready, submit your own audio or
-     video and do the same with real speakers.</p>
+  {#- #880: say what was actually done, never claim a full run. #}
+  {% if tutorial_summary %}<p>{{ tutorial_summary.text }}</p>{% endif %}
+  <p>You have seen each step of a review: naming the voices, checking the words,
+     and exporting. When you are ready, submit your own audio or video and do the
+     same with real speakers.</p>
   <div class="tutorial-actions">
     <a href="/media?add=upload">Submit your own media →</a>
   </div>

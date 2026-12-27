@@ -541,7 +541,7 @@ const TranscriptRow = memo(function TranscriptRow({
       {uncertain && (
         <span
           className="tp-uncertain-chip"
-          title="Low ASR confidence — uncertain, not necessarily wrong"
+          title="The transcriber was not sure of these words. They may still be right."
         >
           uncertain
         </span>

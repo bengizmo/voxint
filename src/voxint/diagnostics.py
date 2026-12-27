@@ -241,6 +241,10 @@ def check_voice_embedding_spaces(
 
 
 GPU_SHARING_CHECK = "gpu sharing"
+# Added to the GPU sharing detail while the phase row is fresh but the GPU
+# sharing task has never checked the language model: the row came from the
+# migration, and the task has not ticked yet (#880 browser F2).
+GPU_SHARING_STARTING_NOTE = "the GPU sharing task has not checked in yet"
 _MODEL_SERVICE_CHECKS = frozenset({"transcription", "diarization", "speaker embedding"})
 # Only the operator's own endpoint: the other service on a shared GPU is a
 # host LLM server reached through LLM_BASE_URL. The bundled model is a Voxint
@@ -321,6 +325,8 @@ def check_gpu_phase(
     )
     summary = readiness_summary(snapshot, tick_seconds=tick_seconds, now=now)
     parts = [summary + since if ready else summary]
+    if not ready and snapshot.llm_checked_at is None:
+        parts.append(GPU_SHARING_STARTING_NOTE)
     if snapshot.operator_request is not None:
         parts.append(_REQUEST_TEXT[snapshot.operator_request])
     if snapshot.failures and snapshot.retry_after is not None:

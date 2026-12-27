@@ -64,7 +64,12 @@ from voxint.adjudication.attribution import (
     winning_attribution,
 )
 from voxint.adjudication.resolver import LabelState, Resolution, label_states
-from voxint.adjudication.splits import WordToken, reconcatenates, validated_words
+from voxint.adjudication.splits import (
+    WordToken,
+    reconcatenates,
+    trace_has_entries,
+    validated_words,
+)
 from voxint.adjudication.transcript import (
     TimedWord,
     TranscriptLine,
@@ -417,15 +422,60 @@ def word_unit_times(emission: Emission) -> dict[tuple[int, int], tuple[float, fl
     }
 
 
+# Why a line's words can't take clean-up marks, in the console's words (#880).
+# Marks sit on the words as first heard, so a line whose shown text no longer
+# lines up with them is refused, and the reason names who changed the text.
+UNMARKABLE_NO_TIMINGS = (
+    "This line has no recorded word timings, so its words can't be marked. "
+    "You can still edit or verify the line."
+)
+UNMARKABLE_EDITED = (
+    "You changed the words in this line. Clean-up marks sit on the words as they "
+    "were first heard, so they can't be placed on your edited text. You can still "
+    "edit or verify the line."
+)
+UNMARKABLE_CORRECTED = (
+    "A correction rule changed this line's words automatically, so its words "
+    "can't be marked. You can still edit or verify the line."
+)
+UNMARKABLE_MISALIGNED = (
+    "This line's word timings don't match its text, so its words can't be marked. "
+    "You can still edit or verify the line."
+)
+UNMARKABLE_PIECE = (
+    "Voxint can't line this piece's words up with the recording, so they can't be "
+    "marked. You can still verify the line or change the piece's speaker."
+)
+UNMARKABLE_REWORDED = (
+    "Voxint reworded this line after transcription, so its words no longer line "
+    "up with the recording and can't be marked. You can still edit or verify the line."
+)
+
+
+def _unmarkable_reason(emission: Emission, text: TranscriptText) -> str:
+    """Who changed a line's shown text away from its recorded words: the
+    operator's edit, a correction rule, or Voxint's own rewording."""
+    if emission.child is not None:
+        # A split piece whose stored word range no longer fits its line: a data
+        # fault, never the operator's edit or a rewording (#880 review L6).
+        return UNMARKABLE_PIECE
+    if text is TranscriptText.RAW:
+        return UNMARKABLE_MISALIGNED
+    review = emission.review
+    edited = review is not None and review.corrected_text is not None
+    if text is TranscriptText.CORRECTED and edited:
+        return UNMARKABLE_EDITED
+    if trace_has_entries(emission.seg.correction_trace):
+        return UNMARKABLE_CORRECTED
+    return UNMARKABLE_REWORDED
+
+
 def emission_anchors(emission: Emission, *, text: TranscriptText) -> EmissionAnchors:
     """Mirror projection provenance, with offsets in the whole shown emission."""
     selected = selected_text(emission, text)
     words = validated_words(emission.seg, min_words=1)
-    no_timings = "This line has no recorded word timings, so its words cannot be marked."
-    changed = (
-        "Clean-up marks need the text to match the recorded words. "
-        "This line's text was changed too much."
-    )
+    no_timings = UNMARKABLE_NO_TIMINGS
+    changed = _unmarkable_reason(emission, text)
     if (
         emission.child is not None or emission.seg_override is not None
         or emission.range_override is not None

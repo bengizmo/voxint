@@ -4,7 +4,7 @@ import { isStackedEditor } from "../lib/stacked-layout";
 import { ApiError, apiFetch } from "../lib/api-client";
 import type { WordMarkUndo } from "../lib/word-marks";
 import type { WriteGuard } from "../lib/editor-mutations";
-import { withEnrolledName } from "../lib/enroll-undo";
+import { withDecisionSummary, withEnrolledName } from "../lib/enroll-undo";
 import {
   mergeRenameCopy,
   type MergeUndo,
@@ -53,7 +53,8 @@ export type UndoPayload =
   | { kind: "enroll"; decisionId: string; expiresAt: string; speakerName?: string }
   | NameUndo
   | MergeUndo
-  | { kind: "decide"; decisionId: string; expiresAt: string }
+  // summary is filled in client-side (#880): what the decision did.
+  | { kind: "decide"; decisionId: string; expiresAt: string; summary?: string }
   | { kind: "relabel"; decisionId: string; expiresAt: string }
   // A fresh split (issue #833): undo joins the line back while its revision
   // still matches.
@@ -1082,7 +1083,9 @@ export function SpeakerRail({
             body: new URLSearchParams(body).toString(),
           },
         );
-        const data = (await res.json()) as LabelsResult;
+        const data = withDecisionSummary(
+          (await res.json()) as LabelsResult, label, action, humanizeLabel(label),
+        );
         markRefocus(label);
         adoptResult(data);
         if (action === "assign" && speakerId) {

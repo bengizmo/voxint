@@ -104,3 +104,17 @@ def test_check_words_says_split_and_clean_up_need_real_word_timings() -> None:
     body = STEP_COPY[TutorialStep.CHECK_WORDS].body
     assert "Split and Clean up need word timings from a real transcription" in body
     assert "own recordings" in body
+
+
+def test_attribute_step_names_the_buttons_on_screen() -> None:
+    """#880: step 2 teaches with the voice cards' own button names, not
+    engineering words for them."""
+    body = STEP_COPY[TutorialStep.ADJUDICATE].body
+    for button in ("It's Priya", "Name this voice\u2026", "Not a person", "Can't tell"):
+        assert button in body
+    for jargon in ("grounded", "enroll", "excluded", "speaker rail"):
+        assert jargon not in body
+
+
+def test_done_copy_never_claims_a_full_run() -> None:
+    assert "completed one full run" not in STEP_COPY[TutorialStep.DONE].body

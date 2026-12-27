@@ -126,7 +126,7 @@ and web research is off. Restore the speaker from the
 <div class="oc-stat-tiles">
   <div class="oc-stat-tile">
     <div class="tile-value">{{ aggregate.files }}</div>
-    <div class="tile-label">RECORDINGS</div>
+    <div class="tile-label">{{ "RECORDING" if aggregate.files == 1 else "RECORDINGS" }}</div>
   </div>
   <div class="oc-stat-tile">
     <div class="tile-value">{{ format_duration(aggregate.seconds) }}</div>
@@ -134,7 +134,7 @@ and web research is off. Restore the speaker from the
   </div>
   <div class="oc-stat-tile">
     <div class="tile-value">{{ aggregate.segments }}</div>
-    <div class="tile-label">SEGMENTS</div>
+    <div class="tile-label">{{ "LINE" if aggregate.segments == 1 else "LINES" }}</div>
   </div>
   <div class="oc-stat-tile">
     <div class="tile-value">
@@ -146,7 +146,7 @@ and web research is off. Restore the speaker from the
         {%- else -%}–{%- endif -%}
       {%- else -%}–{%- endif -%}
     </div>
-    <div class="tile-label">AVG MATCH</div>
+    <div class="tile-label" title="The closest match between this person's saved voice and any one recording they are in">BEST VOICE MATCH</div>
   </div>
   <div class="oc-stat-tile">
     <div class="tile-value">{% if aggregate.first_seen %}{{ aggregate.first_seen.strftime("%b %d") }}{% else %}–{% endif %}</div>
@@ -178,8 +178,8 @@ and web research is off. Restore the speaker from the
       <span>RECORDING</span>
       <span>FOLDER</span>
       <span class="num">SPOKE</span>
-      <span class="num">SEGMENTS</span>
-      <span class="num">MATCH</span>
+      <span class="num">LINES</span>
+      <span class="num">VOICE MATCH</span>
       <span></span>
     </div>
     {% for a in aggregate.appearances %}

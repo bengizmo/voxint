@@ -25,6 +25,7 @@ from voxint.adjudication.voice_names import (
 from voxint.app_settings import get_app_settings, resolve_effective_enrichment_names_enabled
 from voxint.config import Settings
 from voxint.db.models import PipelineRun, Speaker, TranscriptSegment
+from voxint.tutorial.seed import language_set_for_sample
 
 # Why a suggestion shows its line but no button:
 # - name_taken: an active person already has the name; the picker names them.
@@ -107,7 +108,10 @@ def heard_name_payloads(
     payload). Naming a placeholder renames it in place through the shared
     naming path, which asks the operator to confirm first.
     """
-    if not language_allows(run.detected_language, run.detected_language_probability):
+    # The tutorial sample's language is set, not detected (#880): it has no
+    # detection score, so the rule takes it as known English.
+    known = language_set_for_sample(session, run)
+    if not language_allows(run.detected_language, run.detected_language_probability, known=known):
         return {}
     machine = [
         s
@@ -131,6 +135,7 @@ def heard_name_payloads(
         heard_lines(session, run.id, lines, states, names),
         language=run.detected_language,
         language_probability=run.detected_language_probability,
+        language_known=known,
     )
     found = {label: heard for label, heard in found.items() if label in unresolved}
     if not found:

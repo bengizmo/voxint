@@ -482,8 +482,12 @@ transcript or the exports, and it can miss some skipped speech.</p>
    framing: it is not a calibrated confidence and says nothing about a recording
    that switches languages mid-way. #}
 <section class="card">
-<h2>Detected language</h2>
-{% if run.detected_language %}
+<h2>{{ "Language" if language_set_for_sample else "Detected language" }}</h2>
+{% if run.detected_language and language_set_for_sample %}
+<p><strong>{{ language_label(run.detected_language) }}</strong></p>
+<p class="oc-muted">This sample recording is marked as {{ language_label(run.detected_language) }}.
+Voxint did not detect its language, so there is no detection score.</p>
+{% elif run.detected_language %}
 <p><strong>{{ language_label(run.detected_language) }}</strong></p>
 {% if run.detected_language_probability is not none %}
 <p class="oc-muted">Language detection confidence:

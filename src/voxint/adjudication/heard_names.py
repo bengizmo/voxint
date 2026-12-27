@@ -209,13 +209,20 @@ def fold_name(name: str) -> str:
     return " ".join(text.split()).casefold()
 
 
-def language_allows(language: str | None, probability: float | None) -> bool:
-    """Whether the run's detected language lets the English rule run."""
-    return (
-        language == HEARD_NAME_LANGUAGE
-        and probability is not None
-        and probability >= MIN_LANGUAGE_PROBABILITY
-    )
+def language_allows(
+    language: str | None, probability: float | None, *, known: bool = False
+) -> bool:
+    """Whether the run's language lets the English rule run.
+
+    ``known`` marks a language set for the recording rather than detected (the
+    bundled tutorial sample, #880): it carries no detection score, so the
+    probability bar does not apply to it.
+    """
+    if language != HEARD_NAME_LANGUAGE:
+        return False
+    if known:
+        return True
+    return probability is not None and probability >= MIN_LANGUAGE_PROBABILITY
 
 
 def _mixed_case(texts: Iterable[str]) -> bool:
@@ -394,13 +401,14 @@ def heard_names(
     *,
     language: str | None,
     language_probability: float | None,
+    language_known: bool = False,
 ) -> dict[str, HeardName]:
     """At most one suggested name per voice, keyed by diarization label.
 
     Every voice's lines are read, ruled or not, so a name claimed by two voices
     is caught; the caller decides which voices may show a suggestion.
     """
-    if not language_allows(language, language_probability):
+    if not language_allows(language, language_probability, known=language_known):
         return {}
     if not _mixed_case(line.text for line in lines):
         return {}

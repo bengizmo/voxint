@@ -873,8 +873,8 @@ flow that genuinely blocks downstream processing; nothing enters it today.)
   without a nonce. This operator `corrected_text` is distinct from a **domain
   pack's** automatic corrections (#82): those are deterministic literal
   substitutions the pipeline applies, recorded per segment in `correction_trace`
-  (above) and surfaced separately in the console as "corrected by domain pack"
-  (#83); an operator edit *supersedes* that marker for the segment. See
+  (above) and surfaced separately in the console as "auto-corrected"
+  (#83, renamed in #880); an operator edit *supersedes* that marker for the segment. See
   [domain-packs.md](domain-packs.md).
 - **Auth**: dual-mode, controlled by `VOXINT_MULTI_USER`. In single-operator
   mode (the default): HTTP Basic (constant-time compare) on every route but
