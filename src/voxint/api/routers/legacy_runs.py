@@ -180,10 +180,16 @@ from voxint.enrichment.translations import (
     translation_texts,
 )
 from voxint.export import MEDIA_TYPES, format_clock, transcript_payload
-from voxint.export.filler_lists import FillerListError
+from voxint.export.filler_lists import NO_FILLER_LIST, FillerListError
 from voxint.export.fillers import UnplaceableWordMarkError
 from voxint.export.reading import layout_turns
-from voxint.export.service import WordMarkPlacementError, parse_filter_value, recording_name
+from voxint.export.service import (
+    WordMarkPlacementError,
+    omit_marks,
+    omits_in_turns,
+    parse_filter_value,
+    recording_name,
+)
 from voxint.export.turn_filters import apply_turn_filters
 from voxint.gpu_phase.dispatch import open_lanes, redispatch_queued_runs
 from voxint.gpu_phase.state import gpu_lane_demand, post_lane_queued, queued_llm_jobs
@@ -1372,12 +1378,14 @@ def read_filter_note(
         )
         if active
     ]
-    note = f"Left out {' and '.join(parts)}." if parts else ""
+    # #880: the Omit marks apply with the filters off too, so the note may
+    # start with them.
+    sentences = [f"Left out {' and '.join(parts)}."] if parts else []
     if omitted:
-        note += f" Words you left out: {omitted}."
+        sentences.append(f"Words you left out: {omitted}.")
     if kept:
-        note += f" Fillers you kept: {kept}."
-    return note + " The saved transcript is unchanged." if note else None
+        sentences.append(f"Fillers you kept: {kept}.")
+    return " ".join([*sentences, "The saved transcript is unchanged."]) if sentences else None
 
 
 @core_router.get("/runs/{run_id}/transcript")
@@ -1439,11 +1447,22 @@ def run_transcript(
                 turns if variant is TranscriptText.CORRECTED
                 else project_turns(emissions, spans, states, text=TranscriptText.CORRECTED)
             )
-            filtered = apply_turn_filters(
-                turns,
-                fillers=filler_list, drop_repeats=drop_repeats,
-                marks=effective_marks(session, run_id) if filler_list is not None else None,
-            )
+            # #880: the page always leaves out the words marked Omit, as the
+            # reviewed downloads in its menu do. With the filler switch on,
+            # the filler pass applies every mark (a Keep overrides the list)
+            # and refuses one it cannot place; with it off, the Omit marks
+            # alone apply and one the shown text cannot place is skipped.
+            if filler_list is not None:
+                filtered = apply_turn_filters(
+                    turns, fillers=filler_list, drop_repeats=drop_repeats,
+                    marks=effective_marks(session, run_id),
+                )
+            else:
+                omits = omits_in_turns(turns, omit_marks(session, run_id))
+                filtered = apply_turn_filters(
+                    turns, fillers=NO_FILLER_LIST if omits else None,
+                    drop_repeats=drop_repeats, marks=omits or None,
+                )
         except UnplaceableWordMarkError as exc:
             detail = str(WordMarkPlacementError(session, exc))
             raise HTTPException(status_code=409, detail=detail) from exc
@@ -1472,7 +1491,9 @@ def run_transcript(
                 "run": run,
                 # The recording's name, as the Markdown export's title reads it.
                 "recording_title": recording_name(run),
-                "menu_facts": export_menu_facts(session, run, emissions, corrected_turns),
+                "menu_facts": export_menu_facts(
+                    session, run, emissions, corrected_turns, count_marks=True,
+                ),
                 "lines": None,
                 "read": True,
                 "read_rows": read_rows,

@@ -157,7 +157,7 @@ it("preserves astral text, overlapping highlights and nested selection offsets",
   expect(wrapper.textContent).toBe(text);
   const nested = wrapper.querySelector(".wm-removed mark.hl-1")!;
   expect(nested.textContent).toBe("m");
-  expect(nested.parentElement?.title).toBe("removed by filler clean-up");
+  expect(nested.parentElement?.title).toBe("filler word, kept in downloads unless you turn on Remove filler words");
   const range = document.createRange();
   range.setStart(nested.firstChild!, 0);
   range.setEnd(nested.firstChild!, 1);
@@ -252,7 +252,7 @@ it("consumes word focus once per entry/cursor request even when units remount", 
     ] }]]),
   };
   const view = render(<TranscriptPlayer {...props} cleanupIndex={0} />);
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "um: removed by filler clean-up" }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "um: filler word, kept in downloads unless you turn on Remove filler words" }));
   const hello = screen.getByRole("button", { name: "hello" });
   act(() => hello.focus());
   view.rerender(<TranscriptPlayer {...props} wordMarks={new Map(props.wordMarks)} cleanupIndex={0} />);
@@ -265,7 +265,7 @@ it("consumes word focus once per entry/cursor request even when units remount", 
   // Leaving and entering is a new deliberate request.
   view.rerender(<TranscriptPlayer {...props} cleanupFocusKey={null} cleanupIndex={null} />);
   view.rerender(<TranscriptPlayer {...props} cleanupIndex={0} />);
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "um: removed by filler clean-up" }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "um: filler word, kept in downloads unless you turn on Remove filler words" }));
 });
 
 // UX audit P11: a verified line carries a labelled check; an unverified one

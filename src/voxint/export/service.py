@@ -17,6 +17,7 @@ from voxint.adjudication.transcript import (
 )
 from voxint.adjudication.turns import (
     SegmentTurnSlice,
+    SpeakerTurn,
     WordMarkKey,
     attributed_turns,
     emission_anchors,
@@ -172,6 +173,23 @@ def omit_marks(session: Session, run_id: uuid.UUID) -> dict[WordMarkKey, Literal
     """
     return {key: "omit" for key, action in effective_marks(session, run_id).items()
             if action == "omit"}
+
+
+def omits_in_turns(
+    turns: Sequence[SpeakerTurn], omits: Mapping[WordMarkKey, Literal["omit"]],
+) -> dict[WordMarkKey, Literal["omit"]]:
+    """The Omit marks these turns' pieces can place; ``marks=apply`` skips the rest.
+
+    The reading view's on-screen text uses the same rule (#880), so a mark the
+    shown text can no longer place leaves its word in, as the downloads do.
+    """
+    if not omits:
+        return {}
+    in_pieces = {
+        (anchor.segment_id, anchor.token_start, anchor.token_end)
+        for turn in turns for piece in turn.pieces for anchor in piece.anchors
+    }
+    return {key: action for key, action in omits.items() if key in in_pieces}
 
 
 def placed_keys(emissions: Sequence[Emission], text: TranscriptText) -> set[WordMarkKey]:
@@ -499,11 +517,7 @@ def render_run_transcript_report(
                 turns = translated_turns(session, run_id, translated_texts)
             except ValueError as exc:
                 raise TranslationMismatchError from exc
-        in_pieces = {
-            (anchor.segment_id, anchor.token_start, anchor.token_end)
-            for turn in turns for piece in turn.pieces for anchor in piece.anchors
-        } if marked else set()
-        omits = {key: action for key, action in marked.items() if key in in_pieces}
+        omits = omits_in_turns(turns, marked)
         try:
             filtered = apply_turn_filters(
                 turns,

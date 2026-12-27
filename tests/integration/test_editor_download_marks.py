@@ -8,6 +8,7 @@ parameter every export is byte-identical to before, on the console, the public
 API and the CLI.
 """
 
+import re
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -332,7 +333,7 @@ def test_the_editor_menu_links_honour_the_marks_and_say_so(
     client = _client(session_factory)
     html = _editor(client, media_id)
     menu = _menu(html)
-    assert "Downloads leave out 1 word you marked." in menu
+    assert "Reviewed downloads leave out 1 word you marked." in menu
     links = [link.replace("&amp;", "&") for link in _menu_links(html)]
     for fmt, query in MENU_TEXT_LINKS:
         href = f"/review/{run_id}/export.{fmt}?{query}&marks=apply"
@@ -352,7 +353,7 @@ def test_the_menu_counts_every_marked_word(session_factory: sessionmaker[Session
         mark(session, run_id, second, 0, WordMarkAction.OMIT)
         mark(session, run_id, first, 0, WordMarkAction.KEEP)
     menu = _menu(_editor(_client(session_factory), media_id))
-    assert "Downloads leave out 2 words you marked." in menu
+    assert "Reviewed downloads leave out 2 words you marked." in menu
 
 
 def test_no_marks_means_no_note_and_the_same_files(
@@ -383,15 +384,149 @@ def test_no_marks_means_no_note_and_the_same_files(
     assert "basically" not in later.text
 
 
-def test_the_reading_view_menu_is_unchanged(session_factory: sessionmaker[Session]) -> None:
-    """The reading view has its own "Remove filler words" switch, which applies
-    the marks with the filler list; its menu keeps following that switch."""
+def test_the_reading_view_menu_links_honour_the_marks_and_say_so(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """#880: the reading view's reviewed downloads leave out the Omit marks too,
+    as the editor's do; the raw links and RTTM stay verbatim."""
+    with session_factory() as session:
+        _media, run_id, (first, _second) = _seed(session)
+        mark(session, run_id, first, 1, WordMarkAction.OMIT)
+    client = _client(session_factory)
+    html = _read(client, run_id)
+    assert "Reviewed downloads leave out 1 word you marked." in _menu(html)
+    links = [link.replace("&amp;", "&") for link in _menu_links(html)]
+    for fmt, query in MENU_TEXT_LINKS:
+        href = f"/review/{run_id}/export.{fmt}?{query}&marks=apply"
+        assert href in links, href
+        response = client.get(href)
+        assert response.status_code == 200 and "basically" not in response.text
+    assert f"/review/{run_id}/export.rttm" in links
+    assert not [link for link in links if "text=raw" in link and "marks=" in link]
+
+
+def test_the_reading_view_leaves_out_omit_marks_with_fillers_shown(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """#880: the page text always applies the Omit marks; a filler stays
+    until "Remove filler words" is on."""
     with session_factory() as session:
         _media, run_id, (first, _second) = _seed(session)
         mark(session, run_id, first, 1, WordMarkAction.OMIT)
     html = _read(_client(session_factory), run_id)
-    assert "you marked" not in _menu(html)
-    assert not [link for link in _menu_links(html) if "marks=" in link]
+    body = html.split('<div class="read-mode">', 1)[1]
+    assert "basically" not in body
+    assert "Um, we start now." in body
+    assert "Words you left out: 1. The saved transcript is unchanged." in html
+
+
+def test_the_reading_view_with_fillers_on_still_applies_every_mark(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """With the filler switch on, a Keep overrides the list, as before."""
+    with session_factory() as session:
+        _media, run_id, (first, _second) = _seed(session)
+        mark(session, run_id, first, 1, WordMarkAction.OMIT)
+    client = _client(session_factory)
+    url = f"/runs/{run_id}/transcript?read=1&text=corrected&timestamps=false&fillers=drop"
+    body = client.get(url).text.split('<div class="read-mode">', 1)[1]
+    assert "basically" not in body and "Um" not in body
+    with session_factory() as session:
+        mark(session, run_id, first, 0, WordMarkAction.KEEP)
+    body = client.get(url).text.split('<div class="read-mode">', 1)[1]
+    assert "Um, we start now." in body
+
+
+def test_the_reading_view_skips_a_stale_mark_with_fillers_shown(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """A mark the shown text cannot place leaves its word in, as ``marks=apply``
+    does, rather than refusing the page."""
+    with session_factory() as session:
+        _media, run_id = _fitting_and_stale(session)
+    html = _read(_client(session_factory), run_id)
+    body = " ".join(html.split('<div class="read-mode">', 1)[1].split())
+    assert "basically" not in body
+    assert STALE_SECOND in body
+
+
+def test_the_reading_view_without_marks_is_unchanged(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        _media, run_id, _ids = _seed(session)
+    html = _read(_client(session_factory), run_id)
+    assert FIRST in html and "Words you left out" not in html
+    assert "Reviewed downloads leave out" not in html
+
+
+def test_the_reading_view_menu_mirrors_the_page_filler_toggle(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """One filler control per page (#880): the menu says what the page's toggle
+    does and links to the same flip; it renders no checkbox of its own."""
+    with session_factory() as session:
+        _media, run_id, _ids = _seed(session)
+    client = _client(session_factory)
+    base = f"/runs/{run_id}/transcript?text=corrected&read=1&timestamps=false"
+    off = _menu(client.get(base).text)
+    assert "Filler words stay on this page and in every file." in off
+    assert f'href="{base.replace("&", "&amp;")}&amp;fillers=drop">Remove filler words</a>' in off
+    on = _menu(client.get(base + "&fillers=drop").text)
+    assert "The timed .txt, subtitles and data files keep them." in on
+    assert f'href="{base.replace("&", "&amp;")}">Show filler words</a>' in on
+    for menu in (off, on):
+        assert 'type="checkbox"' not in menu and "data-filler-link" not in menu
+
+
+def test_the_editor_filler_switch_is_inert_without_javascript(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """#880: the switch renders hidden and disabled (the island reveals it), off,
+    and marks exactly the reviewed reading .txt, both Markdown copies and
+    "Read on screen" as the links it rewrites."""
+    with session_factory() as session:
+        media_id, run_id, _ids = _seed(session)
+    menu = _menu(_editor(_client(session_factory), media_id))
+    assert '<div class="export-fillers text-sm" id="export-fillers" hidden>' in menu
+    assert '<input type="checkbox" id="export-fillers-switch" disabled>' in menu
+    assert "fillers=drop" not in menu
+    marked = sorted(
+        link.replace("&amp;", "&")
+        for link in re.findall(r'<a href="([^"]+)"[^>]*\bdata-filler-link\b', menu)
+    )
+    assert marked == sorted([
+        f"/runs/{run_id}/transcript?read=1&timestamps=false",
+        f"/review/{run_id}/export.txt?text=corrected&style=reading&marks=apply",
+        f"/review/{run_id}/export.md?text=corrected&timestamps=false&marks=apply",
+        f"/review/{run_id}/export.md?text=corrected&marks=apply",
+    ])
+    # Each one the switch can produce downloads, with fillers gone.
+    client = _client(session_factory)
+    for link in (link for link in marked if link.startswith("/review/")):
+        response = client.get(link + "&fillers=drop")
+        assert response.status_code == 200 and "Um" not in response.text, link
+        assert "no%20fillers" in response.headers["content-disposition"]
+
+
+@pytest.mark.parametrize(("fmt", "query", "name"), [
+    ("txt", "text=corrected&style=reading", "Morning show - reading.txt"),
+    ("txt", "text=corrected&style=reading&fillers=drop", "Morning show - reading, no fillers.txt"),
+    ("md", "text=corrected&timestamps=false&fillers=drop", "Morning show - reading, no fillers.md"),
+    ("md", "text=corrected&fillers=drop&marks=apply", "Morning show - timed, no fillers.md"),
+    ("txt", "text=raw&style=reading&fillers=drop", "Morning show - reading, no fillers (raw).txt"),
+    ("srt", "text=corrected&marks=apply", "Morning show.srt"),
+])
+def test_a_copy_without_fillers_has_its_own_file_name(
+    session_factory: sessionmaker[Session], fmt: str, query: str, name: str,
+) -> None:
+    from urllib.parse import quote
+
+    with session_factory() as session:
+        _media, run_id, _ids = _seed(session)
+    response = _client(session_factory).get(f"/review/{run_id}/export.{fmt}?{query}")
+    assert response.status_code == 200
+    assert response.headers["content-disposition"].endswith("''" + quote(name, safe=""))
 
 
 def test_a_stale_omit_mark_is_named_in_the_menu(session_factory: sessionmaker[Session]) -> None:
@@ -400,7 +535,7 @@ def test_a_stale_omit_mark_is_named_in_the_menu(session_factory: sessionmaker[Se
     client = _client(session_factory)
     html = _editor(client, media_id)
     menu = " ".join(_menu(html).split())
-    assert "Downloads leave out 1 word you marked." in menu
+    assert "Reviewed downloads leave out 1 word you marked." in menu
     assert (
         "1 word you marked no longer matches its line, so it is left in."
         " Press Clear on that line, then mark the word again."
@@ -521,8 +656,9 @@ def test_marks_apply_on_the_raw_text(session_factory: sessionmaker[Session]) -> 
     assert "Um, we start now." in response.text
 
 
-def test_the_reading_view_skips_the_marks_query(session_factory: sessionmaker[Session]) -> None:
-    """Only the editor's menu shows mark counts, so only it pays for them."""
+def test_menu_facts_count_marks_only_when_asked(session_factory: sessionmaker[Session]) -> None:
+    """Mark counts cost a query, so only the menus that show them (the editor and,
+    since #880, the reading view) ask for them."""
     from voxint.adjudication.turns import load_turn_inputs, project_turns
     from voxint.api.export_menu import export_menu_facts
 
@@ -675,7 +811,7 @@ def test_a_viewer_menu_gives_no_editing_advice(
     with session_factory() as session:
         media_id, _run_id = _fitting_and_stale(session)
     menu = " ".join(_menu(_editor(_viewer_client(session_factory, tmp_path), media_id)).split())
-    assert "Downloads leave out 1 marked word." in menu
+    assert "Reviewed downloads leave out 1 marked word." in menu
     assert "1 marked word no longer matches its line, so it is left in." in menu
     assert "Press Clear" not in menu and "you marked" not in menu
     assert 'data-can-edit="false"' in menu

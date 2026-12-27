@@ -430,7 +430,7 @@ def test_reading_copy_link_downloads_the_reading_profile(
         )
     client = _client(session_factory)
     links = _menu_links(_read(client, run_id))
-    reading = f"/review/{run_id}/export.txt?text=corrected&amp;style=reading"
+    reading = f"/review/{run_id}/export.txt?text=corrected&amp;style=reading&amp;marks=apply"
     assert reading in links
     response = client.get(reading.replace("&amp;", "&"))
     assert response.status_code == 200
@@ -453,7 +453,7 @@ def test_timed_link_downloads_the_clock_profile(
         _media, run_id = _seed(session, labels=("SPEAKER_00", "SPEAKER_01"))
     client = _client(session_factory)
     links = _menu_links(_read(client, run_id))
-    timed = f"/review/{run_id}/export.txt?text=corrected&amp;style=clock"
+    timed = f"/review/{run_id}/export.txt?text=corrected&amp;style=clock&amp;marks=apply"
     assert timed in links
     assert f"/review/{run_id}/export.txt?text=corrected" not in links
     response = client.get(timed.replace("&amp;", "&"))

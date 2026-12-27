@@ -4,7 +4,9 @@ Each export is named after the recording, with a word for which copy it is, so
 two downloads from the same menu never overwrite each other: ``interview -
 reading.txt`` and ``interview - timed.txt``, ``interview.srt``. A non-default
 text variant or a translation is added in brackets (``interview - reading
-(raw).txt``, ``interview - timed (fr).md``).
+(raw).txt``, ``interview - timed (fr).md``). A copy with the filler words left
+out says so (``interview - reading, no fillers.txt``, #880), so it never shares
+a name with the copy that keeps them.
 
 The recording name is the file's basename with its extension dropped. It is
 operator- or uploader-controlled, so it is cleaned before it reaches a header:
@@ -53,11 +55,14 @@ def recording_stem(source_path: str) -> str:
 
 
 def _compose(
-    stem: str, extension: str, *, timestamps: bool, variant: str | None, lang: str | None
+    stem: str, extension: str, *, timestamps: bool, variant: str | None, lang: str | None,
+    no_fillers: bool = False,
 ) -> str:
     name = stem
     if extension in ("txt", "md"):
         name += " - timed" if timestamps else " - reading"
+        if no_fillers:
+            name += ", no fillers"
     # The variant is an enum value and the language code was validated by the
     # export, but both still pass through the same cleaning as the stem.
     raw_tags = (variant if variant != "corrected" else None, lang)
@@ -75,6 +80,7 @@ def export_filename(
     timestamps: bool = True,
     variant: str | None = None,
     lang: str | None = None,
+    no_fillers: bool = False,
 ) -> str:
     """The download name for one export.
 
@@ -82,11 +88,12 @@ def export_filename(
     ``json`` or ``rttm``). Only txt and md come as a reading copy or a timed
     copy, so only they get the "reading"/"timed" word. ``variant`` is the text
     variant (``None`` or "corrected" adds nothing, since that is the default
-    download), and ``lang`` a translation's language code.
+    download), ``lang`` a translation's language code, and ``no_fillers`` marks
+    a txt or md copy asked for with ``fillers=drop``.
     """
     return _compose(
         recording_stem(source_path), extension,
-        timestamps=timestamps, variant=variant, lang=lang,
+        timestamps=timestamps, variant=variant, lang=lang, no_fillers=no_fillers,
     )
 
 
@@ -107,6 +114,7 @@ def export_disposition(
     timestamps: bool = True,
     variant: str | None = None,
     lang: str | None = None,
+    no_fillers: bool = False,
 ) -> str:
     """The ``Content-Disposition: attachment`` value for one export.
 
@@ -114,9 +122,13 @@ def export_disposition(
     letters at all becomes "transcript"); ``filename*`` is the full UTF-8 name.
     """
     stem = recording_stem(source_path)
-    utf8 = _compose(stem, extension, timestamps=timestamps, variant=variant, lang=lang)
+    utf8 = _compose(
+        stem, extension, timestamps=timestamps, variant=variant, lang=lang,
+        no_fillers=no_fillers,
+    )
     fallback = _compose(
-        _ascii_stem(stem), extension, timestamps=timestamps, variant=variant, lang=lang
+        _ascii_stem(stem), extension, timestamps=timestamps, variant=variant, lang=lang,
+        no_fillers=no_fillers,
     )
     encoded = quote(utf8, safe="")
     return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}"
