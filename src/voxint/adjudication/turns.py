@@ -698,6 +698,11 @@ def export_lines(
     carrying its timed words and, when the word-level speaker turns divide a
     whole segment, each speaker's share. The reading layouts and these lines
     therefore agree on who said which words.
+
+    The evidence is unfiltered: the segment layouts that read it refuse the
+    filler and repeat filters, so no clean-up mark applies to them. A change
+    that lets marks reach these layouts must filter ``words`` and
+    ``voice_parts`` too, or they would bring dropped words back.
     """
     states, spans, emissions = load_turn_inputs(session, run_id)
     lines = transcript_lines(emissions, text=text)

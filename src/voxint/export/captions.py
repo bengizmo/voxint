@@ -21,11 +21,17 @@ Rules, in order:
   sentence end, else the last comma, semicolon or colon, when that keeps at
   least half the caption's text; otherwise it stays where the limit was hit. A
   word is never split, and a word longer than a line stands alone.
-* **Timing.** The first caption starts at the line's start; each later one at
-  its first word. A caption runs to the next one's start (the line's end for
+* **Timing.** The first caption starts at the line's start (at its first word
+  when that word alone would end more than 7 s in); each later one at its
+  first word. A caption runs to the next one's start (the line's end for
   the last) when that is within :data:`MAX_CAPTION_SECONDS`; otherwise it ends
   at its last word, held for at least :data:`MIN_CAPTION_SECONDS` when the gap
-  allows. Captions never overlap.
+  allows and capped at 7 s. Captions never overlap.
+* **Playable intervals.** Cut captions must start at least
+  :data:`MIN_CAPTION_SECONDS` apart; word times that do not move forward
+  (many words on one instant, times running backwards) keep the line whole.
+  A zero-length cue is held for :data:`MIN_CAPTION_SECONDS`, never past the
+  next cue's start.
 * **Minimum length.** A last caption shorter than :data:`MIN_CAPTION_SECONDS`
   takes words from the caption before it while they still fit.
 * **No word timings.** When a line's text does not line up with the recorded
@@ -38,7 +44,9 @@ Rules, in order:
   Its first caption opens with ``Name: `` inline, counted inside the first
   row's characters, so the name never adds a row; the turn's later captions
   carry no name. The name is glued to the first word, so it is never broken
-  across rows.
+  across rows. When the two do not fit one row, the name takes the first row
+  alone (shortened with an ellipsis past :data:`MAX_LINE_CHARS`) and the text
+  keeps the one row left.
 * **Text.** Whitespace, line breaks included, collapses to single spaces and
   the outer whitespace is dropped before the text is wrapped. Two lines are
   balanced: the break goes at the word boundary that makes the longer line
@@ -47,7 +55,7 @@ Rules, in order:
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import combinations, pairwise
 
 from voxint.adjudication.transcript import TimedWord, TranscriptLine
@@ -107,42 +115,53 @@ def _balanced(words: Sequence[str], count: int) -> tuple[str, ...] | None:
     return best
 
 
-def _tokens(text: str, lead: str) -> list[str]:
-    """Words of cleaned text, the speaker ``lead`` glued to the first one."""
-    words = text.split(" ") if text else []
-    if not lead:
-        return words or [""]
-    if not words:
-        return [lead.rstrip()]
-    return [lead + words[0], *words[1:]]
-
-
-def break_lines(text: str, lead: str = "") -> tuple[str, ...]:
-    """Wrap cleaned caption text into the fewest rows, balanced when it fits.
-
-    ``lead`` (``"Name: "``) opens the first row and counts toward its length.
-    Text that fits in :data:`MAX_CAPTION_LINES` rows gets the balanced layout;
-    anything longer (only a caption without word timings, or one over-long
-    word) keeps the greedy rows, however many there are.
-    """
-    words = _tokens(text, lead)
+def _wrap(words: Sequence[str], rows: int) -> tuple[str, ...]:
+    """The balanced layout when the words fit in ``rows`` rows, else greedy rows."""
     joined = " ".join(words)
     if len(joined) <= MAX_LINE_CHARS:
         return (joined,)
     greedy = _fill(words)
-    if len(greedy) <= MAX_CAPTION_LINES:
+    if len(greedy) <= rows:
         balanced = _balanced(words, len(greedy))
         if balanced is not None:
             return balanced
     return tuple(greedy)
 
 
+def _label_row(lead: str) -> str:
+    """The name on a row of its own, shortened with an ellipsis to fit one row."""
+    name = lead.rstrip()[:-1]  # drop the ":"
+    if len(name) + 1 > MAX_LINE_CHARS:
+        name = name[: MAX_LINE_CHARS - 2] + "\u2026"
+    return f"{name}:"
+
+
+def break_lines(text: str, lead: str = "") -> tuple[str, ...]:
+    """Wrap cleaned caption text into the fewest rows, balanced when it fits.
+
+    ``lead`` (``"Name: "``) opens the first row and counts toward its length,
+    glued to the first word. When the name and the first word do not fit one
+    row together, the name takes the first row alone (shortened with an
+    ellipsis past :data:`MAX_LINE_CHARS`) and the text starts on the next.
+    Text that fits the rows left gets the balanced layout; anything longer
+    (only a caption without word timings, or one over-long word) keeps the
+    greedy rows, however many there are.
+    """
+    words = text.split(" ") if text else []
+    if not lead:
+        return _wrap(words or [""], MAX_CAPTION_LINES)
+    if not words:
+        return (_label_row(lead),)
+    first = lead + words[0]
+    if len(first) <= MAX_LINE_CHARS:
+        return _wrap([first, *words[1:]], MAX_CAPTION_LINES)
+    return (_label_row(lead), *_wrap(words, MAX_CAPTION_LINES - 1))
+
+
 def _fits(text: str, lead: str = "") -> bool:
-    """Whether cleaned text fits the line limits (greedy rows are the fewest)."""
-    words = _tokens(text, lead)
-    return len(_fill(words)) <= MAX_CAPTION_LINES and all(
-        len(word) <= MAX_LINE_CHARS for word in words
-    )
+    """Whether cleaned text fits the row limits with its name, if any."""
+    rows = break_lines(text, lead)
+    return len(rows) <= MAX_CAPTION_LINES and all(len(row) <= MAX_LINE_CHARS for row in rows)
 
 
 def _text(words: Sequence[TimedWord]) -> str:
@@ -170,6 +189,14 @@ def _break_index(words: Sequence[TimedWord]) -> int:
     return len(words)
 
 
+def _first_start(line: TranscriptLine) -> float:
+    """The line's start, unless the first word alone would then run past 7 s."""
+    first = line.words[0]
+    if first.end_seconds - line.start_seconds <= MAX_CAPTION_SECONDS:
+        return line.start_seconds
+    return min(max(first.start_seconds, line.start_seconds), line.end_seconds)
+
+
 def _chunks(line: TranscriptLine, lead: str) -> list[list[TimedWord]]:
     """Group a line's words into captions that each respect every limit.
 
@@ -177,9 +204,10 @@ def _chunks(line: TranscriptLine, lead: str) -> list[list[TimedWord]]:
     """
     chunks: list[list[TimedWord]] = []
     current: list[TimedWord] = []
+    opening = _first_start(line)
     for word in line.words:
         while current and not (
-            _within_limits([*current, word], line.start_seconds, lead)
+            _within_limits([*current, word], opening, lead)
             if not chunks
             else _within_limits([*current, word], current[0].start_seconds)
         ):
@@ -202,19 +230,28 @@ def _chunks(line: TranscriptLine, lead: str) -> list[list[TimedWord]]:
     return chunks
 
 
+def _whole(line: TranscriptLine, text: str, lead: str) -> list[Caption]:
+    return [Caption(line.start_seconds, line.end_seconds, line.speaker, break_lines(text, lead))]
+
+
 def _cut(line: TranscriptLine, lead: str) -> list[Caption]:
     text = clean_caption_text(line.text)
     span = line.end_seconds - line.start_seconds
     if not line.words or not _text(line.words) or (
         _fits(text, lead) and span <= MAX_CAPTION_SECONDS
     ):
-        return [Caption(
-            line.start_seconds, line.end_seconds, line.speaker, break_lines(text, lead),
-        )]
+        return _whole(line, text, lead)
     chunks = _chunks(line, lead)
-    starts = [line.start_seconds]
+    starts = [_first_start(line)]
     for chunk in chunks[1:]:
         starts.append(min(max(chunk[0].start_seconds, starts[-1]), line.end_seconds))
+    # Word timings that do not move forward (many words on one instant, or
+    # times running backwards) cannot place a caption: cutting at them would
+    # give cues players never show. Keep the line whole instead.
+    if any(b <= a for a, b in pairwise(starts)) or (
+        line.end_seconds <= starts[-1]
+    ):
+        return _whole(line, text, lead)
     captions: list[Caption] = []
     for index, chunk in enumerate(chunks):
         start = starts[index]
@@ -223,12 +260,40 @@ def _cut(line: TranscriptLine, lead: str) -> list[Caption]:
             end = boundary
         else:
             spoken = max(word.end_seconds for word in chunk)
-            end = min(boundary, max(spoken, start + MIN_CAPTION_SECONDS))
+            end = min(boundary, start + MAX_CAPTION_SECONDS,
+                      max(spoken, start + MIN_CAPTION_SECONDS))
         captions.append(Caption(
-            start, max(end, start), line.speaker,
+            start, end, line.speaker,
             break_lines(_text(chunk), lead if index == 0 else ""),
         ))
     return captions
+
+
+def _playable(cues: list[Caption]) -> list[Caption]:
+    """Give every zero-length cue a positive display time, in order.
+
+    Such a cue comes from a line or voice part whose start equals its end. It
+    is held for :data:`MIN_CAPTION_SECONDS`, never past a later-starting next
+    cue. When the next cue starts at the same instant, the two share the next
+    cue's time: the zero-length cue takes half of it (at most the minimum) and
+    the next cue starts where it ends, so starts never go backwards.
+    """
+    out = list(cues)
+    for index, cue in enumerate(out):
+        if cue.end_seconds > cue.start_seconds:
+            continue
+        end = cue.start_seconds + MIN_CAPTION_SECONDS
+        if index + 1 < len(out):
+            following = out[index + 1]
+            if following.start_seconds > cue.start_seconds:
+                end = min(end, following.start_seconds)
+            else:
+                room = following.end_seconds - cue.start_seconds
+                if room > 0:
+                    end = cue.start_seconds + min(MIN_CAPTION_SECONDS, room / 2)
+                out[index + 1] = replace(following, start_seconds=end)
+        out[index] = replace(cue, end_seconds=end)
+    return out
 
 
 def captions(lines: Sequence[TranscriptLine]) -> list[Caption]:
@@ -242,4 +307,4 @@ def captions(lines: Sequence[TranscriptLine]) -> list[Caption]:
         lead = "" if line.speaker == previous else f"{clean_caption_text(line.speaker)}: "
         out.extend(_cut(line, lead))
         previous = line.speaker
-    return out
+    return _playable(out)

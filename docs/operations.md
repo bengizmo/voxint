@@ -1121,7 +1121,12 @@ two or more word identities and text that maps onto the words (T1 or T2). A
 segment you ruled as a whole (**Just this segment**), a split child, a segment
 without usable word timings and reworded text all stay whole. Translations and
 the LLM clean-up variant replace the text, so their segment-level exports keep
-every segment whole. Highlights and their pull quotes still resolve against
+every segment whole. In `md --style blocks`, a neighbouring segment by the same
+voice joins the split part's paragraph (the layout's normal merge), so its block
+and time range change too. The word evidence is unfiltered: the segment layouts
+refuse `fillers` and `repeats` (422), so no filter or clean-up mark applies to
+them. A change that lets marks reach these layouts must filter `words` and
+`voice_parts` as well. Highlights and their pull quotes still resolve against
 whole lines.
 
 #### Subtitle captions
@@ -1144,10 +1149,16 @@ Rules:
   moves back to the last sentence end, else the last `,` `;` or `:`, when that
   keeps at least half the caption's text. Words are the projection's word units,
   so a glued token never splits from its word.
-- The first caption starts at the line's start, later ones at their first
-  word's start. A caption runs until the next one starts (the line's end for the
+- The first caption starts at the line's start (at its first word instead
+  when that word alone would end more than 7 s after the line's start), later
+  ones at their first word's start. A caption runs until the next one starts (the line's end for the
   last) when that is within 7 s; otherwise it ends at its last word, held to at
-  least 1 s when the gap allows. Captions never overlap.
+  least 1 s when the gap allows and capped at 7 s. Captions never overlap.
+- Cuts need word times that move forward: when two cut captions would start
+  less than 1 s apart (many words on one instant, or times running
+  backwards), the line stays one caption instead. A cue whose start equals
+  its end (a zero-length line) is held for 1 s, never past the next cue's
+  start. Every cue therefore has a positive, non-decreasing interval.
 - A last caption shorter than 1 s takes words from the one before while they
   still fit.
 - A line without words that map onto its text (reworded corrections,
@@ -1158,7 +1169,9 @@ Rules:
 - Speaker names: a turn is a run of captions by one speaker, across lines. Its
   first caption opens with `Name: ` inline, counted inside the first row and
   glued to the first word so it never breaks across rows; later captions of the
-  turn carry no name. There is no separate speaker row, and the files use no
+  turn carry no name. When the name and the first word exceed one row, the
+  name takes the first row alone (cut to 40 characters plus `…` when longer)
+  and the text gets the one row left. There is no separate speaker row, and the files use no
   WebVTT `<v>` voice tags (they never did), so `srt` and `vtt` carry the same
   rows.
 - Text is whitespace-collapsed (line breaks included) and trimmed, then two rows

@@ -205,12 +205,13 @@ line. Any speaker you assigned or split yourself in the editor stays exactly as
 you set it.
 
 The editor still shows the transcriber's lines. When one of those lines holds
-two people, every download divides it the same way: the reading copies, the
+two people, every transcript download of the reviewed, enhanced or raw text
+divides it the same way: the reading copies, the
 timed plain text, the Markdown files, the subtitles and the `.json` file all
 give each person their own words. The timed copies start the second person's
 part at the time their first word was recorded. The editor says so in one short
-line under the line, for example *Downloads split this line: Alex, then Sam
-from “thanks” (0:01.8).* To keep the line whole, assign a speaker to **Just
+line under the line, for example *Transcript downloads split this line:
+Alex, then Sam from “thanks” (0:01.8).* To keep the line whole, assign a speaker to **Just
 this segment**; to move where it divides, split the line yourself. After you
 change a line's text, the note comes back the next time the page loads.
 
@@ -328,21 +329,24 @@ captions that are at most two lines of 42 characters and stay up for at most
 about 7 seconds. This is the usual size for broadcast subtitles, so the files
 are ready to drop into a video editor.
 
-- Each caption starts on a word the recording timed, and a word is never cut
-  in half. Where it can, a caption ends at the end of a sentence or after a
+- A line's first caption starts when the line starts; each later caption
+  starts on a word the recording timed. A word is never cut in half. Where it can, a caption ends at the end of a sentence or after a
   comma.
 - When the speaker changes, a new caption always starts.
 - A caption stays on screen until the next one starts, unless there is a long
   silence before it. It stays up for at least a second when there is room.
 - The speaker's name opens the first caption of each turn, for example
-  `Alex: Good morning,`, and counts toward that line's 42 characters. The
+  `Alex: Good morning,`, and counts toward that line's 42 characters. A name
+  too long to share the line with the first word gets the line to itself,
+  shortened with `…` if it is longer than 42 characters. The
   captions that follow while the same person keeps talking have no name, and
   the name comes back whenever the speaker changes.
 - If you reworded a line so much that its words no longer match the
   recording, Voxint cannot tell when each word was said. That line stays one
   caption with its original start and end, wrapped onto as many lines as it
   needs. Voxint does not guess times that are not in the recording. A
-  translated subtitle file works the same way.
+  translated subtitle file works the same way, and so does a line whose
+  recorded word times are bunched on one instant.
 
 ### What a Markdown export looks like
 

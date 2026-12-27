@@ -233,3 +233,94 @@ def test_a_long_name_stays_with_the_first_word() -> None:
     # The name is never broken across rows.
     assert cue.lines[0].startswith("Maria del Carmen Ortega-Smith: and")
     assert all(len(row) <= MAX_LINE_CHARS for row in cue.lines)
+
+
+def _assert_playable(cues: list[Caption]) -> None:
+    """Every cue has a positive interval, starts never go backwards, no overlap."""
+    for cue in cues:
+        assert cue.end_seconds > cue.start_seconds, cue
+    for before, after in itertools.pairwise(cues):
+        assert after.start_seconds >= before.start_seconds
+        assert before.end_seconds <= after.start_seconds
+
+
+def test_collapsed_word_timings_keep_the_line_whole() -> None:
+    # Review M1: whisper can put many words on one instant. Cutting at those
+    # timings gave 0 s cues that players never show, so the timings are not
+    # used for cutting and the line stays one caption with its own times.
+    words = tuple(TimedWord(f" w{i}", 0.0, 0.0) for i in range(30))
+    text = "".join(w.text for w in words)
+    cues = captions([line(text, 0.0, 20.0, words=words)])
+    _assert_playable(cues)
+    assert len(cues) == 1 and (cues[0].start_seconds, cues[0].end_seconds) == (0.0, 20.0)
+
+
+def test_backward_word_timings_keep_the_line_whole() -> None:
+    words = tuple(TimedWord(f" ov{i}", 5 - i * 0.1, 9.0) for i in range(30))
+    cues = captions([line("".join(w.text for w in words), 0.0, 10.0, words=words)])
+    _assert_playable(cues)
+    assert len(cues) == 1
+
+
+def test_a_zero_length_line_still_shows_for_the_minimum() -> None:
+    cues = captions([line("Hi.", 4.0, 4.0), line("Next.", 6.0, 7.0)])
+    _assert_playable(cues)
+    assert (cues[0].start_seconds, cues[0].end_seconds) == (4.0, 4.0 + MIN_CAPTION_SECONDS)
+
+
+def test_a_zero_length_line_never_runs_into_the_next() -> None:
+    cues = captions([line("Hi.", 4.0, 4.0), line("Next.", 4.4, 7.0)])
+    _assert_playable(cues)
+    assert cues[0].end_seconds == 4.4
+
+
+def test_a_caption_after_long_leading_silence_starts_at_its_word() -> None:
+    # Review L1: nine silent seconds before the first word no longer stretch
+    # the first caption past 7 s.
+    words = tuple(TimedWord(f" lead{i}", 9 + i * 0.3, 9 + i * 0.3 + 0.2) for i in range(20))
+    cues = captions([line("".join(w.text for w in words), 0.0, 16.0, words=words)])
+    _assert_playable(cues)
+    assert cues[0].start_seconds == 9.0
+    assert all(c.end_seconds - c.start_seconds <= MAX_CAPTION_SECONDS for c in cues)
+
+
+@pytest.mark.parametrize("name", [
+    "A" * 37,
+    "Voice 2 from interview-recording-final (saved voice)",
+    "A" * 50,
+])
+def test_a_long_name_takes_the_first_row_alone(name: str) -> None:
+    # Review: a name too long to share a row with the first word gets the
+    # first row to itself (shortened with an ellipsis past 42 characters),
+    # and the text keeps the one row left, so a caption stays at 2 rows.
+    text = "Afterwards the rest of what she said here and there"
+    cues = captions([line(text, 0.0, 3.0, words=timed(text, 0.0, 0.3), speaker=name)])
+    assert_within_limits(cues)
+    label = f"{name}:" if len(name) < MAX_LINE_CHARS else f"{name[:MAX_LINE_CHARS - 2]}\u2026:"
+    assert cues[0].lines[0] == label
+    assert len(cues[0].lines) == 2
+    # No word is lost: the text rows of every caption rebuild the line.
+    rows = [*cues[0].lines[1:], *(row for cue in cues[1:] for row in cue.lines)]
+    assert " ".join(rows) == text
+    assert not any(row.startswith(name[:5]) for cue in cues[1:] for row in cue.lines)
+
+
+def test_a_long_name_on_a_line_without_timings() -> None:
+    cue = captions([line("Short.", 0.0, 2.0, speaker="A" * 45)])[0]
+    assert cue.lines == ("A" * 40 + "\u2026:", "Short.")
+
+
+def test_a_zero_length_voice_part_shares_time_with_the_next_caption() -> None:
+    # Review M1 (probe trial 229): a one-word part with no length, then the
+    # next voice starting at the same instant.
+    divided = TranscriptLine(
+        start_seconds=0.0, end_seconds=2.0, speaker="Alex", text=" over an ok",
+        voice_parts=(
+            VoicePart(0.0, 0.0, "Alex", "over", (TimedWord(" over", 0.0, 0.0),)),
+            VoicePart(0.0, 2.0, "Sam", "an ok", (TimedWord(" an", 0.0, 0.3),
+                                                  TimedWord(" ok", 0.3, 0.6))),
+        ),
+    )
+    cues = captions([divided])
+    _assert_playable(cues)
+    assert [(c.start_seconds, c.end_seconds) for c in cues] == [(0.0, 1.0), (1.0, 2.0)]

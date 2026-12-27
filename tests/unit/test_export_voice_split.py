@@ -114,3 +114,19 @@ def test_every_format_is_unchanged_without_a_divided_line() -> None:
             assert render_transcript([with_words, AFTER], fmt, timestamps=timestamps) == (
                 render_transcript([PLAIN, AFTER], fmt, timestamps=timestamps)
             )
+
+
+def test_blocks_a_neighbouring_line_by_the_same_voice_joins_its_paragraph() -> None:
+    # Review H2, kept on purpose: blocks Markdown merges consecutive text by
+    # one voice into one paragraph, so Sam's share of the divided line and
+    # Sam's next line form one block. Its range runs from Sam's first word to
+    # the end of Sam's line, as the reading layouts already show it.
+    assert to_markdown_blocks([DIVIDED, AFTER]).split("\n\n")[-1] == (
+        "> [00:00:03.200\u201300:00:08.000] thanks for joining. Glad to be here.\n"
+    )
+
+
+def test_blocks_a_neighbouring_line_by_another_voice_keeps_its_block() -> None:
+    other = TranscriptLine(start_seconds=6.0, end_seconds=8.0, speaker="Kim", text="Hello.")
+    whole = to_markdown_blocks([other])
+    assert to_markdown_blocks([DIVIDED, other]).endswith("\n" + whole)

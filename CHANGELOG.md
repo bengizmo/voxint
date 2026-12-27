@@ -32,7 +32,11 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   turn's first caption, as `Alex: Good morning,` on the caption's first
   line, instead of on a line of its own above every caption; a turn's later
   captions carry no name, and the name counts toward the 42 characters, so
-  a caption never shows more than two lines. A line whose words no longer
+  a caption never shows more than two lines. A name too long to share the
+  first line with the first word gets that line to itself, shortened with
+  `…` past 42 characters. Every caption is on screen for a positive time:
+  a line whose recorded word times do not move forward stays one caption,
+  and a line with no length is shown for a second. A line whose words no longer
   match the recording
   (reworded, translated or LLM-cleaned text) stays one caption with its own
   times, wrapped onto as many lines as it needs, because Voxint will not
@@ -47,8 +51,11 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   console, `voxint export` and `/api/v1/runs/{id}/transcript`, and in the
   `segments` of `/runs/{id}/export.json`, the segment keeps its four fields
   unchanged and gains a `voices` list with each speaker's part, so existing
-  readers keep working. Lines without a speaker change export exactly as
-  before. The editor's note under such a line is now one short line, with
+  readers keep working. Apart from the subtitle changes above, lines
+  without a speaker change export exactly as before, with one exception in
+  the Markdown blocks file: a neighbouring line by the same voice joins its
+  paragraph, as the reading layouts already showed it. Highlights and their
+  pull quotes still keep such a line whole. The editor's note under such a line is now one short line, with
   the how-to-change advice only in the edit panel.
 
 ### Fixed

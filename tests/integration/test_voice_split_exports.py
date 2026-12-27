@@ -264,3 +264,78 @@ def test_export_lines_carry_word_evidence(session_factory: sessionmaker[Session]
     assert [len(line.words) for line in lines] == [17, len(LONG_WORDS) - 17]
     assert lines[1].words[0].text == " Nobody" and lines[1].words[0].start_seconds == 7.8
     assert all(not line.voice_parts for line in lines)
+
+
+def _seed_aba(session_factory: sessionmaker[Session], *, assign: bool) -> uuid.UUID:
+    """Review L7: one segment that changes speaker twice (Alex, Sam, Alex),
+    then a short Alex line; with ``assign=False`` both voices stay unnamed."""
+    with session_factory() as session:
+        media = MediaItem(source_path=f"incoming/{uuid.uuid4()}.wav")
+        session.add(media)
+        session.flush()
+        run = PipelineRun(media_item_id=media.id, status=RunStatus.COMPLETED.value)
+        session.add(run)
+        session.flush()
+        speakers = [Speaker(display_name=name) for name in ("Alex", "Sam")]
+        session.add_all(speakers)
+        session.flush()
+        for i, (start, end, who) in enumerate([(0.0, 1.0, 0), (1.0, 2.0, 1), (2.0, 4.0, 0)]):
+            session.add(DiarizationTurn(pipeline_run_id=run.id, turn_index=i,
+                                        start_seconds=start, end_seconds=end,
+                                        label=f"SPEAKER_{who:02}", skip_reason="too_short"))
+        if assign:
+            for who in (0, 1):
+                record_decision(session, pipeline_run_id=run.id,
+                                diarization_label=f"SPEAKER_{who:02}", decision=Decision.ASSIGN,
+                                speaker_id=speakers[who].id, operator="test",
+                                idempotency_key=str(uuid.uuid4()))
+        words = [(" One", 0.0, 0.4), (" two,", 0.4, 0.9), (" three", 1.1, 1.5),
+                 (" four.", 1.5, 1.9), (" Five", 2.1, 2.5), (" six", 2.5, 3.0)]
+        session.add(TranscriptSegment(
+            pipeline_run_id=run.id, segment_index=0, start_seconds=0, end_seconds=3.5,
+            diarization_label="SPEAKER_00", raw_text="".join(w for w, *_ in words),
+            words=[{"word": w, "start": a, "end": b} for w, a, b in words]))
+        session.add(TranscriptSegment(
+            pipeline_run_id=run.id, segment_index=1, start_seconds=3.5, end_seconds=4,
+            diarization_label="SPEAKER_00", raw_text=" seven",
+            words=[{"word": " seven", "start": 3.5, "end": 3.9}]))
+        session.commit()
+        return run.id
+
+
+@pytest.mark.parametrize("assign", [True, False])
+def test_two_speaker_changes_in_one_line(
+    session_factory: sessionmaker[Session], assign: bool,
+) -> None:
+    run_id = _seed_aba(session_factory, assign=assign)
+    with session_factory() as session:
+        lines = export_lines(session, run_id, text=TranscriptText.CORRECTED)
+    first = lines[0]
+    a, b = first.voice_parts[0].speaker, first.voice_parts[1].speaker
+    assert a != b and [p.speaker for p in first.voice_parts] == [a, b, a]
+    if assign:
+        assert (a, b) == ("Alex", "Sam")
+    assert [(p.start_seconds, p.end_seconds, p.text) for p in first.voice_parts] == [
+        (0.0, 0.9, "One two,"), (1.1, 1.9, "three four."), (2.1, 3.5, "Five six"),
+    ]
+    # The parts' words, in order, are exactly the line's words.
+    assert [w for p in first.voice_parts for w in p.words] == list(first.words)
+    client = _build_client(session_factory)
+    assert client.get(f"/review/{run_id}/export.txt").text == (
+        f"[     0.00      0.90] {a}: One two,\n"
+        f"[     1.10      1.90] {b}: three four.\n"
+        f"[     2.10      3.50] {a}: Five six\n"
+        f"[     3.50      4.00] {a}:  seven\n"
+    )
+    # The name opens each turn; "seven" continues the last one.
+    assert client.get(f"/review/{run_id}/export.srt").text == (
+        f"1\n00:00:00,000 --> 00:00:00,900\n{a}: One two,\n"
+        "\n"
+        f"2\n00:00:01,100 --> 00:00:01,900\n{b}: three four.\n"
+        "\n"
+        f"3\n00:00:02,100 --> 00:00:03,500\n{a}: Five six\n"
+        "\n"
+        "4\n00:00:03,500 --> 00:00:04,000\nseven\n"
+    )
+    voices = client.get(f"/review/{run_id}/export.json").json()[0]["voices"]
+    assert [v["speaker"] for v in voices] == [a, b, a]
