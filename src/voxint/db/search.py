@@ -8,8 +8,10 @@ choices, recorded once here:
 
 - **Dictionary** ``english``: stemming recall fits the dominant "find the run
   where we discussed X" query. Stopword-only queries yield an empty tsquery
-  and match nothing — accepted, pinned by test. Changing dictionary is a new
-  migration rebuilding the indexes plus this constant, together.
+  and match nothing here (pinned by test); Explore's concordance falls back
+  to an exact phrase match for them (#880, ``api/explore_query.py``).
+  Changing dictionary is a new migration rebuilding the indexes plus this
+  constant, together.
 - **Both text variants indexed separately** (never ``coalesce``): enhancement
   rewrites words, so a coalesced document would lose the raw rendering of a
   term the moment its batch is enhanced. Queries OR the two ``@@`` predicates;
@@ -58,6 +60,15 @@ def ts_vector(
 def ts_query(user_query: str) -> ColumnElement[Any]:
     """Parse operator input with ``websearch_to_tsquery`` — never raises on syntax."""
     return func.websearch_to_tsquery(_CONFIG_LITERAL, user_query)
+
+
+def plain_ts_query(word: str) -> ColumnElement[Any]:
+    """``plainto_tsquery('<config>', word)``: empty when the config ignores the word.
+
+    Explore (#880) reads ``numnode`` of this per query word to tell a stop word
+    (which word search silently drops) from an indexed one.
+    """
+    return func.plainto_tsquery(_CONFIG_LITERAL, word)
 
 
 def ts_headline(

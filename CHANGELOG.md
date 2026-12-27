@@ -52,6 +52,17 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Fixed
 
+- **Explore finds common words and phrases** (#880). Word search skips very
+  common words such as "the", "I" and "had", so searching "the" or "I had"
+  said "No matches" even when a line said exactly that. When a search is
+  made only of such words, when a quoted phrase contains one, or when word
+  search finds nothing for two or more words, Explore now looks for the
+  exact words in that order, and says so above the results. That exact-words
+  search reads at most 2,000 matching lines and then says there are 2,000 or
+  more; add a word or a filter to narrow it. A search for several words now highlights the whole phrase,
+  such as "had one question", instead of one word of it, and the words
+  before it show in the left column, ending next to the match. Other
+  searches find the same lines in the same order as before.
 - **The editor counts the voices that need you one way** (#872). The line
   above the transcript, the rail's sentence and its **Needs you** heading used
   three rules, so one screen could say "1 unidentified voice", "3 voices need

@@ -1,18 +1,20 @@
-"""Corpus exploration queries — KWIC concordance and term statistics."""
+"""Corpus exploration queries: KWIC concordance and term statistics."""
 
 from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import Date as SQLDate
 from sqlalchemy import and_, case, cast, delete, func, or_, select, true
 from sqlalchemy.orm import Session, aliased
 
+from voxint.api.presentation import friendly_media_label, title_from_snapshot
 from voxint.api.term_stats import TermStat, compute_tfidf, source_hash
 from voxint.db import search
 from voxint.db.models import (
@@ -35,7 +37,29 @@ from voxint.db.models import (
 
 logger = logging.getLogger(__name__)
 
-_HEADLINE_OPTIONS = "StartSel=<mark>, StopSel=</mark>, MaxWords=15, MinWords=5, MaxFragments=1"
+# ts_headline marks every matched lexeme across the whole line (HighlightAll),
+# with private-use sentinels a transcript never contains, so the hit span and
+# its context are cut in Python from the full text rather than from a
+# fragment Postgres chose (a fragment can start at the hit and drop the words
+# before it, #880).
+_HL_START = "\ue000"
+_HL_STOP = "\ue001"
+_HEADLINE_OPTIONS = f"StartSel={_HL_START}, StopSel={_HL_STOP}, HighlightAll=true"
+
+# Words of context kept on each side of the hit.
+CONTEXT_WORDS = 8
+
+# The exact-phrase path has no index to lean on (no pg_trgm), so it reads at
+# most this many matching lines; the count then reads "N or more".
+PHRASE_SCAN_CAP = 2000
+
+# A longer query is never a phrase anyone remembers word for word; it keeps
+# plain word search only.
+_MAX_PHRASE_WORDS = 32
+
+_WORD_RE = re.compile(r"\w+(?:['\u2019]\w+)*")
+
+MatchMode = Literal["words", "phrase"]
 
 
 @dataclass
@@ -72,20 +96,129 @@ class KWICResult:
     total: int = 0
     query: str = ""
     filters: KWICFilters | None = None
+    # "words": full-text word search (stemmed, common words ignored).
+    # "phrase": the query's exact words in order, matched against the text.
+    match_mode: MatchMode = "words"
+    # True when the exact-phrase path stopped at PHRASE_SCAN_CAP lines.
+    total_capped: bool = False
 
 
-def _strip_marks(text: str) -> str:
-    return text.replace("<mark>", "").replace("</mark>", "")
+def _phrase_words(query: str) -> list[str] | None:
+    """The query's words when it reads as a phrase, else ``None``.
+
+    A phrase is plain words (``I had one question``) or one quoted phrase
+    (``"had one question"``). A query using the search syntax (an extra quote,
+    a ``-word`` exclusion, ``or``) is not a phrase: its meaning lives in the
+    full-text operators, so it keeps plain word search.
+    """
+    text = query.strip()
+    quoted = _is_quoted_phrase(text)
+    if quoted:
+        text = text[1:-1]
+    elif '"' in text:
+        return None
+    words = _WORD_RE.findall(text)
+    if not words or len(words) > _MAX_PHRASE_WORDS:
+        return None
+    # Inside one quoted phrase every word is literal ("to be or not to be").
+    if not quoted and (
+        any(tok.startswith("-") for tok in text.split())
+        or any(word.lower() == "or" for word in words)
+    ):
+        return None
+    return words
 
 
-def _split_headline(headline: str) -> tuple[str, str, str]:
-    left, start, remainder = headline.partition("<mark>")
-    if not start:
-        return _strip_marks(headline), "", ""
-    hit, stop, right = remainder.partition("</mark>")
-    if not stop:
-        return _strip_marks(left), _strip_marks(remainder), ""
-    return _strip_marks(left), _strip_marks(hit), _strip_marks(right)
+def _is_quoted_phrase(query: str) -> bool:
+    text = query.strip()
+    return text.count('"') == 2 and text.startswith('"') and text.endswith('"')
+
+
+def _apostrophes(word: str, any_apostrophe: str) -> str:
+    return word.replace("'", any_apostrophe).replace("\u2019", any_apostrophe)
+
+
+def _pg_phrase_pattern(words: list[str]) -> str:
+    """A Postgres ARE matching the words in order, as whole words, any spacing
+    or punctuation between them (``\\m``/``\\M`` are its word boundaries)."""
+    parts = [_apostrophes(word, "['\u2019]") for word in words]
+    return r"\m" + r"[^[:alnum:]_]+".join(parts) + r"\M"
+
+
+def _py_phrase_pattern(words: list[str]) -> re.Pattern[str]:
+    """The same phrase as :func:`_pg_phrase_pattern`, for locating the hit."""
+    parts = [_apostrophes(re.escape(word), "['\u2019]") for word in words]
+    # \W excludes the underscore, as the Postgres gap class does.
+    return re.compile(r"(?<!\w)" + r"\W+".join(parts) + r"(?!\w)", re.IGNORECASE)
+
+
+def _headline_span(headline: str) -> tuple[str, tuple[int, int] | None]:
+    """The plain text of a HighlightAll headline and its first hit span.
+
+    Neighbouring marked lexemes separated only by spaces or punctuation merge
+    into one span, so ``budget questions`` highlights as one hit.
+    """
+    plain: list[str] = []
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    start: int | None = None
+    for char in headline:
+        if char == _HL_START:
+            start = pos
+        elif char == _HL_STOP:
+            if start is not None:
+                spans.append((start, pos))
+            start = None
+        else:
+            plain.append(char)
+            pos += 1
+    text = "".join(plain)
+    if not spans:
+        return text, None
+    first_start, first_end = spans[0]
+    for next_start, next_end in spans[1:]:
+        gap = text[first_end:next_start]
+        if gap and re.fullmatch(r"[\W_]+", gap):
+            first_end = next_end
+        else:
+            break
+    return text, (first_start, first_end)
+
+
+def _trim_left(text: str) -> str:
+    words = text.split()
+    if len(words) > CONTEXT_WORDS:
+        return "… " + " ".join(words[-CONTEXT_WORDS:])
+    return " ".join(words)
+
+
+def _trim_right(text: str) -> str:
+    words = text.split()
+    if len(words) > CONTEXT_WORDS:
+        return " ".join(words[:CONTEXT_WORDS]) + " …"
+    return " ".join(words)
+
+
+def _kwic_parts(
+    text: str, headline: str | None, phrase: re.Pattern[str] | None
+) -> tuple[str, str, str]:
+    """Split one line into (left context, hit, right context).
+
+    The exact phrase wins when the line contains it (so ``had one question``
+    highlights all three words, though word search ignores "had"); otherwise
+    the full-text marks give the hit.
+    """
+    span: tuple[int, int] | None = None
+    if phrase is not None:
+        found = phrase.search(text)
+        if found is not None:
+            span = found.span()
+    if span is None and headline is not None:
+        text, span = _headline_span(headline)
+    if span is None:
+        return "", "", _trim_right(text)
+    start, end = span
+    return _trim_left(text[:start]), text[start:end], _trim_right(text[end:])
 
 
 def kwic_search(
@@ -95,48 +228,79 @@ def kwic_search(
     limit: int = 50,
     offset: int = 0,
 ) -> KWICResult:
-    """Full-text KWIC concordance search across the corpus.
+    """Concordance search across the corpus, one row per matching line.
 
     Uses the effective transcript text: corrected > enhanced > raw.
     Resolves speaker identity through adjudication decisions.
+
+    Matching (#880): a query runs as full-text word search (stemmed, the
+    common words in the ``english`` stop list ignored, relevance order). It
+    becomes an exact phrase match, the query's words in order over the line's
+    text, when word search would ignore it or cannot match it as typed:
+
+    - every word is a common one (``the``, ``I had``): word search would
+      match nothing;
+    - a quoted phrase contains a common word: word search would drop that
+      word and match lines without the phrase, so the phrase is required on
+      top of the word match;
+    - word search finds nothing at all for a phrase of two or more words.
+
+    The exact-phrase-only path scans the lines in scope with a regular
+    expression (no index serves it), so it stops at :data:`PHRASE_SCAN_CAP`.
     """
     query_text = filters.query.strip()
     if not query_text:
         return KWICResult(query=filters.query, filters=filters)
 
+    words = _phrase_words(query_text)
     tsquery = search.ts_query(query_text)
-    corrected_vector = search.ts_vector(SegmentReviewState.corrected_text)
-    enhanced_vector = search.ts_vector(TranscriptSegment.enhanced_text)
-    raw_vector = search.ts_vector(TranscriptSegment.raw_text)
-    matches = or_(
-        and_(
-            SegmentReviewState.corrected_text.isnot(None),
-            corrected_vector.op("@@")(tsquery),
-        ),
-        and_(
-            SegmentReviewState.corrected_text.is_(None),
-            TranscriptSegment.enhanced_text.isnot(None),
-            enhanced_vector.op("@@")(tsquery),
-        ),
-        and_(
-            SegmentReviewState.corrected_text.is_(None),
-            TranscriptSegment.enhanced_text.is_(None),
-            raw_vector.op("@@")(tsquery),
-        ),
+    nodes, ignored = _query_shape(session, query_text, words or [])
+
+    if words is not None and nodes == 0:
+        return _phrase_search(session, filters, words, limit=limit, offset=offset)
+    if nodes == 0:
+        return KWICResult(query=filters.query, filters=filters)
+
+    require_phrase = words is not None and _is_quoted_phrase(query_text) and ignored > 0
+    result = _word_search(
+        session,
+        filters,
+        tsquery,
+        words,
+        require_phrase=require_phrase,
+        limit=limit,
+        offset=offset,
     )
-    relevance = case(
-        (SegmentReviewState.corrected_text.isnot(None), func.ts_rank(corrected_vector, tsquery)),
-        (TranscriptSegment.enhanced_text.isnot(None), func.ts_rank(enhanced_vector, tsquery)),
-        else_=func.ts_rank(raw_vector, tsquery),
-    )
-    effective_text = func.coalesce(
+    # A single word that word search indexes and misses is a real miss (or a
+    # typo); retrying it as a phrase would only scan the corpus for nothing.
+    if result.total == 0 and words is not None and len(words) > 1:
+        return _phrase_search(session, filters, words, limit=limit, offset=offset)
+    return result
+
+
+def _query_shape(session: Session, query: str, words: list[str]) -> tuple[int, int]:
+    """How word search reads the query: its tsquery node count, and how many
+    of the phrase words it ignores (stop words, or nothing indexable)."""
+    columns: list[Any] = [func.numnode(search.ts_query(query))]
+    columns.extend(func.numnode(search.plain_ts_query(word)) for word in words)
+    row = session.execute(select(*columns)).one()
+    return int(row[0]), sum(1 for nodes in row[1:] if int(nodes) == 0)
+
+
+def _effective_text() -> Any:
+    return func.coalesce(
         SegmentReviewState.corrected_text,
         TranscriptSegment.enhanced_text,
         TranscriptSegment.raw_text,
     )
 
-    # The ledger is append-only. Resolve the newest whole-segment ruling first;
-    # an explicit inherit falls back to the newest label-level ruling.
+
+def _scoped_rows(filters: KWICFilters, *columns: Any) -> Any:
+    """The concordance row select over lines in scope, before any match.
+
+    The ledger is append-only. Resolve the newest whole-segment ruling first;
+    an explicit inherit falls back to the newest label-level ruling.
+    """
     segment_decision = (
         select(
             AdjudicationDecision.decision.label("decision"),
@@ -191,16 +355,18 @@ def kwic_search(
 
     stmt = (
         select(
-            search.ts_headline(effective_text, tsquery, _HEADLINE_OPTIONS).label("headline"),
+            *columns,
+            _effective_text().label("text"),
             Speaker.display_name.label("speaker_name"),
             Speaker.id.label("speaker_id"),
             PipelineRun.id.label("run_id"),
-            func.coalesce(MediaSourceMetadata.title, MediaItem.source_path).label("media_title"),
+            PipelineRun.sidecar.label("sidecar"),
+            MediaSourceMetadata.title.label("source_title"),
+            MediaItem.source_path.label("source_path"),
             TranscriptSegment.id.label("segment_id"),
             TranscriptSegment.start_seconds,
             TranscriptSegment.confidence,
             TranscriptSegment.suspect,
-            relevance.label("relevance"),
         )
         .select_from(TranscriptSegment)
         .outerjoin(
@@ -219,7 +385,6 @@ def kwic_search(
         .where(
             PipelineRun.status == RunStatus.COMPLETED.value,
             PipelineRun.archived_at.is_(None),
-            matches,
         )
     )
     if filters.project_id is not None:
@@ -238,31 +403,129 @@ def kwic_search(
         stmt = stmt.where(TranscriptSegment.confidence < 0.7)
     if filters.suspect_only:
         stmt = stmt.where(TranscriptSegment.suspect.is_(True))
+    return stmt
+
+
+def _to_row(row: Any, phrase: re.Pattern[str] | None) -> KWICRow:
+    headline = getattr(row, "headline", None)
+    left, hit, right = _kwic_parts(row.text or "", headline, phrase)
+    # The run's display name, in the precedence every console surface uses
+    # (run_source_title): sidecar title, source title, cleaned file name.
+    title = title_from_snapshot(row.sidecar) or row.source_title
+    return KWICRow(
+        left_context=left,
+        hit=hit,
+        right_context=right,
+        speaker_name=row.speaker_name,
+        speaker_id=row.speaker_id,
+        run_id=row.run_id,
+        media_title=friendly_media_label(title, row.source_path),
+        segment_id=row.segment_id,
+        start_seconds=row.start_seconds,
+        confidence=row.confidence,
+        suspect=row.suspect,
+    )
+
+
+def _word_search(
+    session: Session,
+    filters: KWICFilters,
+    tsquery: Any,
+    words: list[str] | None,
+    *,
+    require_phrase: bool,
+    limit: int,
+    offset: int,
+) -> KWICResult:
+    corrected_vector = search.ts_vector(SegmentReviewState.corrected_text)
+    enhanced_vector = search.ts_vector(TranscriptSegment.enhanced_text)
+    raw_vector = search.ts_vector(TranscriptSegment.raw_text)
+    matches = or_(
+        and_(
+            SegmentReviewState.corrected_text.isnot(None),
+            corrected_vector.op("@@")(tsquery),
+        ),
+        and_(
+            SegmentReviewState.corrected_text.is_(None),
+            TranscriptSegment.enhanced_text.isnot(None),
+            enhanced_vector.op("@@")(tsquery),
+        ),
+        and_(
+            SegmentReviewState.corrected_text.is_(None),
+            TranscriptSegment.enhanced_text.is_(None),
+            raw_vector.op("@@")(tsquery),
+        ),
+    )
+    relevance = case(
+        (SegmentReviewState.corrected_text.isnot(None), func.ts_rank(corrected_vector, tsquery)),
+        (TranscriptSegment.enhanced_text.isnot(None), func.ts_rank(enhanced_vector, tsquery)),
+        else_=func.ts_rank(raw_vector, tsquery),
+    )
+    stmt = _scoped_rows(
+        filters,
+        search.ts_headline(_effective_text(), tsquery, _HEADLINE_OPTIONS).label("headline"),
+        relevance.label("relevance"),
+    ).where(matches)
+    if require_phrase and words is not None:
+        stmt = stmt.where(_effective_text().regexp_match(_pg_phrase_pattern(words), "i"))
 
     total_stmt = select(func.count()).select_from(stmt.order_by(None).subquery())
     total = int(session.execute(total_stmt).scalar_one())
     result_rows = session.execute(
         stmt.order_by(relevance.desc(), TranscriptSegment.id).limit(limit).offset(offset)
     )
+    phrase = _py_phrase_pattern(words) if words is not None else None
+    return KWICResult(
+        rows=[_to_row(row, phrase) for row in result_rows],
+        total=total,
+        query=filters.query,
+        filters=filters,
+        match_mode="phrase" if require_phrase else "words",
+    )
+
+
+def _phrase_search(
+    session: Session,
+    filters: KWICFilters,
+    words: list[str],
+    *,
+    limit: int,
+    offset: int,
+) -> KWICResult:
+    """Lines containing the words in order, newest recording first, capped."""
+    cap = PHRASE_SCAN_CAP
+    stmt = _scoped_rows(filters).where(
+        _effective_text().regexp_match(_pg_phrase_pattern(words), "i")
+    )
+    counted = int(
+        session.execute(
+            select(func.count()).select_from(stmt.order_by(None).limit(cap + 1).subquery())
+        ).scalar_one()
+    )
+    total = min(counted, cap)
+    page_limit = max(0, min(limit, cap - offset))
     rows: list[KWICRow] = []
-    for row in result_rows:
-        left, hit, right = _split_headline(row.headline)
-        rows.append(
-            KWICRow(
-                left_context=left,
-                hit=hit,
-                right_context=right,
-                speaker_name=row.speaker_name,
-                speaker_id=row.speaker_id,
-                run_id=row.run_id,
-                media_title=row.media_title,
-                segment_id=row.segment_id,
-                start_seconds=row.start_seconds,
-                confidence=row.confidence,
-                suspect=row.suspect,
+    if page_limit:
+        phrase = _py_phrase_pattern(words)
+        result_rows = session.execute(
+            stmt.order_by(
+                PipelineRun.created_at.desc(),
+                PipelineRun.id,
+                TranscriptSegment.start_seconds,
+                TranscriptSegment.id,
             )
+            .limit(page_limit)
+            .offset(offset)
         )
-    return KWICResult(rows=rows, total=total, query=filters.query, filters=filters)
+        rows = [_to_row(row, phrase) for row in result_rows]
+    return KWICResult(
+        rows=rows,
+        total=total,
+        query=filters.query,
+        filters=filters,
+        match_mode="phrase",
+        total_capped=counted > cap,
+    )
 
 
 @dataclass
