@@ -438,6 +438,8 @@ def test_replaying_the_apply_writes_nothing_new(
         assert again.survivor_speaker_id == voice_id
         assert again.decision_ids == first.decision_ids
         assert again.renamed_from == "Voice 7"
+        # The replay still names the voice as the recording showed it (#880).
+        assert again.renamed_shown == first.renamed_shown == "Voice 1"
         assert again.undo_expires_at == first.undo_expires_at
         assert counts(s) == after
 

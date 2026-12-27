@@ -14,10 +14,16 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tests.integration.test_export_menu_polish import _client, _editor, _menu
-from tests.integration.test_shared_naming import _seed_completed_run, confirmed, placeholder_in
+from tests.integration.test_shared_naming import (
+    _seed_completed_run,
+    confirmed,
+    name,
+    placeholder_in,
+)
 from tests.integration.test_speakers_name_cli import cli_db, rule, snapshot  # noqa: F401
 from tests.integration.test_voice_name_clash import (
     _exports,
@@ -36,7 +42,7 @@ from voxint.adjudication.voice_names import run_voice_names
 from voxint.api.routers.adjudication_api import _name_undo_payload
 from voxint.api.speaker_timeline import build_speaker_timeline
 from voxint.cli import main
-from voxint.db.models import Decision, Speaker, TranscriptSegment
+from voxint.db.models import AdjudicationDecision, Decision, Speaker, TranscriptSegment
 from voxint.enrichment.run_assets import load_source
 
 pytestmark = pytest.mark.usefixtures("cli_db")
@@ -266,6 +272,32 @@ def test_typing_a_saved_name_another_voice_shows_is_refused(
         assert snapshot(s) == before
 
 
+def test_naming_a_saved_voice_the_number_it_shows_says_where_it_comes_from(
+    session_factory: sessionmaker[Session], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Worker L5: SPEAKER_01 is given to the voice saved from SPEAKER_02, so it
+    shows "Voice 3", not its own label's number. Naming it "Voice 3" is
+    refused without claiming the number comes from its label."""
+    with session_factory() as s:
+        run = _three_voice_run(s)
+        saved = Speaker(display_name="Voice 1")
+        s.add(saved)
+        s.flush()
+        rule(s, run, saved, Decision.AUTO_ENROLL, label="SPEAKER_02")
+        rule(s, run, saved, Decision.ASSIGN, label="SPEAKER_01")
+        s.commit()
+        before = snapshot(s)
+    assert main(["speakers", "name", str(run), "SPEAKER_01", "Voice 3", "--everywhere"]) == 2
+    out = capsys.readouterr().out
+    assert (
+        'SPEAKER_01 only shows "Voice 3" as this recording\'s name for an unnamed saved '
+        "voice, which is not a name yet"
+    ) in out
+    assert "from its label number" not in out
+    with session_factory() as s:
+        assert snapshot(s) == before
+
+
 def test_the_cli_list_says_where_a_voice_is_saved(
     session_factory: sessionmaker[Session], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -364,6 +396,65 @@ def test_the_shown_label_does_not_move_with_a_later_ruling(
         expected = {"SPEAKER_00": "Voice 1", "SPEAKER_01": "Voice 3", "SPEAKER_02": "Voice 3"}
         assert _voices(s, run) == expected
         assert _speakers(s, run) == expected
+
+
+def test_an_undone_auto_save_no_longer_picks_the_shown_label(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Round-2 review: auto-enrollment saved SPEAKER_02, then a REVOKE voided
+    that row (an undo, or a restart from transcription that reuses the label
+    names). Both labels are later given to the voice by hand; the voided row
+    no longer picks "Voice 3", so the lowest label's "Voice 2" shows."""
+    with session_factory() as s:
+        run = _three_voice_run(s)
+        saved = Speaker(display_name="Voice 1")
+        s.add(saved)
+        s.flush()
+        rule(s, run, saved, Decision.AUTO_ENROLL, label="SPEAKER_02")
+        s.flush()
+        enrolled = s.scalars(
+            select(AdjudicationDecision).where(
+                AdjudicationDecision.pipeline_run_id == run,
+                AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
+            )
+        ).one()
+        record_decision(
+            s, pipeline_run_id=run, diarization_label="SPEAKER_02",
+            decision=Decision.REVOKE, operator="seed", idempotency_key=str(uuid.uuid4()),
+            voids_decision_id=enrolled.id,
+        )
+        rule(s, run, saved, Decision.ASSIGN, label="SPEAKER_01")
+        rule(s, run, saved, Decision.ASSIGN, label="SPEAKER_02")
+        s.commit()
+        expected = {"SPEAKER_00": "Voice 1", "SPEAKER_01": "Voice 2", "SPEAKER_02": "Voice 2"}
+        assert _voices(s, run) == expected
+        assert _speakers(s, run) == expected
+
+
+def test_a_replayed_rename_names_the_voice_as_shown(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Round-2 review: a replay of a rename (same idempotency key) rebuilt its
+    plan from the event alone and lost the shown name, so a merge replay's
+    result fell back to the speakers-list name. Auto-enrollment saved
+    SPEAKER_02 here and SPEAKER_01 was given to it; naming SPEAKER_01 and
+    replaying it both say it showed "Voice 3"."""
+    with session_factory() as s:
+        run = _three_voice_run(s)
+        saved = Speaker(display_name="Voice 1")
+        s.add(saved)
+        s.flush()
+        rule(s, run, saved, Decision.AUTO_ENROLL, label="SPEAKER_02")
+        rule(s, run, saved, Decision.ASSIGN, label="SPEAKER_01")
+        s.commit()
+        plan = plan_naming(s, run, "SPEAKER_01", "Priya", existing="refuse")
+        key = uuid.uuid4().hex
+        first = name(s, run, "Priya", label="SPEAKER_01", expected=plan.fingerprint, nonce=key)
+        s.commit()
+        again = name(s, run, "Priya", label="SPEAKER_01", expected=plan.fingerprint, nonce=key)
+        s.commit()
+    assert (first.replay, again.replay) == (False, True)
+    assert first.plan.shown_name == again.plan.shown_name == "Voice 3"
 
 
 def test_the_rename_undo_names_the_voice_as_shown(

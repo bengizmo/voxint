@@ -9,14 +9,17 @@ import {
 } from "react";
 
 import { moveActive, rankItems } from "../lib/combobox";
-import type { SpeakerGroup } from "../lib/speaker-groups";
+import { rowNameKey, SPEAKERS_LIST_HINT, type SpeakerGroup } from "../lib/speaker-groups";
 
 // `unavailable`: a row listed only to hold its number (delta D2); it can't be
-// chosen, and the text says why.
-export type Speaker = { id: string; displayName: string; placeholder?: boolean; unavailable?: string };
-
-// The tail an unnamed voice's row carries ("Voice 2 (no name yet)").
-const NO_NAME_YET = / \(no name yet\)$/;
+// chosen, and the text says why. `hint`: secondary text after the name.
+export type Speaker = {
+  id: string;
+  displayName: string;
+  placeholder?: boolean;
+  unavailable?: string;
+  hint?: string;
+};
 
 type CreateAction = "create";
 type InheritAction = "inherit";
@@ -96,17 +99,16 @@ export function SpeakerCombobox({
   const listedName = groups
     ? new Map(groups.flatMap((group) => group.speakers.map((s) => [s.id, s.displayName] as const)))
     : null;
-  const shownHere = new Set(
-    [...(listedName?.values() ?? [])].map((name) => name.replace(NO_NAME_YET, "").toLowerCase()),
-  );
+  const shownHere = new Set([...(listedName?.values() ?? [])].map(rowNameKey));
   // Grouped pickers leave out other recordings' placeholder voices. Typing one's
-  // exact name still finds it (it exists, so the picker offers no Create row),
-  // unless a voice here already reads that way: two rows with one name would
-  // stand for different people.
-  const hiddenExact = listedName && trimmed && !shownHere.has(typed)
-    ? speakers.filter(
-        (s) => !listedName.has(s.id) && s.displayName.toLowerCase() === typed,
-      )
+  // exact name still finds it, under "Other recordings". When a row listed here
+  // reads the same (#880: this recording's "Voice 3" can be a voice saved as
+  // "Voice 1"), both stay, and the hints tell them apart: this one is the
+  // speakers-list name.
+  const hiddenExact = listedName && trimmed
+    ? speakers
+        .filter((s) => !listedName.has(s.id) && s.displayName.toLowerCase() === typed)
+        .map((s) => (shownHere.has(typed) ? { ...s, hint: SPEAKERS_LIST_HINT } : s))
     : [];
   const sections = [
     ...(groups ?? [{ heading: "", speakers: [...speakers] }]),
@@ -119,6 +121,9 @@ export function SpeakerCombobox({
     .filter((group) => group.speakers.length > 0);
   const filtered = sections.flatMap((group) => group.speakers);
 
+  // No Create row when the name is taken: by a speaker on the list, or by a
+  // row that reads that way here (the server refuses a new person named like a
+  // voice this recording shows).
   const exactMatch = trimmed
     ? shownHere.has(typed) || speakers.some((s) => s.displayName.toLowerCase() === typed)
     : true;
@@ -375,6 +380,9 @@ export function SpeakerCombobox({
                     onClick={() => void commitRow(row)}
                   >
                     {rowLabel(row)}
+                    {isSpeaker && row.hint && (
+                      <span className="muted"> · {row.hint}</span>
+                    )}
                   </div>
                 );
               };

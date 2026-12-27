@@ -19,7 +19,14 @@ export interface PickerSpeaker {
   // out or given to someone, delta D2): the row can't be chosen, and this is
   // the short note its 1-9 key shows instead.
   unavailable?: string;
+  // Secondary text after the name, so two rows that read alike never look
+  // the same (#880): where an auto-saved voice is saved, or that a row is a
+  // speakers-list name and not this recording's voice.
+  hint?: string;
 }
+
+// The hint a speakers-list row carries when a voice here reads the same.
+export const SPEAKERS_LIST_HINT = "in your speakers list";
 
 export interface SpeakerGroup<S extends PickerSpeaker = PickerSpeaker> {
   heading: string;
@@ -94,22 +101,51 @@ function renamedHere(state: LabelStateShape): boolean {
 }
 
 /**
- * What a speaker a voice here resolves to reads as in this recording, by id,
- * for those whose name here is not their stored name (see renamedHere). A
- * picker row for that speaker shows this name, so two rows never read the
- * same for different people.
+ * The voice here that shows each speaker under another name than their
+ * stored one (see renamedHere), by id. A picker row for that speaker shows
+ * the name this recording uses, so two rows never read the same for
+ * different people.
  */
-export function shownNamesHere(labelStates: readonly LabelStateShape[]): Map<string, string> {
-  const shown = new Map<string, string>();
+function shownStatesHere(labelStates: readonly LabelStateShape[]): Map<string, LabelStateShape> {
+  const shown = new Map<string, LabelStateShape>();
   for (const state of labelStates) {
     if (
       state.speakerId && state.speakerName != null && NAMED_RESOLUTIONS.has(state.resolution)
       && renamedHere(state) && !shown.has(state.speakerId)
     ) {
-      shown.set(state.speakerId, state.displayName);
+      shown.set(state.speakerId, state);
     }
   }
   return shown;
+}
+
+/** A speaker as a voice here shows them: an unnamed auto-saved voice by its
+ *  own "Voice N" with where it is saved (#880), a clashing name with its
+ *  "(saved voice)" mark (#846). */
+function asShownHere<S extends PickerSpeaker>(person: S, state: LabelStateShape): S {
+  if (!renamedHere(state)) return person;
+  return {
+    ...person,
+    displayName: state.displayName,
+    ...(state.savedAsName ? { hint: `saved as \u201c${state.savedAsName}\u201d` } : {}),
+  };
+}
+
+/** The name a row reads as, without an unnamed voice's "(no name yet)". */
+export function rowNameKey(displayName: string): string {
+  return displayName.replace(/ \(no name yet\)$/, "").toLowerCase();
+}
+
+/** Mark a speakers-list row that reads like a row in this recording (worker
+ *  L4): a person really called "Voice 6" next to a voice here shown as
+ *  "Voice 6". */
+function markListedClashes<S extends PickerSpeaker>(here: readonly PickerSpeaker[], named: S[]): S[] {
+  const shown = new Set(here.map((row) => rowNameKey(row.displayName)));
+  return named.map((row) =>
+    shown.has(rowNameKey(row.displayName)) && !row.unavailable
+      ? { ...row, hint: SPEAKERS_LIST_HINT }
+      : row,
+  );
 }
 
 export function groupSpeakers<S extends PickerSpeaker>(
@@ -153,14 +189,17 @@ export function groupSpeakers<S extends PickerSpeaker>(
       if (id) present.add(id);
     }
   }
-  const shownHere = shownNamesHere(labelStates);
+  const shownBy = shownStatesHere(labelStates);
   const inRecording = speakers
     .filter((speaker) => present.has(speaker.id))
     .map((speaker) => {
-      const here = shownHere.get(speaker.id);
-      return here === undefined ? speaker : { ...speaker, displayName: here };
+      const state = shownBy.get(speaker.id);
+      return state === undefined ? speaker : asShownHere(speaker, state);
     });
-  const named = speakers.filter((speaker) => !present.has(speaker.id) && !speaker.placeholder);
+  const named = markListedClashes(
+    inRecording,
+    speakers.filter((speaker) => !present.has(speaker.id) && !speaker.placeholder),
+  );
   return [
     { heading: "In this recording", speakers: inRecording },
     { heading: "Named people", speakers: named },
@@ -181,6 +220,7 @@ export function speakerGroupsKey(groups: readonly SpeakerGroup[]): string {
         speaker.displayName,
         Boolean(speaker.placeholder),
         speaker.unavailable ?? null,
+        speaker.hint ?? null,
       ]),
     ]),
   );
@@ -359,7 +399,7 @@ export function lineMenu<S extends PickerSpeaker>(
       // The person reads as this recording shows them: an unnamed auto-saved
       // voice by its own "Voice N" (#880), a clashing name with its
       // "(saved voice)" mark (#846).
-      here.push(renamedHere(state) ? { ...person, displayName: state.displayName } : person);
+      here.push(asShownHere(person, state));
       continue;
     }
     const givenTo = state.speakerId != null && NAMED_RESOLUTIONS.has(state.resolution)
@@ -393,7 +433,7 @@ export function lineMenu<S extends PickerSpeaker>(
     slots,
     groups: [
       { heading: "In this recording", speakers: here },
-      { heading: "Named people", speakers: named },
+      { heading: "Named people", speakers: markListedClashes(here, named) },
     ].filter((group) => group.speakers.length > 0),
   };
 }

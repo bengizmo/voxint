@@ -374,8 +374,53 @@ describe("an auto-saved voice in the merge picker (#880)", () => {
     const groups = groupSpeakers(roster, voices, [line("Voice 6", "SPEAKER_05")]);
     expect(groups[0]).toEqual({
       heading: "In this recording",
-      speakers: [{ id: "v2", displayName: "Voice 6", placeholder: true }],
+      speakers: [
+        { id: "v2", displayName: "Voice 6", placeholder: true, hint: "saved as \u201cVoice 2\u201d" },
+      ],
     });
+  });
+});
+
+describe("a person really called Voice 6 beside a voice shown as Voice 6 (round-2 review L4)", () => {
+  const roster = [
+    { id: "x", displayName: "Voice 6" },
+    { id: "v1", displayName: "Voice 1", placeholder: true },
+    { id: "ada", displayName: "Ada" },
+  ];
+  const voices = [
+    state({
+      label: "SPEAKER_05", displayName: "Voice 6", resolution: "auto_enroll",
+      speakerId: "v1", speakerName: "Voice 1", savedAsName: "Voice 1",
+    }),
+  ];
+  const lines = [
+    { label: "SPEAKER_05", speaker: "Voice 6", wordRangeSpeakerId: null, segmentSpeakerId: null },
+  ];
+  const shown = (rows: readonly { displayName: string; hint?: string }[]) =>
+    rows.map((r) => (r.hint ? `${r.displayName} · ${r.hint}` : r.displayName));
+
+  it("marks the speakers-list row and says where the voice here is saved, in the merge picker", () => {
+    const groups = groupSpeakers(roster, voices, lines);
+    expect(groups.map((g) => [g.heading, shown(g.speakers)])).toEqual([
+      ["In this recording", ["Voice 6 · saved as \u201cVoice 1\u201d"]],
+      ["Named people", ["Voice 6 · in your speakers list", "Ada"]],
+    ]);
+  });
+
+  it("does the same in the line menu", () => {
+    const groups = lineMenuGroups(roster, voices, lines);
+    expect(groups.map((g) => [g.heading, shown(g.speakers)])).toEqual([
+      ["In this recording", ["Voice 6 · saved as \u201cVoice 1\u201d"]],
+      ["Named people", ["Voice 6 · in your speakers list", "Ada"]],
+    ]);
+  });
+
+  it("changes the groups key when a hint does", () => {
+    const plain = speakerGroupsKey([{ heading: "Named people", speakers: [{ id: "x", displayName: "Voice 6" }] }]);
+    const marked = speakerGroupsKey([
+      { heading: "Named people", speakers: [{ id: "x", displayName: "Voice 6", hint: "in your speakers list" }] },
+    ]);
+    expect(marked).not.toBe(plain);
   });
 });
 

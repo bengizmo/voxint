@@ -77,6 +77,7 @@ from voxint.adjudication.voice_names import (
     auto_created_decisions,
     build_voice_names,
     placeholder_name,
+    placeholder_shown_name,
     run_voice_names,
     unnamed_placeholder_ids,
 )
@@ -317,8 +318,15 @@ def refuse_ambiguous_name(
                     if owner_id is not None
                     else ""
                 )
+                # A saved voice shown by a label may show another label's
+                # number, so say where "Voice N" comes from (#880).
+                source = (
+                    "as this recording's name for an unnamed saved voice"
+                    if names.saved_as(state) is not None
+                    else "from its label number"
+                )
                 raise NamingError(
-                    f'{target.label} only shows "{shown_name}" from its label number, '
+                    f'{target.label} only shows "{shown_name}" {source}, '
                     f"which is not a name yet{would_join}. Give this voice a person's name"
                 )
             raise NamingError(
@@ -966,7 +974,18 @@ def _event_replay(session: Session, idempotency_key: str) -> SpeakerNameEvent | 
 
 
 def _event_plan(session: Session, event: SpeakerNameEvent) -> NamingPlan:
-    """The plan a rename event applied, for its replay."""
+    """The plan a rename event applied, for its replay. A placeholder's name as
+    the recording showed it comes back from the ledger, so a replayed undo
+    toast names the voice as the first response did (#880)."""
+    shown = (
+        placeholder_shown_name(
+            session, event.pipeline_run_id, event.speaker_id, event.diarization_label
+        )
+        if event.placeholder
+        and event.pipeline_run_id is not None
+        and event.diarization_label is not None
+        else None
+    )
     return NamingPlan(
         run_id=event.pipeline_run_id,
         label=event.diarization_label,
@@ -977,6 +996,7 @@ def _event_plan(session: Session, event: SpeakerNameEvent) -> NamingPlan:
         placeholder=event.placeholder,
         others=_recordings(session, (uuid.UUID(r) for r in event.affected_run_ids)),
         assets=(),
+        shown_name=shown if shown != event.old_name else None,
         fingerprint="",
     )
 

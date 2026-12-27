@@ -158,7 +158,7 @@ class MergeResult:
     # deadline the rename stamped, which the merge undo also uses.
     renamed_from: str | None = None
     # What the renamed voice read as in this recording when that was not
-    # ``renamed_from`` (#880); None on a replay, which shows ``renamed_from``.
+    # ``renamed_from`` (#880), on a replay too.
     renamed_shown: str | None = None
     other_recordings: int = 0
     undo_expires_at: datetime | None = None
@@ -517,7 +517,8 @@ def apply_merge(
             raise MergeNamingChanged(None)
         if renamed is None:
             renamed = session.get(SpeakerNameEvent, outcome.event_id)
-            renamed_shown = outcome.plan.shown_name
+        # A replayed rename recovers the shown name from the ledger (#880).
+        renamed_shown = outcome.plan.shown_name
         survivor = session.get(Speaker, outcome.speaker_id)
         assert survivor is not None and outcome.decision_id is not None
         decision_ids[rename_label] = outcome.decision_id

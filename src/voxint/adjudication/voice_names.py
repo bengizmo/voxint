@@ -263,16 +263,45 @@ def _auto_enrolled_labels(
 ) -> set[tuple[uuid.UUID, str]]:
     """(speaker, label) pairs auto-enrollment recorded in ``run_id``: the
     system's own auto-enroll decision, which stays in the ledger when a later
-    ruling replaces it, so the pick does not move with later edits."""
+    ruling replaces it, so the pick does not move with later edits. A row a
+    REVOKE voids (an undone auto-save, or a restart from transcription, which
+    can reuse the label names) no longer counts."""
+    revoke = aliased(AdjudicationDecision)
+    voided = (
+        select(1)
+        .where(
+            revoke.pipeline_run_id == AdjudicationDecision.pipeline_run_id,
+            revoke.voids_decision_id == AdjudicationDecision.id,
+            revoke.decision == Decision.REVOKE.value,
+        )
+        .correlate(AdjudicationDecision)
+        .exists()
+    )
     rows = session.execute(
         select(AdjudicationDecision.speaker_id, AdjudicationDecision.diarization_label).where(
             AdjudicationDecision.pipeline_run_id == run_id,
             AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
             AdjudicationDecision.operator == "system:auto_enroll",
             AdjudicationDecision.speaker_id.in_(list(speaker_ids)),
+            ~voided,
         )
     ).all()
     return {(sid, label) for sid, label in rows if sid is not None and label is not None}
+
+
+def placeholder_shown_name(
+    session: Session, run_id: uuid.UUID, speaker_id: uuid.UUID, label: str
+) -> str:
+    """The "Voice N" an unnamed placeholder showed in ``run_id`` before ``label``
+    renamed it, recovered from the ledger for a replayed rename: the label
+    auto-enrollment recorded for it there, which a rename leaves in place,
+    else ``label`` itself. Matches :func:`_placeholder_labels` whenever the
+    placeholder had a recorded label or only the one label here."""
+    recorded = sorted(
+        (lab for sid, lab in _auto_enrolled_labels(session, run_id, [speaker_id])),
+        key=_label_order,
+    )
+    return humanize_label(recorded[0] if recorded else label)
 
 
 def _placeholder_labels(

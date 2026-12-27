@@ -48,8 +48,10 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   said Voice 6. Inside a recording it now reads Voice 6 everywhere, and its
   card adds that it is saved as "Voice 1" in your speakers list. The download
   menu counts it among the voices with no name yet, by the name the files
-  use. Your speakers list and saved names do not change, and once you name
-  the voice, its name shows as before. Because the name in their text
+  use. In the speaker pickers its row adds where it is saved, and a row from
+  your speakers list that reads the same adds "in your speakers list", so the
+  two stay easy to tell apart. Your speakers list and saved names do not
+  change, and once you name the voice, its name shows as before. Because the name in their text
   changed, summaries and topic lists already made for such recordings show as
   out of date until you make them again. Search results keep the old name
   until the search index is rebuilt: run `voxint embed backfill`, which

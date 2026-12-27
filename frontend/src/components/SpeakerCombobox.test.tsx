@@ -332,7 +332,10 @@ describe("an auto-saved voice listed by this recording's number (#880 review M1)
     { id: "ada", displayName: "Ada" },
   ];
   const groups = [
-    { heading: "In this recording", speakers: [{ id: "v1", displayName: "Voice 6", placeholder: true }] },
+    {
+      heading: "In this recording",
+      speakers: [{ id: "v1", displayName: "Voice 6", placeholder: true, hint: "saved as \u201cVoice 1\u201d" }],
+    },
     { heading: "Named people", speakers: [{ id: "ada", displayName: "Ada" }] },
   ];
 
@@ -346,16 +349,57 @@ describe("an auto-saved voice listed by this recording's number (#880 review M1)
     expect(screen.getByRole("button", { name: "Who they are" }).textContent).toBe("Voice 6");
   });
 
-  it("offers one Voice 6 and no Create row when typing the name shown here", () => {
+  it("keeps both Voice 6 rows, told apart, and no Create row (round-2 review M1)", () => {
+    const onSelect = vi.fn();
     render(
       <SpeakerCombobox
         speakers={roster} groups={groups} mode="command" label="Name this voice"
+        onSelect={onSelect} onCreate={vi.fn(async () => true)} autoFocus
+      />,
+    );
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "Voice 6" } });
+    expect(screen.queryByRole("option", { name: 'Create "Voice 6"' })).toBeNull();
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Voice 6 · saved as \u201cVoice 1\u201d",
+      "Voice 6 · in your speakers list",
+    ]);
+    expect(screen.getByRole("group", { name: "Other recordings" })).toBeTruthy();
+    // Enter picks the active row, which is the first one listed: this
+    // recording's voice. The other one is a key press away.
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledWith("v6");
+  });
+
+  it("Enter on the typed name picks this recording's voice, the first row", () => {
+    const onSelect = vi.fn();
+    render(
+      <SpeakerCombobox
+        speakers={roster} groups={groups} mode="command" label="Name this voice"
+        onSelect={onSelect} autoFocus
+      />,
+    );
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "voice 6" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledWith("v1");
+  });
+
+  it("still reaches another recording's voice when an unnamed voice here reads alike", () => {
+    const unnamed = [
+      { heading: "In this recording", speakers: [{ id: "voice:SPEAKER_05", displayName: "Voice 6 (no name yet)" }] },
+    ];
+    render(
+      <SpeakerCombobox
+        speakers={roster} groups={unnamed} mode="command" label="Give this line to"
         onSelect={vi.fn()} onCreate={vi.fn(async () => true)} autoFocus
       />,
     );
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "Voice 6" } });
-    expect(screen.queryByRole("group", { name: "Other recordings" })).toBeNull();
-    expect(screen.queryByRole("option", { name: 'Create "Voice 6"' })).toBeNull();
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Voice 6"]);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Voice 6 (no name yet)",
+      "Voice 6 · in your speakers list",
+    ]);
   });
 });

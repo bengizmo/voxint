@@ -161,11 +161,11 @@ automatically**. Its headline and reason explain what Voxint found:
   check. The reason reads **Not strong enough to confirm without your check.**
   Press **Confirm Jordan** if the match is right. Confirming assigns the existing
   speaker to this recording. It does not add another voice sample.
-- A possible match can also say **Saved automatically as "Voice 1" in your
-  speakers list. Confirm if this is Jordan.** Voxint already saved the voice
-  under a temporary name, but the possible match still needs your ruling. The
-  card is still titled with this recording's own number, such as **Voice 6**,
-  and so are its lines (see [Name a saved voice](#name-a-saved-voice)).
+- A possible match can also say **Shown as Voice 6 here, saved automatically
+  as "Voice 1" in your speakers list. Confirm if this is Jordan.** Voxint
+  already saved the voice under a temporary name, but the possible match still
+  needs your ruling. Its lines use this recording's own number, **Voice 6**
+  (see [Name a saved voice](#name-a-saved-voice)).
 - **Possibly an unnamed voice from interview.wav** means the closest match is a
   voice Voxint saved from another recording that nobody has named yet. Its
   button reads **Confirm this match**. **Why no match?** names it the same way.
@@ -315,8 +315,10 @@ all your recordings, so inside a recording the voice keeps that recording's own
 number instead: a voice that is **Voice 6** here and was saved as **Voice 1**
 reads **Voice 6** on its card, on its lines, in the merge list and in every
 download. Its card says **"Voice 1" in your speakers list**, and the download
-menu counts it among the voices with no name yet. Once you name it, the name
-shows everywhere.
+menu counts it among the voices with no name yet. In the speaker pickers its
+row reads **Voice 6 · saved as "Voice 1"**. If another row reads Voice 6 too,
+such as a voice from another recording saved as "Voice 6", that row adds
+**in your speakers list**. Once you name it, the name shows everywhere.
 
 The saved voice can already be linked to other recordings, so naming it here
 renames it in all of them. Before anything

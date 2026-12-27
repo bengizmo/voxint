@@ -770,7 +770,7 @@ describe("an auto-saved voice shown by this recording's own number (#880)", () =
     );
     expect(copy.title).toBe("Possibly Blair Roster");
     expect(copy.detail).toBe(
-      "Saved automatically as \u201cVoice 1\u201d in your speakers list. Confirm if this is Blair Roster.",
+      "Shown as Voice 6 here, saved automatically as \u201cVoice 1\u201d in your speakers list. Confirm if this is Blair Roster.",
     );
   });
 

@@ -256,7 +256,7 @@ export function headline(state: LabelStateShape): Headline {
     return {
       title: `Possibly ${suggestionName(state)}`,
       detail: state.savedAsName
-        ? `Saved automatically as ${savedAs(state.savedAsName)}. Confirm if this is ${suggestionName(state)}.`
+        ? `Shown as ${state.displayName} here, saved automatically as ${savedAs(state.savedAsName)}. Confirm if this is ${suggestionName(state)}.`
         : `Saved as ${shownVoiceName(state)} for now. Confirm if this is ${suggestionName(state)}.`,
       linkSpeakerId: state.candidateSpeakerId,
     };
