@@ -151,7 +151,7 @@
   {% for check in doctor_checks if check.plain_row %}
   <div class="svc">
     <strong>{{ check.label }}:</strong>
-    <span class="chip {{ 'chip-ok' if check.state == 'ready' else ('chip-danger' if check.state == 'failed' else 'chip-warn') }}">{{ check.state_text }}</span>
+    <span class="chip {{ check.chip }}">{{ check.state_text }}</span>
   </div>
   {% if check.state != "ready" %}
   <p class="muted svc-fix">{{ check.plain_fix }}</p>

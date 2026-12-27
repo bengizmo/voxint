@@ -43,3 +43,14 @@ def test_a_model_service_that_is_down_says_so_plainly() -> None:
     row = wizard_row(CheckResult("transcription", False, True, "down", not_running=True))
     assert (row["label"], row["state_text"]) == ("Transcription", "not running yet")
     assert row["plain_fix"].startswith("Recordings can't be processed until this runs.")
+
+
+def test_a_failed_gpu_sharing_chip_is_red_and_an_expected_stop_is_not() -> None:
+    failed = wizard_row(CheckResult(GPU_SHARING_CHECK, False, False, "no row"))
+    assert failed["chip"] == "chip-danger"
+    stopped = wizard_row(
+        CheckResult("transcription", False, False, "stopped", expected_stop=True, not_running=True)
+    )
+    assert stopped["chip"] == "chip-warn"
+    assert wizard_row(CheckResult("postgres", True, True, "ok"))["chip"] == "chip-ok"
+    assert wizard_row(CheckResult("transcription", False, True, "down"))["chip"] == "chip-danger"

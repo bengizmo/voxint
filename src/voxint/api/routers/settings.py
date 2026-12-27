@@ -1019,7 +1019,20 @@ def wizard_row(r: CheckResult) -> dict[str, Any]:
             _wizard_category(r.name, r.detail, expected_stop=r.expected_stop)
         ],
         "plain_row": r.name not in _WIZARD_ONLY_WHEN_NOT_READY or check_state(r) != "ready",
+        "chip": _wizard_chip(r),
     }
+
+
+def _wizard_chip(r: CheckResult) -> str:
+    """The row chip's colour: red for anything that stops recordings from
+    processing, which includes a failing GPU sharing check even though the
+    doctor counts it as advisory (#880 delta D2)."""
+    state = check_state(r)
+    if state == "ready":
+        return "chip-ok"
+    if state == "failed" or (r.name == GPU_SHARING_CHECK and not r.expected_stop):
+        return "chip-danger"
+    return "chip-warn"
 
 
 def _doctor_checks(request: Request, session: Session) -> list[dict[str, Any]]:

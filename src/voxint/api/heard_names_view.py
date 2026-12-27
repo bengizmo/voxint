@@ -25,7 +25,7 @@ from voxint.adjudication.voice_names import (
 from voxint.app_settings import get_app_settings, resolve_effective_enrichment_names_enabled
 from voxint.config import Settings
 from voxint.db.models import PipelineRun, Speaker, TranscriptSegment
-from voxint.tutorial.seed import is_tutorial_run
+from voxint.tutorial.seed import language_set_for_sample
 
 # Why a suggestion shows its line but no button:
 # - name_taken: an active person already has the name; the picker names them.
@@ -110,7 +110,7 @@ def heard_name_payloads(
     """
     # The tutorial sample's language is set, not detected (#880): it has no
     # detection score, so the rule takes it as known English.
-    known = is_tutorial_run(session, run.id)
+    known = language_set_for_sample(session, run)
     if not language_allows(run.detected_language, run.detected_language_probability, known=known):
         return {}
     machine = [

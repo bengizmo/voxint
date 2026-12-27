@@ -561,6 +561,18 @@ def is_tutorial_run(session: Session, run_id: uuid.UUID) -> bool:
     return row is not None and row.tutorial_run_id == run_id
 
 
+def language_set_for_sample(session: Session, run: PipelineRun) -> bool:
+    """Whether ``run``'s language is the one seeded for the tutorial sample, not
+    a detection (#880). Only the tutorial run, only the seeded language, and
+    only while no detection score exists: once the run is processed again in
+    place, Whisper's own detection and score take over."""
+    return (
+        run.detected_language == TUTORIAL_LANGUAGE
+        and run.detected_language_probability is None
+        and is_tutorial_run(session, run.id)
+    )
+
+
 def _backfill_language(run: PipelineRun) -> None:
     """Record English on a tutorial run seeded before #880, which has none, so
     its heard-name button shows too. A run that records a language is left as is."""
