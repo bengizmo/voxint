@@ -26,8 +26,8 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   to is outlined and announced by its name. A read-only view shows no jump.
 - **Home and Speakers say what their voice counts mean** (#872). Home's
   "voices without a name" counts each recording waiting for review on its own,
-  so one person in two recordings counts twice; its note now says "counted
-  once per recording". The Speakers group that lists each saved voice once is
+  so one person in two recordings counts twice; its note now says so ("a
+  voice in two recordings counts twice"). The Speakers group that lists each saved voice once is
   now headed **Saved voices waiting for a name**.
 - **A line you edited now says how to split it** (#872). Split mode used to
   answer "this segment has an operator correction; clear it to split", with no
