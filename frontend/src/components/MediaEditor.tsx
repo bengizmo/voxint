@@ -22,7 +22,7 @@ import {
 } from "../lib/editor-mutations";
 import { useEnrichmentPolling } from "../lib/enrichment-polling";
 import { useWordMarks } from "../lib/use-word-marks";
-import { downloadMarksNote, emissionKey, markedWordCounts, marksClearedNotice, staleMarksByLine,
+import { downloadMarksNote, emissionKey, markedExportTurns, markedExportTurnsByLine, markedWordCounts, marksClearedNotice, staleMarksByLine,
   staleMarksNote, toggleWordMark, wordMarksByLine, type WordMarkAction, type WordMarkUnit, type WordMarksResult } from "../lib/word-marks";
 import { makeNonce } from "../lib/nonce";
 import type { PlaybackCapability } from "../lib/playback";
@@ -835,6 +835,9 @@ export function MediaEditor({
     ? wordMarksByLine(segments, marksSnapshot.payload) : undefined, [segments, marksSnapshot]);
   const staleByLine = useMemo(() => marksSnapshot
     ? staleMarksByLine(segments, marksSnapshot.payload) : undefined, [segments, marksSnapshot]);
+  // The split notes follow the editor's downloads, which apply the marks.
+  const exportTurnsByLine = useMemo(() => marksSnapshot
+    ? markedExportTurnsByLine(segments, marksSnapshot.payload) : undefined, [segments, marksSnapshot]);
   useEffect(() => {
     // The server-rendered download menu (#872) says how many marked words its
     // downloads leave out; keep that note current as marks change here.
@@ -2264,7 +2267,7 @@ export function MediaEditor({
                     ))}
                   </ul>
                 )}
-                <ExportTurnsNote turns={current.exportTurns} />
+                <ExportTurnsNote turns={markedExportTurns(current, marksSnapshot?.payload)} advice />
                 <textarea
                   ref={editRef}
                   value={editText}
@@ -2490,6 +2493,7 @@ export function MediaEditor({
               cleanupIndex={cleanupMode && writable && cleanupEmission ? cursor : null}
               onFocusUnit={onFocusUnit}
               staleWordMarks={staleByLine}
+              exportTurnsByLine={exportTurnsByLine}
               wordMarksBusy={busy}
               onClearStaleMark={writable ? (mark) => void writeWordMark(mark.segmentId, mark.start, mark.end, "clear") : undefined}
               annotationSpans={annotationSpans}

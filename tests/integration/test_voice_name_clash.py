@@ -780,8 +780,11 @@ def test_the_public_api_exports_the_qualified_name(
 
 # Digests of every export layout and of the run-asset source hash for the
 # fixture below, recorded on github/main before this change (338e1c72). A
-# recording with no clash must render exactly as it did.
-MAIN_EXPORT_DIGEST = "5e8c5751fe185416560b83aa53562c173918bb4ac43aba2d8544c6e52eed3474"
+# recording with no clash must render exactly as it did. #872's caption rule
+# moved the .srt and .vtt speaker name onto the caption's first row
+# ("Priya Raman: Good morning, everyone."); the digest was re-recorded for
+# that alone, after checking every other layout is byte-identical to main.
+MAIN_EXPORT_DIGEST = "60a8d8a73d577d5ae2dd2dc68183d4448252924f2a224314771ac244b1a9844f"
 MAIN_ASSET_HASH = "bffb2b1a640117240c578c6ba73944b94dbe8b357a6da5e22a9c506e82bfb203"
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 

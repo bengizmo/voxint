@@ -983,7 +983,9 @@ docker compose exec -T api voxint export <run-id> --format md --style blocks > b
 ```
 
 - `--format`: `srt` (SubRip), `vtt` (WebVTT), `json` (array of
-  `{start_seconds, end_seconds, speaker, text}`), `rttm` (NIST diarization
+  `{start_seconds, end_seconds, speaker, text}`, plus `voices` on a segment
+  with an in-line speaker change; see "Speaker changes inside a segment"
+  below), `rttm` (NIST diarization
   format), `txt` (bracketed plain text), or `md` (Markdown laid out as speaker
   turns, `[HH:MM:SS] **Name:** text`, under a title heading; see "The `turns`
   Markdown style" below). Default `txt`.
@@ -1096,6 +1098,97 @@ no usable tag stay empty. Each date is committed separately, so an interrupted
 sweep keeps its progress. Use `--dry-run` to list the media IDs and dates that
 would be set without writing anything. Existing dates are kept.
 
+#### Speaker changes inside a segment
+
+The word-level speaker projection behind the `turns` style (below) can find a
+speaker change inside one whisper segment. Every export gives each word range
+to its own voice (#872), so the formats agree:
+
+| Format | A segment with an in-line speaker change |
+|---|---|
+| `txt` (default), `txt --style clock`, `md --style blocks` | One line (or paragraph share) per voice. |
+| `txt --style turns`, `txt --style reading`, `md` (turns) | Unchanged: these layouts were already per word. |
+| `srt`, `vtt` | One caption per voice at least; a speaker change always starts a new caption. |
+| `json` (`/review/{id}/export.json`, `/api/v1/runs/{id}/transcript`, the `segments` of `/runs/{id}/export.json`) | The segment object keeps its four keys and values, and gains `voices`: an ordered array of `{start_seconds, end_seconds, speaker, text}`, one per voice. |
+
+The JSON form is additive on purpose: a consumer that ignores `voices` reads
+exactly what it read before, and `schema_version` stays 2. A segment without a
+speaker change has no `voices` key, so its bytes are unchanged.
+
+Timing of the parts: the first part starts at the segment's start and the last
+ends at the segment's end. In between, a part starts at its first word's
+recorded start and ends at its last word's end, clamped so parts never overlap
+or leave the segment. Part text is the words joined with outer whitespace
+trimmed.
+
+What divides a segment is the projection's E5 rule: only a whole segment with
+two or more word identities and text that maps onto the words (T1 or T2). A
+segment you ruled as a whole (**Just this segment**), a split child, a segment
+without usable word timings and reworded text all stay whole. Translations and
+the LLM clean-up variant replace the text, so their segment-level exports keep
+every segment whole. In `md --style blocks`, a neighbouring segment by the same
+voice joins the split part's paragraph (the layout's normal merge), so its block
+and time range change too. The segment layouts refuse `fillers` and
+`repeats` (422). With `marks=apply`, a divided segment's parts drop the Omit-marked
+words and take the kept words' times: a part left with no word drops, and
+neighbouring parts by the same voice then join. When only the segment's own
+speaker is left, the segment is an ordinary line with no `voices`; when only
+another voice is left, `voices` holds that one part and the segment prints under
+it. Captions are cut from the kept words only. When the marks-applied text no
+longer maps onto the kept words, the segment stays whole under its speaker. Highlights and their pull quotes still resolve against
+whole lines.
+
+#### Subtitle captions
+
+`srt` and `vtt` cut each line (or voice part) into captions. The limits are
+constants in `src/voxint/export/captions.py`, not settings:
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `MAX_LINE_CHARS` | 42 | Characters per caption row, the inline speaker name included. |
+| `MAX_CAPTION_LINES` | 2 | Rows of caption text. |
+| `MAX_CAPTION_SECONDS` | 7.0 | Longest time a caption is shown. |
+| `MIN_CAPTION_SECONDS` | 1.0 | Shortest a caption is held when the next one allows it. |
+
+Rules:
+
+- A line whose text fits the rows and whose span is at most 7 s is one caption
+  with the line's own start and end.
+- Otherwise words are added until the next one would break a limit. The cut then
+  moves back to the last sentence end, else the last `,` `;` or `:`, when that
+  keeps at least half the caption's text. Words are the projection's word units,
+  so a glued token never splits from its word.
+- The first caption starts at the line's start (at its first word instead
+  when that word alone would end more than 7 s after the line's start), later
+  ones at their first word's start. A caption runs until the next one starts (the line's end for the
+  last) when that is within 7 s; otherwise it ends at its last word, held to at
+  least 1 s when the gap allows and capped at 7 s. Captions never overlap.
+- Every cut caption gets at least 1 s before the next one starts. A caption
+  that would get less joins the caption before it (else the one after) when
+  the joined words still fit 2 rows of 42 characters and 7 s. When no join
+  fits (fast speech, many words on one instant, times running backwards, or a
+  word too long to share a caption), the line stays one caption instead. A cue whose start equals
+  its end (a zero-length line) is held for 1 s, never past the next cue's
+  start. Every cue therefore has a positive, non-decreasing interval.
+- A last caption shorter than 1 s takes words from the one before while they
+  still fit.
+- A line without words that map onto its text (reworded corrections,
+  translations, the LLM clean-up variant, no stored word timings) stays one
+  caption with its own timing, wrapped greedily into as many 42-character rows
+  as it needs. Proportional splitting would print times that are not in the
+  recording.
+- Speaker names: a turn is a run of captions by one speaker, across lines. Its
+  first caption opens with `Name: ` inline, counted inside the first row and
+  glued to the first word so it never breaks across rows; later captions of the
+  turn carry no name. When the name and the first word exceed one row, the
+  name takes the first row alone (cut to 40 characters plus `…` when longer)
+  and the text gets the one row left. There is no separate speaker row, and the files use no
+  WebVTT `<v>` voice tags (they never did), so `srt` and `vtt` carry the same
+  rows.
+- Text is whitespace-collapsed (line breaks included) and trimmed, then two rows
+  are balanced at the word boundary that makes the longer row shortest, with a
+  shorter first row on ties. `-->` still becomes `->`.
+
 #### The `turns` Markdown style
 
 The `blocks` style gives each transcript segment one speaker. A segment is 25 to
@@ -1125,8 +1218,9 @@ How it is built:
   be a day off. The first value found is kept. The date is only used in the
   Markdown turns heading.
 - **Speakers per word.** Each word takes the speaker of the diarization turn it
-  overlaps most. This is computed when you export. Nothing stored changes, and
-  the other formats are unaffected.
+  overlaps most. This is computed when you export, and nothing stored changes.
+  Since #872 the segment-level formats use the same word speakers (see
+  "Speaker changes inside a segment" below).
 - **Your rulings win.** A segment you assigned to a speaker, and each piece of a
   segment you split, stays whole under the speaker you chose. Excluded and
   unknown voices keep their `(excluded)` and `Unknown` labels.

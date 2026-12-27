@@ -213,13 +213,23 @@ trading short remarks are kept apart even when the transcriber put them in one
 line. Any speaker you assigned or split yourself in the editor stays exactly as
 you set it.
 
-The editor still shows the transcriber's lines. When the reading view and the
-Markdown export will divide one of those lines between two people, the editor
-says so under the line, with each person's name, start time and words. The
-other downloads (plain text, subtitles, JSON) keep one speaker per line. To
-keep the line whole, assign a speaker to **Just this line**; to move where
-it divides, split the line yourself. After you change a line's text, the note
-comes back the next time the page loads.
+The editor still shows the transcriber's lines. When one of those lines holds
+two people, every transcript download of the reviewed, enhanced or raw text
+divides it the same way: the reading copies, the
+timed plain text, the Markdown files, the subtitles and the `.json` file all
+give each person their own words. The timed copies start the second person's
+part at the time their first word was recorded. The editor says so in one short
+line under the line, for example *Transcript downloads split this line:
+Alex, then Sam from “thanks” (0:01.8).* To keep the line whole, assign a speaker to **Just
+this line**; to move where it divides, split the line yourself. After you
+change a line's text, the note comes back the next time the page loads. The
+editor's downloads leave out the words you mark Omit, and the note follows
+them: if you omit every word one person says in the line, the downloads print
+it whole under the other person and the note goes away.
+
+A translated copy or an LLM clean-up copy has new words that no longer match
+the recording's word timings, so its timed files keep each line whole under
+one speaker.
 
 A few links let you adjust the view:
 
@@ -321,10 +331,37 @@ highlight shown by your current tag filter.
 |---|---|
 | **`.txt`** (plain text) | You want a readable transcript to open in a text editor or word processor, or to quote into a document. Choose the reading copy for clean pasting. |
 | **`.md`** (Markdown) | You want a document that reads like a conversation: a title, then one paragraph per speaker turn with the name in bold. Markdown opens in notes apps, wikis, and static-site tools, and reads fine as plain text too. |
-| **`.srt`** (SubRip subtitles) | You are captioning a video in most players, editors, or on video platforms. |
-| **`.vtt`** (WebVTT subtitles) | You are captioning video for a web page or web video player. |
-| **`.json`** (structured data) | You are feeding the transcript into another tool, or archiving it as structured segments (each with start time, end time, speaker, and text). |
+| **`.srt`** (SubRip subtitles) | You are captioning a video in most players, editors, or on video platforms. Captions are cut to a readable size (see below). |
+| **`.vtt`** (WebVTT subtitles) | You are captioning video for a web page or web video player. Same captions as `.srt`. |
+| **`.json`** (structured data) | You are feeding the transcript into another tool, or archiving it as structured segments (each with start time, end time, speaker, and text). A segment that holds two people also lists each person's part under `voices`. |
 | **`.rttm`** (diarization turns) | You are using speaker-diarization research or scoring tools that expect this format. **See the caveat below.** |
+
+### How subtitle files are cut
+
+A line from the transcriber can run for 30 seconds, which is far too much to
+read at once on screen. The `.srt` and `.vtt` files cut each line into
+captions that are at most two lines of 42 characters and stay up for at most
+about 7 seconds. This is the usual size for broadcast subtitles, so the files
+are ready to drop into a video editor.
+
+- A line's first caption starts when the line starts; each later caption
+  starts on a word the recording timed. A word is never cut in half. Where it can, a caption ends at the end of a sentence or after a
+  comma.
+- When the speaker changes, a new caption always starts.
+- A caption stays on screen until the next one starts, unless there is a long
+  silence before it. It stays up for at least a second when there is room.
+- The speaker's name opens the first caption of each turn, for example
+  `Alex: Good morning,`, and counts toward that line's 42 characters. A name
+  too long to share the line with the first word gets the line to itself,
+  shortened with `…` if it is longer than 42 characters. The
+  captions that follow while the same person keeps talking have no name, and
+  the name comes back whenever the speaker changes.
+- If you reworded a line so much that its words no longer match the
+  recording, Voxint cannot tell when each word was said. That line stays one
+  caption with its original start and end, wrapped onto as many lines as it
+  needs. Voxint does not guess times that are not in the recording. A
+  translated subtitle file works the same way, and so does a line whose
+  recorded word times are bunched on one instant.
 
 ### What a Markdown export looks like
 

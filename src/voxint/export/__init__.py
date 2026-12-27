@@ -16,7 +16,9 @@ from collections.abc import Sequence
 from typing import Protocol, assert_never
 
 from voxint.adjudication.transcript import TranscriptLine, paragraphize_transcript
+from voxint.export.captions import Caption, captions
 from voxint.export.reading import ReadingParagraph
+from voxint.export.voices import lines_by_voice
 
 
 class TranscriptFormat(enum.StrEnum):
@@ -96,21 +98,20 @@ def _timestamp(seconds: float, *, sep: str) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}{sep}{ms:03d}"
 
 
-def _cue_text(line: TranscriptLine) -> str:
-    """Subtitle cue payload: the speaker attribution then the segment text.
+def _cue_text(caption: Caption) -> str:
+    """Subtitle cue payload: the caption's rows.
 
-    Speaker on its own line (rather than an inline ``name: text`` prefix) keeps
-    multi-line segment text readable and matches how players render a speaker
-    tag above the line.
+    The speaker's name is inline at the start of the first row of each turn's
+    first caption, inside the row limit (:mod:`voxint.export.captions`), so a
+    caption never needs a third row for it. SRT and WebVTT get the same rows;
+    the files use no WebVTT ``<v>`` voice tags.
 
     ``-->`` is the SRT/VTT cue-timing delimiter and is outright forbidden inside a
     WebVTT cue payload; if it appears in speaker or transcript text it corrupts the
-    cue. Neutralize it to ``->`` — the only content mutation these subtitle formats
-    make, and only in this pathological case (JSON/TXT keep the text verbatim).
+    cue. Neutralize it to ``->``, which with the caption wrapping is the only
+    content change these subtitle formats make (JSON/TXT keep the text verbatim).
     """
-    speaker = line.speaker.replace("-->", "->")
-    text = line.text.replace("-->", "->")
-    return f"{speaker}:\n{text}"
+    return "\n".join(caption.lines).replace("-->", "->")
 
 
 def to_txt(lines: Sequence[TranscriptLine], *, timestamps: bool = True) -> str:
@@ -123,7 +124,11 @@ def to_txt(lines: Sequence[TranscriptLine], *, timestamps: bool = True) -> str:
     ``speaker: text`` — a clean reading copy for quoting into a document (issue
     #52). The default keeps the byte-for-byte original output, so every existing
     caller and the CLI/route parity are unchanged.
+
+    A line the word-level speaker turns divide prints one line per voice, with
+    word-timed boundaries (:func:`~voxint.export.voices.lines_by_voice`, #872).
     """
+    lines = lines_by_voice(lines)
     if timestamps:
         body = "\n".join(
             f"[{line.start_seconds:9.2f} {line.end_seconds:9.2f}] {line.speaker}: {line.text}"
@@ -135,12 +140,15 @@ def to_txt(lines: Sequence[TranscriptLine], *, timestamps: bool = True) -> str:
 
 
 def to_srt(lines: Sequence[TranscriptLine]) -> str:
-    """SubRip: 1-based index, ``HH:MM:SS,mmm --> …`` timing, cue, blank line."""
+    """SubRip: 1-based index, ``HH:MM:SS,mmm --> …`` timing, cue, blank line.
+
+    Cues are :func:`~voxint.export.captions.captions`, cut to readable size.
+    """
     blocks = []
-    for i, line in enumerate(lines, start=1):
-        start = _timestamp(line.start_seconds, sep=",")
-        end = _timestamp(line.end_seconds, sep=",")
-        blocks.append(f"{i}\n{start} --> {end}\n{_cue_text(line)}\n")
+    for i, caption in enumerate(captions(lines), start=1):
+        start = _timestamp(caption.start_seconds, sep=",")
+        end = _timestamp(caption.end_seconds, sep=",")
+        blocks.append(f"{i}\n{start} --> {end}\n{_cue_text(caption)}\n")
     return "\n".join(blocks)
 
 
@@ -148,13 +156,14 @@ def to_vtt(lines: Sequence[TranscriptLine]) -> str:
     """WebVTT: the ``WEBVTT`` header then dot-separated cues (no cue numbers).
 
     The header is always followed by the mandatory blank line (``WEBVTT\\n\\n``) —
-    the file stays spec-valid even for an empty transcript.
+    the file stays spec-valid even for an empty transcript. Cues are the same
+    captions as :func:`to_srt`.
     """
     cues = []
-    for line in lines:
-        start = _timestamp(line.start_seconds, sep=".")
-        end = _timestamp(line.end_seconds, sep=".")
-        cues.append(f"{start} --> {end}\n{_cue_text(line)}\n")
+    for caption in captions(lines):
+        start = _timestamp(caption.start_seconds, sep=".")
+        end = _timestamp(caption.end_seconds, sep=".")
+        cues.append(f"{start} --> {end}\n{_cue_text(caption)}\n")
     return "WEBVTT\n\n" + "\n".join(cues)
 
 
@@ -165,15 +174,34 @@ def transcript_payload(lines: Sequence[TranscriptLine]) -> "list[dict[str, objec
     run-level export envelope (issue #36), so the two can never drift on what a
     segment looks like.
     """
-    return [
-        {
-            "start_seconds": line.start_seconds,
-            "end_seconds": line.end_seconds,
-            "speaker": line.speaker,
-            "text": line.text,
-        }
-        for line in lines
-    ]
+    return [_segment_object(line) for line in lines]
+
+
+def _segment_object(line: TranscriptLine) -> "dict[str, object]":
+    """One segment, plus a ``voices`` list only when its words change speaker.
+
+    ``voices`` (#872) is additive: the segment keeps its four keys, so a reader
+    that ignores the new key sees exactly what it saw before, and every segment
+    without an in-line speaker change is byte-identical. Each entry is one
+    speaker's share in order, with word-timed boundaries.
+    """
+    segment: dict[str, object] = {
+        "start_seconds": line.start_seconds,
+        "end_seconds": line.end_seconds,
+        "speaker": line.speaker,
+        "text": line.text,
+    }
+    if line.voice_parts:
+        segment["voices"] = [
+            {
+                "start_seconds": part.start_seconds,
+                "end_seconds": part.end_seconds,
+                "speaker": part.speaker,
+                "text": part.text,
+            }
+            for part in line.voice_parts
+        ]
+    return segment
 
 
 def to_json(lines: Sequence[TranscriptLine]) -> str:
@@ -315,7 +343,7 @@ def to_markdown_blocks(lines: Sequence[TranscriptLine], *, timestamps: bool = Tr
     ends with exactly one newline.
     """
     blocks: list[str] = []
-    for para in paragraphize_transcript(lines):
+    for para in paragraphize_transcript(lines_by_voice(lines)):
         # A speaker name is a single heading line: fold every line-break-ish char
         # (see _normalize_line_breaks) to a space so a crafted name cannot break out
         # of the `##` and forge its own headings.
@@ -471,6 +499,7 @@ def to_txt_clock(lines: Sequence[TranscriptLine]) -> str:
     speaker or text fold to spaces so each segment stays on one line. No title,
     and an empty run yields an empty file, as for the default.
     """
+    lines = lines_by_voice(lines)
     body = "\n".join(
         f"[{format_short_clock(line.start_seconds)}]"
         f" {_one_line(line.speaker)}: {_turn_body(line.text)}"

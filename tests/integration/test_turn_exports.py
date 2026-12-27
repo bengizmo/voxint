@@ -93,8 +93,13 @@ def test_three_surface_parity_and_default(
         assert cli_body == console.content == public.content
         bodies[style] = cli_body
     assert bodies[""] == bodies["turns"]
-    bracket = "[00:00:00.000\u201300:00:05.000] " if timestamps else ""
-    assert bodies["blocks"] == f"## Alex\n\n> {bracket}Hello there.\n".encode()
+    # Blocks gives each word range to its own voice too (#872), with the
+    # boundary at Alex's last word.
+    alex, sam = (
+        ("[00:00:00.000\u201300:00:01.000] ", "[00:00:01.000\u201300:00:05.000] ")
+        if timestamps else ("", "")
+    )
+    assert bodies["blocks"] == f"## Alex\n\n> {alex}Hello\n\n## Sam\n\n> {sam}there.\n".encode()
     a, b = ("[00:00:00] ", "[00:00:01] ") if timestamps else ("", "")
     assert bodies["turns"] == f"# {title}\n\n{a}**Alex:** Hello\n\n{b}**Sam:** there.\n".encode()
 
@@ -665,8 +670,9 @@ def test_repeats_declined_only_is_byte_identical_and_seams_hold(
 
 @pytest.mark.parametrize(
     "timestamps, golden",
-    [(True, b"[     0.00      5.00] Alex: Hello there.\n"),
-     (False, b"Alex: Hello there.\n")],
+    # The line holds a speaker change, so it breaks there (#872).
+    [(True, b"[     0.00      1.00] Alex: Hello\n[     1.00      5.00] Sam: there.\n"),
+     (False, b"Alex: Hello\nSam: there.\n")],
 )
 def test_default_txt_fixed_golden(
     session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch,

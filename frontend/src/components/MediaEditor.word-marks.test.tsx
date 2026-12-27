@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MediaEditor } from "./MediaEditor";
-import type { Segment } from "./TranscriptPlayer";
+import type { ExportTurn, Segment } from "./TranscriptPlayer";
 import { ApiError, apiFetch } from "../lib/api-client";
 import type { WordMarksPayload, WordMarkUnit } from "../lib/word-marks";
 import type { LabelsResult } from "./SpeakerRail";
@@ -44,6 +44,8 @@ const units: WordMarkUnit[] = [
 ];
 let state: WordMarksPayload;
 let version: number;
+// The split the downloads give seg-0 while none of its words is omitted.
+let splitTurns: Record<string, ExportTurn[]>;
 const response = (data: unknown) => ({ json: async () => data }) as Response;
 const writes = () => vi.mocked(apiFetch).mock.calls.filter(([, init]) => init?.method === "POST");
 const focusedAndUnfocusedGets = () => vi.mocked(apiFetch).mock.calls.filter(([url, init]) =>
@@ -80,7 +82,8 @@ beforeEach(() => {
   busyScheduling.holdState = false;
   busyScheduling.sawPendingWithIdleState = false;
   version = 0;
-  state = { runId: "run", version: "0.hash", fillerListDefault: true, detectionError: null, stale: [], emissions: [
+  splitTurns = {};
+  state = { runId: "run", version: "0.hash", fillerListDefault: true, detectionError: null, stale: [], exportTurns: {}, emissions: [
     { segmentId: "seg-0", wordStart: null, wordEnd: null, markable: true, reason: null, units: units.map((u) => ({ ...u })) },
     { segmentId: "seg-1", wordStart: null, wordEnd: null, markable: true, reason: null, units: [
       { ...units[1], start: 0, end: 1, from: 0, to: 2 }, { ...units[2], start: 1, end: 2, from: 3, to: 8 },
@@ -99,7 +102,8 @@ beforeEach(() => {
         const unit = state.emissions.find((e) => e.segmentId === segId)?.units.find((u) => u.start === Number(body.get("start")));
         const action = body.get("action") as "keep" | "omit" | "clear";
         if (unit) { unit.mark = action === "clear" ? null : action; unit.protected = action === "keep"; }
-        state = { ...state, version: `${++version}.hash`, stale: [] };
+        const omitted = state.emissions[0].units.some((u) => u.mark === "omit");
+        state = { ...state, version: `${++version}.hash`, stale: [], exportTurns: omitted ? {} : splitTurns };
         return response({ ...structuredClone(state), undo: { kind: "word-mark", markId: `mark-${version}`, expiresAt: new Date(Date.now() + 60_000).toISOString() } });
       }
       const focus = new URL(url, "http://localhost").searchParams.get("segment");
@@ -683,4 +687,26 @@ it("keeps a read-only menu's notes free of editing advice (#872)", async () => {
   } finally {
     menu.remove();
   }
+});
+
+it("drops the split note once the marks leave one voice in the downloads (#872)", async () => {
+  // Browser lane: omitting every word of one voice made the editor's own
+  // downloads print the line whole, yet both notes still named a split.
+  const turns = [{ speaker: "S0", text: "😀 um", start: 0 }, { speaker: "S1", text: "hello.", start: 0.6 }];
+  splitTurns = { "seg-0": turns };
+  state.exportTurns = splitTurns;
+  setup("claim", [{ ...segments[0], exportTurns: turns }, segments[1]]);
+  const notes = () => screen.queryAllByText(/^Transcript downloads split this line:/);
+  await waitFor(() => expect(notes().length).toBeGreaterThan(0));
+  await enter();
+  key("ArrowRight", document.activeElement as HTMLElement);
+  key("ArrowRight", document.activeElement as HTMLElement);
+  key("o", document.activeElement as HTMLElement);
+  const omitted = await screen.findByRole("button", { name: "hello.: omitted" });
+  await waitFor(() => expect(notes()).toHaveLength(0));
+  // Clearing the mark brings the split back without a reload.
+  await readyAction("Omit o");
+  key("o", omitted);
+  await screen.findByRole("button", { name: "hello." });
+  await waitFor(() => expect(notes().length).toBeGreaterThan(0));
 });

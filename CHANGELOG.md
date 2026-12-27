@@ -6,6 +6,50 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Changed
+- **Subtitle files now come out in shorter captions** (#872). `.srt` and
+  `.vtt` used to give each transcript line one caption, which could run 17
+  seconds and 230 characters on a single line. Each line is now cut at the
+  recording's word timings into captions of at most two lines of 42
+  characters, shown for at most about 7 seconds. A caption never cuts a word
+  in half, prefers to end at a sentence or a comma, and is shown for at least
+  a second when there is room. A short line keeps its timing; a stray space
+  at the start of a caption is gone, and a line break inside a line's text
+  becomes a space. The speaker's name now appears at the start of each
+  turn's first caption, as `Alex: Good morning,` on the caption's first
+  line, instead of on a line of its own above every caption; a turn's later
+  captions carry no name, and the name counts toward the 42 characters, so
+  a caption never shows more than two lines. A name too long to share the
+  first line with the first word gets that line to itself, shortened with
+  `…` past 42 characters. Every caption is on screen for a positive time:
+  a line whose recorded word times do not move forward stays one caption,
+  and a line with no length is shown for a second. A line whose words no longer
+  match the recording
+  (reworded, translated or LLM-cleaned text) stays one caption with its own
+  times, wrapped onto as many lines as it needs, because Voxint will not
+  invent timings. The limits are fixed constants. Details in
+  `docs/how-to/managing-speakers-and-exporting.md` and `docs/operations.md`.
+- **Every download now gives each speaker their own words** (#872). When
+  one transcript line holds two people, the reading copies and the Markdown
+  turns file already split it, but the timed plain text, the clock copy, the
+  Markdown blocks file, the subtitles and the `.json` file kept every word
+  under the line's speaker. They now split it the same way, starting the
+  next speaker's part at the time of their first word. In `.json`, from the
+  console, `voxint export` and `/api/v1/runs/{id}/transcript`, and in the
+  `segments` of `/runs/{id}/export.json`, the segment keeps its four fields
+  unchanged and gains a `voices` list with each speaker's part, so existing
+  readers keep working. Apart from the subtitle changes above, lines
+  without a speaker change export exactly as before, with one exception in
+  the Markdown blocks file: a neighbouring line by the same voice joins its
+  paragraph, as the reading layouts already showed it. Highlights and their
+  pull quotes still keep such a line whole. When the editor's downloads
+  leave out the words you marked, each speaker's part leaves them out too
+  and takes the kept words' times; a part with no word left disappears,
+  and the subtitles are cut from the kept words only. The editor's note under such a line is now one short line, with
+  the how-to-change advice only in the edit panel. It follows the editor's
+  downloads as you mark words: once your marks leave only one speaker in the
+  line, the downloads print it whole and the note goes away.
+
 ### Fixed
 
 - **The editor counts the voices that need you one way** (#872). The line
