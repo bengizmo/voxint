@@ -62,7 +62,9 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   An undone voice counts as never decided, so `voxint speakers
   auto-enroll-backfill` now gives it a "Voice N" placeholder like any other
   unnamed voice. Before, the backfill skipped that voice, and logged an error
-  for it when the recording had other open voices.
+  for it when the recording had other open voices. A voice whose auto-saved
+  placeholder was cleared by restarting a recording from transcription is
+  still left alone for now: it can't be saved again yet.
 - **A split line counts once above the transcript** (#880). After a split, the
   line above the transcript counted each piece, so it could read "5 voices
   need you, in 31 lines" under "2 of 30 lines verified". It now counts lines

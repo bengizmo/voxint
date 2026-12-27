@@ -1029,3 +1029,88 @@ def test_backfill_cli_enrolls_an_undone_label_without_a_traceback(
 
     assert main(["speakers", "auto-enroll-backfill"]) == 0
     assert "summary: 0 run(s)" in capsys.readouterr().out
+
+
+# -- A voided auto-enroll (restart-style void, #880 follow-up) -----------------
+
+
+def _auto_enrolled_then_restart_voided(
+    session_factory: sessionmaker[Session], labels: tuple[str, ...]
+) -> uuid.UUID:
+    """Auto-enroll ``labels``, then void every ruling in place as a restart
+    from transcription does (``_void_run_decisions``). The turns stay, standing
+    in for a re-diarization that reuses the old label names."""
+    from voxint.ingest.service import _void_run_decisions
+
+    with session_factory() as session:
+        run_id = _make_run(session)
+        for index, label in enumerate(labels):
+            _add_turns(session, run_id, label, vector=_unit(index), start_index=index * 10)
+        session.commit()
+    with session_factory() as session:
+        assert auto_enroll_run(session, run_id, GATES).created == len(labels)
+        session.commit()
+    with session_factory() as session:
+        assert _void_run_decisions(session, run_id) == len(labels)
+        session.commit()
+    return run_id
+
+
+def _backfill(
+    session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> int:
+    from sqlalchemy import create_engine
+
+    from voxint.cli import main
+
+    monkeypatch.setattr(
+        "voxint.cli._engine_or_report",
+        lambda **_kwargs: (create_engine(session_factory.kw["bind"].url), 0),
+    )
+    return main(["speakers", "auto-enroll-backfill"])
+
+
+def test_backfill_skips_a_restart_voided_auto_enroll(
+    session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Re-enrolling would reuse the voided row's idempotency key and fail, so
+    the backfill leaves such a label alone, as it did before #880, instead of
+    selecting the run and logging an error on every pass."""
+    run_id = _auto_enrolled_then_restart_voided(session_factory, ("S0",))
+    with session_factory() as session:
+        (state,) = label_states(session, run_id)
+        assert state.resolution is Resolution.UNRESOLVED
+        evidence_before = _evidence_for(session, run_id)["S0"].decision
+    caplog.clear()
+
+    assert _backfill(session_factory, monkeypatch) == 0
+    assert "summary: 0 run(s)" in capsys.readouterr().out
+    assert not [r for r in caplog.records if r.levelname in ("ERROR", "CRITICAL")]
+    with session_factory() as session:
+        assert _evidence_for(session, run_id)["S0"].decision == evidence_before
+
+
+def test_auto_enroll_skips_a_voided_label_but_enrolls_the_others(
+    session_factory: sessionmaker[Session],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A run with a voided auto-enroll and a fresh open voice: the fresh voice
+    is enrolled, the voided one is left out without an error."""
+    run_id = _auto_enrolled_then_restart_voided(session_factory, ("S0",))
+    with session_factory() as session:
+        _add_turns(session, run_id, "S1", vector=_unit(5), start_index=50)
+        session.commit()
+    caplog.clear()
+
+    with session_factory() as session:
+        result = auto_enroll_run(session, run_id, GATES)
+        session.commit()
+
+    assert (result.created, result.matched, result.skipped) == (1, 0, 0)
+    assert not [r for r in caplog.records if r.levelname in ("ERROR", "CRITICAL")]
+    with session_factory() as session:
+        states = {s.label: s.resolution for s in label_states(session, run_id)}
+        assert states == {"S0": Resolution.UNRESOLVED, "S1": Resolution.AUTO_ENROLL}
