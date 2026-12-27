@@ -84,24 +84,24 @@ export interface ReviewShortcut {
 // Ordered for the cheat-sheet modal. Key labels are built from the primitives above so the
 // modal can never disagree with the handler that reads the same constants.
 export const REVIEW_SHORTCUTS: readonly ReviewShortcut[] = [
-  { keys: REVIEW_KEY.verify, desc: "Verify this segment and go to the next" },
-  { keys: REVIEW_KEY.skip, desc: "Skip to the next unreviewed segment" },
-  { keys: REVIEW_KEY.replay, desc: "Replay the current segment" },
-  { keys: REVIEW_KEY.edit, desc: "Edit the current segment’s text" },
+  { keys: REVIEW_KEY.verify, desc: "Verify this line and go to the next" },
+  { keys: REVIEW_KEY.skip, desc: "Skip to the next line you have not checked" },
+  { keys: REVIEW_KEY.replay, desc: "Replay the current line" },
+  { keys: REVIEW_KEY.edit, desc: "Edit the current line’s text" },
   {
     keys: `${REVIEW_KEY.next} / ${REVIEW_KEY.previous}`,
-    desc: "Go to and play the next / previous segment",
+    desc: "Go to and play the next / previous line",
   },
   {
     keys: `${ASSIGN_DIGIT_MIN} – ${ASSIGN_DIGIT_MAX}`,
     desc: ({ hasRoster }) =>
       hasRoster
-        ? "Assign this segment to the 1st–9th speaker"
-        : "Assign this segment to a speaker (no speakers on this run yet)",
+        ? "Assign this line to the 1st–9th speaker"
+        : "Assign this line to a speaker (no speakers in this recording yet)",
   },
-  { keys: `${REVIEW_KEY.speaker} / ${SPEAKER_ALIAS}`, desc: "Open the speaker assignment menu for this segment" },
-  { keys: REVIEW_KEY.resetSpeaker, desc: "Reset this segment to its detected speaker" },
-  { keys: REVIEW_KEY.sameAsPrevious, desc: "Assign the same speaker as the previous segment" },
+  { keys: `${REVIEW_KEY.speaker} / ${SPEAKER_ALIAS}`, desc: "Open the speaker menu for this line" },
+  { keys: REVIEW_KEY.resetSpeaker, desc: "Reset this line to its detected speaker" },
+  { keys: REVIEW_KEY.sameAsPrevious, desc: "Assign the same speaker as the previous line" },
   { keys: REVIEW_KEY.annotate, desc: "Highlight the selected transcript text" },
   { keys: REVIEW_KEY.download, desc: "Open the download menu" },
   { keys: REVIEW_KEY.help, desc: "Show this list of shortcuts" },

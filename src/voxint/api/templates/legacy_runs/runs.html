@@ -161,7 +161,7 @@
   {% if not page.items %}
   <p class="oc-muted">No runs match{% if has_active_filters %} these filters{% endif %}{% if active_view != LifecycleView.ALL %} in this view{% endif %}.</p>
   {% else %}
-  <div class="grid-table" style="grid-template-columns: 1fr auto auto auto auto auto auto;" role="region" aria-label="Runs">
+  <div class="grid-table gt-stack" style="grid-template-columns: 1fr auto auto auto auto auto auto;" role="region" aria-label="Runs">
     <div class="gt-header">
       <span>MEDIA</span>
       <span>STATUS</span>

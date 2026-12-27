@@ -142,11 +142,11 @@ The rail puts voices into these groups:
   still name them or rule on them here.
 - **Matched automatically** is closed while work remains. These voices are
   settled by a strong voice match or an automatic save.
-- **Your rulings** is also closed while work remains. It holds decisions you
-  made during review.
+- **Voices you settled** is also closed while work remains. It holds decisions
+  you made during review.
 
-When no voice still needs a ruling, **Matched automatically** and **Your
-rulings** open. You can open or close any group shown with a disclosure arrow.
+When no voice still needs a ruling, **Matched automatically** and **Voices you
+settled** open. You can open or close any group shown with a disclosure arrow.
 
 ![The speaker rail beside the transcript, with its summary sentence, an open
 Needs you group, and disclosures for voices with too little speech, automatic
@@ -325,7 +325,7 @@ never change, so nothing needs undoing. Because the mark is added on screen, a
 name you type can't end in **(saved voice)**: Voxint asks you to choose another,
 and **Rename** always starts from the saved name without the mark.
 
-Open **Your rulings** to see rows with a **your ruling** pill. They read the
+Open **Voices you settled** to see rows with a **your ruling** pill. They read the
 person's name with **Your ruling.**, **Left out** with **Your ruling: not a
 person.**, or **Could not tell** with **Your ruling.**
 
@@ -420,7 +420,7 @@ match, so it will not override your earlier decisions.
 
 Diarization sometimes splits **one** person into two voices: you'll see, say,
 **Voice 1** and **Voice 4** that are clearly the same person. Fix it right here
-with the **Same speaker across labels?** panel in the rail. It lists each voice
+with the **Are two of these voices the same person?** panel in the rail. It lists each voice
 by the name the transcript shows, with its voice number when it has a name, for
 example "Priya (Voice 1, 4 turns)":
 
@@ -428,7 +428,8 @@ example "Priya (Voice 1, 4 turns)":
 2. Under **Who are they?**, pick an existing speaker, or type a new name and
    choose **Create "[name]"**.
 3. Press **Preview merge…** to see the **exact change** Voxint will make (how
-   many turns and transcript segments move) before anything happens.
+   many lines change speaker, for example "1 line changes speaker") before
+   anything happens. A line that already shows that person is not counted.
 4. Press **Confirm merge**.
 
 When you type a new name and one of the ticked voices is a **Voice N** that
@@ -463,7 +464,7 @@ The transcript sits beside the speaker rail on the same page. This is where you
 read the words, mark the right ones as checked, and fix the wrong ones. It works
 as a steady loop: **read a line, confirm it, move to the next.**
 
-A counter at the top keeps score, for example **"7 of 32 segments verified · 25
+A counter at the top keeps score, for example **"7 of 32 lines verified · 25
 left"**. When every line is checked it reads "You have checked every line.", and
 two buttons appear: **Download transcript** and **Back to the library**. If a
 voice still has no name, it reads "All lines checked. 1 voice still has no
@@ -471,7 +472,7 @@ name." instead, and a **Go to Voice 3** button (named for that voice) comes
 first. It takes you to the voice's card in the rail, so you can name it before
 you download.
 
-![The editor with auto-advance on: a counter reading "0 of 10 segments verified", the
+![The editor with auto-advance on: a counter reading "0 of 10 lines verified", the
 Auto-advance, Split and Shortcuts buttons, a line counting the voices that
 need you with a Start reviewing link, an edit box for the current line with
 Verify & next, Save edit, Skip and Replay, a colored per-speaker waveform strip
@@ -682,11 +683,15 @@ word you chose to leave out is **struck through**. The words themselves never
 change: the saved transcript stays exactly as it is.
 
 1. Click the line you want to work on, then press **Clean up** (or `c`). The line's
-   words become buttons, and a bar above the transcript lists the keys.
+   words become buttons, and a bar above the transcript says what **Keep** and
+   **Omit** do and lists the keys. On a phone or tablet, tap a word, then tap
+   **Keep** or **Omit**.
 2. Move between words with **Tab** or the **left and right arrow keys**, or click
    a word.
 3. Press `f` to **keep** a filler word that is underlined. Press `f` again to undo
-   the keep. Only a word the filler list removes can be kept.
+   the keep. Only a word the filler list removes can be kept. On a word you
+   left out (struck through), `f` keeps it in instead: a filler word is marked
+   kept, and any other word simply loses its Omit.
 4. Press `o` to **leave out** any word. Press `o` again to bring it back.
 5. Press **Escape** (or **Done**) to leave clean-up mode.
 

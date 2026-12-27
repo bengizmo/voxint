@@ -76,7 +76,14 @@
       {% if status_code >= 500 %}
         <p class="advice">Try reloading the page. If the problem continues, check that all services are running.</p>
       {% endif %}
-      <a href="javascript:history.back()">Go back</a>
+      {% for line in advice %}
+        <p class="advice">{{ line }}</p>
+      {% endfor %}
+      {% if reload_link %}
+        <a href="">Try again</a>
+      {% else %}
+        <a href="javascript:history.back()">Go back</a>
+      {% endif %}
     </main>
   </body>
 </html>

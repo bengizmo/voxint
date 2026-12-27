@@ -253,9 +253,10 @@ def test_media_forms_render_with_picker(client: TestClient) -> None:
     body = client.get("/media").text
     assert 'action="/media/submit"' in body
     assert 'action="/media/fetch"' in body
-    # The settings-folder picker and its honest "not moved" copy render.
+    # The settings-folder picker and its honest "the file is not moved" copy
+    # render (worded "The file stays where it is." since #872).
     assert 'name="media_folder_id"' in body
-    assert "not moved" in body
+    assert "The file stays where it is." in body
 
 
 def test_media_upload_json_success(

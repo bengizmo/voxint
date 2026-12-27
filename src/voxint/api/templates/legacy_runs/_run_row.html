@@ -5,7 +5,7 @@
       benchmark media) shows a muted note instead of "N voices need review". -#}
   {% set counted_review = it.status == "completed" and not it.not_counted and it.unresolved_count > 0 %}
   <div class="gt-row{% if it.status == 'running' %} is-machine-active{% elif counted_review %} is-needs-human{% endif %}{% if just_finished %} is-just-finished{% endif %}" id="run-row-{{ it.run_id }}"{% if oob %} hx-swap-oob="true"{% endif %}>
-    <span>
+    <span class="gt-primary">
       {#- The short run id lives in the tooltip and data attribute, not the row
           text: it is only needed to tell runs apart, which the run page shows. -#}
       <a href="/runs/{{ it.run_id }}" class="media-title" style="color:var(--ink);text-decoration:none"
@@ -36,14 +36,14 @@
       {% if it.claim_live %}<span class="pill grounded">claimed{% if it.claimed_by %} · {{ it.claimed_by }}{% endif %}</span>{% endif %}
     </span>
     <span>{% if it.language %}{{ language_label(it.language) }}{% else %}<span class="oc-muted">—</span>{% endif %}</span>
-    <span>
+    <span data-label="Took">
       {% if it.status in ("completed", "failed") and it.elapsed_seconds is not none %}
       <span title="Processing time across every stage attempt; queue wait and retry gaps are excluded">{{ format_compact_duration(it.elapsed_seconds|int) }}</span>
       {% elif it.status == "running" and it.elapsed_seconds is not none %}
       <span class="oc-muted" title="Processing so far, as of last refresh">{{ format_compact_duration(it.elapsed_seconds|int) }}</span>
       {% else %}<span class="oc-muted">—</span>{% endif %}
     </span>
-    <span><span title="{{ it.created_at.strftime("%Y-%m-%d %H:%M UTC") }}">{{ format_age(it.created_at, now=now) }}</span></span>
+    <span data-label="Created"><span title="{{ it.created_at.strftime("%Y-%m-%d %H:%M UTC") }}">{{ format_age(it.created_at, now=now) }}</span></span>
     <span class="gt-action">
       {% if counted_review and not it.archived %}
       <a href="/review/{{ it.run_id }}">Review →</a>
@@ -62,7 +62,7 @@
   </div>
   {% if it.snippet %}
   <div class="gt-row">
-    <span class="oc-muted" style="grid-column: 1 / -1; padding: 0 var(--space-3) var(--space-2);">
+    <span class="oc-muted gt-primary" style="grid-column: 1 / -1; padding: 0 var(--space-3) var(--space-2);">
       ⏱ {{ "%d:%02d" | format(it.snippet.start_seconds // 60, it.snippet.start_seconds % 60) }}
       — {{ it.snippet.html }}
     </span>

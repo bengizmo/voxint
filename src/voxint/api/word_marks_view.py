@@ -71,6 +71,20 @@ def build_word_marks_payload(
         else:
             for key in entry.sources:
                 removed[key] = entry.cause
+    # "listRemoves" (#872): the filler list would remove this word if it had no
+    # Omit. A kept word counts (its keep is what stops the list). An omitted
+    # word reads as removed by "omit", so a second pass without the omits says
+    # whether the list removes it underneath; it runs only when an omit exists.
+    list_removes = {key for key, cause in removed.items() if cause != "omit"} | protected
+    omitted = {key for key, action in placeable.items() if action == "omit"}
+    if omitted and filler_list is not None:
+        keeps_only = {key: action for key, action in placeable.items() if action == "keep"}
+        underneath = apply_turn_filters(
+            projected, fillers=filler_list, drop_repeats=False, marks=keeps_only,
+        )
+        for entry in underneath.trace:
+            if not isinstance(entry, Protected):
+                list_removes.update(key for key in entry.sources if key in omitted)
     rendered: list[dict[str, Any]] = []
     # The version covers the run's state, never the focus: an unfocused shape.
     state: list[Any] = []
@@ -91,7 +105,7 @@ def build_word_marks_payload(
                 "start": anchor.token_start, "end": anchor.token_end,
                 "from": anchor.lex_start, "to": anchor.lex_end,
                 "removed": removed.get(key), "protected": key in protected,
-                "mark": placeable.get(key),
+                "mark": placeable.get(key), "listRemoves": key in list_removes,
             }
             units.append(unit)
             if annotated:

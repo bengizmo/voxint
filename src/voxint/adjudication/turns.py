@@ -414,10 +414,10 @@ def emission_anchors(emission: Emission, *, text: TranscriptText) -> EmissionAnc
     """Mirror projection provenance, with offsets in the whole shown emission."""
     selected = selected_text(emission, text)
     words = validated_words(emission.seg, min_words=1)
-    no_timings = "This segment has no recorded word timings, so its words cannot be marked."
+    no_timings = "This line has no recorded word timings, so its words cannot be marked."
     changed = (
         "Clean-up marks need the text to match the recorded words. "
-        "This segment's text was changed too much."
+        "This line's text was changed too much."
     )
     if (
         emission.child is not None or emission.seg_override is not None

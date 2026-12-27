@@ -996,6 +996,19 @@ export function MediaEditor({
     return () => cancelAnimationFrame(frameId);
   }, [cursor, claimLost]);
 
+  // Verify and Save edit disable their buttons while they run, and Save edit
+  // blurs the box, so focus can fall to <body> and strand a keyboard or
+  // screen-reader user (#872). Once the write settles, put focus back on the
+  // cursor's line (the next one after an advance), unless the operator has
+  // focused something else meanwhile.
+  const refocusIfLost = useCallback(() => {
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body) return;
+      playerRef.current?.focusCursorRow();
+    });
+  }, []);
+
   const postJson = useCallback(
     (
       path: string,
@@ -1047,6 +1060,7 @@ export function MediaEditor({
     } finally {
       busyRef.current = false;
       setBusy(false);
+      refocusIfLost();
     }
   }, [
     current,
@@ -1061,6 +1075,7 @@ export function MediaEditor({
     walkMode,
     busyRef,
     setBusy,
+    refocusIfLost,
   ]);
 
   // Write the line's text: `submitted` is the new correction ("" reverts to
@@ -1102,8 +1117,19 @@ export function MediaEditor({
     } finally {
       busyRef.current = false;
       setBusy(false);
+      refocusIfLost();
     }
-  }, [current, cursor, postJson, runId, applyResult, segments, busyRef, setBusy]);
+  }, [
+    current,
+    cursor,
+    postJson,
+    runId,
+    applyResult,
+    segments,
+    busyRef,
+    setBusy,
+    refocusIfLost,
+  ]);
   const saveEdit = useCallback(async () => {
     await writeText(editText, editText);
   }, [writeText, editText]);
@@ -1318,7 +1344,7 @@ export function MediaEditor({
         onLabelsChanged(result);
         const name = speakers.find((speaker) => speaker.id === speakerId)?.displayName;
         const count = popoverResolution?.segmentCount ?? 0;
-        setAssignStatus(`Assigned ${count} ${count === 1 ? "segment" : "segments"} to ${name ?? "speaker"}.`);
+        setAssignStatus(`Assigned ${count} ${count === 1 ? "line" : "lines"} to ${name ?? "speaker"}.`);
         const suggestion = findMergeCandidates(result.labels, popoverSegment.label, speakerId);
         setMergeSuggestion(suggestion);
       }
@@ -1349,7 +1375,7 @@ export function MediaEditor({
     if (!popoverTarget || !popoverSegment || !writable || busyRef.current) return;
     closePopover();
     if (scope === "label") {
-      setError("Reset is only supported for just this segment. Choose that scope to reset.");
+      setError('Reset works only for "Just this line". Choose that, then reset.');
       return;
     }
     if (!hasUnsavedEdit()) setCursor(popoverTarget.segmentIndex);
@@ -1743,18 +1769,18 @@ export function MediaEditor({
         case REVIEW_KEY.sameAsPrevious: {
           event.preventDefault();
           if (cursor <= 0) {
-            setAssignStatus("No previous segment to copy from.");
+            setAssignStatus("No previous line to copy from.");
             break;
           }
           const prevSeg = segments[cursor - 1];
           if (!prevSeg?.label) {
-            setAssignStatus("Previous segment has no speaker to copy.");
+            setAssignStatus("The previous line has no speaker to copy.");
             break;
           }
           const prevResolution = labelResolutions.get(prevSeg.label);
           const prevSpeakerId = overrideSpeakerId(prevSeg) ?? prevResolution?.speakerId ?? null;
           if (!prevSpeakerId) {
-            setAssignStatus("Previous segment has no assigned speaker.");
+            setAssignStatus("The previous line has no assigned speaker.");
             break;
           }
           const target = segments[cursor];
@@ -1930,7 +1956,7 @@ export function MediaEditor({
           aria-atomic="true"
         >
           {writable && current
-            ? `Cursor on segment at ${current.start.toFixed(1)} seconds, speaker ${speakerDisplayName}${current.verified ? ", verified" : ""}${current.corrected ? ", edited" : ""}`
+            ? `Cursor on line at ${current.start.toFixed(1)} seconds, speaker ${speakerDisplayName}${current.verified ? ", verified" : ""}${current.corrected ? ", edited" : ""}`
             : ""}
         </p>
 
@@ -1938,7 +1964,7 @@ export function MediaEditor({
           <div className="progress-wrap">
             <p aria-live="polite" aria-atomic="true">
               <strong>{progress.verified}</strong> of{" "}
-              <strong>{progress.total}</strong> segments verified
+              <strong>{progress.total}</strong> lines verified
               {done ? `. ${allLinesChecked(unresolvedCount)}` : ` · ${remaining} left`}
             </p>
             <span className="progress-track" aria-hidden="true">
@@ -1994,10 +2020,22 @@ export function MediaEditor({
             Filler detection is unavailable: {marksSnapshot.payload.detectionError} You can still omit words, clear marks and undo.
           </p>}
           {cleanupMode && writable && <div className="me-actions text-sm" role="region" aria-label="Clean-up mode">
-            <span>Clean-up mode: <kbd>{REVIEW_KEY.keepFiller}</kbd> keep, <kbd>{REVIEW_KEY.omitWord}</kbd> omit,
-              {" "}<kbd>←</kbd> / <kbd>→</kbd> or <kbd>Tab</kbd> focus a word, <kbd>Escape</kbd> done.</span>
+            {/* #872: say what Keep and Omit do, and how to use them by touch. */}
+            <span data-cleanup-help>
+              Clean-up mode. {coarsePointer ? "Tap" : "Choose"} a word, then <strong>Keep</strong> keeps
+              an underlined filler word in, and <strong>Omit</strong> leaves the word out. Both apply to
+              reading copies made with filler words removed; the saved transcript does not change.
+              {coarsePointer ? (
+                <> Tap <strong>Done</strong> when you are finished.</>
+              ) : (
+                <>
+                  {" "}Keys: <kbd>{REVIEW_KEY.keepFiller}</kbd> keep, <kbd>{REVIEW_KEY.omitWord}</kbd> omit,
+                  {" "}<kbd>←</kbd> / <kbd>→</kbd> or <kbd>Tab</kbd> move between words, <kbd>Escape</kbd> done.
+                </>
+              )}
+            </span>
             {!cleanupEmission && <span role="status">{focusParentId === null
-              ? "This line has no recorded segment to mark."
+              ? "This line has no recorded words to mark."
               : marksLoadError ? "Could not load words. Exit and re-enter clean-up mode to try again." : "Loading words…"}</span>}
             {cleanupEmission && !cleanupEmission.markable && <span role="status">{cleanupEmission.reason}</span>}
             <button type="button" disabled={busy || !focusedUnit} onClick={() => actOnUnit("f")}>Keep {chip(REVIEW_KEY.keepFiller)}</button>
@@ -2147,7 +2185,7 @@ export function MediaEditor({
                     <strong>{speakerDisplayName}</strong>
                   </span>
                   <span>
-                    Segment at {current.start.toFixed(2)}s
+                    Line at {current.start.toFixed(2)}s
                   </span>
                   {current.confidence != null &&
                     current.confidence < lowConfidenceThreshold && (
@@ -2226,7 +2264,7 @@ export function MediaEditor({
                   }}
                   rows={2}
                   className="w-full text-sm disabled:opacity-60"
-                  aria-label="Corrected transcript text for this segment"
+                  aria-label="Corrected transcript text for this line"
                 />
                 {splitLine && (
                   <div className="text-sm my-1">
@@ -2250,9 +2288,9 @@ export function MediaEditor({
                     {splitData == null
                       ? "Loading words…"
                       : splitData.splittable
-                        ? "Split mode on — click a word to cut the segment before it."
+                        ? "Split mode is on. Click a word to cut the line before it."
                         : (splitData.reason ??
-                          "This segment can't be split at a word boundary.")}
+                          "This line can't be split at a word boundary.")}
                   </p>
                 )}
                 {splitMode &&
@@ -2295,14 +2333,18 @@ export function MediaEditor({
                         : "Verify"}{" "}
                     {chip(REVIEW_KEY.verify)}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void saveEdit()}
-                    disabled={busy || splitLine}
-                    className="mr-2"
-                  >
-                    Save edit {chip(SAVE_EDIT_LABEL)}
-                  </button>
+                  {/* A split line's words can't be edited (the note above says
+                      how), so it offers no Save edit at all (#872). */}
+                  {!splitLine && (
+                    <button
+                      type="button"
+                      onClick={() => void saveEdit()}
+                      disabled={busy}
+                      className="mr-2"
+                    >
+                      Save edit {chip(SAVE_EDIT_LABEL)}
+                    </button>
+                  )}
                   {walkMode && (
                     <button
                       type="button"
@@ -2335,7 +2377,7 @@ export function MediaEditor({
                     <SpeakerCombobox
                       speakers={speakers}
                       mode="command"
-                      label="Assign a speaker to this whole segment"
+                      label="Assign a speaker to this whole line"
                       placeholder="Assign speaker…"
                       disabled={busy}
                       digitPrefixes

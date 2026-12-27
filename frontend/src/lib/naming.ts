@@ -157,7 +157,7 @@ export function mergeRenameCopy(plan: NamingPlan): MergeRenameCopy {
 
 /** The undo toast's line after a merge. */
 export function mergeUndoText(undo: MergeUndo): string {
-  if (!undo.oldName) return "Labels merged.";
+  if (!undo.oldName) return "Voices merged.";
   const name = undo.speakerName ?? "one speaker";
   const others = undo.otherRecordings ?? 0;
   const where = others > 0 ? ` here and in ${recordings(others)}` : "";

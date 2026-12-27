@@ -46,6 +46,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from voxint.adjudication.attribution import walk_attributions
 from voxint.adjudication.enrollment import EnrollmentError, enroll_new_speaker
 from voxint.adjudication.ledger import record_decision
 from voxint.adjudication.naming import (
@@ -245,6 +246,30 @@ def preview_merge(
         total_segments=sum(i.segment_count for i in impacts),
         distinct_roster_speakers=distinct,
     )
+
+
+def lines_moved(
+    session: Session, run_id: uuid.UUID, labels: list[str], survivor_id: uuid.UUID | None
+) -> int:
+    """How many editor lines of ``labels`` the merge gives another speaker (#872).
+
+    Walks every line the editor shows, split pieces included, through the same
+    precedence the transcript uses. The merge writes a label-scope ruling, so a
+    line or piece with its own speaker (a "Just this line" choice) keeps it;
+    every other line moves unless its label already resolves to the survivor.
+    ``survivor_id`` is the chosen speaker, the placeholder a new name renames in
+    place (#856), or None for a brand-new speaker. Reads only."""
+    merged = set(labels)
+    moved = 0
+    for emission in walk_attributions(session, run_id):
+        if emission.seg.diarization_label not in merged:
+            continue
+        if emission.seg_override is not None or emission.range_override is not None:
+            continue
+        current = emission.label_state.speaker_id if emission.label_state else None
+        if survivor_id is None or current != survivor_id:
+            moved += 1
+    return moved
 
 
 def _placeholder_labels(

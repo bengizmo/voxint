@@ -173,7 +173,7 @@ afterEach(() => {
 
 it("assigns the clicked segment rather than the previous cursor", async () => {
   setup();
-  fireEvent.click(screen.getByRole("radio", { name: "Just this segment" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Just this line" }));
   fireEvent.click(screen.getByRole("option", { name: "Bob" }));
   await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
   expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe("/review/run/segments/seg-1/relabel");
@@ -200,9 +200,9 @@ it("offers undo for a segment relabel and adopts the undo result", async () => {
       }),
     } as unknown as Response);
   setup({ claimCsrf: "claim-csrf" });
-  fireEvent.click(screen.getByRole("radio", { name: "Just this segment" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Just this line" }));
   fireEvent.click(screen.getByRole("option", { name: "Bob" }));
-  await screen.findByText("Segment speaker changed.");
+  await screen.findByText("Line speaker changed.");
   expect(screen.getByRole("button", { name: "Speaker 1: Bob" })).toBeTruthy();
   expect(screen.getByText("Assigned to Bob.")).toBeTruthy();
 
@@ -214,7 +214,7 @@ it("offers undo for a segment relabel and adopts the undo result", async () => {
   expect(undoBody.get("decision_id")).toBe("dec-9");
   expect(undoBody.get("nonce")).toBe("undo:dec-9");
   expect(undoBody.get("csrf_token")).toBe("claim-csrf");
-  expect(screen.queryByText("Segment speaker changed.")).toBeNull();
+  expect(screen.queryByText("Line speaker changed.")).toBeNull();
   // The live region no longer claims the undone assignment.
   expect(screen.queryByText("Assigned to Bob.")).toBeNull();
 });
@@ -233,9 +233,9 @@ async function relabelThenRefusedUndo() {
     } as unknown as Response)
     .mockRejectedValueOnce(new ApiError(409, "changed again"));
   setup({ claimCsrf: "claim-csrf" });
-  fireEvent.click(screen.getByRole("radio", { name: "Just this segment" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Just this line" }));
   fireEvent.click(screen.getByRole("option", { name: "Bob" }));
-  await screen.findByText("Segment speaker changed.");
+  await screen.findByText("Line speaker changed.");
 }
 
 it("refetches the run after a refused undo and keeps the toast", async () => {
@@ -570,12 +570,12 @@ it.each(["beforeunload", "pagehide"])(
 
 it("encodes label-scope assignment paths", async () => {
   setup();
-  fireEvent.click(screen.getByRole("radio", { name: /All segments/ }));
+  fireEvent.click(screen.getByRole("radio", { name: /All lines/ }));
   fireEvent.click(screen.getByRole("option", { name: "Bob" }));
   await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
   expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe("/review/run/labels/VOICE%2FA/decision");
   expect(body().get("action")).toBe("assign");
-  expect(await screen.findByText("Assigned 2 segments to Bob.")).toBeTruthy();
+  expect(await screen.findByText("Assigned 2 lines to Bob.")).toBeTruthy();
 });
 
 it("names at label scope through the shared naming path", async () => {
@@ -599,7 +599,7 @@ it("suppresses Create option when segment scope is selected", () => {
   setup({ labelStates: [{
     ...defaultLabelStates[0], resolution: "unresolved", speakerId: null, speakerName: null,
   }] });
-  fireEvent.click(screen.getByRole("radio", { name: "Just this segment" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Just this line" }));
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "Mara" } });
   expect(screen.queryByRole("option", { name: 'Create "Mara"' })).toBeNull();
 });
@@ -769,10 +769,10 @@ it("renames a person with the claim CSRF and adopts the server's labels and undo
 
 it("explains unsupported label reset without sending a mutation", () => {
   setup();
-  fireEvent.click(screen.getByRole("radio", { name: /All segments/ }));
+  fireEvent.click(screen.getByRole("radio", { name: /All lines/ }));
   fireEvent.click(screen.getByRole("button", { name: /Reset to detected speaker/ }));
   expect(apiFetch).not.toHaveBeenCalled();
-  expect(screen.getByRole("alert").textContent).toContain("only supported for just this segment");
+  expect(screen.getByRole("alert").textContent).toContain('Reset works only for "Just this line"');
 });
 
 
@@ -788,7 +788,7 @@ it("explains copying the previous speaker at the first segment", () => {
   setup();
   fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
   fireEvent.keyDown(document.body, { key: "=" });
-  expect(screen.getByText("No previous segment to copy from.")).toBeTruthy();
+  expect(screen.getByText("No previous line to copy from.")).toBeTruthy();
   expect(apiFetch).not.toHaveBeenCalled();
 });
 
@@ -802,7 +802,7 @@ function adopt(result: Partial<LabelsResult>) {
 
 function editBox(): HTMLTextAreaElement {
   return screen.getByRole<HTMLTextAreaElement>("textbox", {
-    name: "Corrected transcript text for this segment",
+    name: "Corrected transcript text for this line",
   });
 }
 
@@ -1057,7 +1057,7 @@ it.each([
   });
 
   expect(editBox().value).toBe("Typed during verify");
-  expect(screen.getByText(/Segment at 0\.00s/)).toBeTruthy();
+  expect(screen.getByText(/Line at 0\.00s/)).toBeTruthy();
 });
 
 it("focuses the new line after a confirmed key move", async () => {
@@ -1074,13 +1074,13 @@ it("focuses the new line after a confirmed key move", async () => {
 it("relabels another line from its popover without leaving an unsaved edit", async () => {
   setup();
   fireEvent.change(editBox(), { target: { value: "My correction" } });
-  fireEvent.click(screen.getByRole("radio", { name: "Just this segment" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Just this line" }));
   fireEvent.click(screen.getByRole("option", { name: "Bob" }));
 
   await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
   expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe("/review/run/segments/seg-1/relabel");
   expect(editBox().value).toBe("My correction");
-  expect(screen.getByText(/Segment at 0\.00s/)).toBeTruthy();
+  expect(screen.getByText(/Line at 0\.00s/)).toBeTruthy();
 });
 
 async function loseClaimOn(key: { key: string; ctrlKey?: boolean }, target: Element) {
@@ -1094,7 +1094,7 @@ it("shows an unsaved edit while the claim is lost and restores it on re-claim (#
   await loseClaimOn({ key: "Enter", ctrlKey: true }, editBox());
 
   expect(screen.queryByRole("textbox", {
-    name: "Corrected transcript text for this segment",
+    name: "Corrected transcript text for this line",
   })).toBeNull();
   const kept = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Your unsaved edit" });
   expect(kept.value).toBe("My correction");
@@ -1115,7 +1115,7 @@ it("shows an unsaved edit while the claim is lost and restores it on re-claim (#
 
   await waitFor(() => expect(editBox().value).toBe("My correction"));
   expect(screen.queryByRole("textbox", { name: "Your unsaved edit" })).toBeNull();
-  expect(screen.getByText(/Segment at 0\.00s/)).toBeTruthy();
+  expect(screen.getByText(/Line at 0\.00s/)).toBeTruthy();
 });
 
 it("offers a plain re-claim when the claim is lost with no unsaved edit (#734)", async () => {
@@ -1172,7 +1172,7 @@ it("does not advance from a line the operator moved to during a verify", async (
   });
 
   expect(editBox().value).toBe("Text 0");
-  expect(screen.getByText(/Segment at 2\.00s/)).toBeTruthy();
+  expect(screen.getByText(/Line at 2\.00s/)).toBeTruthy();
 });
 
 function renderSamples(seekEnabled = true, lines = segments, labelStates = defaultLabelStates) {
@@ -1438,7 +1438,7 @@ it("keeps the picker groups' identity across a verify, so rows do not all re-ren
   await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
   await act(async () => {});
   // The verify did land: the segments changed identity underneath.
-  expect(screen.getAllByText((_, el) => el?.textContent === "1 of 2 segments verified · 1 left").length).toBeGreaterThan(0);
+  expect(screen.getAllByText((_, el) => el?.textContent === "1 of 2 lines verified · 1 left").length).toBeGreaterThan(0);
   expect(player.reassignGroups).toBe(before);
 });
 
@@ -1564,12 +1564,12 @@ describe("a line whose words were edited (#872)", () => {
       segmentIndex: 0, sourceSegmentId: "seg-0", suggestedIndex: 1,
     }));
     // The button is gone; focus lands on the split status, not the page (review M3).
-    expect(document.activeElement?.textContent).toBe("Split mode on — click a word to cut the segment before it.");
+    expect(document.activeElement?.textContent).toBe("Split mode is on. Click a word to cut the line before it.");
     const calls = vi.mocked(apiFetch).mock.calls;
     const write = calls.findIndex(([url]) => url === "/review/run/segments/seg-0/text");
     expect(write).toBeGreaterThanOrEqual(0);
     expect(body(write).get("text")).toBe("");
-    expect((screen.getByLabelText("Corrected transcript text for this segment") as HTMLTextAreaElement).value).toBe("Text 0");
+    expect((screen.getByLabelText("Corrected transcript text for this line") as HTMLTextAreaElement).value).toBe("Text 0");
   });
 
   it("says a clean-up mark can go when the edited line has one (review L3)", async () => {
@@ -1706,7 +1706,7 @@ describe("split lines (#833)", () => {
         "Bob now has this piece. Undo puts back the piece's earlier speaker; Voice 2 keeps the name Bob.",
       )).toBeTruthy();
       // The undo left showing is the piece's, not the naming's (review L4).
-      expect(screen.getByText("Segment speaker changed.")).toBeTruthy();
+      expect(screen.getByText("Line speaker changed.")).toBeTruthy();
       expect(screen.queryByText("Named this voice.")).toBeNull();
     });
 
@@ -2043,4 +2043,55 @@ describe("one count of the voices that need you (#872)", () => {
     expect(screen.getByText(/You have checked every line\./)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Go to / })).toBeNull();
   });
+});
+
+describe("focus after a save or verify (#872)", () => {
+  // The positive cases (focus lands on the line) run against the real
+  // TranscriptPlayer in MediaEditor.word-marks.test.tsx; this file's player
+  // is a mock, so it only pins that a focus the operator chose is kept.
+  it("leaves focus alone when the operator moved it during the verify", async () => {
+    setup();
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    let respond: (value: Response) => void = () => {};
+    vi.mocked(apiFetch).mockReturnValueOnce(new Promise<Response>((r) => { respond = r; }));
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    fireEvent.keyDown(document.body, { key: "v" });
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
+    act(() => editBox().focus());
+    player.focusCursorRow.mockClear();
+
+    await act(async () => {
+      respond({
+        json: async () => ({
+          verified: true, corrected: false, text: "Text 1", progress: { verified: 1, total: 2 },
+        }),
+      } as unknown as Response);
+    });
+    await new Promise((r) => requestAnimationFrame(() => r(null)));
+
+    expect(player.focusCursorRow).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(editBox());
+  });
+});
+
+it("offers no Save edit on a split line's pieces (#872)", () => {
+  const pieces = [
+    { ...segments[0], text: "Hello there", wordStart: 0, wordEnd: 2, lineSpeaker: "Alice", splitRevision: "rev-1" },
+    { ...segments[0], start: 0.5, text: "big world", reviewTarget: false, wordStart: 2, wordEnd: 4, lineSpeaker: "Alice", splitRevision: "rev-1" },
+    segments[1],
+  ] satisfies Segment[];
+  render(<MediaEditor
+    mediaId="media" runId="run" mediaUrl="/audio" segments={pieces}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 2 }}
+    lowConfidenceThreshold={0.5} reviewToken="claim" claimCsrf="claim-csrf"
+    initialProgress={{ verified: 0, total: 2 }}
+    speakers={[{ id: "alice", displayName: "Alice" }]} labelStates={defaultLabelStates}
+  />);
+  expect(screen.getByRole("button", { name: "Join back into one line" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Save edit/ })).toBeNull();
+});
+
+it("offers Save edit on an ordinary line", () => {
+  setup();
+  expect(screen.getByRole("button", { name: /^Save edit/ })).toBeTruthy();
 });

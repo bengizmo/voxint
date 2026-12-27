@@ -1129,8 +1129,8 @@ def test_runs_list_links_to_detail(
     body = client.get("/runs").text
     assert f'href="/runs/{run_id}"' in body
     # V3 grid-table: the runs list renders as a CSS-grid data view with an
-    # aria-labelled region.
-    assert 'class="grid-table"' in body
+    # aria-labelled region, stacked into cards on phones (#872).
+    assert 'class="grid-table gt-stack"' in body
     assert 'aria-label="Runs"' in body
     assert "RUN" in body
     # Status is never colour-only here either: the humanized label sits inside the

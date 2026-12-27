@@ -159,6 +159,15 @@ function RulingRow({
       : confirmable
         ? "Someone else…"
         : "Name this voice…";
+  // The accessible name says what the box does here, like its placeholder
+  // (#872): beside "Confirm Priya" it picks someone other than Priya.
+  const voice = humanizeLabel(state.label);
+  const comboboxLabel =
+    mode === "change"
+      ? `Reassign ${voice}`
+      : confirmable
+        ? `Someone else for ${voice}, not ${state.candidateSpeakerName ?? "the suggestion"}`
+        : `Name this voice (${voice})`;
 
   return (
     <>
@@ -188,7 +197,7 @@ function RulingRow({
           speakers={speakers}
           groups={groups}
           mode="command"
-          label={`Name this voice (${humanizeLabel(state.label)})`}
+          label={comboboxLabel}
           placeholder={placeholder}
           hint="Pick someone or type a new name"
           disabled={busy}
@@ -563,6 +572,9 @@ interface MergePreview {
   speakerId: string | null;
   speakerName: string;
   turnsMoved: number;
+  // Lines whose speaker the merge changes (#872); turnsMoved counts every
+  // speaking turn of the merged voices, including ones already the target's.
+  linesMoved: number;
   expected: Record<string, string | null>;
   // Set when the new name renames an auto-saved voice among these (#856):
   // the rename, the other recordings it reaches, and the fingerprint the
@@ -708,14 +720,14 @@ function MergePanel({
     <div className="card my-2">
       <details>
         <summary>
-          <h3 style={{ display: "inline" }}>Same speaker across labels?</h3>
+          <h3 style={{ display: "inline" }}>Are two of these voices the same person?</h3>
         </summary>
         <p className="muted text-sm my-1">
-          Tick labels that are the same speaker, choose who they are, then
-          preview before applying.
+          Tick the voices that are the same person and choose who they are.
+          You see what changes before anything is saved.
         </p>
         <fieldset className="merge-labels">
-          <legend className="text-sm">Same speaker:</legend>
+          <legend className="text-sm">Same person:</legend>
           {labelStates.map((s) => (
             <label
               key={s.label}
@@ -745,7 +757,7 @@ function MergePanel({
             groups={groups}
             mode="controlled"
             value={target === "new" ? "" : target}
-            label="Merge target speaker"
+            label="Who they are"
             placeholder={target === "new" ? newName : "choose"}
             disabled={busy || mergeBusy}
             onSelect={(id) => {
@@ -782,7 +794,10 @@ function MergePanel({
             <p className="text-sm">
               Merge {preview.labels.map((label) => nameOf(label)).join(", ")} →{" "}
               {preview.speakerName} (
-              {countNoun(preview.turnsMoved, "turn")} moved).
+              {preview.linesMoved === 0
+                ? "no line changes speaker"
+                : `${countNoun(preview.linesMoved, "line")} ${preview.linesMoved === 1 ? "changes" : "change"} speaker`}
+              ).
             </p>
             {rename && (
               <div className="text-sm my-1">
@@ -1184,7 +1199,7 @@ export function SpeakerRail({
       {groups.yourRulings.length > 0 && (
         <details className="rail-group" open={settled || undefined}>
           <summary className="rail-group-title">
-            Your rulings{" "}
+            Voices you settled{" "}
             <span className="muted">({groups.yourRulings.length})</span>
           </summary>
           {groups.yourRulings.map((state) => (
