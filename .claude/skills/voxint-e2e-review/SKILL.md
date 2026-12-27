@@ -400,7 +400,7 @@ The same four-segment fixture serves this lane. Its final `know.` is stored as
 
 - **Detection on mount.** Exactly one unfocused `GET /review/<RUN_ID>/word-marks`
   (200). `[data-seg-text] .wm-removed` underlines `uh` and `erm`; each title
-  says `removed by filler clean-up`. Segment 0 is unmarkable: its domain-pack
+  says `filler word, kept in downloads unless you turn on Remove filler words`. Segment 0 is unmarkable: its domain-pack
   substitution (`everyone` to `everybody`) no longer maps to the recorded words,
   so it has no unit underline. Every `[data-seg-text].textContent`
   equals the corresponding island segment's `text`, including punctuation.

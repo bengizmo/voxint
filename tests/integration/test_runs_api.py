@@ -1845,6 +1845,24 @@ def test_export_menu_unfiltered_unchanged(
     assert "Reading copies leave out" not in menu
 
 
+@pytest.mark.parametrize("variant", ["raw", "enhanced"])
+def test_raw_reading_view_does_not_promise_matching_downloads(
+    client: TestClient, session_factory: sessionmaker[Session], variant: str,
+) -> None:
+    """#880 delta D1: the raw and enhanced pages filter their own text, but
+    their downloads keep every word, so the menu must not say the reading
+    copies leave out the same words as this page."""
+    with session_factory() as session:
+        run_id = _read_cleanup_run(session)
+        session.commit()
+    response = client.get(
+        f"/runs/{run_id}/transcript?read=1&text={variant}&timestamps=false&repeats=drop"
+    )
+    assert response.status_code == 200
+    menu = _export_menu_html(response.text)
+    assert "Reading copies leave out the same words as this page." not in menu
+
+
 @pytest.mark.parametrize("fillers,repeats", [(True, False), (False, True), (True, True)])
 def test_export_menu_filtered_links_and_downloads(
     client: TestClient, session_factory: sessionmaker[Session], fillers: bool, repeats: bool,
@@ -1869,34 +1887,45 @@ def test_export_menu_filtered_links_and_downloads(
     # The seed's voices are unnamed, so the note links to the editor (#833);
     # the download links follow it.
     assert links[0].startswith("/media/") and links[0].endswith(f"/editor?run={run_id}")
-    links = links[1:]
+    # #880: the menu mirrors the page's one filler toggle, linking to the same flip.
+    flipped = ("" if fillers else "&amp;fillers=drop") + ("&amp;repeats=drop" if repeats else "")
+    assert links[1] == (
+        f"/runs/{run_id}/transcript?text=corrected&amp;read=1&amp;timestamps=false{flipped}"
+    )
+    links = links[2:]
+    marks = "&amp;marks=apply"
     # The fixture run has no enhanced text, so the enhanced links are hidden (#833).
+    # Every reviewed download applies the Omit marks, as the page does (#880).
     assert links == [
         f"/runs/{run_id}/transcript?read=1&amp;timestamps=false&amp;text=corrected{suffix}",
-        f"{base}.txt?text=corrected&amp;style=reading{suffix}",
-        f"{base}.txt?text=corrected&amp;style=clock",
-        f"{base}.md?text=corrected&amp;timestamps=false{suffix}",
-        f"{base}.md?text=corrected{suffix}",
-        f"{base}.srt?text=corrected",
-        f"{base}.vtt?text=corrected",
-        f"{base}.json?text=corrected",
+        f"{base}.txt?text=corrected&amp;style=reading{suffix}{marks}",
+        f"{base}.txt?text=corrected&amp;style=clock{marks}",
+        f"{base}.md?text=corrected&amp;timestamps=false{suffix}{marks}",
+        f"{base}.md?text=corrected{suffix}{marks}",
+        f"{base}.srt?text=corrected{marks}",
+        f"{base}.vtt?text=corrected{marks}",
+        f"{base}.json?text=corrected{marks}",
         f"{base}.rttm",
         f"{base}.txt?lang=es&amp;style=reading",
         f"{base}.md?lang=es&amp;timestamps=false",
         f"{base}.srt?lang=es",
         f"{base}.vtt?lang=es",
         f"{base}.json?lang=es",
-        f"{base}.txt?text=raw&amp;style=reading{suffix}",
+        # Raw is the words as transcribed: no filters (#880).
+        f"{base}.txt?text=raw&amp;style=reading",
         f"{base}.txt?text=raw&amp;style=clock",
-        f"{base}.md?text=raw&amp;timestamps=false{suffix}",
-        f"{base}.md?text=raw{suffix}",
+        f"{base}.md?text=raw&amp;timestamps=false",
+        f"{base}.md?text=raw",
         f"{base}.srt?text=raw",
         f"{base}.vtt?text=raw",
         f"{base}.json?text=raw",
     ]
+    # The filler state line speaks for fillers; this line stays for repeats.
     assert menu.count(
         '<p class="muted text-sm">Reading copies leave out the same words as this page.</p>'
-    ) == 1
+    ) == (1 if repeats else 0)
+    state = "leave out filler words" if fillers else "Filler words stay on this page"
+    assert state in menu
     markdown = client.get(html.unescape(links[3]))
     plain = client.get(html.unescape(links[1]))
     assert markdown.status_code == plain.status_code == 200

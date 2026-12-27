@@ -10,14 +10,18 @@
         2 voices have no name yet, so the transcript and subtitle files call them S0 and S1.
         <a href="#transcript-editor">Name them in the editor</a> to put real names in the download.
       </p>
+      <div class="export-fillers text-sm" id="export-fillers" hidden>
+        <label><input type="checkbox" id="export-fillers-switch" autocomplete="off" aria-describedby="export-fillers-note" disabled> Remove filler words (Reading .txt, Markdown and Read on screen only)</label>
+        <p class="muted" id="export-fillers-note" aria-live="polite">Filler words stay in every file.</p>
+      </div>
       <p class="text-sm" id="export-marks-note" data-can-edit="true" role="note" hidden></p>
       <p class="text-sm" id="export-marks-stale" data-can-edit="true" role="note" hidden></p>
       <p class="my-1">
-        <a href="/runs/RUN_ID/transcript?read=1&amp;timestamps=false">Read on screen</a>
+        <a href="/runs/RUN_ID/transcript?read=1&amp;timestamps=false" data-filler-link>Read on screen</a>
       </p>
       <ul class="export-format-list" aria-label="Export formats">
         <li>
-          <a href="/review/RUN_ID/export.txt?text=corrected&amp;style=reading&amp;marks=apply" download>
+          <a href="/review/RUN_ID/export.txt?text=corrected&amp;style=reading&amp;marks=apply" download data-filler-link>
             Reading copy <code>.txt</code>
           </a>
           <span class="muted text-sm">The recording's name, then clean prose with no times</span>
@@ -29,13 +33,13 @@
           <span class="muted text-sm">Each line starts with its time, such as [1:05]</span>
         </li>
         <li>
-          <a href="/review/RUN_ID/export.md?text=corrected&amp;timestamps=false&amp;marks=apply" download>
+          <a href="/review/RUN_ID/export.md?text=corrected&amp;timestamps=false&amp;marks=apply" download data-filler-link>
             Markdown reading copy <code>.md</code>
           </a>
           <span class="muted text-sm">Speaker turns in readable paragraphs</span>
         </li>
         <li>
-          <a href="/review/RUN_ID/export.md?text=corrected&amp;marks=apply" download>
+          <a href="/review/RUN_ID/export.md?text=corrected&amp;marks=apply" download data-filler-link>
             Markdown with times <code>.md</code>
           </a>
           <span class="muted text-sm">Turn timestamps and minute markers</span>

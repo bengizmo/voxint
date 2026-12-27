@@ -71,8 +71,8 @@ describe("the download menu's clean-up notes (#872)", () => {
   });
   it("words the notes as the server menu does", () => {
     expect(downloadMarksNote(0)).toBeNull();
-    expect(downloadMarksNote(1)).toBe("Downloads leave out 1 word you marked.");
-    expect(downloadMarksNote(3)).toBe("Downloads leave out 3 words you marked.");
+    expect(downloadMarksNote(1)).toBe("Reviewed downloads leave out 1 word you marked.");
+    expect(downloadMarksNote(3)).toBe("Reviewed downloads leave out 3 words you marked.");
     expect(staleMarksNote(0)).toBeNull();
     expect(staleMarksNote(1)).toBe(
       "1 word you marked no longer matches its line, so it is left in. Press Clear on that line, then mark the word again.",
@@ -85,8 +85,8 @@ describe("the download menu's clean-up notes (#872)", () => {
 
 describe("the notes for someone who cannot edit marks (#872)", () => {
   it("says what the files hold, with no Clear advice and no 'you marked'", () => {
-    expect(downloadMarksNote(1, false)).toBe("Downloads leave out 1 marked word.");
-    expect(downloadMarksNote(2, false)).toBe("Downloads leave out 2 marked words.");
+    expect(downloadMarksNote(1, false)).toBe("Reviewed downloads leave out 1 marked word.");
+    expect(downloadMarksNote(2, false)).toBe("Reviewed downloads leave out 2 marked words.");
     expect(staleMarksNote(1, false)).toBe("1 marked word no longer matches its line, so it is left in.");
     expect(staleMarksNote(3, false)).toBe("3 marked words no longer match their lines, so they are left in.");
     expect(staleMarksNote(0, false)).toBeNull();

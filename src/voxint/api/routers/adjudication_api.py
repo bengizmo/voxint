@@ -2147,8 +2147,9 @@ def _export_transcript(
         detail = _CLEANED_STALE_DETAIL if cleaned else _translation_stale_detail(lang or "")
         raise HTTPException(status_code=409, detail=detail) from exc
     # Named after the recording and the copy it is, so the menu's downloads
-    # never share a filename. Only txt and md honor the timestamps flag; a
-    # named txt profile fixes its own timing, and its name says which.
+    # never share a filename (a copy without fillers says so, #880). Only txt
+    # and md honor the timestamps flag; a named txt profile fixes its own
+    # timing, and its name says which.
     timed = timestamps
     if selected_style is TxtProfile.READING:
         timed = False
@@ -2160,6 +2161,7 @@ def _export_transcript(
         timestamps=timed,
         variant=CLEANED_TEXT if cleaned else variant.value,
         lang=lang,
+        no_fillers=drop_fillers,
     )
     return Response(
         content=content,

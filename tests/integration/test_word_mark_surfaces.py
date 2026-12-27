@@ -251,7 +251,9 @@ def test_unplaceable_marks_refuse_every_surface(
         f"/runs/{run_id}/transcript",
         params={"read": "1", "text": "enhanced", "fillers": "drop"},
     )
-    assert read.status_code == 409 and read.json()["detail"] == message
+    # #880: the enhanced reading view shows the words as transcribed, with no
+    # marks, so there is nothing left to refuse.
+    assert read.status_code == 200 and "A rewritten sentence." in read.text
     # Keeping fillers remains available even when the selected text cannot place a mark.
     kept = surface_client.get(
         f"/review/{run_id}/export.md",
@@ -316,27 +318,47 @@ def test_unfiltered_bytes_ignore_existing_marks(
 
 
 @pytest.mark.parametrize("repeats", ["keep", "drop"])
-def test_read_keep_is_byte_identical(
+def test_read_with_fillers_kept_ignores_keep_marks(
     session_factory: sessionmaker[Session],
     surface_client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
     repeats: str,
 ) -> None:
+    """With fillers kept a Keep mark has nothing to protect, so the page stays
+    byte-identical. The route never asks for the Keep-aware marks itself; the
+    Omit lookup (``omit_marks``) still reads every mark and keeps the Omits."""
     with session_factory() as session:
         run_id, segment_id = seed_markable(session)
     url = f"/runs/{run_id}/transcript?read=1&fillers=keep&repeats={repeats}"
     before = surface_client.get(url)
     with session_factory() as session:
         mark(session, run_id, segment_id, 0, WordMarkAction.KEEP)
-        mark(session, run_id, segment_id, 1, WordMarkAction.OMIT)
 
     def forbidden(*args: object) -> None:
-        pytest.fail("reading with fillers kept must not load marks")
+        pytest.fail("reading with fillers kept must not ask for the Keep-aware marks")
 
     monkeypatch.setattr("voxint.api.routers.legacy_runs.effective_marks", forbidden)
     after = surface_client.get(url)
     assert before.status_code == after.status_code == 200
     assert before.content == after.content
+
+
+@pytest.mark.parametrize("repeats", ["keep", "drop"])
+def test_read_with_fillers_kept_applies_omit_marks(
+    session_factory: sessionmaker[Session],
+    surface_client: TestClient,
+    repeats: str,
+) -> None:
+    """#880 (this pinned the opposite before): the page leaves out a word marked
+    Omit whatever the filler toggle says, as the menu's reviewed downloads do."""
+    with session_factory() as session:
+        run_id, segment_id = seed_markable(session)
+        mark(session, run_id, segment_id, 0, WordMarkAction.KEEP)
+        mark(session, run_id, segment_id, 1, WordMarkAction.OMIT)
+    url = f"/runs/{run_id}/transcript?read=1&fillers=keep&repeats={repeats}"
+    body = surface_client.get(url).text.split('<div class="read-mode">', 1)[1]
+    assert "basically" not in body
+    assert "Um, we start now." in body
 
 
 def test_translated_markdown_is_byte_identical(

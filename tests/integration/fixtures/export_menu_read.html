@@ -10,48 +10,51 @@
         2 voices have no name yet, so the transcript and subtitle files call them S0 and S1.
         <a href="/media/MEDIA_ID/editor?run=RUN_ID">Name them in the editor</a> to put real names in the download.
       </p>
+      <p class="text-sm" id="export-fillers-state">Filler words stay on this page and in every file. <a href="/runs/RUN_ID/transcript?text=corrected&amp;read=1&amp;timestamps=false&amp;fillers=drop">Remove filler words</a> from this page, the reading .txt and the Markdown copies.</p>
+      <p class="text-sm" id="export-marks-note" data-can-edit="true" role="note" hidden></p>
+      <p class="text-sm" id="export-marks-stale" data-can-edit="true" role="note" hidden></p>
       <p class="my-1">
         <a href="/runs/RUN_ID/transcript?read=1&amp;timestamps=false&amp;text=corrected">Read on screen</a>
       </p>
       <ul class="export-format-list" aria-label="Export formats">
         <li>
-          <a href="/review/RUN_ID/export.txt?text=corrected&amp;style=reading" download>
+          <a href="/review/RUN_ID/export.txt?text=corrected&amp;style=reading&amp;marks=apply" download>
             Reading copy <code>.txt</code>
           </a>
           <span class="muted text-sm">The recording's name, then clean prose with no times</span>
         </li>
         <li>
-          <a href="/review/RUN_ID/export.txt?text=corrected&amp;style=clock" download>
+          <a href="/review/RUN_ID/export.txt?text=corrected&amp;style=clock&amp;marks=apply" download>
             Timed transcript <code>.txt</code>
           </a>
           <span class="muted text-sm">Each line starts with its time, such as [1:05]</span>
         </li>
         <li>
-          <a href="/review/RUN_ID/export.md?text=corrected&amp;timestamps=false" download>
+          <a href="/review/RUN_ID/export.md?text=corrected&amp;timestamps=false&amp;marks=apply" download>
             Markdown reading copy <code>.md</code>
           </a>
           <span class="muted text-sm">Speaker turns in readable paragraphs</span>
         </li>
         <li>
-          <a href="/review/RUN_ID/export.md?text=corrected" download>
+          <a href="/review/RUN_ID/export.md?text=corrected&amp;marks=apply" download>
             Markdown with times <code>.md</code>
           </a>
           <span class="muted text-sm">Turn timestamps and minute markers</span>
         </li>
         <li>
-          <a href="/review/RUN_ID/export.srt?text=corrected" download>
+          <a href="/review/RUN_ID/export.srt?text=corrected&amp;marks=apply" download>
             Subtitles <code>.srt</code>
           </a>
           <span class="muted text-sm">SubRip captions for video players</span>
         </li>
         <li>
-          <a href="/review/RUN_ID/export.vtt?text=corrected" download>
+          <a href="/review/RUN_ID/export.vtt?text=corrected&amp;marks=apply" download>
             Subtitles <code>.vtt</code>
           </a>
           <span class="muted text-sm">WebVTT captions for web video</span>
         </li>
         <li>
-          <a href="/review/RUN_ID/export.json?text=corrected" download>
+          <a href="/review/RUN_ID/export.json?text=corrected&amp;marks=apply" download>
             Data <code>.json</code>
           </a>
           <span class="muted text-sm">Structured segments for other tools</span>

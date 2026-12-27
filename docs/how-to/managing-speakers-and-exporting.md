@@ -242,17 +242,24 @@ A few links let you adjust the view:
 - **Remove repeated words** leaves out the second copy of a small word said
   twice in a row, such as "the the". **Show repeated words** brings it back.
 
-When either of the last two is on, a line under the menu tells you how many
-words were left out. Your saved transcript is not changed; the words are only
-hidden on this page. While they are hidden, the reading copies in the
-**Download transcript** menu (the Markdown files and the plain-text reading
-copy) leave out the same words. The main download links always give you the
-reviewed text. If you are reading the **enhanced** or **raw** tab and want that
-version, open **Other text variants** in the menu and pick it there. The timed
-transcript, subtitles and data files keep every word here. The editor's
-menu works differently: its downloads leave out the words you marked in
-clean-up mode, and only those (see
-[Keep a filler word, or leave out a word](reviewing-and-adjudicating.md#keep-a-filler-word-or-leave-out-a-word-clean-up-mode)).
+On the **corrected** tab, the reading view always leaves out the words you
+marked Omit in clean-up mode (see
+[Keep a filler word, or leave out a word](reviewing-and-adjudicating.md#keep-a-filler-word-or-leave-out-a-word-clean-up-mode)),
+whether or not filler words are shown. So do the reviewed downloads in its
+**Download transcript** menu, as in the editor. The **enhanced** and **raw**
+tabs show the words as transcribed, without your marks, like their downloads.
+
+When a filter is on, or you have marked words, a line under the menu tells you
+how many words were left out. Your saved transcript is not changed; the words
+are only hidden on this page. While filler or repeated words are hidden, the
+reading copies in the **Download transcript** menu (the Markdown files and the
+plain-text reading copy) leave out the same words, and the menu says whether
+filler words are being removed, with the same switch. The main download links
+always give you the reviewed text. If you are reading the **enhanced** or
+**raw** tab and want that version, open **Other text variants** in the menu and
+pick it there; those copies keep every word, fillers included. The timed
+transcript, subtitles, data files and translations keep every filler and
+repeated word.
 
 - **Exit reading view** returns you to the audio-synced player.
 
@@ -308,9 +315,11 @@ named.
 Each file is named after the recording and the copy it is, so two downloads
 never overwrite each other. For a recording called `interview.wav`, the reading
 copy saves as `interview - reading.txt`, the timed copy as
-`interview - timed.txt`, and the subtitles as `interview.srt`. Enhanced, raw
-and translated copies add a note in brackets, such as
-`interview - reading (raw).txt` or `interview - timed (fr).md`.
+`interview - timed.txt`, and the subtitles as `interview.srt`. A copy with
+filler words removed says so, such as `interview - reading, no fillers.txt`,
+so it never replaces the copy that keeps them. Enhanced, raw and translated
+copies add a note in brackets, such as `interview - reading (raw).txt` or
+`interview - timed (fr).md`.
 
 If you have translated the transcript, the menu also lists a row of downloads
 per translated language. See
@@ -394,8 +403,14 @@ the transcript are written literally, so a stray symbol at the start of a line
 cannot turn into an accidental heading, list, or other formatting. A web address
 in the text stays as text, though some viewers will still make it clickable.
 
-The easiest way to download a copy without fillers such as "um" and "uh", or
-without doubled words such as "the the", is to turn them off in the reading view
+Filler words such as "um" and "uh" stay in every download unless you ask
+otherwise. To leave them out, tick **Remove filler words** in the editor's
+**Download transcript** menu, or click **Remove filler words** in the reading
+view. Either way, only the reviewed reading copy (`.txt`), the two Markdown
+copies and **Read on screen** leave them out, and the menu says so; the timed
+transcript, subtitles, data files, translations and the enhanced and raw
+copies keep them. The editor's switch is off each time the page loads.
+To leave out doubled words such as "the the", turn them off in the reading view
 first (see "Read it on screen" above) and then download a reading copy from
 that page. From the command line, add `--drop-fillers` or `--drop-repeats` to a
 Markdown export, or to a plain-text export together with `--style reading` or
