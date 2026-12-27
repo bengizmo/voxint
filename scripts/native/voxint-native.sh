@@ -29,8 +29,12 @@
 #   doctor                environment checks: tooling, brew formulae, venv,
 #                         ffmpeg/ffprobe, cluster + pgvector, datastore
 #                         reachability & managed-cluster identity
-#   backup                pg_dump -Fc the voxint database into backups/
-#   restore <file>        pg_restore a dump into the voxint database
+#   backup                `voxint backup`: the whole database to one .tar in
+#                         MEDIA_ROOT/backups (the stack keeps running)
+#   restore <file>.tar [--replace]
+#                         `voxint restore` (services down): checks first, then
+#                         all or nothing. Legacy <file>.dump [--fresh] files
+#                         restore through the pg_restore path below
 #   upgrade-db            dump/restore Postgres major upgrade (one forward),
 #                         preserving data; the old cluster is kept as a rollback
 #   run <svc> --foreground  run one service in the foreground for debugging
@@ -1876,28 +1880,83 @@ cmd_logs() {
 # ---------------------------------------------------------------------------
 # Backup / restore
 # ---------------------------------------------------------------------------
+# Run the core venv's `voxint` CLI against the managed datastores. Same env as
+# run_alembic plus REDIS_URL/MEDIA_ROOT, the keg-only postgresql@17 client first
+# on PATH (`voxint backup`/`restore` shell out to pg_dump/pg_restore/psql), and
+# the native install-kind marker so the CLI prints this launcher's commands. Runs
+# from the checkout so Settings reads its .env, which is why callers make file
+# arguments absolute first.
+run_voxint_cli() {
+  local media_root
+  media_root=$(resolved_media_root_or_fail) || fail "could not resolve MEDIA_ROOT"
+  ( cd "$REPO_ROOT" \
+    && PATH="$NATIVE_PG_BINDIR:$PATH" \
+       DATABASE_URL="$(native_database_url)" \
+       REDIS_URL="$(native_redis_url)" \
+       MEDIA_ROOT="$media_root" \
+       VOXINT_INSTALL_KIND=native \
+       "$(core_venv)/bin/voxint" "$@" )
+}
+
+absolute_path() {
+  case $1 in
+    /*) printf '%s' "$1" ;;
+    *)  printf '%s/%s' "$PWD" "$1" ;;
+  esac
+}
+
 cmd_backup() {
+  # `voxint backup` (#872): one .tar under MEDIA_ROOT/backups holding the whole
+  # database plus a manifest; the stack keeps running. Legacy .dump files from
+  # earlier versions of this command still restore through `restore <file>.dump`.
   load_state
   managed_cluster || fail "no managed cluster to back up (see: $0 setup)"
   wait_for_postgres || fail "Postgres not reachable on :$NATIVE_PG_PORT -- is the stack up?"
-  local stamp out
-  stamp=$(date +%Y-%m-%d-%H-%M-%S)
-  out=$VOXINT_NATIVE_HOME/backups/voxint-$stamp.dump
-  say "pg_dump -> $out"
-  # --exclude-extension=vector (PG14+) keeps new dumps free of the pgvector
-  # EXTENSION and its COMMENT TOC entries, so a later `restore`/`restore --fresh`
-  # never has to strip them (legacy dumps are still filtered at restore time).
-  # vector-typed COLUMNS are unaffected: the extension is a cluster prerequisite
-  # installed by the superuser (ensure_database), not carried by the dump.
-  # Dump to a .partial and rename only on success, so a failed pg_dump never
-  # leaves a truncated, good-looking archive in backups/.
-  "$NATIVE_PG_BINDIR/pg_dump" -Fc --exclude-extension=vector -h 127.0.0.1 -p "$NATIVE_PG_PORT" \
-    -U "$NATIVE_DB_USER" "$NATIVE_DB_NAME" > "$out.partial" \
-    || { rm -f "$out.partial"; fail "pg_dump failed"; }
-  mv "$out.partial" "$out" || fail "could not finalize backup at $out"
-  # A dump is the whole database in the clear; keep it operator-only (0600).
-  chmod 600 "$out" || fail "could not secure $out"
-  say "backup complete: $out"
+  local out=
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --output)   [ $# -ge 2 ] || fail "--output needs a folder"; out=$(absolute_path "$2"); shift ;;
+      --output=*) out=$(absolute_path "${1#--output=}") ;;
+      *)          fail "unknown backup option: $1 (usage: $0 backup [--output DIR])" ;;
+    esac
+    shift
+  done
+  if [ -n "$out" ]; then run_voxint_cli backup --output "$out"; else run_voxint_cli backup; fi
+}
+
+# `restore <file>.tar [--replace]`: the backup format `voxint backup` writes.
+# Services must be down (as for every restore); Postgres and Redis come up in
+# maintenance mode if they are not already answering (Redis because restore
+# clears the job queue), then `voxint restore` runs every check before it
+# changes anything and replays the dump in one transaction. Whatever this
+# function started is stopped again afterwards, success or not.
+tar_restore() {
+  local file=$1 media_root datadir started= svc rc=0
+  shift
+  managed_cluster || fail "no managed cluster to restore into (see: $0 setup)"
+  require_core_services_stopped
+  media_root=$(resolved_media_root_or_fail) || fail "could not resolve MEDIA_ROOT"
+  if ! postgres_reachable; then
+    step "Starting Postgres for maintenance restore (services stay down)"
+    bootstrap_service postgres "$media_root" maintenance
+    started="$started postgres"
+    wait_for_postgres || fail "Postgres did not come up for maintenance restore"
+  fi
+  datadir=$(super_psql_scalar postgres "SHOW data_directory") \
+    || fail "could not query the postmaster on :$NATIVE_PG_PORT"
+  [ "$datadir" = "$NATIVE_PGDATA" ] \
+    || fail "the postmaster on :$NATIVE_PG_PORT is not the managed cluster (data_directory=$datadir, expected $NATIVE_PGDATA)"
+  if ! redis_ping_once; then
+    step "Starting Redis for maintenance restore (services stay down)"
+    bootstrap_service redis "$media_root" maintenance
+    started="$started redis"
+    wait_for_redis || fail "Redis did not come up for maintenance restore"
+  fi
+  run_voxint_cli restore "$(absolute_path "$file")" "$@" || rc=$?
+  for svc in $started; do
+    agent_remove "$svc" || say "WARNING: maintenance $svc did not stop within 10s -- stop it with: $0 down"
+  done
+  return "$rc"
 }
 
 # --- helpers shared by restore --fresh (kept small + pure where possible) -----
@@ -2069,17 +2128,26 @@ restore_postmigrate() {
 
 cmd_restore() {
   load_state
-  local fresh=0 file=
+  local fresh=0 replace=0 file=
   while [ $# -gt 0 ]; do
     case $1 in
-      --fresh) fresh=1 ;;
-      -*)      fail "unknown restore option: $1 (usage: $0 restore [--fresh] <dump-file>)" ;;
+      --fresh)   fresh=1 ;;
+      --replace) replace=1 ;;
+      -*)      fail "unknown restore option: $1 (usage: $0 restore <backup>.tar [--replace] | $0 restore [--fresh] <dump-file>)" ;;
       *)       [ -z "$file" ] || fail "restore takes exactly one dump file (got extra: $1)"; file=$1 ;;
     esac
     shift
   done
-  [ -n "$file" ] || fail "usage: $0 restore [--fresh] <dump-file>"
+  [ -n "$file" ] || fail "usage: $0 restore <backup>.tar [--replace] | $0 restore [--fresh] <dump-file>"
   [ -f "$file" ] || fail "no such dump: $file"
+  case $file in
+    *.tar)
+      [ "$fresh" = 0 ] || fail "--fresh is for legacy .dump files; a .tar backup restores all or nothing (add --replace to replace existing data)"
+      if [ "$replace" = 1 ]; then tar_restore "$file" --replace; else tar_restore "$file"; fi
+      return
+      ;;
+  esac
+  [ "$replace" = 0 ] || fail "--replace is for .tar backups; a legacy .dump restore always replaces (see: $0 restore --fresh)"
   if [ "$fresh" = 1 ]; then
     fresh_restore "$file"
   else
