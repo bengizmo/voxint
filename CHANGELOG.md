@@ -20,9 +20,13 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   damaged file, a backup from a newer Voxint, a database that already holds
   data without `--replace`, a running Voxint worker or another program
   connected to the database, which it names, too little space, and a file
-  whose database commands hold anything a Voxint backup never does, such as
-  its own `COMMIT` or a `psql` command). It saves a safety backup before
-  replacing data and restores in one transaction, so a failure before the
+  whose database commands include kinds Voxint's own backups never contain,
+  such as their own `COMMIT`, a `DO` block or a `psql` command). Those checks
+  catch mistakes and obvious tampering; they cannot make a hostile file safe,
+  since a backup file can run commands on the database server, so restore is
+  only for backups you made or trust. It saves a safety backup before
+  replacing data and restores in one transaction (clearing the job queue only
+  once that is saved), so a failure before the
   commit leaves your data as it was. After the commit it asks the database
   how the transaction ended rather than guessing, and says plainly when it
   cannot tell. Exit codes: 0 done, 1 started and stopped, 2 refused before any

@@ -3044,8 +3044,8 @@ A backup reads one consistent snapshot of the database, so a transcription
 running at the same time does not split the file between two moments. A backup
 refuses to start, and changes nothing, when the folder lacks room for about the
 database's size plus 10%, or when the client tools are older than the database
-server. A backup holds Voxint's own tables. If someone added other schemas to the
-database, the backup leaves them out and says so.
+server. A backup holds Voxint's own tables. If someone added other schemas or
+Postgres extensions to the database, the backup leaves them out and says so.
 
 ### Restore a backup
 
@@ -3086,6 +3086,22 @@ With `--replace`, restore first saves the data it is about to replace as
 you are sure the restore is right. Nothing deletes it for you, and you restore
 it like any other backup.
 
+### Only restore files you made or trust
+
+A backup file is a list of database commands, and restore runs them as the
+database's owner. A file someone has altered on purpose can run any database
+command, including programs on the computer that runs the database server.
+Nothing restore checks can make such a file safe. So restore only backups you
+made yourself, or got from someone you trust, and keep them where others
+cannot change them.
+
+What restore does check: that the file is complete and not damaged since it
+was written (the checksum), and that it holds none of the things Voxint's own
+backups never contain. That second check catches mistakes, such as a file from
+another program, and obvious tampering. It is not a security boundary: anyone
+who changes the file can also update its checksum, so the checksum does not
+show who wrote it.
+
 ### What restore checks before it changes anything
 
 Every check runs first. If one fails, the command exits with code 2 and
@@ -3096,18 +3112,19 @@ nothing has changed:
 - the backup's database revision is one this version knows (a backup from a
   newer Voxint asks you to update first; an older one is updated after the
   restore);
-- the backup holds no Postgres large objects or extensions, and nothing outside
-  Voxint's own tables;
-- the backup's database commands hold nothing a Voxint backup never does: no
-  commands of its own that end the transaction (`COMMIT`, `ROLLBACK`), no `psql`
-  commands, and no `COPY` that reads or writes files or programs;
+- the backup's table of contents lists no Postgres large objects, no
+  extensions, and nothing outside Voxint's own tables;
+- the backup's database commands include none of the kinds Voxint's own
+  backups never contain, such as their own `COMMIT` or `ROLLBACK`, `psql`
+  commands, a `DO` block, or a `COPY` that reads or writes files or programs;
 - the Postgres client tools are at least the database server's version, and
   `pg_restore` and `psql` are at least 17.6 (or 16.10, 15.14 and so on for older
-  versions), so they block commands hidden in a backup file;
+  versions), which refuse `psql` commands in a backup file;
 - this database is empty, or you passed `--replace`;
 - no other program is connected to the database. Restore names what it finds:
   Voxint itself, or another program such as `psql`;
-- no Voxint worker is running (restore asks through Redis);
+- no Voxint worker is running (restore asks through Redis, three times, and
+  checks again just before it starts replacing data);
 - the job queue (Redis) is reachable;
 - the backups folder has room for the database part plus, with `--replace`,
   the safety backup.
@@ -3116,17 +3133,15 @@ These checks find a Voxint worker and any program holding a database
 connection. An idle Voxint web server or scheduler holds neither, so they cannot
 be seen: stop all of Voxint before you restore, as the commands above do.
 
-Restore only files you made yourself, or got from someone you trust. A backup
-file is a list of database commands. Restore refuses the kinds a Voxint backup
-never holds, but it cannot judge the data inside.
-
 The restore then runs as one database transaction. It clears the current
 tables, loads the backup, and checks the loaded row counts against the
 backup's manifest before it commits. If anything fails before the commit,
 including a full disk or Ctrl-C, the transaction is rolled back and your data is
-as it was. Once the commit has been sent, Ctrl-C waits until the database has
-answered. If the connection is lost at that moment, restore asks the database
-how the transaction ended and reports that. If the database cannot answer, restore says
+as it was. Ctrl-C works until the database has run the whole backup. From then
+on, while restore checks the result and saves it, Ctrl-C waits until the save
+has an answer, and restore prints "Finishing the restore, please wait". If the
+connection is lost at that moment, restore asks the database how the
+transaction ended and reports that. If the database cannot answer, restore says
 it cannot tell, and tells you to run the same restore again with `--replace`
 once the database is back (see below). Because the old and new copies exist
 together until the end, the database's disk needs room for both. After the commit, restore applies this version's
@@ -3151,8 +3166,8 @@ Restore never puts the safety backup back on its own.
 **If the database server stops during a restore** (for example, its disk is
 full), restore says so. If it stopped before the commit, start the server again:
 the transaction never committed, so your data is as it was before the restore.
-If it stopped just as the restore was being saved, restore cannot always tell
-whether the save finished, and says so. Do not start Voxint then. Once the
+If restore cannot reach the database afterwards to confirm how it ended, it
+says it cannot tell, even when it had not sent the save yet. Do not start Voxint then. Once the
 database is running again, run the same restore command again with `--replace`:
 it replaces the data from the same file, whichever way the first try ended. The
 safety backup still holds the data from before.
@@ -3163,7 +3178,10 @@ check which recording files are in your media folder, and exits 0.
 
 **Queued jobs.** Runs that were queued or running when the backup was made come
 back queued, and Voxint starts them again when it starts. Jobs that were
-waiting in the replaced database's queue are cleared.
+waiting in the replaced database's queue are cleared once the restore is saved,
+never before, so a restore that stops part way leaves them in place. If Redis
+cannot be cleared then, restore prints a note: those old jobs stop at once when
+Voxint starts, which does no harm.
 
 ### Moving to a new computer
 

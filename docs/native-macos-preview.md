@@ -308,9 +308,10 @@ on Docker, and is `0600` in a `0700` folder. The time in its name is UTC.
 `restore <file>.tar` refuses while api, worker or
 beat run (run `down` first), starts Postgres and Redis on their own if they are
 not answering, checks the postmaster is the managed cluster, then runs
-`voxint restore`, and stops whatever it started. What a backup holds, every
-check restore makes, and what to do when one fails are in
-[Back up and restore](operations.md#back-up-and-restore).
+`voxint restore`, and stops whatever it started. Only restore backup files
+you made or trust: a backup file can run commands on the database server.
+What a backup holds, every check restore makes, and what to do when one fails
+are in [Back up and restore](operations.md#back-up-and-restore).
 
 ### Legacy `.dump` files
 
