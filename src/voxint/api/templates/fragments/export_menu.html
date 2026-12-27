@@ -104,7 +104,7 @@
         {%- if fillers_on %}This page, the reviewed reading .txt and the Markdown copies leave out filler words. The timed .txt, subtitles, data files, other text variants and translations keep them. <a href="{{ filler_toggle_href }}">Show filler words</a>
         {%- else %}Filler words stay on this page and in every file. <a href="{{ filler_toggle_href }}">Remove filler words</a> from this page, the reading .txt and the Markdown copies.{% endif -%}
       </p>
-      {% endif %}{% if filter_suffix and (filters.repeats or not filler_toggle_href) %}<p class="muted text-sm">Reading copies leave out the same words as this page.</p>
+      {% endif %}{% if filter_suffix and (filters.repeats or not filler_toggle_href) and (not text_variant or text_variant.value == "corrected") %}<p class="muted text-sm">Reading copies leave out the same words as this page.</p>
       {% endif %}{% if honour_marks %}{% set can_edit = "true" if can_edit_marks else "false" %}<p class="text-sm" id="export-marks-note" data-can-edit="{{ can_edit }}" role="note"{% if not marked %} hidden{% endif %}>
         {%- if marked and can_edit_marks %}Reviewed downloads leave out {{ marked }} {{ "word" if marked == 1 else "words" }} you marked.
         {%- elif marked %}Reviewed downloads leave out {{ marked }} marked {{ "word" if marked == 1 else "words" }}.{% endif -%}

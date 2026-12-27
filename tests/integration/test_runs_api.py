@@ -1845,6 +1845,24 @@ def test_export_menu_unfiltered_unchanged(
     assert "Reading copies leave out" not in menu
 
 
+@pytest.mark.parametrize("variant", ["raw", "enhanced"])
+def test_raw_reading_view_does_not_promise_matching_downloads(
+    client: TestClient, session_factory: sessionmaker[Session], variant: str,
+) -> None:
+    """#880 delta D1: the raw and enhanced pages filter their own text, but
+    their downloads keep every word, so the menu must not say the reading
+    copies leave out the same words as this page."""
+    with session_factory() as session:
+        run_id = _read_cleanup_run(session)
+        session.commit()
+    response = client.get(
+        f"/runs/{run_id}/transcript?read=1&text={variant}&timestamps=false&repeats=drop"
+    )
+    assert response.status_code == 200
+    menu = _export_menu_html(response.text)
+    assert "Reading copies leave out the same words as this page." not in menu
+
+
 @pytest.mark.parametrize("fillers,repeats", [(True, False), (False, True), (True, True)])
 def test_export_menu_filtered_links_and_downloads(
     client: TestClient, session_factory: sessionmaker[Session], fillers: bool, repeats: bool,

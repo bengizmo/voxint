@@ -103,7 +103,7 @@ touch the network:
   `play()` rather than relying on audible playback.)
 - **click-to-edit:** click a transcript line
   (`p.tp-line:has-text("<line text>")`) → the edit textarea
-  (`aria-label="Corrected transcript text for this segment"`) loads that
+  (`aria-label="Corrected transcript text for this line"`) loads that
   segment's text and "Cursor on segment at X.X seconds, speaker SN" updates.
   Verified lines are re-reachable this way.
 - **discard warning (warn-then-advance):** with a segment loaded, type into the

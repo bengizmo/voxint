@@ -186,8 +186,9 @@ def marks_in_turns(
 
     The reading view's text uses the same rule (#880), and so does
     ``marks=apply`` with ``fillers=drop`` (Keep marks included), so a mark the
-    shown text can no longer place leaves its word as it is, as the menu's
-    stale note says.
+    shown text can no longer place is skipped. The menu's stale note counts
+    the skipped Omit marks only: a skipped Keep mark lets the filler list
+    remove its word without a note.
     """
     if not marks:
         return {}
