@@ -2338,7 +2338,11 @@ export function MediaEditor({
             <button
               type="button"
               disabled={busy}
-              onClick={() => {
+              onClick={(event) => {
+                // Opens a speaker menu, as a line's speaker button does: keep
+                // the click off the menu's outside-click listener, which the
+                // browser attaches before the click reaches the document.
+                event.stopPropagation();
                 if (busyRef.current) return;
                 // Stacked (a phone): the cards sit above the transcript, so go
                 // to the first one rather than a line below them (#880).

@@ -84,6 +84,10 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   line, the downloads print it whole and the note goes away.
 
 ### Fixed
+- **Start reviewing opens the speaker menu again.** In the wide editor it
+  moved to the first line with a voice that needs you but left that line's
+  speaker menu shut: the click that opened the menu also counted as a click
+  outside it and closed it straight away.
 - **Undo no longer files a recording as reviewed** (#880). After a voice
   ruling and its Undo, Media and Runs showed the recording as reviewed, the
   Runs row offered "View" instead of "Review", and the **Needs review** filter
