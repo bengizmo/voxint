@@ -318,7 +318,11 @@ download. Its card says **"Voice 1" in your speakers list**, and the download
 menu counts it among the voices with no name yet. In the speaker pickers its
 row reads **Voice 6 · saved as "Voice 1"**. If another row reads Voice 6 too,
 such as a voice from another recording saved as "Voice 6", that row adds
-**in your speakers list**. Once you name it, the name shows everywhere.
+**in your speakers list**, and so does the picker once you choose it. When
+what you type matches two such rows, Enter picks neither and the picker says
+**Two voices are called Voice 6. Choose one.** Click the one you mean, or move
+to it with the arrow keys and press Enter. Once you name it, the name shows
+everywhere.
 
 The saved voice can already be linked to other recordings, so naming it here
 renames it in all of them. Before anything

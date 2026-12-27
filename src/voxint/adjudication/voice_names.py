@@ -51,6 +51,7 @@ import re
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from sqlalchemy import Select, String, and_, cast, select
 from sqlalchemy.orm import Session, aliased
@@ -290,18 +291,51 @@ def _auto_enrolled_labels(
 
 
 def placeholder_shown_name(
-    session: Session, run_id: uuid.UUID, speaker_id: uuid.UUID, label: str
+    session: Session,
+    run_id: uuid.UUID,
+    speaker_id: uuid.UUID,
+    label: str,
+    *,
+    before: datetime | None,
 ) -> str:
-    """The "Voice N" an unnamed placeholder showed in ``run_id`` before ``label``
-    renamed it, recovered from the ledger for a replayed rename: the label
-    auto-enrollment recorded for it there, which a rename leaves in place,
-    else ``label`` itself. Matches :func:`_placeholder_labels` whenever the
-    placeholder had a recorded label or only the one label here."""
-    recorded = sorted(
-        (lab for sid, lab in _auto_enrolled_labels(session, run_id, [speaker_id])),
-        key=_label_order,
-    )
-    return humanize_label(recorded[0] if recorded else label)
+    """The "Voice N" an unnamed placeholder showed in ``run_id`` when ``label``
+    renamed it, rebuilt from the ledger for a replayed rename. ``before`` is
+    when the rename's transaction began (its own decision's ``created_at``):
+    only rulings written earlier count, so later rulings and undos cannot
+    move the number. The labels that then named the speaker (``label``
+    always among them) are the candidates; the one auto-enrollment recorded
+    for it is preferred, else the lowest, as :func:`_placeholder_labels`
+    picks. A label the speaker held only through a voice match is not in the
+    ledger, so it is not a candidate. Without ``before``, ``label`` itself."""
+    if before is None:
+        return humanize_label(label)
+    rows = session.scalars(
+        select(AdjudicationDecision)
+        .where(
+            AdjudicationDecision.pipeline_run_id == run_id,
+            AdjudicationDecision.transcript_segment_id.is_(None),
+            AdjudicationDecision.created_at < before,
+        )
+        .order_by(AdjudicationDecision.created_at.desc(), AdjudicationDecision.id.desc())
+    ).all()
+    voided = {
+        row.voids_decision_id
+        for row in rows
+        if row.decision == Decision.REVOKE.value and row.voids_decision_id is not None
+    }
+    live = [row for row in rows if row.decision != Decision.REVOKE.value and row.id not in voided]
+    newest: dict[str, AdjudicationDecision] = {}
+    for row in live:
+        newest.setdefault(row.diarization_label, row)
+    held = {lab for lab, row in newest.items() if row.speaker_id == speaker_id} | {label}
+    recorded = {
+        row.diarization_label
+        for row in live
+        if row.decision == Decision.AUTO_ENROLL.value
+        and row.operator == "system:auto_enroll"
+        and row.speaker_id == speaker_id
+    } & held
+    return humanize_label(min(recorded or held, key=_label_order))
 
 
 def _placeholder_labels(

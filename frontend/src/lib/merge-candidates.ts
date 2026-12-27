@@ -1,3 +1,4 @@
+import { rowNameKey, SPEAKERS_LIST_HINT } from "./speaker-groups";
 import { isHumanRuling, type LabelStateShape } from "./speaker-bands";
 
 export interface MergeSuggestion {
@@ -60,7 +61,13 @@ export function mergeTargetName(
   const shown = labels.find(
     (ls) => ls.speakerId === speakerId && ls.speakerName != null && NAMED.has(ls.resolution),
   );
-  return shown?.displayName ?? fallback;
+  if (shown) return shown.displayName;
+  // A speakers-list target that reads like a voice here says so, or the
+  // preview could not tell the two apart (#880).
+  const key = rowNameKey(fallback);
+  return labels.some((ls) => rowNameKey(ls.displayName) === key)
+    ? `${fallback} · ${SPEAKERS_LIST_HINT}`
+    : fallback;
 }
 
 const NAMED: ReadonlySet<string> = new Set(["human_assign", "grounded_cosine", "auto_enroll"]);

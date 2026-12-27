@@ -973,13 +973,25 @@ def _event_replay(session: Session, idempotency_key: str) -> SpeakerNameEvent | 
     )
 
 
+def _decision_time(session: Session, decision_id: uuid.UUID | None) -> datetime | None:
+    """When a ruling was written: its transaction's start (``now()``)."""
+    if decision_id is None:
+        return None
+    row = session.get(AdjudicationDecision, decision_id)
+    return row.created_at if row is not None else None
+
+
 def _event_plan(session: Session, event: SpeakerNameEvent) -> NamingPlan:
     """The plan a rename event applied, for its replay. A placeholder's name as
     the recording showed it comes back from the ledger, so a replayed undo
     toast names the voice as the first response did (#880)."""
     shown = (
         placeholder_shown_name(
-            session, event.pipeline_run_id, event.speaker_id, event.diarization_label
+            session,
+            event.pipeline_run_id,
+            event.speaker_id,
+            event.diarization_label,
+            before=_decision_time(session, event.decision_id),
         )
         if event.placeholder
         and event.pipeline_run_id is not None

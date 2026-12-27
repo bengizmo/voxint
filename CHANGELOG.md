@@ -50,7 +50,8 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   menu counts it among the voices with no name yet, by the name the files
   use. In the speaker pickers its row adds where it is saved, and a row from
   your speakers list that reads the same adds "in your speakers list", so the
-  two stay easy to tell apart. Your speakers list and saved names do not
+  two stay easy to tell apart. When a typed name matches both, Enter waits
+  until you choose one. Your speakers list and saved names do not
   change, and once you name the voice, its name shows as before. Because the name in their text
   changed, summaries and topic lists already made for such recordings show as
   out of date until you make them again. Search results keep the old name

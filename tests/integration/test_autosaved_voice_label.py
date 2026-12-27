@@ -11,6 +11,7 @@ person names it, the name shows as before.
 
 import json
 import uuid
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -455,6 +456,61 @@ def test_a_replayed_rename_names_the_voice_as_shown(
         s.commit()
     assert (first.replay, again.replay) == (False, True)
     assert first.plan.shown_name == again.plan.shown_name == "Voice 3"
+
+
+def _rename_twice(s: Session, run: uuid.UUID, label: str) -> tuple[Any, Any]:
+    """Name ``label`` "Priya", then replay the same request."""
+    plan = plan_naming(s, run, label, "Priya", existing="refuse")
+    key = uuid.uuid4().hex
+    first = name(s, run, "Priya", label=label, expected=plan.fingerprint, nonce=key)
+    s.commit()
+    again = name(s, run, "Priya", label=label, expected=plan.fingerprint, nonce=key)
+    s.commit()
+    return first, again
+
+
+def test_a_replayed_rename_does_not_use_another_persons_label(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Delta review (worker L2a, Kimi Medium): the voice was saved from
+    SPEAKER_02, which was then given to Maria, and stays on SPEAKER_01 only.
+    It showed "Voice 2"; the replay must not say "Voice 3", Maria's label."""
+    with session_factory() as s:
+        run = _three_voice_run(s)
+        saved = Speaker(display_name="Voice 1")
+        maria = Speaker(display_name="Maria")
+        s.add_all([saved, maria])
+        s.flush()
+        rule(s, run, saved, Decision.AUTO_ENROLL, label="SPEAKER_02")
+        s.commit()  # the later rulings get a later timestamp
+        rule(s, run, saved, Decision.ASSIGN, label="SPEAKER_01")
+        rule(s, run, maria, Decision.ASSIGN, label="SPEAKER_02")
+        s.commit()
+        assert _voices(s, run)["SPEAKER_01"] == "Voice 2"
+        first, again = _rename_twice(s, run, "SPEAKER_01")
+    assert again.replay is True
+    assert first.plan.shown_name == again.plan.shown_name == "Voice 2"
+
+
+def test_a_replayed_rename_of_a_linked_voice_keeps_the_lowest_label(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Delta review (worker L2b): a voice saved in another recording as "Voice 9" was given
+    to SPEAKER_00 and SPEAKER_02 here, then renamed from SPEAKER_02. It showed
+    "Voice 1" (the lowest label); the replay says so too, not "Voice 3"."""
+    with session_factory() as s:
+        elsewhere = _seed_completed_run(s)
+        run = _three_voice_run(s)
+        saved = Speaker(display_name="Voice 9")
+        s.add(saved)
+        s.flush()
+        rule(s, elsewhere, saved, Decision.AUTO_ENROLL)
+        rule(s, run, saved, Decision.ASSIGN, label="SPEAKER_00")
+        rule(s, run, saved, Decision.ASSIGN, label="SPEAKER_02")
+        s.commit()
+        first, again = _rename_twice(s, run, "SPEAKER_02")
+    assert again.replay is True
+    assert first.plan.shown_name == again.plan.shown_name == "Voice 1"
 
 
 def test_the_rename_undo_names_the_voice_as_shown(

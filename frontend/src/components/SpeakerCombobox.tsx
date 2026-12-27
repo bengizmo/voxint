@@ -54,6 +54,13 @@ interface SpeakerComboboxProps {
   dismissOnOutsidePress?: boolean;
 }
 
+const COUNT_WORDS = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
+
+/** The note Enter shows when the typed name fits more than one speaker. */
+export function ambiguityText(count: number, name: string): string {
+  return `${COUNT_WORDS[count] ?? String(count)} voices are called ${name}. Choose one.`;
+}
+
 export function SpeakerCombobox({
   speakers,
   groups,
@@ -79,6 +86,10 @@ export function SpeakerCombobox({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [creating, setCreating] = useState(false);
+  // Whether the arrow keys moved the highlight since the query last changed,
+  // and the note an ambiguous Enter shows (#880, maintainer decision).
+  const [navigated, setNavigated] = useState(false);
+  const [ambiguityNote, setAmbiguityNote] = useState<string | null>(null);
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -136,9 +147,27 @@ export function SpeakerCombobox({
   ];
   const count = rows.length;
 
+  // Rows that read exactly as typed but stand for different speakers: Enter
+  // then picks none of them until the arrow keys choose one, since the first
+  // row is only a guess at which one was meant.
+  const sameNameIds = new Set(
+    trimmed ? filtered.filter((s) => rowNameKey(s.displayName) === typed).map((s) => s.id) : [],
+  );
+  const ambiguous = sameNameIds.size > 1;
+
+  // The closed box names the pick as it is listed. A speakers-list pick that
+  // reads like a voice here keeps its hint, so the two never look the same.
+  const listedRow = groups?.flatMap((group) => group.speakers).find((s) => s.id === value);
+  const rosterName = speakers.find((s) => s.id === value)?.displayName;
   const selectedLabel =
     mode === "controlled" && value
-      ? listedName?.get(value) ?? speakers.find((s) => s.id === value)?.displayName
+      ? listedRow
+        ? listedRow.hint === SPEAKERS_LIST_HINT
+          ? `${listedRow.displayName} · ${SPEAKERS_LIST_HINT}`
+          : listedRow.displayName
+        : rosterName !== undefined && shownHere.has(rowNameKey(rosterName))
+          ? `${rosterName} · ${SPEAKERS_LIST_HINT}`
+          : rosterName
       : undefined;
 
   // [H1] Restore focus to trigger on keyboard-initiated close.
@@ -147,6 +176,8 @@ export function SpeakerCombobox({
       setOpen(false);
       setQuery("");
       setActiveIndex(0);
+      setNavigated(false);
+      setAmbiguityNote(null);
       if (restoreFocus) returnFocusRef.current = true;
     },
     [],
@@ -221,6 +252,8 @@ export function SpeakerCombobox({
 
   useEffect(() => {
     setActiveIndex(0);
+    setNavigated(false);
+    setAmbiguityNote(null);
   }, [query, count]);
 
   useEffect(() => {
@@ -249,15 +282,28 @@ export function SpeakerCombobox({
       case "ArrowDown":
       case "ArrowUp":
         e.preventDefault();
+        setNavigated(true);
+        setAmbiguityNote(null);
         setActiveIndex((prev) => moveActive(prev, e.key, count));
         return;
       case "Home":
       case "End":
         e.preventDefault();
+        setNavigated(true);
+        setAmbiguityNote(null);
         setActiveIndex((prev) => moveActive(prev, e.key, count));
         return;
       case "Enter":
         e.preventDefault();
+        if (ambiguous && !navigated) {
+          setAmbiguityNote(
+            ambiguityText(
+              sameNameIds.size,
+              filtered.find((s) => sameNameIds.has(s.id))?.displayName.replace(/ \(no name yet\)$/, "") ?? trimmed,
+            ),
+          );
+          return;
+        }
         if (activeIndex >= 0 && activeIndex < count) {
           void commitRow(rows[activeIndex]);
         }
@@ -413,6 +459,11 @@ export function SpeakerCombobox({
                 </>
               );
             })()}
+            {ambiguityNote && (
+              <div className="speaker-combobox-empty" role="status" aria-live="polite">
+                {ambiguityNote}
+              </div>
+            )}
             {count === 0 && (
               <div className="speaker-combobox-empty" role="status">
                 {trimmed || onCreate == null || disabled || creating
