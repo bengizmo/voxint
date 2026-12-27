@@ -114,8 +114,11 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   is unchanged.
 - **Keep works on a word you left out** (#872). In clean-up mode, Keep on a
   word marked Omit did nothing and said only a filler-list word can be kept,
-  although the help says Keep keeps the word in. It now switches the word to
-  kept, since the newest choice for a word wins.
+  although the help says Keep keeps the word in. It now keeps the word in: a
+  filler word is switched to kept (the newest choice for a word wins), and any
+  other word just loses its Omit, so no "kept" mark is left on it. The
+  clean-up payload's units gain a `listRemoves` flag saying whether the filler
+  list removes the word when it has no Omit.
 
 ### Changed
 - **The run page's restart warnings say what you lose, in plain words**

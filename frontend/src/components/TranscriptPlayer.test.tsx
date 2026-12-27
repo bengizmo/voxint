@@ -146,7 +146,7 @@ it("onMainPlay listens for main audio play and removes its listener on unmount",
 it("preserves astral text, overlapping highlights and nested selection offsets", async () => {
   const { selectionToCapture } = await import("../lib/selection");
   const text = "😀 um hello.";
-  const units = [{ start: 1, end: 2, from: 2, to: 4, removed: "filler" as const, protected: false, mark: null }];
+  const units = [{ start: 1, end: 2, from: 2, to: 4, removed: "filler" as const, protected: false, mark: null, listRemoves: true }];
   const { container } = render(<TranscriptPlayer
     runId="run" mediaUrl="/audio" segments={[{ ...twoLines[0], text }]}
     capability={{ seekEnabled: true, reasons: [], mediaDuration: 1 }} lowConfidenceThreshold={0.5}
@@ -174,9 +174,9 @@ it("preserves astral text, overlapping highlights and nested selection offsets",
 
 it("renders focusable cleanup units and plain gaps without changing text", () => {
   const units = [
-    { start: 0, end: 1, from: 0, to: 1, removed: null, protected: false, mark: null },
-    { start: 1, end: 2, from: 2, to: 4, removed: null, protected: true, mark: "keep" as const },
-    { start: 2, end: 3, from: 5, to: 11, removed: "omit" as const, protected: false, mark: "omit" as const },
+    { start: 0, end: 1, from: 0, to: 1, removed: null, protected: false, mark: null, listRemoves: false },
+    { start: 1, end: 2, from: 2, to: 4, removed: null, protected: true, mark: "keep" as const, listRemoves: true },
+    { start: 2, end: 3, from: 5, to: 11, removed: "omit" as const, protected: false, mark: "omit" as const, listRemoves: false },
   ];
   const selected = vi.fn();
   const { container } = render(<TranscriptPlayer
@@ -202,9 +202,9 @@ it("renders focusable cleanup units and plain gaps without changing text", () =>
 
 it("does not overwrite a unit selected between cleanup mounting and passive effects", () => {
   const units = [
-    { start: 0, end: 1, from: 0, to: 1, removed: null, protected: false, mark: null },
-    { start: 1, end: 2, from: 2, to: 4, removed: "filler" as const, protected: false, mark: null },
-    { start: 2, end: 3, from: 5, to: 11, removed: null, protected: false, mark: null },
+    { start: 0, end: 1, from: 0, to: 1, removed: null, protected: false, mark: null, listRemoves: false },
+    { start: 1, end: 2, from: 2, to: 4, removed: "filler" as const, protected: false, mark: null, listRemoves: true },
+    { start: 2, end: 3, from: 5, to: 11, removed: null, protected: false, mark: null, listRemoves: false },
   ];
   const selected = vi.fn();
   function EarlySelection() {
@@ -231,8 +231,8 @@ it("leaves ordinary units in one text node outside clean-up mode", () => {
     runId="run" mediaUrl="/audio" segments={[{ ...twoLines[0], text: "hello there" }]}
     capability={{ seekEnabled: true, reasons: [], mediaDuration: 1 }} lowConfidenceThreshold={0.5}
     wordMarks={new Map([[0, { segmentId: "seg-0", wordStart: null, wordEnd: null, markable: true, reason: null, units: [
-      { start: 0, end: 1, from: 0, to: 5, removed: null, protected: false, mark: null },
-      { start: 1, end: 2, from: 6, to: 11, removed: null, protected: false, mark: null },
+      { start: 0, end: 1, from: 0, to: 5, removed: null, protected: false, mark: null, listRemoves: false },
+      { start: 1, end: 2, from: 6, to: 11, removed: null, protected: false, mark: null, listRemoves: false },
     ] }]])}
   />);
   const text = container.querySelector("[data-seg-text]")!;
@@ -247,8 +247,8 @@ it("consumes word focus once per entry/cursor request even when units remount", 
     capability: { seekEnabled: true, reasons: [], mediaDuration: 1 }, lowConfidenceThreshold: 0.5,
     cursorIndex: 0, cleanupFocusKey: "seg-0",
     wordMarks: new Map([[0, { segmentId: "seg-0", wordStart: null, wordEnd: null, markable: true, reason: null, units: [
-      { start: 0, end: 1, from: 0, to: 2, removed: "filler" as const, protected: false, mark: null },
-      { start: 1, end: 2, from: 3, to: 8, removed: null, protected: false, mark: null },
+      { start: 0, end: 1, from: 0, to: 2, removed: "filler" as const, protected: false, mark: null, listRemoves: true },
+      { start: 1, end: 2, from: 3, to: 8, removed: null, protected: false, mark: null, listRemoves: false },
     ] }]]),
   };
   const view = render(<TranscriptPlayer {...props} cleanupIndex={0} />);

@@ -91,7 +91,7 @@ def test_get_detection_focus_and_version(
     assert list(units(before)) == [0]
     assert units(before)[0] == {
         "start": 0, "end": 1, "from": 0, "to": 3,
-        "removed": "filler", "protected": False, "mark": None,
+        "removed": "filler", "protected": False, "mark": None, "listRemoves": True,
     }
     focused = get_marks(mark_client, run_id, segment_id)
     assert focused["version"] == before["version"]
@@ -533,25 +533,58 @@ def test_correction_clears_only_its_parent(
         assert effective_marks(session, run_id) == {(other_id, 0, 1): "keep"}
 
 
-def test_keep_switches_an_omitted_word_to_kept(
+def test_keep_on_an_omitted_filler_switches_it_to_kept_and_undo_restores_the_omit(
+    mark_client: TestClient, seeded: tuple[uuid.UUID, uuid.UUID],
+) -> None:
+    """#872: Keep on an omitted filler word keeps it in. The newest mark per
+    word wins, so the keep supersedes the omit; an omitted word still says
+    the filler list removes it (listRemoves), which is what allows the keep."""
+    run_id, _ = seeded
+    token = _claim(mark_client, run_id)
+    original = export(mark_client, run_id)  # fillers=drop: "Um" is dropped
+    omitted = post_mark(mark_client, seeded, token, "omit", 0, 1)
+    assert omitted.status_code == 200
+    omit_id = omitted.json()["undo"]["markId"]
+    assert units(omitted.json())[0]["removed"] == "omit"
+    assert units(omitted.json())[0]["listRemoves"] is True
+    after_omit = export(mark_client, run_id)
+
+    kept = post_mark(mark_client, seeded, token, "keep", 0, 1)
+    assert kept.status_code == 200, kept.text
+    unit = units(kept.json())[0]
+    assert (unit["mark"], unit["removed"], unit["protected"]) == ("keep", None, True)
+    kept_export = export(mark_client, run_id)
+    assert kept_export != original and kept_export != after_omit
+    assert b"Um" in kept_export and b"Um" not in original
+
+    # The older omit cannot be undone past the keep that superseded it.
+    assert undo_mark(mark_client, run_id, token, omit_id).status_code == 409
+    # Undoing the keep brings the omit back.
+    undone = undo_mark(mark_client, run_id, token, kept.json()["undo"]["markId"])
+    assert undone.status_code == 200
+    assert units(undone.json())[0]["mark"] == "omit"
+    assert export(mark_client, run_id) == after_omit
+
+
+def test_an_omitted_ordinary_word_is_brought_back_by_clear_not_kept(
     mark_client: TestClient, session_factory: sessionmaker[Session],
     seeded: tuple[uuid.UUID, uuid.UUID],
 ) -> None:
-    """#872: Keep on a word marked Omit keeps it in, as the clean-up help says.
-    The newest mark per word wins, so a keep supersedes the omit; before, the
-    write was refused because an omitted word no longer reads as a filler."""
-    run_id, segment_id = seeded
+    """#872 (maintainer decision): Keep on an omitted word the filler list
+    does not remove clears the omit, so no "kept" mark is left behind. The
+    island sends clear (listRemoves is false); a keep is refused as before."""
+    run_id, _ = seeded
     token = _claim(mark_client, run_id)
-    # Unit 0 is a filler, unit 2 an ordinary word.
-    for start, end in ((0, 1), (2, 3)):
-        assert post_mark(mark_client, seeded, token, "omit", start, end).status_code == 200
-        kept = post_mark(mark_client, seeded, token, "keep", start, end)
-        assert kept.status_code == 200, kept.text
-        assert units(kept.json())[start]["mark"] == "keep"
-        assert units(kept.json())[start]["removed"] is None
+    original = export(mark_client, run_id)
+    omitted = post_mark(mark_client, seeded, token, "omit", 2, 3)
+    assert omitted.status_code == 200
+    assert units(omitted.json())[2]["listRemoves"] is False
+    refused = post_mark(mark_client, seeded, token, "keep", 2, 3)
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "Only a word the filler list removes can be kept."
+    cleared = post_mark(mark_client, seeded, token, "clear", 2, 3)
+    assert cleared.status_code == 200
+    assert units(cleared.json())[2]["mark"] is None
+    assert export(mark_client, run_id) == original
     with session_factory() as session:
-        assert effective_marks(session, run_id) == {
-            (segment_id, 0, 1): "keep", (segment_id, 2, 3): "keep",
-        }
-    # An ordinary word with no mark still cannot be kept.
-    assert post_mark(mark_client, seeded, token, "keep", 1, 2).status_code == 409
+        assert effective_marks(session, run_id) == {}

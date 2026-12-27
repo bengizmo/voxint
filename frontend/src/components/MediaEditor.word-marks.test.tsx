@@ -38,9 +38,9 @@ const segments: Segment[] = ["😀 um hello.", "uh there"].map((text, i) => ({
   wordStart: null, wordEnd: null, wordRangeSpeakerId: null, corrections: null,
 }));
 const units: WordMarkUnit[] = [
-  { start: 0, end: 1, from: 0, to: 1, removed: null, protected: false, mark: null },
-  { start: 1, end: 2, from: 2, to: 4, removed: "filler", protected: false, mark: null },
-  { start: 2, end: 3, from: 5, to: 11, removed: null, protected: false, mark: null },
+  { start: 0, end: 1, from: 0, to: 1, removed: null, protected: false, mark: null, listRemoves: false },
+  { start: 1, end: 2, from: 2, to: 4, removed: "filler", protected: false, mark: null, listRemoves: true },
+  { start: 2, end: 3, from: 5, to: 11, removed: null, protected: false, mark: null, listRemoves: false },
 ];
 let state: WordMarksPayload;
 let version: number;
@@ -612,4 +612,31 @@ it("puts focus on the edited line after Ctrl+Enter saves it", async () => {
   await screen.findByDisplayValue("Edited words.");
   await waitFor(() =>
     expect(document.activeElement).toBe(container.querySelector('[data-seg-index="0"]')));
+});
+
+// #872 delta review M1 (maintainer decision): Keep on an omitted word the
+// filler list does not remove sends clear, so it gets no "kept" mark; on an
+// omitted filler word it sends keep.
+it("Keep on an omitted ordinary word clears the omit; on an omitted filler it keeps", async () => {
+  setup();
+  const um = await enter();
+  key("ArrowRight", um);
+  const hello = screen.getByRole("button", { name: "hello." });
+  expect(document.activeElement).toBe(hello);
+  key("o", hello);
+  const omitted = await screen.findByRole("button", { name: "hello.: omitted" });
+  await readyAction("Keep f");
+  key("f", omitted);
+  await screen.findByRole("button", { name: "hello." });
+  const last = () => Object.fromEntries(new URLSearchParams(String(writes().at(-1)?.[1]?.body)));
+  expect(last()).toMatchObject({ action: "clear", start: "2", end: "3" });
+
+  const filler = screen.getByRole("button", { name: "um: removed by filler clean-up" });
+  await readyAction("Omit o");
+  act(() => filler.focus()); key("o", filler);
+  const omittedFiller = await screen.findByRole("button", { name: "um: omitted" });
+  await readyAction("Keep f");
+  act(() => omittedFiller.focus()); key("f", omittedFiller);
+  await screen.findByRole("button", { name: "um: kept" });
+  expect(last()).toMatchObject({ action: "keep", start: "1", end: "2" });
 });

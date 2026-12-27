@@ -8,6 +8,9 @@ export interface WordMarkUnit {
   removed: "filler" | "phrase" | "omit" | null;
   protected: boolean;
   mark: "keep" | "omit" | null;
+  // The filler list removes this word when it has no Omit (#872): true for a
+  // removed or kept filler word, and for an omitted word the list removes too.
+  listRemoves: boolean;
 }
 export interface WordMarkEmission {
   segmentId: string;
@@ -80,9 +83,10 @@ export function toggleWordMark(unit: WordMarkUnit, key: "f" | "o", detectionErro
   { action: WordMarkAction; error?: never } | { action?: never; error: string } {
   if (key === "o") return { action: unit.mark === "omit" ? "clear" : "omit" };
   if (unit.mark === "keep") return { action: "clear" };
-  // Keep on an omitted word keeps it in (#872): the newest mark per word wins,
-  // so a keep supersedes the omit, with or without filler detection.
-  if (unit.mark === "omit") return { action: "keep" };
+  // Keep on an omitted word keeps it in (#872). A filler word gets a keep,
+  // which supersedes the omit (the newest mark per word wins); an ordinary
+  // word just loses its omit, so no "kept" mark is left on it.
+  if (unit.mark === "omit") return { action: unit.listRemoves ? "keep" : "clear" };
   if (detectionError) return { error: "Filler detection is unavailable, so no word can be kept right now." };
   if (unit.removed === "filler" || unit.removed === "phrase" || unit.protected) return { action: "keep" };
   return { error: "Only a word the filler list removes can be kept." };
