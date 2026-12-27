@@ -42,6 +42,7 @@ from voxint.db.models import (
     PipelineRun,
     RunStatus,
     Speaker,
+    SpeakerAssignment,
     SpeakerEmbedding,
 )
 from voxint.speakers.matching import MatchingGates
@@ -92,6 +93,9 @@ def _speaker(session: Session, name: str) -> uuid.UUID:
     return speaker.id
 
 
+# Commit between two rulings on one label: rows written in one transaction
+# share ``created_at = now()``, so newest-wins would fall to the random uuid
+# ``id`` and an undo could refuse with UndoDriftError (review L4).
 def _decide(
     session: Session,
     run_id: uuid.UUID,
@@ -377,3 +381,117 @@ def test_a_revoked_auto_enroll_is_unresolved_in_sql_too(
         states = {s.label: s for s in label_states(session, scenario.run_id, gates=GATES)}
         assert states["S0"].resolution is Resolution.UNRESOLVED
         assert _assert_surfaces_agree(session, scenario, "auto-enroll voided") == 2
+
+
+def _runs_attributed_to(session: Session, speaker_id: uuid.UUID) -> set[uuid.UUID]:
+    """Speaker search over every run at once: the correlated form Runs uses,
+    where a cross-run correlation slip would leak one run's ledger into another."""
+    return set(
+        session.scalars(
+            select(PipelineRun.id).where(speaker_attributed_exists(PipelineRun.id, [speaker_id]))
+        )
+    )
+
+
+def test_an_undo_in_one_run_leaves_a_run_sharing_its_speaker_alone(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        undone, kept = _run(session), _run(session)
+        alice = _speaker(session, "Alice")
+        undone.speaker_id = kept.speaker_id = alice
+        ruling = _decide(session, undone.run_id, "S0", Decision.ASSIGN, "a-undone", alice)
+        _decide(session, kept.run_id, "S0", Decision.ASSIGN, "a-kept", alice)
+        session.commit()
+        assert _runs_attributed_to(session, alice) == {undone.run_id, kept.run_id}
+
+        undo_decision(
+            session,
+            run_id=undone.run_id,
+            decision_id=ruling.id,
+            operator="ben",
+            idempotency_key="undo-a-undone",
+            grace_seconds=600.0,
+        )
+        session.commit()
+
+        assert _assert_surfaces_agree(session, undone, "the undone run") == 2
+        assert _assert_surfaces_agree(session, kept, "the run that kept its ruling") == 1
+        assert _runs_attributed_to(session, alice) == {kept.run_id}
+
+
+def test_undoing_the_newer_ruling_falls_back_to_the_earlier_one(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Bob, then Alice, then undo Alice: the label is Bob's again everywhere."""
+    with session_factory() as session:
+        scenario = _run(session)
+        bob, alice = _speaker(session, "Bob"), _speaker(session, "Alice")
+        _decide(session, scenario.run_id, "S0", Decision.ASSIGN, "bob", bob)
+        session.commit()
+        newer = _decide(session, scenario.run_id, "S0", Decision.ASSIGN, "alice", alice)
+        session.commit()
+        assert _runs_attributed_to(session, alice) == {scenario.run_id}
+        assert _runs_attributed_to(session, bob) == set()
+
+        undo_decision(
+            session,
+            run_id=scenario.run_id,
+            decision_id=newer.id,
+            operator="ben",
+            idempotency_key="undo-alice",
+            grace_seconds=600.0,
+        )
+        session.commit()
+
+        states = {s.label: s for s in label_states(session, scenario.run_id, gates=GATES)}
+        assert states["S0"].resolution is Resolution.HUMAN_ASSIGN
+        assert states["S0"].speaker_id == bob
+        for speaker in (bob, alice):
+            scenario.speaker_id = speaker
+            assert _assert_surfaces_agree(session, scenario, f"after the undo ({speaker})") == 1
+        assert _runs_attributed_to(session, bob) == {scenario.run_id}
+        assert _runs_attributed_to(session, alice) == set()
+
+
+def test_a_grounded_match_counts_again_after_its_overriding_ruling_is_undone(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """A ruling hides machine evidence; undoing it brings the grounded match back."""
+    with session_factory() as session:
+        scenario = _run(session)
+        carol = _speaker(session, "Carol")
+        scenario.speaker_id = carol
+        session.add(
+            SpeakerAssignment(
+                pipeline_run_id=scenario.run_id,
+                diarization_label="S0",
+                speaker_id=carol,
+                method="cosine",
+                confidence=0.9,
+                grounded=True,
+            )
+        )
+        session.commit()
+        assert _assert_surfaces_agree(session, scenario, "grounded only") == 1
+        assert _runs_attributed_to(session, carol) == {scenario.run_id}
+
+        ruling = _decide(session, scenario.run_id, "S0", Decision.EXCLUDE, "not-a-person")
+        session.commit()
+        assert _assert_surfaces_agree(session, scenario, "excluded") == 1
+        assert _runs_attributed_to(session, carol) == set()
+
+        undo_decision(
+            session,
+            run_id=scenario.run_id,
+            decision_id=ruling.id,
+            operator="ben",
+            idempotency_key="undo-not-a-person",
+            grace_seconds=600.0,
+        )
+        session.commit()
+
+        states = {s.label: s for s in label_states(session, scenario.run_id, gates=GATES)}
+        assert states["S0"].resolution is Resolution.GROUNDED_COSINE
+        assert _assert_surfaces_agree(session, scenario, "after the undo") == 1
+        assert _runs_attributed_to(session, carol) == {scenario.run_id}
