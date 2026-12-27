@@ -66,7 +66,8 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 - **A split line counts once above the transcript** (#880). After a split, the
   line above the transcript counted each piece, so it could read "5 voices
   need you, in 31 lines" under "2 of 30 lines verified". It now counts lines
-  the way the verified counter does.
+  the way the verified counter does. "Assigned N lines to ..." and "All lines
+  with this voice (N)" count lines the same way.
 - **The editor counts the voices that need you one way** (#872). The line
   above the transcript, the rail's sentence and its **Needs you** heading used
   three rules, so one screen could say "1 unidentified voice", "3 voices need

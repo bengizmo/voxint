@@ -460,10 +460,18 @@ export function MediaEditor({
     return () => clearTimeout(timeout);
   }, [highlightLabels]);
   const labelResolutions = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const seg of segments) {
-      if (seg.label != null) counts.set(seg.label, (counts.get(seg.label) ?? 0) + 1);
-    }
+    // Lines per label, not rows: a split line counts once, as "N of M lines
+    // verified" does (#880), in "Assigned N lines" and "All lines with this voice".
+    const rowsByLabel = new Map<string, number[]>();
+    segments.forEach((seg, index) => {
+      if (seg.label == null) return;
+      const rows = rowsByLabel.get(seg.label) ?? [];
+      rows.push(index);
+      rowsByLabel.set(seg.label, rows);
+    });
+    const counts = new Map(
+      [...rowsByLabel].map(([label, rows]) => [label, linesAt(segments, rows)]),
+    );
     return new Map(labelStates.map((ls) => [ls.label, {
       speakerId: ls.speakerId,
       speakerName: ls.speakerName,
