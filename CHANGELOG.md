@@ -36,6 +36,26 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   now prefers the pause the voice starts or stops in, and the nearest pause
   over a wider one further on, so a short first word such as "Yeah" stays
   with the voice that says it.
+- **The editor's downloads now leave out the words you marked** (#872). A
+  word you set to Omit in Clean up mode was still in every file from the
+  editor's Download transcript menu; the marks only applied from the reading
+  view with "Remove filler words" on, which also drops every filler word you
+  never marked. Now the editor's reviewed downloads (both reading copies, the
+  timed transcript, both Markdown files, the subtitles and the data file)
+  leave out your marked words and nothing else, and the menu says how many:
+  "Downloads leave out 1 word you marked." A line you left out entirely is
+  dropped, and when you leave out a line's first or last words, its subtitle
+  and timed times start and end with the words that are left.
+  A mark that no longer fits its line is skipped, so that word stays in, and
+  the menu says so. The console export routes gain
+  `marks=apply` for this; without it every export, from the console, the API
+  or the command line, is unchanged. Details in `docs/operations.md`.
+- **A suggested match from another recording no longer reads as this
+  recording's voice** (#872). A card could say "Possibly Voice 3" in a
+  recording with its own Voice 3, when the match was an unnamed voice saved
+  from a different recording. It now says "Possibly an unnamed voice from
+  interview.wav", its button reads "Confirm this match", and "Why no match?"
+  names it the same way.
 
 ## [0.54.0] - 2026-12-26
 

@@ -22,8 +22,8 @@ import {
 } from "../lib/editor-mutations";
 import { useEnrichmentPolling } from "../lib/enrichment-polling";
 import { useWordMarks } from "../lib/use-word-marks";
-import { emissionKey, marksClearedNotice, staleMarksByLine, toggleWordMark, wordMarksByLine,
-  type WordMarkAction, type WordMarkUnit, type WordMarksResult } from "../lib/word-marks";
+import { downloadMarksNote, emissionKey, markedWordCounts, marksClearedNotice, staleMarksByLine,
+  staleMarksNote, toggleWordMark, wordMarksByLine, type WordMarkAction, type WordMarkUnit, type WordMarksResult } from "../lib/word-marks";
 import { makeNonce } from "../lib/nonce";
 import type { PlaybackCapability } from "../lib/playback";
 import type { Turn } from "../lib/peaks";
@@ -75,6 +75,16 @@ const UNDO_REFETCH_TIMEOUT_MS = 10_000;
 // The whole-run reconcile a segment relabel returns; a fresh ruling carries
 // its undo (issue #573).
 type RelabelResult = Pick<LabelsResult, "segments" | "progress" | "undo">;
+
+/** Rewrite one of the download menu's server-rendered notes; absent off the editor page.
+ *  The note's ``data-can-edit`` (the server's role check) picks the wording. */
+function syncMenuNote(id: string, text: (canEdit: boolean) => string | null): void {
+  const note = document.getElementById(id);
+  if (!note) return;
+  const body = text(note.dataset.canEdit !== "false");
+  note.textContent = body ?? "";
+  note.hidden = body === null;
+}
 
 export interface MediaEditorProps {
   mediaId: string;
@@ -802,6 +812,14 @@ export function MediaEditor({
     ? wordMarksByLine(segments, marksSnapshot.payload) : undefined, [segments, marksSnapshot]);
   const staleByLine = useMemo(() => marksSnapshot
     ? staleMarksByLine(segments, marksSnapshot.payload) : undefined, [segments, marksSnapshot]);
+  useEffect(() => {
+    // The server-rendered download menu (#872) says how many marked words its
+    // downloads leave out; keep that note current as marks change here.
+    if (!marksSnapshot) return;
+    const { omitted, stale } = markedWordCounts(marksSnapshot.payload);
+    syncMenuNote("export-marks-note", (canEdit) => downloadMarksNote(omitted, canEdit));
+    syncMenuNote("export-marks-stale", (canEdit) => staleMarksNote(stale, canEdit));
+  }, [marksSnapshot]);
   const cleanupEmission = marksSnapshot?.focus === focusParentId ? marksByLine?.get(cursor) : undefined;
   // The current line carries clean-up marks (current or stale), which undoing
   // an edit can clear (review L3).

@@ -8,12 +8,12 @@ its own formatting (HTML vs plain text).
 
 import enum
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
-from voxint.adjudication.attribution import walk_attributions
+from voxint.adjudication.attribution import Emission, walk_attributions
 from voxint.db.models import TranscriptSegment
 
 
@@ -209,8 +209,20 @@ def attributed_transcript(
     identity-grade :func:`~voxint.adjudication.attribution.attributed_intervals`
     (issue #159) — this function only owns the display formatting.
     """
+    return transcript_lines(walk_attributions(session, run_id), text=text)
+
+
+def transcript_lines(
+    emissions: Iterable[Emission], *, text: TranscriptText,
+) -> list[TranscriptLine]:
+    """One display line per emission, in walk order: :func:`attributed_transcript`'s formatting.
+
+    Exposed so a caller that already holds the walk (the #872 marks-applied
+    segment exports pair each line with its emission's word anchors) formats
+    the same lines without walking twice.
+    """
     lines: list[TranscriptLine] = []
-    for emission in walk_attributions(session, run_id):
+    for emission in emissions:
         seg = emission.seg
         rs = emission.review
         corrected_text = rs.corrected_text if rs is not None else None

@@ -8,6 +8,7 @@ import {
   isConfirmable,
   isHumanRuling,
   partition,
+  suggestionName,
   summary,
   TOO_SHORT_REASONS,
   whyExplanation,
@@ -543,6 +544,51 @@ describe("whyExplanation", () => {
   });
 });
 
+describe("a suggested match that is another recording's unnamed saved voice (#872)", () => {
+  const unnamed = {
+    candidatePromptAllowed: true,
+    candidateSpeakerId: "placeholder-3",
+    candidateSpeakerName: "Voice 3",
+    candidateFromRecording: "e-5min.wav",
+  };
+
+  it("names the recording the saved voice came from, never a bare Voice N", () => {
+    expect(suggestionName(make(unnamed))).toBe("an unnamed voice from e-5min.wav");
+    expect(headline(make(unnamed)).title).toBe("Possibly an unnamed voice from e-5min.wav");
+    const enrolled = headline(
+      make({ ...unnamed, resolution: "auto_enroll", speakerId: "spk", speakerName: "Voice 2" }),
+    );
+    expect(enrolled.title).toBe("Possibly an unnamed voice from e-5min.wav");
+    expect(enrolled.detail).toBe(
+      "Saved as Voice 2 for now. Confirm if this is an unnamed voice from e-5min.wav.",
+    );
+  });
+
+  it("keeps a named or same-recording match as it was", () => {
+    expect(suggestionName(make({ ...unnamed, candidateFromRecording: null }))).toBe("Voice 3");
+    expect(suggestionName(make({ ...unnamed, candidateSpeakerName: "Ada", candidateFromRecording: undefined }))).toBe("Ada");
+    expect(suggestionName(make())).toBe("this voice");
+  });
+
+  it("explains a missed match without the bare placeholder name", () => {
+    const why = whyExplanation(
+      make({
+        candidateSpeakerId: "placeholder-4",
+        candidateSpeakerName: "Voice 4",
+        candidateFromRecording: "e-5min.wav",
+        matchDecision: "rejected",
+        matchReason: "below_cosine",
+        matchSimilarity: 0.4,
+        matchMargin: 0.2,
+      }),
+    );
+    expect(why?.summary).toBe(
+      "When this recording was processed, this voice didn't sound enough like anyone Voxint knew. The closest was an unnamed voice from e-5min.wav, and that was not close enough to suggest.",
+    );
+    expect(why?.summary).not.toContain("Voice 4");
+  });
+});
+
 describe("the saved voice's mark on a suggestion card (#846)", () => {
   it("names the saved voice with its mark when it clashes", () => {
     const copy = headline(
@@ -560,4 +606,3 @@ describe("the saved voice's mark on a suggestion card (#846)", () => {
     expect(copy.detail).toBe("Saved as Voice 2 (saved voice) for now. Confirm if this is Ada.");
   });
 });
-

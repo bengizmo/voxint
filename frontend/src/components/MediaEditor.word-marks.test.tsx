@@ -560,3 +560,47 @@ it.each(["mark", "undo"].flatMap((action) => [false, true].flatMap((pending) =>
   if (pending) await act(async () => { olderRead.resolve(await olderPayload); });
   expect(focusedGets()).toHaveLength(before + 1);
 });
+
+it("keeps the download menu's marked-words note current (#872)", async () => {
+  const menu = document.createElement("div");
+  menu.innerHTML = '<p id="export-marks-note" hidden></p><p id="export-marks-stale" hidden></p>';
+  document.body.append(menu);
+  try {
+    state.stale = [{ segmentId: "seg-1", start: 4, end: 5, action: "omit", segmentStart: 1 }];
+    setup();
+    const note = document.getElementById("export-marks-note")!;
+    const stale = document.getElementById("export-marks-stale")!;
+    await waitFor(() => expect(stale.hidden).toBe(false));
+    expect(stale.textContent).toBe(
+      "1 word you marked no longer matches its line, so it is left in. Press Clear on that line, then mark the word again.",
+    );
+    expect(note.hidden).toBe(true);
+    await enter();
+    key("ArrowRight", document.activeElement as HTMLElement);
+    key("ArrowRight", document.activeElement as HTMLElement);
+    key("o", document.activeElement as HTMLElement);
+    await screen.findByRole("button", { name: "hello.: omitted" });
+    await waitFor(() => expect(note.hidden).toBe(false));
+    expect(note.textContent).toBe("Downloads leave out 1 word you marked.");
+    // The write's payload has no stale marks left.
+    expect(stale.hidden).toBe(true);
+  } finally {
+    menu.remove();
+  }
+});
+
+it("keeps a read-only menu's notes free of editing advice (#872)", async () => {
+  const menu = document.createElement("div");
+  menu.innerHTML = '<p id="export-marks-note" data-can-edit="false" hidden></p>'
+    + '<p id="export-marks-stale" data-can-edit="false" hidden></p>';
+  document.body.append(menu);
+  try {
+    state.stale = [{ segmentId: "seg-1", start: 4, end: 5, action: "omit", segmentStart: 1 }];
+    setup(null);
+    const stale = document.getElementById("export-marks-stale")!;
+    await waitFor(() => expect(stale.hidden).toBe(false));
+    expect(stale.textContent).toBe("1 marked word no longer matches its line, so it is left in.");
+  } finally {
+    menu.remove();
+  }
+});

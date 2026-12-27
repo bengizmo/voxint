@@ -178,6 +178,7 @@ from voxint.api.transcript_view import (
     _segment_is_split,
     speaker_choices,
 )
+from voxint.api.voice_suggestions import unnamed_suggestion_sources
 from voxint.api.word_marks_view import build_word_marks_payload
 from voxint.app_settings import (
     get_app_settings,
@@ -253,6 +254,7 @@ from voxint.export.service import (
     TxtProfile,
     WordMarkPlacementError,
     parse_fillers,
+    parse_marks,
     parse_repeats,
     parse_style,
     render_run_rttm,
@@ -428,12 +430,17 @@ def _verify_annotation_claim(session: Session, run_id: uuid.UUID, token: uuid.UU
 
 
 def _label_state_shape(
-    s: LabelState, names: VoiceNames, heard_name: dict[str, Any] | None = None
+    s: LabelState,
+    names: VoiceNames,
+    heard_name: dict[str, Any] | None = None,
+    suggestion_from: str | None = None,
 ) -> dict[str, Any]:
     """One label's island/JSON shape (camelCase, matching the frontend SpeakerRail).
 
     ``displayName`` is the name the transcript shows, qualifier included;
     ``displayQualifier`` repeats the qualifier alone so a card can style it.
+    ``suggestion_from`` names the recording an unnamed suggested match was
+    saved from (#872, :func:`unnamed_suggestion_sources`).
     """
     return {
         "label": s.label,
@@ -453,6 +460,7 @@ def _label_state_shape(
         "candidatePromptAllowed": s.candidate_prompt_allowed,
         "candidateSpeakerId": str(s.candidate_speaker_id) if s.candidate_speaker_id else None,
         "candidateSpeakerName": s.candidate_speaker_name,
+        "candidateFromRecording": suggestion_from,
         "matchDecision": s.match_decision,
         "matchReason": s.match_reason,
         "matchSimilarity": s.match_similarity,
@@ -483,9 +491,14 @@ def _labels_response(
     lines = attributed_transcript(session, run.id, text=TranscriptText.CORRECTED)
     names = run_voice_names(session, run.id, states=states)
     heard = heard_name_payloads(session, run, states, settings, lines, names)
+    sources = unnamed_suggestion_sources(session, run, states)
     payload: dict[str, Any] = {
         "labels": [
-            _label_state_shape(s, names, heard.get(s.label)) for s in states
+            _label_state_shape(
+                s, names, heard.get(s.label),
+                sources.get(s.candidate_speaker_id) if s.candidate_speaker_id else None,
+            )
+            for s in states
         ],
         "segments": _run_island_segments(session, run.id, lines),
         "progress": {"verified": verified_n, "total": total},
@@ -2036,6 +2049,7 @@ def _export_transcript(
     style: str | None = None,
     fillers: str | None = None,
     repeats: str | None = None,
+    marks: str | None = None,
 ) -> Response:
     # text=cleaned (#758) is console-only and never a TranscriptText member,
     # so it is recognised here, before the shared parser refuses it.
@@ -2057,6 +2071,13 @@ def _export_transcript(
             raise ExportOptionError("repeats cannot be combined with a translation")
         if drop_repeats and cleaned:
             raise ExportOptionError("repeats cannot be combined with the cleaned variant")
+        # marks=apply (#872, console only): the editor's downloads leave out
+        # the words marked Omit, without the filler list.
+        apply_marks = parse_marks(marks, fmt)
+        if apply_marks and lang is not None:
+            raise ExportOptionError("marks cannot be combined with a translation")
+        if apply_marks and cleaned:
+            raise ExportOptionError("marks cannot be combined with the cleaned variant")
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
@@ -2090,6 +2111,7 @@ def _export_transcript(
             fillers=filler_list,
             drop_repeats=drop_repeats,
             cleaned=cleaned_variant,
+            apply_marks=apply_marks,
         )
     except ExportOptionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -2142,6 +2164,7 @@ def export_transcript_txt(
     style: str | None = None,
     fillers: str | None = None,
     repeats: str | None = None,
+    marks: str | None = None,
 ) -> Response:
     # ?timestamps=false drops the [start end] bracket column for a clean
     # reading copy (issue #52). Only txt and md honor the flag.
@@ -2158,6 +2181,7 @@ def export_transcript_txt(
         style=style,
         fillers=fillers,
         repeats=repeats,
+        marks=marks,
     )
 
 
@@ -2173,6 +2197,7 @@ def export_transcript_md(
     style: str | None = None,
     fillers: str | None = None,
     repeats: str | None = None,
+    marks: str | None = None,
 ) -> Response:
     # Readable Markdown (issue #65): ## speaker headings + merged blockquotes.
     # ?timestamps=false drops the per-paragraph time range for a clean copy.
@@ -2187,6 +2212,7 @@ def export_transcript_md(
         style=style,
         fillers=fillers,
         repeats=repeats,
+        marks=marks,
     )
 
 
@@ -2201,6 +2227,7 @@ def export_transcript_srt(
     style: str | None = None,
     fillers: str | None = None,
     repeats: str | None = None,
+    marks: str | None = None,
 ) -> Response:
     return _export_transcript(
         request,
@@ -2212,6 +2239,7 @@ def export_transcript_srt(
         style=style,
         fillers=fillers,
         repeats=repeats,
+        marks=marks,
     )
 
 
@@ -2226,6 +2254,7 @@ def export_transcript_vtt(
     style: str | None = None,
     fillers: str | None = None,
     repeats: str | None = None,
+    marks: str | None = None,
 ) -> Response:
     return _export_transcript(
         request,
@@ -2237,6 +2266,7 @@ def export_transcript_vtt(
         style=style,
         fillers=fillers,
         repeats=repeats,
+        marks=marks,
     )
 
 
@@ -2251,6 +2281,7 @@ def export_transcript_json(
     style: str | None = None,
     fillers: str | None = None,
     repeats: str | None = None,
+    marks: str | None = None,
 ) -> Response:
     return _export_transcript(
         request,
@@ -2262,6 +2293,7 @@ def export_transcript_json(
         style=style,
         fillers=fillers,
         repeats=repeats,
+        marks=marks,
     )
 
 
@@ -2273,12 +2305,14 @@ def export_transcript_rttm(
     style: str | None = None,
     fillers: str | None = None,
     repeats: str | None = None,
+    marks: str | None = None,
 ) -> Response:
     run = _run_or_404(session, run_id)
     try:
         selected_style = parse_style(style, None)
         parse_fillers(fillers, None, selected_style)
         parse_repeats(repeats, None, selected_style)
+        parse_marks(marks, None)
     except ExportOptionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return Response(

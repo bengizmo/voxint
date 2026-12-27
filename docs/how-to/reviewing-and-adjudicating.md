@@ -154,6 +154,9 @@ automatically**. Its headline and reason explain what Voxint found:
 - A possible match can also say **Saved as Voice 4 for now. Confirm if this is
   Jordan.** Voxint already saved the voice under a temporary name, but the
   possible match still needs your ruling.
+- **Possibly an unnamed voice from interview.wav** means the closest match is a
+  voice Voxint saved from another recording that nobody has named yet. Its
+  button reads **Confirm this match**. **Why no match?** names it the same way.
 - **Similar voices found** means two known speakers sound close. No candidate
   name or **Confirm** button is shown. Open **Why no name?** for the explanation,
   then listen and choose.
@@ -678,9 +681,13 @@ each one, and the bar's **Keep**, **Omit** and **Clear** buttons do the same as
 the keys for mouse users. Moving to another line (`j`, `k`, or a click) keeps you
 in clean-up mode on the new line.
 
-Your choices apply only where filler words are removed: the reading view with
-**Remove filler words** on, and the Markdown and plain-text reading copies made
-with it. Every other download keeps every word.
+Words you leave out are left out of every download in the editor's
+**Download transcript** menu: the reading copies, the timed transcript, the
+subtitles and the data file. The menu says how many, for example "Downloads
+leave out 1 word you marked." Nothing else changes: filler words you did not
+mark stay in those files. The **Other text variants** downloads (enhanced and
+raw) keep every word. In the reading view, your choices apply when **Remove
+filler words** is on, together with the filler list.
 
 > ⚠️ **Leaving out a word is not redaction.** The word is still in the saved
 > transcript, in the audio, in the other text versions and in every download
@@ -698,7 +705,10 @@ A few honest limits:
   mark was cleared because the text changed."
 - **You can't split inside a marked word.** Clear the mark first, then split.
 - **A mark that no longer fits** shows a short note on its line with a
-  **Clear** button. Until you clear it, a reading copy with filler words removed
+  **Clear** button. The editor's downloads keep that word and still leave out
+  the words whose marks fit, and the download menu says so: "1 word you marked
+  no longer matches its line, so it is left in." To leave it out, press
+  **Clear** on that line, then mark the word again. Until you clear the mark, a reading copy with filler words removed
   can't be made for that text version, and Voxint says which lines to fix.
 
 ### Reassign a segment (or half of one) to another speaker

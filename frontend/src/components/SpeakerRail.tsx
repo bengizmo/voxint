@@ -25,6 +25,7 @@ import {
   isConfirmable,
   isHumanRuling,
   partition,
+  suggestionName,
   summary,
   whyExplanation,
   type LabelStateShape,
@@ -162,11 +163,20 @@ function RulingRow({
           type="button"
           className="secondary"
           disabled={busy}
+          // Several cards can offer "Confirm this match": the accessible name
+          // says which voice, and starts with the visible words.
+          aria-label={
+            state.candidateFromRecording
+              ? `Confirm this match: ${suggestionName(state)}`
+              : undefined
+          }
           onClick={() =>
             onDecide(state.label, "assign", state.candidateSpeakerId!)
           }
         >
-          Confirm {state.candidateSpeakerName ?? "this voice"}
+          {state.candidateFromRecording
+            ? "Confirm this match"
+            : `Confirm ${state.candidateSpeakerName ?? "this voice"}`}
         </button>
       )}
       <div className="card-actions my-1">
@@ -232,7 +242,10 @@ function HeardNameNote({
   onPlayLine?: (index: number) => void;
   onDismiss: (heard: HeardNameView) => void;
 }) {
-  const blockedText = heardNameBlockedText(heard, state.candidateSpeakerName);
+  const blockedText = heardNameBlockedText(
+    heard,
+    state.candidateSpeakerName === null ? null : suggestionName(state),
+  );
   const noteRef = useRef<HTMLDivElement>(null);
   const voice = state.displayName;
   const hide = () => {
