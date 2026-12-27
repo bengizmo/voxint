@@ -315,7 +315,7 @@ check restore makes, and what to do when one fails are in
 
 Earlier versions of `backup` wrote `pg_dump` archives to
 `~/.voxint-native/backups/voxint-<stamp>.dump`. They still restore through the
-older path, which `upgrade-db` also uses:
+older path:
 
 ```bash
 scripts/native/voxint-native.sh restore <file>.dump           # in-place replace (services down)
