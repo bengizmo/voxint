@@ -13,6 +13,7 @@ import {
   isLastPiece,
   isSplitPiece,
   lineIndex,
+  linesAt,
   nextTarget,
   siblingCount,
   useBusyGuard,
@@ -494,7 +495,11 @@ export function MediaEditor({
     return { needsYou, unfinished: unfinishedVoices(rail, owners), ownedLineIndexes };
   }, [labelStates, owners, segments]);
   const unresolvedCount = needsYou.length;
-  const affectedLineCount = ownedLineIndexes.length;
+  // Lines, not pieces: a split line counts once, as "N of M lines verified" does.
+  const affectedLineCount = useMemo(
+    () => linesAt(segments, ownedLineIndexes),
+    [segments, ownedLineIndexes],
+  );
   const [popoverTarget, setPopoverTarget] = useState<{
     segmentIndex: number;
     anchorRect: DOMRect;

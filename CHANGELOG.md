@@ -60,6 +60,10 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   auto-enroll backfill now ignore an undone ruling the way the editor does.
   This covers a name, "Not a person", "Can't tell", a saved voice, a confirmed
   suggestion and a merge.
+- **A split line counts once above the transcript** (#880). After a split, the
+  line above the transcript counted each piece, so it could read "5 voices
+  need you, in 31 lines" under "2 of 30 lines verified". It now counts lines
+  the way the verified counter does.
 - **The editor counts the voices that need you one way** (#872). The line
   above the transcript, the rail's sentence and its **Needs you** heading used
   three rules, so one screen could say "1 unidentified voice", "3 voices need

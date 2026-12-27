@@ -191,3 +191,23 @@ it("Start reviewing reaches a voice with no line through its card", () => {
   expect(document.activeElement).toBe(card);
   expect(card.id).toBe("rail-voice-SPEAKER_01");
 });
+
+it("counts a split line once in the banner, as the lines-verified counter does (#880)", () => {
+  // Line 1 is split into two pieces, both still Voice 2's; line 2 is whole.
+  const piece = (wordStart: number, wordEnd: number, reviewTarget: boolean): Segment =>
+    lineAt(1, "SPEAKER_01", "Voice 2", {
+      segmentId: "seg-1", sourceSegmentId: "seg-1", wordStart, wordEnd, reviewTarget,
+    });
+  const split = [lineAt(0, "SPEAKER_00", "Alice"), piece(0, 3, true), piece(3, 6, false),
+    lineAt(2, "SPEAKER_01", "Voice 2")];
+  render(<MediaEditor
+    mediaId="media" runId="run" mediaUrl="/audio" segments={split}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 30 }}
+    lowConfidenceThreshold={0.5} reviewToken="claim"
+    initialProgress={{ verified: 0, total: 3 }}
+    speakers={[{ id: "alice", displayName: "Alice" }]}
+    labelStates={[alice, voice2]} claimCsrf="csrf"
+  />);
+  expect(screen.getByText(/lines verified/).textContent).toContain("0 of 3 lines verified");
+  expect(banner()).toContain("1 voice needs you, in 2 lines");
+});
