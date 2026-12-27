@@ -148,10 +148,11 @@ export function SpeakerCombobox({
     triggerRef.current?.focus();
   }, [open, disabled]);
 
-  // [#772] The input is disabled while a create is in flight, so the browser
-  // drops focus to <body>. After a failed create, hand focus back once the
-  // input is enabled again (the host may still hold `disabled`), so Escape
-  // closes the list and a retry needs no extra click.
+  // [#772] After a failed create, hand focus back to the input once it is
+  // writable again (the host may still hold `disabled`), so Escape closes the
+  // list and a retry needs no extra click. The input is now only read-only
+  // during a write, so focus normally stays; this still covers focus that
+  // left the input while the create was out.
   useEffect(() => {
     if (!open) {
       refocusInputRef.current = false;
@@ -329,7 +330,12 @@ export function SpeakerCombobox({
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
             placeholder={hint ?? placeholder}
-            disabled={creating || disabled}
+            // Read-only, never disabled, while a write is out: a browser
+            // drops focus from an input that becomes disabled, and the open
+            // list then lost its keys, Escape included, and stayed open
+            // (browser lane bug 4). Picks are refused in commitRow.
+            readOnly={creating || disabled}
+            aria-disabled={creating || disabled ? true : undefined}
           />
           <div
             ref={listRef}

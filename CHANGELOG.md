@@ -96,7 +96,8 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   the next voice that needs you, or to the line above the cards when none is
   left, also after an earlier mouse click in the rail. Choosing a person by
   keyboard in a line's **Assign speaker** menu or a split piece's picker also
-  keeps focus on that menu, where it used to drop to the page.
+  keeps focus on that menu, where it used to drop to the page. An open menu
+  no longer loses its keys while a write is out: Escape still closes it.
 
 - **The editor counts the voices that need you one way** (#872). The line
   above the transcript, the rail's sentence and its **Needs you** heading used

@@ -2442,6 +2442,45 @@ describe("the 1-9 keys keep their person across lines (#880 review H1)", () => {
     );
   });
 
+  it("closes the open line menu on Escape during a rail write, and refreshes its rows (browser lane bug 4)", async () => {
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio" segments={lines}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 4 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim" claimCsrf="claim-csrf"
+      initialProgress={{ verified: 0, total: 4 }}
+      speakers={[{ id: "ada", displayName: "Ada" }]}
+      labelStates={states}
+    />);
+    const trigger = screen.getByRole("button", { name: "Assign a speaker to this whole line" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    const box = screen.getByRole("combobox");
+    box.focus();
+    // A rail decision starts: the editor is busy while it is out.
+    act(() => rail.writeGuard?.setBusy(true));
+    // A browser drops focus from an input that becomes disabled (jsdom does
+    // not), so the menu's keys, Escape included, would go to the page. The
+    // input stays enabled (read-only) and keeps focus.
+    const input = screen.getByRole("combobox") as HTMLInputElement;
+    expect(input.disabled).toBe(false);
+    expect(input.readOnly).toBe(true);
+    expect(document.activeElement).toBe(input);
+    // ...and while it is open, the voices it lists change under it.
+    act(() => rail.onLabelsChanged?.({
+      labels: [states[0], states[1], { ...states[2], resolution: "human_exclude" }],
+      segments: lines, progress: { verified: 0, total: 4 },
+    }));
+    expect(screen.getByRole("option", { name: "3. S2, not a person" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "3. S2 (no name yet)" })).toBeNull();
+    // Escape during the write closes it.
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    act(() => rail.writeGuard?.setBusy(false));
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Assign a speaker to this whole line" }),
+    );
+  });
+
   it("keeps focus on the line menu after a keyboard pick (browser lane bug 3)", async () => {
     render(<MediaEditor
       mediaId="media" runId="run" mediaUrl="/audio" segments={lines}

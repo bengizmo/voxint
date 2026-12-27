@@ -59,10 +59,10 @@ describe("SpeakerCombobox outside press", () => {
   });
 });
 
-// [#772] A failed create must hand focus back to the input. Browsers drop
-// focus from an element when it becomes disabled; jsdom neither does that nor
-// lets a disabled element blur, so the tests blur the input just before the
-// create starts to reproduce where the browser leaves focus.
+// [#772] A failed create must hand focus back to the input. The input is
+// read-only (no longer disabled) while a create is out, so focus normally
+// stays; the tests blur the input just before the create starts to cover
+// focus that left it meanwhile.
 describe("SpeakerCombobox focus after a failed create", () => {
   function deferred() {
     let resolve!: (ok: boolean) => void;
@@ -91,7 +91,7 @@ describe("SpeakerCombobox focus after a failed create", () => {
     fireEvent.click(screen.getByRole("option", { name: 'Create "Mara"' }));
 
     expect(onCreate).toHaveBeenCalledWith("Mara");
-    expect(input.disabled).toBe(true);
+    expect(input.readOnly).toBe(true);
     expect(document.activeElement).toBe(document.body);
 
     await act(async () => {
@@ -99,7 +99,7 @@ describe("SpeakerCombobox focus after a failed create", () => {
       await pending.promise;
     });
 
-    expect(input.disabled).toBe(false);
+    expect(input.readOnly).toBe(false);
     expect(input.value).toBe("Mara");
     expect(document.activeElement).toBe(input);
 
@@ -129,7 +129,7 @@ describe("SpeakerCombobox focus after a failed create", () => {
       pending.resolve(false);
       await pending.promise;
     });
-    expect(input.disabled).toBe(true);
+    expect(input.readOnly).toBe(true);
     expect(document.activeElement).toBe(document.body);
 
     rerender(<SpeakerCombobox {...props} disabled={false} />);
