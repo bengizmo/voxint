@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from voxint.backup.commands import InstallCommands, settings_commands
 from voxint.config import Settings
 
 if TYPE_CHECKING:
@@ -221,6 +222,8 @@ class DatabaseView:
     size_bytes: int | None
     tables: tuple[TableCount, ...]
     retention: tuple[RetentionSetting, ...]
+    #: The backup command(s) to show: this install's, or every kind when unknown.
+    backup_commands: tuple[InstallCommands, ...] = ()
 
 
 # Bound on the table list so the page never renders an unbounded row set.
@@ -252,6 +255,7 @@ def build_database_view(session: Session, settings: Settings) -> DatabaseView:
     from sqlalchemy import text
 
     retention = _retention_settings(settings)
+    commands = settings_commands(install_kind(settings))
     try:
         size_bytes: int = session.execute(
             text("SELECT pg_database_size(current_database())")
@@ -266,7 +270,11 @@ def build_database_view(session: Session, settings: Settings) -> DatabaseView:
     except Exception:
         session.rollback()
         return DatabaseView(
-            available=False, size_bytes=None, tables=(), retention=retention
+            available=False,
+            size_bytes=None,
+            tables=(),
+            retention=retention,
+            backup_commands=commands,
         )
     tables = tuple(
         TableCount(name=str(name), estimated_rows=int(count or 0))
@@ -278,6 +286,7 @@ def build_database_view(session: Session, settings: Settings) -> DatabaseView:
         size_bytes=int(size_bytes),
         tables=tables,
         retention=retention,
+        backup_commands=commands,
     )
 
 
