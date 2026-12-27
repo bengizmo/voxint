@@ -173,7 +173,7 @@
     </div>
   </div>
 
-  {{ export_menu(selected_run, cleanup=cleanup_offered, facts=menu_facts, naming_href="#transcript-editor" if shell.can_write else none) }}
+  {{ export_menu(selected_run, cleanup=cleanup_offered, facts=menu_facts, naming_href="#transcript-editor" if shell.can_write else none, honour_marks=true, can_edit_marks=shell.can_write) }}
 
   {% if speaker_timeline is not none %}
   <section class="card">

@@ -81,6 +81,7 @@ from voxint.adjudication.naming import (
     NamingOutcome,
     NamingPlan,
     NamingPlanChanged,
+    TooLittleSpeechError,
     UndoWindows,
     asset_report_text,
     name_label,
@@ -177,6 +178,7 @@ from voxint.api.transcript_view import (
     _segment_is_split,
     speaker_choices,
 )
+from voxint.api.voice_suggestions import unnamed_suggestion_sources
 from voxint.api.word_marks_view import build_word_marks_payload
 from voxint.app_settings import (
     get_app_settings,
@@ -252,6 +254,7 @@ from voxint.export.service import (
     TxtProfile,
     WordMarkPlacementError,
     parse_fillers,
+    parse_marks,
     parse_repeats,
     parse_style,
     render_run_rttm,
@@ -273,6 +276,21 @@ router = APIRouter(dependencies=[Depends(require_onboarded)])
 # loop and prompt a re-claim; a state conflict shows an inline reason and keeps
 # the claim. The value is opaque; only presence + "claim" matters to the client.
 _CLAIM_CONFLICT_HEADERS = {"X-Voxint-Conflict": "claim"}
+
+# Why a voice can't be named as a new person, in the console's words (#872):
+# naming needs a voice sample, and short or overlapped turns give none.
+TOO_LITTLE_SPEECH_REASON = (
+    "This voice has too little clear speech to save as a new person. "
+    "Choose someone already named instead."
+)
+
+# Why an edited line can't be split, in the console's words (#872). Split cuts
+# at the stored word timings, which match the words as first heard; an edit's
+# free-form text can't be divided across them.
+EDITED_LINE_SPLIT_REASON = (
+    "You changed the words in this line. Split cuts the line at the words as "
+    "they were first heard, so undo your edit before you split it."
+)
 
 
 def _claim_conflict(exc: ClaimMismatchError) -> HTTPException:
@@ -412,12 +430,17 @@ def _verify_annotation_claim(session: Session, run_id: uuid.UUID, token: uuid.UU
 
 
 def _label_state_shape(
-    s: LabelState, names: VoiceNames, heard_name: dict[str, Any] | None = None
+    s: LabelState,
+    names: VoiceNames,
+    heard_name: dict[str, Any] | None = None,
+    suggestion_from: str | None = None,
 ) -> dict[str, Any]:
     """One label's island/JSON shape (camelCase, matching the frontend SpeakerRail).
 
     ``displayName`` is the name the transcript shows, qualifier included;
     ``displayQualifier`` repeats the qualifier alone so a card can style it.
+    ``suggestion_from`` names the recording an unnamed suggested match was
+    saved from (#872, :func:`unnamed_suggestion_sources`).
     """
     return {
         "label": s.label,
@@ -437,6 +460,7 @@ def _label_state_shape(
         "candidatePromptAllowed": s.candidate_prompt_allowed,
         "candidateSpeakerId": str(s.candidate_speaker_id) if s.candidate_speaker_id else None,
         "candidateSpeakerName": s.candidate_speaker_name,
+        "candidateFromRecording": suggestion_from,
         "matchDecision": s.match_decision,
         "matchReason": s.match_reason,
         "matchSimilarity": s.match_similarity,
@@ -467,9 +491,14 @@ def _labels_response(
     lines = attributed_transcript(session, run.id, text=TranscriptText.CORRECTED)
     names = run_voice_names(session, run.id, states=states)
     heard = heard_name_payloads(session, run, states, settings, lines, names)
+    sources = unnamed_suggestion_sources(session, run, states)
     payload: dict[str, Any] = {
         "labels": [
-            _label_state_shape(s, names, heard.get(s.label)) for s in states
+            _label_state_shape(
+                s, names, heard.get(s.label),
+                sources.get(s.candidate_speaker_id) if s.candidate_speaker_id else None,
+            )
+            for s in states
         ],
         "segments": _run_island_segments(session, run.id, lines),
         "progress": {"verified": verified_n, "total": total},
@@ -1256,10 +1285,7 @@ def split_segment(
             return response
     row = session.get(SegmentReviewState, segment_id)
     if row is not None and row.corrected_text is not None:
-        raise HTTPException(
-            status_code=409,
-            detail="cannot split a corrected segment; clear the correction first",
-        )
+        raise HTTPException(status_code=409, detail=EDITED_LINE_SPLIT_REASON)
     # This release supports a SINGLE active cut per parent (two children). A
     # second, DISTINCT cut would re-derive the children and orphan any word-range
     # reassignment keyed on the old child coordinates — a written ruling the
@@ -1521,27 +1547,37 @@ def segment_words(
     LAZILY only when the operator enters split mode — never bloating the shared
     read payload with every run's words. Reports ``splittable`` (+ a reason when
     not) so the console shows an honest disabled affordance rather than a
-    split that would fail."""
+    split that would fail, and ``blockedBy: "edited"`` when the operator's own
+    edit is the only obstacle, so the console can offer to undo it (#872)."""
     segment = session.get(TranscriptSegment, segment_id)
     if segment is None or segment.pipeline_run_id != run_id:
         raise HTTPException(status_code=404, detail="no such segment in this run")
     words = splittable_words(segment)
     if words is None:
-        if _segment_is_corrected(session, segment_id):
-            reason = "this segment has an operator correction; clear it to split"
-        elif trace_has_entries(segment.correction_trace):
+        # The real cause, even when the line is also edited: undoing an edit
+        # would not make it splittable, so the console must not offer that.
+        if trace_has_entries(segment.correction_trace):
             reason = "a domain-pack correction was applied here; splitting is disabled"
         else:
             reason = "no aligned word timings for this segment (or its text was enhanced)"
         return JSONResponse(
-            {"segmentId": str(segment_id), "splittable": False, "reason": reason, "words": []}
+            {
+                "segmentId": str(segment_id),
+                "splittable": False,
+                "reason": reason,
+                "blockedBy": None,
+                "words": [],
+            }
         )
     if _segment_is_corrected(session, segment_id):
+        # Only the operator's edit stands in the way; "blockedBy" lets the
+        # console offer to undo it (#872).
         return JSONResponse(
             {
                 "segmentId": str(segment_id),
                 "splittable": False,
-                "reason": "this segment has an operator correction; clear it to split",
+                "reason": EDITED_LINE_SPLIT_REASON,
+                "blockedBy": "edited",
                 "words": [],
             }
         )
@@ -1550,6 +1586,7 @@ def segment_words(
             "segmentId": str(segment_id),
             "splittable": True,
             "reason": None,
+            "blockedBy": None,
             "words": [{"start": w.start, "end": w.end, "word": w.text} for w in words],
         }
     )
@@ -1646,7 +1683,9 @@ def _naming_error(exc: NamingError, settings: Settings) -> Response:
             status_code=409,
             headers=_NAMING_CONFLICT_HEADERS,
         )
-    body: dict[str, Any] = {"detail": str(exc)}
+    body: dict[str, Any] = {
+        "detail": TOO_LITTLE_SPEECH_REASON if isinstance(exc, TooLittleSpeechError) else str(exc)
+    }
     if isinstance(exc, NameTakenError):
         body["nameTaken"] = {"speakerId": str(exc.speaker_id), "name": exc.name}
     return JSONResponse(body, status_code=400)
@@ -2010,6 +2049,7 @@ def _export_transcript(
     style: str | None = None,
     fillers: str | None = None,
     repeats: str | None = None,
+    marks: str | None = None,
 ) -> Response:
     # text=cleaned (#758) is console-only and never a TranscriptText member,
     # so it is recognised here, before the shared parser refuses it.
@@ -2031,6 +2071,13 @@ def _export_transcript(
             raise ExportOptionError("repeats cannot be combined with a translation")
         if drop_repeats and cleaned:
             raise ExportOptionError("repeats cannot be combined with the cleaned variant")
+        # marks=apply (#872, console only): the editor's downloads leave out
+        # the words marked Omit, without the filler list.
+        apply_marks = parse_marks(marks, fmt)
+        if apply_marks and lang is not None:
+            raise ExportOptionError("marks cannot be combined with a translation")
+        if apply_marks and cleaned:
+            raise ExportOptionError("marks cannot be combined with the cleaned variant")
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
@@ -2064,6 +2111,7 @@ def _export_transcript(
             fillers=filler_list,
             drop_repeats=drop_repeats,
             cleaned=cleaned_variant,
+            apply_marks=apply_marks,
         )
     except ExportOptionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -2116,6 +2164,7 @@ def export_transcript_txt(
     style: str | None = None,
     fillers: str | None = None,
     repeats: str | None = None,
+    marks: str | None = None,
 ) -> Response:
     # ?timestamps=false drops the [start end] bracket column for a clean
     # reading copy (issue #52). Only txt and md honor the flag.
@@ -2132,6 +2181,7 @@ def export_transcript_txt(
         style=style,
         fillers=fillers,
         repeats=repeats,
+        marks=marks,
     )
 
 
@@ -2147,6 +2197,7 @@ def export_transcript_md(
     style: str | None = None,
     fillers: str | None = None,
     repeats: str | None = None,
+    marks: str | None = None,
 ) -> Response:
     # Readable Markdown (issue #65): ## speaker headings + merged blockquotes.
     # ?timestamps=false drops the per-paragraph time range for a clean copy.
@@ -2161,6 +2212,7 @@ def export_transcript_md(
         style=style,
         fillers=fillers,
         repeats=repeats,
+        marks=marks,
     )
 
 
@@ -2175,6 +2227,7 @@ def export_transcript_srt(
     style: str | None = None,
     fillers: str | None = None,
     repeats: str | None = None,
+    marks: str | None = None,
 ) -> Response:
     return _export_transcript(
         request,
@@ -2186,6 +2239,7 @@ def export_transcript_srt(
         style=style,
         fillers=fillers,
         repeats=repeats,
+        marks=marks,
     )
 
 
@@ -2200,6 +2254,7 @@ def export_transcript_vtt(
     style: str | None = None,
     fillers: str | None = None,
     repeats: str | None = None,
+    marks: str | None = None,
 ) -> Response:
     return _export_transcript(
         request,
@@ -2211,6 +2266,7 @@ def export_transcript_vtt(
         style=style,
         fillers=fillers,
         repeats=repeats,
+        marks=marks,
     )
 
 
@@ -2225,6 +2281,7 @@ def export_transcript_json(
     style: str | None = None,
     fillers: str | None = None,
     repeats: str | None = None,
+    marks: str | None = None,
 ) -> Response:
     return _export_transcript(
         request,
@@ -2236,6 +2293,7 @@ def export_transcript_json(
         style=style,
         fillers=fillers,
         repeats=repeats,
+        marks=marks,
     )
 
 
@@ -2247,12 +2305,14 @@ def export_transcript_rttm(
     style: str | None = None,
     fillers: str | None = None,
     repeats: str | None = None,
+    marks: str | None = None,
 ) -> Response:
     run = _run_or_404(session, run_id)
     try:
         selected_style = parse_style(style, None)
         parse_fillers(fillers, None, selected_style)
         parse_repeats(repeats, None, selected_style)
+        parse_marks(marks, None)
     except ExportOptionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return Response(

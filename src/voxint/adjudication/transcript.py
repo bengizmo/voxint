@@ -9,7 +9,7 @@ its own formatting (HTML vs plain text).
 import enum
 import uuid
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
@@ -36,12 +36,17 @@ class TimedWord:
     """One word with its recorded timing, its text as the line shows it.
 
     ``text`` keeps the word's own leading whitespace, so joining a line's words
-    gives back the line's text. Only export lines carry these (#872).
+    gives back the line's text (modulo whitespace). Only export lines carry
+    these (#872).
     """
 
     text: str
     start_seconds: float
     end_seconds: float
+    # The word's half-open token range in its segment's ``words``: the key a
+    # clean-up mark names, so ``marks=apply`` can drop exactly that word.
+    # Outside equality, like a turn piece's anchors.
+    tokens: tuple[int, int] | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -249,11 +254,14 @@ def attributed_transcript(
 
 
 def transcript_lines(
-    emissions: Iterable[Emission], *, text: TranscriptText
+    emissions: Iterable[Emission], *, text: TranscriptText,
 ) -> list[TranscriptLine]:
-    """One display line per walk emission, in walk order (see
-    :func:`attributed_transcript`). Split out so the export loader can pair each
-    line with its emission's word evidence from a single walk (#872)."""
+    """One display line per emission, in walk order: :func:`attributed_transcript`'s formatting.
+
+    Exposed so a caller that already holds the walk (the #872 segment exports
+    pair each line with its emission's word anchors and word evidence) formats
+    the same lines without walking twice.
+    """
     lines: list[TranscriptLine] = []
     for emission in emissions:
         seg = emission.seg

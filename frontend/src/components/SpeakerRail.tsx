@@ -25,6 +25,7 @@ import {
   isConfirmable,
   isHumanRuling,
   partition,
+  suggestionName,
   summary,
   whyExplanation,
   type LabelStateShape,
@@ -122,6 +123,9 @@ export function silentVoiceText(silent: SilentVoice): string {
       const rest = silent.midLine
         ? " A line splits once, so the piece after the cut also keeps the words after this voice stops."
         : "";
+      if (silent.hostEdited) {
+        return `${inside} You changed the words in that line, so it can't be split until you undo your edit.${which}`;
+      }
       return `${inside} Split the line to give it its own text.${rest}${which}`;
     }
   }
@@ -159,11 +163,20 @@ function RulingRow({
           type="button"
           className="secondary"
           disabled={busy}
+          // Several cards can offer "Confirm this match": the accessible name
+          // says which voice, and starts with the visible words.
+          aria-label={
+            state.candidateFromRecording
+              ? `Confirm this match: ${suggestionName(state)}`
+              : undefined
+          }
           onClick={() =>
             onDecide(state.label, "assign", state.candidateSpeakerId!)
           }
         >
-          Confirm {state.candidateSpeakerName ?? "this voice"}
+          {state.candidateFromRecording
+            ? "Confirm this match"
+            : `Confirm ${state.candidateSpeakerName ?? "this voice"}`}
         </button>
       )}
       <div className="card-actions my-1">
@@ -229,7 +242,10 @@ function HeardNameNote({
   onPlayLine?: (index: number) => void;
   onDismiss: (heard: HeardNameView) => void;
 }) {
-  const blockedText = heardNameBlockedText(heard, state.candidateSpeakerName);
+  const blockedText = heardNameBlockedText(
+    heard,
+    state.candidateSpeakerName === null ? null : suggestionName(state),
+  );
   const noteRef = useRef<HTMLDivElement>(null);
   const voice = state.displayName;
   const hide = () => {
@@ -378,7 +394,8 @@ function SpeakerCard({
               disabled={busy}
               onClick={() => onSplitLine(state.label)}
             >
-              Split that line
+              {/* An edited line opens with the undo offer, not a split. */}
+              {silent.hostEdited ? "Go to that line" : "Split that line"}
             </button>
           )}
         </div>

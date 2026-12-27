@@ -22,7 +22,8 @@ import {
 } from "../lib/playback";
 import { fetchPeaks, type PeaksPayload, type TimeRange, type Turn } from "../lib/peaks";
 import { type AnnotationLineSpan } from "../lib/annotations";
-import { SpeakerCombobox, type Speaker } from "./SpeakerCombobox";
+import { PiecePicker } from "./PiecePicker";
+import type { Speaker } from "./SpeakerCombobox";
 import type { SpeakerGroup } from "../lib/speaker-groups";
 import { ExportTurnsNote } from "./ExportTurnsNote";
 import { resolveJumpIndex } from "../lib/jump";
@@ -288,6 +289,9 @@ export interface TranscriptPlayerProps {
   // The picker's choices under headings (audit P3); absent lists the roster.
   reassignGroups?: readonly SpeakerGroup<Speaker>[];
   onReassign?: (seg: Segment, speakerId: string | null) => void;
+  // Name one of this recording's unnamed voices, then give it the piece
+  // (#872). The picker lists those voices when reassignGroups carries them.
+  onNameVoiceForPiece?: (seg: Segment, label: string, name: string) => Promise<boolean>;
   reassignBusy?: boolean;
   // Operator annotation layer (issue #86). annotationSpans maps a line index to the
   // resolved highlight ranges painted on it; staleLocators is the set of line
@@ -425,6 +429,7 @@ interface TranscriptRowProps {
   onActivate: (index: number) => void;
   onSplitAt?: (sourceSegmentId: string, wordIndex: number) => void;
   onReassign?: (seg: Segment, speakerId: string | null) => void;
+  onNameVoiceForPiece?: TranscriptPlayerProps["onNameVoiceForPiece"];
 }
 
 const TranscriptRow = memo(function TranscriptRow({
@@ -461,6 +466,7 @@ const TranscriptRow = memo(function TranscriptRow({
   onActivate,
   onSplitAt,
   onReassign,
+  onNameVoiceForPiece,
 }: TranscriptRowProps) {
   const resolved =
     (seg.label != null && labelResolutions?.get(seg.label)?.resolved) || false;
@@ -647,17 +653,13 @@ const TranscriptRow = memo(function TranscriptRow({
             onClick={(e) => e.stopPropagation()}
           >
             {" · "}
-            <SpeakerCombobox
+            <PiecePicker
+              seg={seg}
               speakers={reassignSpeakers}
               groups={reassignGroups}
-              mode="controlled"
-              value={seg.wordRangeSpeakerId ?? ""}
-              label={`Speaker for "${seg.text}"`}
-              placeholder={`Same as the line: ${seg.lineSpeaker?.trim() || seg.speaker}`}
-              inheritLabel="Follow the line's speaker"
-              disabled={reassignBusy}
-              onSelect={(id) => onReassign(seg, id)}
-              onInherit={() => onReassign(seg, null)}
+              busy={reassignBusy ?? false}
+              onReassign={onReassign}
+              onNameVoice={onNameVoiceForPiece}
             />
           </span>
         )}
@@ -716,6 +718,7 @@ export const TranscriptPlayer = forwardRef<
     reassignSpeakers,
     reassignGroups,
     onReassign,
+    onNameVoiceForPiece,
     reassignBusy,
     wordMarks,
     cleanupIndex,
@@ -1197,6 +1200,7 @@ export const TranscriptPlayer = forwardRef<
               onActivate={activateLine}
               onSplitAt={onSplitAt}
               onReassign={onReassign}
+              onNameVoiceForPiece={onNameVoiceForPiece}
             />
           );
         })}

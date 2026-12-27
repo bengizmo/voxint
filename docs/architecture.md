@@ -271,7 +271,11 @@ the live matching gates (`speakers/tiers.py`). The review console partitions
 labels through the three-band policy (`speakers/policy.py`, `MatchBand`);
 `LabelState` carries `candidateSpeakerId` / `candidateSpeakerName` plus
 `matchSimilarity`, `matchMargin`, and `matchVoteAgreement`, and auto-enrolled
-labels are banded from live evidence like unresolved labels. The rail derives
+labels are banded from live evidence like unresolved labels. The label payloads
+add `candidateFromRecording` (#872, `api/voice_suggestions.py`): when the
+candidate is an unnamed auto-saved placeholder created by another recording,
+that recording's name, so the card reads "Possibly an unnamed voice from
+interview.wav" instead of a bare "Voice 3". The rail derives
 its groups and copy in the pure
 `frontend/src/lib/speaker-bands.ts` module.
 - **Removing an embedding** hard-deletes the derived centroid (the minting

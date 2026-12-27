@@ -339,3 +339,4 @@ def test_two_speaker_changes_in_one_line(
     )
     voices = client.get(f"/review/{run_id}/export.json").json()[0]["voices"]
     assert [v["speaker"] for v in voices] == [a, b, a]
+

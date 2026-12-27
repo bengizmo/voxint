@@ -130,3 +130,4 @@ def test_blocks_a_neighbouring_line_by_another_voice_keeps_its_block() -> None:
     other = TranscriptLine(start_seconds=6.0, end_seconds=8.0, speaker="Kim", text="Hello.")
     whole = to_markdown_blocks([other])
     assert to_markdown_blocks([DIVIDED, other]).endswith("\n" + whole)
+
