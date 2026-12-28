@@ -42,6 +42,7 @@ const UNDO_COPY: Record<UndoPayload["kind"], string> = {
   merge: "Voices merged.",
   relabel: "Line speaker changed.",
   split: "Line split.",
+  join: "Joined the line.",
 };
 
 const TOAST_STYLE: React.CSSProperties = {
@@ -120,6 +121,32 @@ export function joinNonce(revision: string): string {
   return `join:${revision}`;
 }
 
+// "Bob's", "Bob's and Carol's", "Bob's, Carol's and Dan's".
+function possessives(names: readonly string[]): string {
+  const owned = names.map((name) => `${name}'s`);
+  if (owned.length <= 1) return owned.join("");
+  return `${owned.slice(0, -1).join(", ")} and ${owned[owned.length - 1]}`;
+}
+
+/** What a join's toast says (#880). Joining keeps the line's speaker, so a
+ * piece that had a speaker of its own now reads as the line's: say whose. */
+export function joinUndoText(
+  pieces: readonly { speaker: string; wordRangeSpeakerId: string | null }[],
+  keptSpeaker: string | null | undefined,
+): string {
+  if (!keptSpeaker) return UNDO_COPY.join;
+  const names: string[] = [];
+  let count = 0;
+  for (const piece of pieces) {
+    if (piece.wordRangeSpeakerId == null || piece.speaker === keptSpeaker) continue;
+    count += 1;
+    if (!names.includes(piece.speaker)) names.push(piece.speaker);
+  }
+  if (count === 0) return UNDO_COPY.join;
+  const reads = count === 1 ? "piece now reads" : "pieces now read";
+  return `Joined the line. It keeps ${keptSpeaker}; ${possessives(names)} ${reads} as ${keptSpeaker}.`;
+}
+
 // The undo route and its form fields for each kind. The nonce is derived from
 // the undone action, so a retried click replays instead of undoing twice.
 function undoRequest(undo: UndoPayload): [string, Record<string, string>] {
@@ -135,6 +162,17 @@ function undoRequest(undo: UndoPayload): [string, Record<string, string>] {
     return [
       "split",
       { segment_id: undo.segmentId, revision: undo.revision, nonce: joinNonce(undo.revision) },
+    ];
+  }
+  if (undo.kind === "join") {
+    return [
+      "join",
+      {
+        segment_id: undo.segmentId,
+        join_key: undo.joinKey,
+        revision: undo.revision,
+        restore_verified: undo.restoreVerified ? "true" : "false",
+      },
     ];
   }
   if (undo.kind === "merge") {
@@ -285,7 +323,7 @@ export function UndoToast({
         ? mergeUndoText(undo)
         : undo.kind === "enroll" && undo.speakerName
         ? `Named ${undo.speakerName}.`
-        : undo.kind === "decide" && undo.summary
+        : (undo.kind === "decide" || undo.kind === "join") && undo.summary
         ? undo.summary
         : UNDO_COPY[undo.kind];
 

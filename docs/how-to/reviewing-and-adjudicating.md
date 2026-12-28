@@ -663,6 +663,14 @@ speakers changed and need a fresh listen.
   piece after the note appears, its **Undo** no longer works; join the line
   from the edit box instead. If someone changed the line in another tab,
   Voxint refuses the join and reloads the line so you can try again.
+- **Undo a join.** After **Join back into one line**, a note with **Undo**
+  appears in the corner for five minutes. If a piece had a speaker of its own,
+  the note says which speaker the joined line keeps, for example "Joined the
+  line. It keeps Alice; Bob's piece now reads as Alice." **Undo** splits the
+  line again at the same word and gives each piece back its own speaker. If
+  the line was verified before the join, it is verified again. Undo is refused
+  once you change the joined line's speaker, edit its words, split it again or
+  mark a clean-up word across the old cut.
 - **Giving a piece to a voice with no name yet.** A piece can only go to a
   named person, so choosing "Voice 2 (no name yet)" in the piece's menu asks
   you to name it first: type the name in the box that reads "Name Voice 2 to

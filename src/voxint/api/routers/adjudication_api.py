@@ -106,7 +106,13 @@ from voxint.adjudication.slots import (
     release_run,
     verify_claim,
 )
-from voxint.adjudication.split_join import SplitDriftError, join_split, split_revision
+from voxint.adjudication.split_join import (
+    SplitDriftError,
+    join_revision,
+    join_split,
+    split_revision,
+    undo_join,
+)
 from voxint.adjudication.splits import (
     UNSPLITTABLE_NO_TIMINGS,
     SplitReplayConflictError,
@@ -1396,7 +1402,11 @@ def join_split_line(
     is a 409 (nothing written), the drift treatment every undo uses. ``nonce``
     makes a retry adopt the first join. Returns the label-states shape every
     undo returns, so the island adopts it the same way. No grace window: joining
-    is always available while the line is split; only the toast expires."""
+    is always available while the line is split; only the toast expires.
+
+    A join that wrote something also returns an ``undo`` (issue #880) that
+    splits the line again with its pieces' own speakers, within the ordinary
+    undo window (``POST /review/{run}/undo/join``)."""
     try:
         run = verify_claim(session, run_id, token, for_update=True)
     except ClaimMismatchError as exc:
@@ -1408,7 +1418,7 @@ def join_split_line(
     if segment is None or segment.pipeline_run_id != run_id:
         raise HTTPException(status_code=404, detail="no such segment in this run")
     try:
-        join_split(
+        result = join_split(
             session,
             segment=segment,
             expected_revision=revision,
@@ -1421,7 +1431,77 @@ def join_split_line(
     # The line's true state: a replayed join after a re-split leaves it split,
     # and the console announces a join only when this is true.
     joined = not active_cut_indices(session, segment_id)
-    response = _labels_response(request, session, run, extra={"joined": joined})
+    undo: dict[str, Any] | None = None
+    if not result.replay:
+        settings: Settings = request.app.state.settings
+        undo = {
+            "kind": "join",
+            "segmentId": str(segment_id),
+            "joinKey": nonce,
+            "revision": join_revision(session, segment, nonce),
+            "restoreVerified": result.cleared_verified,
+            "expiresAt": (
+                datetime.now(UTC) + timedelta(seconds=settings.UNDO_GRACE_SECONDS)
+            ).isoformat(),
+        }
+    response = _labels_response(request, session, run, undo=undo, extra={"joined": joined})
+    session.commit()
+    return response
+
+
+@router.post("/review/{run_id}/undo/join")
+def undo_join_line(
+    run_id: uuid.UUID,
+    request: Request,
+    identity: CurrentUserDep,
+    operator: OperatorDep,
+    session: SessionDep,
+    token: Annotated[uuid.UUID, Form()],
+    csrf_token: Annotated[str, Form()],
+    segment_id: Annotated[uuid.UUID, Form()],
+    join_key: Annotated[str, Form(min_length=8, max_length=64)],
+    revision: Annotated[str, Form(min_length=8, max_length=64)],
+    restore_verified: Annotated[bool, Form()] = False,
+) -> Response:
+    """Undo a join (issue #880): split the line again at the joined words and
+    give each piece back the speaker it had, within the ordinary undo window.
+
+    Claim- and CSRF-gated like every undo. ``revision`` is the token the join
+    returned; a speaker ruling on the line since, a new cut, an edit to its
+    text, or a clean-up mark across a joined word is a 409 and writes nothing.
+    ``restore_verified`` puts back the verified mark the join cleared. A retry
+    adopts the first undo. Returns the label-states shape every undo returns."""
+    try:
+        run = verify_claim(session, run_id, token, for_update=True)
+    except ClaimMismatchError as exc:
+        raise HTTPException(
+            status_code=409, detail=str(exc), headers=_CLAIM_CONFLICT_HEADERS
+        ) from exc
+    _require_csrf(request, CSRF_CLAIM, csrf_token)
+    segment = session.get(TranscriptSegment, segment_id)
+    if segment is None or segment.pipeline_run_id != run_id:
+        raise HTTPException(status_code=404, detail="no such segment in this run")
+    settings: Settings = request.app.state.settings
+    try:
+        undo_join(
+            session,
+            segment=segment,
+            join_key=join_key,
+            expected_revision=revision,
+            operator=operator,
+            grace_seconds=settings.UNDO_GRACE_SECONDS,
+            restore_verified=restore_verified,
+            user_id=identity.user_id,
+        )
+    except UndoArchivedSpeakerError as exc:
+        raise HTTPException(
+            status_code=409, detail=str(exc), headers=_UNDO_ARCHIVED_SPEAKER_HEADERS
+        ) from exc
+    except (UndoDriftError, UndoExpiredError, ConflictingReplayError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except UndoError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    response = _labels_response(request, session, run)
     session.commit()
     return response
 

@@ -84,6 +84,14 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   line, the downloads print it whole and the note goes away.
 
 ### Fixed
+- **Joining a split line can be undone, and says which speaker it keeps**
+  (#880). **Join back into one line** now shows a note with **Undo** for five
+  minutes, like a split does. Undo splits the line again at the same word and
+  gives each piece back the speaker it had, and the verified mark if the join
+  removed it. When a piece had its own speaker, the note names the speaker the
+  joined line keeps and whose piece now reads as that speaker, so the change is
+  no longer silent. Undo is refused once the joined line's speaker, words or
+  clean-up marks change, or it is split again.
 - **Start reviewing opens the speaker menu again.** In the wide editor it
   moved to the first line with a voice that needs you but left that line's
   speaker menu shut: the click that opened the menu also counted as a click

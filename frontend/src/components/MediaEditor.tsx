@@ -76,7 +76,7 @@ import { NameVoiceForm } from "./NameVoiceForm";
 import { SpeakerAssignPopover } from "./SpeakerAssignPopover";
 import { SpeakerCombobox } from "./SpeakerCombobox";
 import { type LabelsResult, SpeakerRail } from "./SpeakerRail";
-import { UndoToast, UndoneNotice, joinNonce, undoneText, useUndoneNotice } from "./UndoToast";
+import { UndoToast, UndoneNotice, joinNonce, joinUndoText, undoneText, useUndoneNotice } from "./UndoToast";
 import { useNamingFlow } from "./NamingConfirm";
 import { findMergeCandidates, type MergeSuggestion } from "../lib/merge-candidates";
 import { MergeSuggestionToast } from "./MergeSuggestionToast";
@@ -1295,6 +1295,8 @@ export function MediaEditor({
     const lineId = cur.sourceSegmentId;
     const revision = cur.splitRevision;
     if (lineId == null || revision == null) return;
+    // The pieces as shown, to say which speakers the join drops (#880).
+    const pieces = segments.filter((seg) => seg.sourceSegmentId === lineId);
     busyRef.current = true;
     setBusy(true);
     setError(null);
@@ -1316,21 +1318,29 @@ export function MediaEditor({
       const index = lineIndex(result.segments, lineId);
       // A replayed join after a re-split leaves the line split: say so rather
       // than announce a join that did not happen.
-      const status = result.joined
-        ? "Joined back into one line."
-        : "This line was split again since, so it was not joined.";
       const after = index >= 0 ? result.segments[index] : undefined;
+      // A join that wrote something offers its undo (#880); the toast says it
+      // joined and which speaker the line kept, so no status repeats it.
+      const undo = result.joined && result.undo?.kind === "join"
+        ? { ...result.undo, summary: joinUndoText(pieces, after?.speaker) }
+        : null;
+      if (undo) setUndoInfo(undo);
+      const status = undo
+        ? null
+        : result.joined
+          ? "Joined back into one line."
+          : "This line was split again since, so it was not joined.";
       // The line-change reset clears the status, so hand it over only when the
       // line's text changes; otherwise that reset never runs and it would leak.
       if (after && after.text !== cur.text) lineStatusRef.current = status;
       onLabelsChanged(result, { keepUndo: true });
       if (index >= 0) setCursor(index);
-      if (!(after && after.text !== cur.text)) setAssignStatus(status);
+      if (!(after && after.text !== cur.text) && status) setAssignStatus(status);
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
-  }, [busyRef, setBusy, claimCsrf, postForm, runId, onLabelsChanged, refetchAfterUndoConflict, setCursor]);
+  }, [busyRef, setBusy, claimCsrf, postForm, runId, segments, onLabelsChanged, refetchAfterUndoConflict, setCursor]);
 
   // True when the line's speaker was written.
   const reassignSegment = useCallback(
@@ -2813,7 +2823,7 @@ export function MediaEditor({
       {naming.dialog}
       {undoInfo && writable && reviewToken && (
         <UndoToast
-          key={undoInfo.kind === "merge" ? undoInfo.mergeNonce : undoInfo.kind === "word-mark" ? undoInfo.markId : undoInfo.kind === "name" ? undoInfo.eventId : undoInfo.kind === "split" ? undoInfo.revision : undoInfo.decisionId}
+          key={undoInfo.kind === "merge" ? undoInfo.mergeNonce : undoInfo.kind === "word-mark" ? undoInfo.markId : undoInfo.kind === "name" ? undoInfo.eventId : undoInfo.kind === "split" ? undoInfo.revision : undoInfo.kind === "join" ? undoInfo.joinKey : undoInfo.decisionId}
           undo={undoInfo}
           runId={runId}
           reviewToken={reviewToken}
@@ -2843,7 +2853,8 @@ export function MediaEditor({
             const lineChanges = after !== undefined && after.text !== current?.text;
             // Same hand-over as joinLine: the line-change reset consumes it.
             if (lineChanges) lineStatusRef.current = status;
-            onLabelsChanged(data);
+            // Undoing a split offers no undo of that join in turn.
+            onLabelsChanged({ ...data, undo: undefined });
             if (index >= 0) setCursor(index);
             if (!lineChanges && status) setAssignStatus(status);
           }}

@@ -9,6 +9,7 @@ mark, the counter never counts pieces twice, a split nonce never re-cuts a joine
 line, and clean-up marks and highlights survive split and join unchanged.
 """
 
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -778,3 +779,255 @@ def test_split_retry_adopts_after_the_line_was_joined_and_corrected(
         data={"token": token, "word_index": 1, "nonce": "split-key-d"},
     )
     assert fresh.status_code == 409  # a corrected line still can't be split anew
+
+
+# --------------------------------------------------------------------------- #
+# undoing a join (issue #880)
+# --------------------------------------------------------------------------- #
+
+
+def _undo_join(
+    client: TestClient, run_id: uuid.UUID, token: str, undo: dict[str, Any],
+    *, csrf: bool = True,
+) -> Response:
+    data = {
+        "token": token,
+        "segment_id": undo["segmentId"],
+        "join_key": undo["joinKey"],
+        "revision": undo["revision"],
+        "restore_verified": "true" if undo["restoreVerified"] else "false",
+    }
+    if csrf:
+        data["csrf_token"] = mint_csrf_token(_CSRF_KEY, CSRF_CLAIM)
+    return client.post(f"/review/{run_id}/undo/join", data=data)
+
+
+def _without_revision(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    # A re-made cut is a new row, so the line's split revision is new by design.
+    return [{k: v for k, v in line.items() if k != "splitRevision"} for line in lines]
+
+
+def _split_assign_verify_join(
+    client: TestClient, run_id: uuid.UUID, seg_id: uuid.UUID, token: str, other: uuid.UUID,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Split at word 2, give the second piece its own speaker, verify, join.
+    Returns the lines before the join and the join's undo payload."""
+    _split(client, run_id, seg_id, token, 2)
+    _assign_piece(client, run_id, seg_id, token, other, 2, 4)
+    _verify(client, run_id, seg_id, token)
+    before = _lines(client, run_id)
+    resp = _join(client, run_id, seg_id, token, before[0]["splitRevision"])
+    assert resp.status_code == 200, resp.text
+    return before, resp.json()["undo"]
+
+
+def _ledger_counts(
+    session_factory: sessionmaker[Session], seg_id: uuid.UUID
+) -> tuple[int, int]:
+    with session_factory() as session:
+        cuts = session.execute(
+            select(func.count()).select_from(SegmentSplitBoundary).where(
+                SegmentSplitBoundary.parent_segment_id == seg_id
+            )
+        ).scalar_one()
+        rulings = session.execute(
+            select(func.count()).select_from(AdjudicationDecision).where(
+                AdjudicationDecision.transcript_segment_id == seg_id
+            )
+        ).scalar_one()
+    return cuts, rulings
+
+
+def test_join_undo_restores_pieces_piece_speakers_and_verified(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id, other = _seed(session_factory)
+    token = _claim(client, run_id)
+    before, undo = _split_assign_verify_join(client, run_id, seg_id, token, other)
+    assert [p["speaker"] for p in before] == ["S0", "Other Person"]
+    assert undo["kind"] == "join" and undo["segmentId"] == str(seg_id)
+    assert undo["joinKey"] == f"join:{before[0]['splitRevision']}"
+    assert undo["restoreVerified"] is True  # the join cleared the mark
+    resp = _undo_join(client, run_id, token, undo)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "labels" in body  # the label-states shape every undo returns
+    assert _without_revision(body["segments"]) == _without_revision(before)
+    assert body["segments"][1]["wordRangeSpeakerId"] == str(other)
+    assert body["progress"] == {"verified": 1, "total": 1}
+    # The joined cut stays as history; a new active cut takes its place, and
+    # the piece speaker comes back as an undo of the join's reset.
+    cuts = _cuts(session_factory, seg_id)
+    assert [(c.word_index, c.joined_at is None) for c in cuts] == [(2, False), (2, True)]
+    with session_factory() as session:
+        reset = session.execute(
+            select(AdjudicationDecision).where(
+                AdjudicationDecision.transcript_segment_id == seg_id,
+                AdjudicationDecision.decision == "inherit",
+            )
+        ).scalar_one()
+        restored = session.execute(
+            select(AdjudicationDecision).where(
+                AdjudicationDecision.idempotency_key == f"undo:{reset.id}"
+            )
+        ).scalar_one()
+    assert restored.decision == "assign" and restored.speaker_id == other
+    assert (restored.start_word_index, restored.end_word_index) == (2, 4)
+    # The restored line joins again like any split line.
+    again = _join(client, run_id, seg_id, token, body["segments"][0]["splitRevision"])
+    assert again.status_code == 200
+    assert [s["speaker"] for s in again.json()["segments"]] == ["S0"]
+
+
+def test_join_undo_without_piece_speakers_restores_the_split(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id, _ = _seed(session_factory)
+    token = _claim(client, run_id)
+    pieces = _split(client, run_id, seg_id, token, 2)["segments"]
+    undo = _join(client, run_id, seg_id, token, pieces[0]["splitRevision"]).json()["undo"]
+    assert undo["restoreVerified"] is False
+    body = _undo_join(client, run_id, token, undo).json()
+    assert _without_revision(body["segments"]) == _without_revision(pieces)
+
+
+def test_join_undo_replay_adopts_and_writes_nothing_more(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id, other = _seed(session_factory)
+    token = _claim(client, run_id)
+    _, undo = _split_assign_verify_join(client, run_id, seg_id, token, other)
+    first = _undo_join(client, run_id, token, undo)
+    counts = _ledger_counts(session_factory, seg_id)
+    replay = _undo_join(client, run_id, token, undo)
+    assert first.status_code == replay.status_code == 200
+    assert replay.json()["segments"] == first.json()["segments"]
+    assert _ledger_counts(session_factory, seg_id) == counts
+
+
+def test_join_replay_offers_no_second_undo(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id, _ = _seed(session_factory)
+    token = _claim(client, run_id)
+    revision = _split(client, run_id, seg_id, token, 2)["undo"]["revision"]
+    assert "undo" in _join(client, run_id, seg_id, token, revision).json()
+    assert "undo" not in _join(client, run_id, seg_id, token, revision).json()
+
+
+def test_join_undo_after_the_window_is_a_409_and_writes_nothing(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id, other = _seed(session_factory)
+    token = _claim(client, run_id)
+    _, undo = _split_assign_verify_join(client, run_id, seg_id, token, other)
+    app = client.app
+    app.state.settings = app.state.settings.model_copy(  # type: ignore[attr-defined]
+        update={"UNDO_GRACE_SECONDS": 1}
+    )
+    counts = _ledger_counts(session_factory, seg_id)
+    time.sleep(1.2)
+    resp = _undo_join(client, run_id, token, undo)
+    assert resp.status_code == 409
+    assert "grace window" in resp.json()["detail"]
+    assert _ledger_counts(session_factory, seg_id) == counts
+    assert [s["speaker"] for s in _lines(client, run_id)] == ["S0"]
+
+
+def test_join_undo_after_a_later_speaker_change_is_a_409(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id, other = _seed(session_factory)
+    token = _claim(client, run_id)
+    _, undo = _split_assign_verify_join(client, run_id, seg_id, token, other)
+    relabel = client.post(
+        f"/review/{run_id}/segments/{seg_id}/relabel",
+        data={"token": token, "nonce": uuid.uuid4().hex, "action": "assign",
+              "speaker_id": str(other)},
+        headers={"Accept": "application/json"},
+    )
+    assert relabel.status_code == 200, relabel.text
+    counts = _ledger_counts(session_factory, seg_id)
+    resp = _undo_join(client, run_id, token, undo)
+    assert resp.status_code == 409
+    assert "changed since" in resp.json()["detail"]
+    assert _ledger_counts(session_factory, seg_id) == counts
+    assert [s["speaker"] for s in _lines(client, run_id)] == ["Other Person"]
+
+
+def test_join_undo_after_a_resplit_is_a_409(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id, other = _seed(session_factory)
+    token = _claim(client, run_id)
+    _, undo = _split_assign_verify_join(client, run_id, seg_id, token, other)
+    _split(client, run_id, seg_id, token, 1)
+    resp = _undo_join(client, run_id, token, undo)
+    assert resp.status_code == 409
+    assert "split again" in resp.json()["detail"]
+    assert [p["text"] for p in _lines(client, run_id)] == ["Hello", "there big world"]
+
+
+def test_join_undo_after_a_text_edit_is_a_409(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id, other = _seed(session_factory)
+    token = _claim(client, run_id)
+    _, undo = _split_assign_verify_join(client, run_id, seg_id, token, other)
+    corrected = client.post(
+        f"/review/{run_id}/segments/{seg_id}/text", data={"token": token, "text": "Hi there"}
+    )
+    assert corrected.status_code == 200
+    resp = _undo_join(client, run_id, token, undo)
+    assert resp.status_code == 409
+    assert "edited" in resp.json()["detail"]
+    assert len(_lines(client, run_id)) == 1
+
+
+def test_join_undo_with_an_archived_piece_speaker_is_a_retryable_409(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    from voxint.speakers.roster import archive_speaker
+
+    run_id, seg_id, other = _seed(session_factory)
+    token = _claim(client, run_id)
+    _, undo = _split_assign_verify_join(client, run_id, seg_id, token, other)
+    with session_factory() as session:
+        archive_speaker(session, other)
+        session.commit()
+    counts = _ledger_counts(session_factory, seg_id)
+    resp = _undo_join(client, run_id, token, undo)
+    assert resp.status_code == 409
+    assert resp.headers["X-Voxint-Conflict"] == "archived-speaker"
+    assert "Other Person is archived" in resp.json()["detail"]
+    assert _ledger_counts(session_factory, seg_id) == counts
+
+
+def test_join_undo_for_another_line_is_refused(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id, other = _seed(session_factory)
+    with session_factory() as session:
+        second = TranscriptSegment(
+            pipeline_run_id=run_id, segment_index=1, start_seconds=2.0, end_seconds=4.0,
+            raw_text=_RAW, diarization_label="S0",
+            words=[{**w, "start": w["start"] + 2, "end": w["end"] + 2} for w in _WORDS],  # type: ignore[operator]
+        )
+        session.add(second)
+        session.commit()
+        second_id = second.id
+    token = _claim(client, run_id)
+    _, undo = _split_assign_verify_join(client, run_id, seg_id, token, other)
+    resp = _undo_join(client, run_id, token, {**undo, "segmentId": str(second_id)})
+    assert resp.status_code == 400
+
+
+def test_join_undo_requires_claim_and_csrf(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id, other = _seed(session_factory)
+    token = _claim(client, run_id)
+    _, undo = _split_assign_verify_join(client, run_id, seg_id, token, other)
+    assert _undo_join(client, run_id, token, undo, csrf=False).status_code in (403, 422)
+    assert _undo_join(client, run_id, str(uuid.uuid4()), undo).status_code == 409
+    assert len(_lines(client, run_id)) == 1

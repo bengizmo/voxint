@@ -1884,6 +1884,64 @@ describe("split lines (#833)", () => {
     await waitFor(() => expect(screen.queryByText("Line split.")).toBeNull());
     expect(player.cursorIndex).toBe(0);
   });
+
+  it("says which speaker a join keeps and offers to undo it (#880)", async () => {
+    const bobPiece = { ...pieces[1], speaker: "Bob", wordRangeSpeakerId: "bob" };
+    renderSplit([pieces[0], bobPiece, segments[1]]);
+    const expiresAt = new Date(Date.now() + 300_000).toISOString();
+    const undo = {
+      kind: "join", segmentId: "seg-0", joinKey: "join:rev-1", revision: "jrev-1",
+      restoreVerified: true, expiresAt,
+    };
+    respond({
+      segments: joined, progress: { verified: 0, total: 2 }, labels: defaultLabelStates,
+      joined: true, undo,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Join back into one line" }));
+    expect(
+      await screen.findByText("Joined the line. It keeps Alice; Bob's piece now reads as Alice."),
+    ).toBeTruthy();
+    // The toast says it, so no status repeats the join.
+    expect(screen.queryByText("Joined back into one line.")).toBeNull();
+    respond({
+      segments: [pieces[0], bobPiece, segments[1]], progress: { verified: 1, total: 2 },
+      labels: defaultLabelStates,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(apiFetch).mock.calls[1][0]).toBe("/review/run/undo/join");
+    const sent = new URLSearchParams(String(vi.mocked(apiFetch).mock.calls[1][1]?.body));
+    expect(sent.get("segment_id")).toBe("seg-0");
+    expect(sent.get("join_key")).toBe("join:rev-1");
+    expect(sent.get("revision")).toBe("jrev-1");
+    expect(sent.get("restore_verified")).toBe("true");
+    await waitFor(() => expect(screen.queryByText(/Joined the line/)).toBeNull());
+    expect(screen.getByRole("button", { name: "Join back into one line" })).toBeTruthy();
+  });
+
+  it("offers no undo of the join that undid a split", async () => {
+    renderSplit(segments);
+    const expiresAt = new Date(Date.now() + 300_000).toISOString();
+    respond({
+      segments: [pieces[0], pieces[1], segments[1]],
+      progress: { verified: 0, total: 2 },
+      undo: { kind: "split", segmentId: "seg-0", revision: "rev-1", expiresAt },
+    });
+    act(() => { player.onSplitAt?.("seg-0", 2); });
+    expect(await screen.findByText("Line split.")).toBeTruthy();
+    respond({
+      segments: joined, progress: { verified: 0, total: 2 }, labels: defaultLabelStates,
+      joined: true,
+      undo: {
+        kind: "join", segmentId: "seg-0", joinKey: "join:rev-1", revision: "jrev-1",
+        restoreVerified: false, expiresAt,
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(screen.queryByText("Line split.")).toBeNull());
+    expect(screen.queryByText("Joined the line.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
 });
 
 describe("split lines after review (#833)", () => {
