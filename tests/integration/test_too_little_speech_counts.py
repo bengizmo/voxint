@@ -252,6 +252,12 @@ def test_a_restart_that_makes_the_split_line_whole_reopens_it(
     [
         pytest.param({"enhanced_text": "\n Hey, Pearl saw it.\t "}, id="outer-whitespace"),
         pytest.param({"correction_trace": {"entries": []}}, id="no-rule-fired"),
+        # Delta review: Python's strip() trims every Unicode space; SQL must too.
+        pytest.param({"enhanced_text": "\u3000Hey, Pearl saw it.\u202f"}, id="unicode-space"),
+        # Delta review (Kimi): a trace without an entries array is no rule, not NULL.
+        pytest.param({"correction_trace": {}}, id="object-without-entries"),
+        pytest.param({"correction_trace": {"entries": "x"}}, id="non-array-entries"),
+        pytest.param({"correction_trace": []}, id="default-empty-list"),
     ],
 )
 def test_a_restart_that_keeps_the_line_splittable_does_not(

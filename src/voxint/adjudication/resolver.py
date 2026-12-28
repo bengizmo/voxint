@@ -35,7 +35,9 @@ from sqlalchemy import (
     Row,
     ScalarSelect,
     and_,
+    case,
     distinct,
+    false,
     func,
     literal,
     or_,
@@ -362,9 +364,10 @@ def _range_override_active(
     )
 
 
-# The whitespace Python's ``str.strip()`` trims in Latin-1 text, for
-# ``btrim`` (which trims only spaces by default).
-_STRIP_CHARS = " \t\n\r\x0b\x0c\x1c\x1d\x1e\x1f\x85\xa0"
+# Every character Python's ``str.strip()`` trims (``str.isspace()``), for
+# ``btrim``, which trims only spaces by default. The SQL and Python
+# splittability checks must agree on outer whitespace (#901).
+_STRIP_CHARS = "".join(chr(c) for c in range(0x110000) if chr(c).isspace())
 
 
 def _label_follows_a_line(
@@ -429,10 +432,21 @@ def _label_follows_a_line(
     )
     any_cut = cut_alias()
     entries = seg.correction_trace["entries"]
-    rule_fired = and_(
-        func.jsonb_typeof(seg.correction_trace) == "object",
-        func.jsonb_typeof(entries) == "array",
-        func.jsonb_array_length(entries) > 0,
+    # As ``trace_has_entries``: only an object whose ``entries`` is a non-empty
+    # array counts. CASE keeps ``jsonb_array_length`` off non-arrays (AND does
+    # not short-circuit in SQL) and coalesce turns a NULL trace into false.
+    rule_fired = func.coalesce(
+        case(
+            (
+                and_(
+                    func.jsonb_typeof(seg.correction_trace) == "object",
+                    func.jsonb_typeof(entries) == "array",
+                ),
+                func.jsonb_array_length(entries) > 0,
+            ),
+            else_=false(),
+        ),
+        false(),
     )
     reworded = and_(
         seg.enhanced_text.is_not(None),
@@ -537,9 +551,7 @@ def review_needed_label_exists(run_id: RunIdRef, gates: MatchingGates) -> Exists
     )
 
 
-def review_needed_label_count(
-    run_id: RunIdRef, gates: MatchingGates
-) -> ScalarSelect[int]:
+def review_needed_label_count(run_id: RunIdRef, gates: MatchingGates) -> ScalarSelect[int]:
     """Count of distinct turn-labels for ``run_id`` that need review."""
     return (
         select(func.count(distinct(DiarizationTurn.label)))
@@ -551,9 +563,7 @@ def review_needed_label_count(
     )
 
 
-def speaker_attributed_exists(
-    run_id: RunIdRef, speaker_ids: Collection[uuid.UUID]
-) -> Exists:
+def speaker_attributed_exists(run_id: RunIdRef, speaker_ids: Collection[uuid.UUID]) -> Exists:
     """EXISTS a turn label of ``run_id`` whose effective attribution is in the set.
 
     SQL mirror of ``label_states``' attribution branch, kept beside
@@ -580,9 +590,7 @@ def speaker_attributed_exists(
         .where(
             AdjudicationDecision.pipeline_run_id == run_id,
             AdjudicationDecision.diarization_label == DiarizationTurn.label,
-            AdjudicationDecision.decision.in_(
-                [Decision.ASSIGN.value, Decision.AUTO_ENROLL.value]
-            ),
+            AdjudicationDecision.decision.in_([Decision.ASSIGN.value, Decision.AUTO_ENROLL.value]),
             AdjudicationDecision.speaker_id.in_(ids),
             # LABEL scope only (issue #54 Phase B), enforced inside the helper:
             # speaker search stays a label-grain fact. Segment-scope overrides
@@ -717,9 +725,7 @@ def needs_ruling(state: LabelState, *, follows_a_line: bool) -> bool:
     )
 
 
-def labels_lines_follow(
-    session: Session, run_id: uuid.UUID, labels: Collection[str]
-) -> set[str]:
+def labels_lines_follow(session: Session, run_id: uuid.UUID, labels: Collection[str]) -> set[str]:
     """Which of ``labels`` a transcript line or split piece of the run shows as
     its voice.
 
@@ -788,9 +794,12 @@ def labels_lines_follow(
             continue
         segment_cuts = cuts.get(segment.id)
         pieces = derive_children(segment, segment_cuts) if segment_cuts else None
-        if pieces is None or len(pieces) < 2 or any(
-            (segment.id, piece.word_start, piece.word_end) not in overridden
-            for piece in pieces
+        if (
+            pieces is None
+            or len(pieces) < 2
+            or any(
+                (segment.id, piece.word_start, piece.word_end) not in overridden for piece in pieces
+            )
         ):
             followed.add(label)
     return followed
@@ -806,15 +815,11 @@ def labels_needing_ruling(
         session, run_id, [state.label for state in states if too_little_speech(state)]
     )
     return [
-        state
-        for state in states
-        if needs_ruling(state, follows_a_line=state.label in followed)
+        state for state in states if needs_ruling(state, follows_a_line=state.label in followed)
     ]
 
 
-def effective_decisions(
-    session: Session, run_id: uuid.UUID
-) -> dict[str, AdjudicationDecision]:
+def effective_decisions(session: Session, run_id: uuid.UUID) -> dict[str, AdjudicationDecision]:
     """Newest active LABEL-scope ledger row per label.
 
     REVOKE rows are compensating metadata rather than resolutions. A REVOKE and
@@ -854,9 +859,7 @@ def effective_decisions(
     return effective
 
 
-def review_states(
-    session: Session, run_id: uuid.UUID
-) -> dict[uuid.UUID, SegmentReviewState]:
+def review_states(session: Session, run_id: uuid.UUID) -> dict[uuid.UUID, SegmentReviewState]:
     """Per-segment operator review state (verified mark + corrected text) for a
     run, keyed by ``transcript_segment_id``. One indexed batch load (no N+1) —
     the overlay the transcript resolver folds over segments (issues #53/#58),
@@ -884,9 +887,7 @@ class SegmentOverride:
     decision: AdjudicationDecision
 
 
-def segment_states(
-    session: Session, run_id: uuid.UUID
-) -> dict[uuid.UUID, SegmentOverride]:
+def segment_states(session: Session, run_id: uuid.UUID) -> dict[uuid.UUID, SegmentOverride]:
     """Active per-segment overrides for a run, keyed by ``transcript_segment_id``.
 
     One indexed batch load (no N+1). Newest segment-scope row wins per segment;
@@ -924,9 +925,7 @@ def segment_states(
 WordRangeKey: TypeAlias = "tuple[uuid.UUID, int, int]"
 
 
-def word_range_states(
-    session: Session, run_id: uuid.UUID
-) -> dict[WordRangeKey, SegmentOverride]:
+def word_range_states(session: Session, run_id: uuid.UUID) -> dict[WordRangeKey, SegmentOverride]:
     """Active per-word-range overrides for a run, keyed by ``(segment_id, start,
     end)`` (issue #59 slice 3 — sub-segment reassignment).
 
@@ -1073,23 +1072,17 @@ def label_states(
         p.diarization_label: p for p in proposals if p.method == AssignmentMethod.COSINE.value
     }
     hint_by_label = {
-        p.diarization_label: p
-        for p in proposals
-        if p.method == AssignmentMethod.LLM_HINT.value
+        p.diarization_label: p for p in proposals if p.method == AssignmentMethod.LLM_HINT.value
     }
     decisions = effective_decisions(session, run_id)
 
     # Match evidence (#114): one row per label with the full matcher decision.
     mc_rows = (
-        session.execute(
-            select(MatchCandidate).where(MatchCandidate.pipeline_run_id == run_id)
-        )
+        session.execute(select(MatchCandidate).where(MatchCandidate.pipeline_run_id == run_id))
         .scalars()
         .all()
     )
-    mc_by_label: dict[str, MatchCandidate] = {
-        mc.diarization_label: mc for mc in mc_rows
-    }
+    mc_by_label: dict[str, MatchCandidate] = {mc.diarization_label: mc for mc in mc_rows}
 
     # Merged speakers canonicalize at read time: an old ledger assign(B) renders
     # as B's merge target. The ledger row itself (effective_decision) stays the
@@ -1107,8 +1100,15 @@ def label_states(
     speaker_ids.discard(None)
     names, active_ids = _speaker_directory(session, speaker_ids)
     return _build_label_states(
-        turn_stats, cosine_by_label, hint_by_label, decisions, mc_by_label,
-        tombstones, names, active_ids, gates,
+        turn_stats,
+        cosine_by_label,
+        hint_by_label,
+        decisions,
+        mc_by_label,
+        tombstones,
+        names,
+        active_ids,
+        gates,
     )
 
 
@@ -1238,9 +1238,7 @@ def _build_label_states(
                 speaker_id=speaker_id,
                 speaker_name=names.get(speaker_id) if speaker_id else None,
                 cosine_speaker_id=cosine_speaker_id,
-                cosine_speaker_name=(
-                    names.get(cosine_speaker_id) if cosine_speaker_id else None
-                ),
+                cosine_speaker_name=(names.get(cosine_speaker_id) if cosine_speaker_id else None),
                 cosine_confidence=cosine.confidence if cosine else None,
                 cosine_grounded=bool(cosine.grounded) if cosine else False,
                 llm_hint_name=hint.proposed_name if hint else None,
@@ -1271,19 +1269,23 @@ def effective_decisions_for_runs(
     then the newest row per label wins."""
     if not run_ids:
         return {}
-    rows = session.execute(
-        select(AdjudicationDecision)
-        .where(
-            AdjudicationDecision.pipeline_run_id.in_(list(run_ids)),
-            AdjudicationDecision.transcript_segment_id.is_(None),
+    rows = (
+        session.execute(
+            select(AdjudicationDecision)
+            .where(
+                AdjudicationDecision.pipeline_run_id.in_(list(run_ids)),
+                AdjudicationDecision.transcript_segment_id.is_(None),
+            )
+            .order_by(
+                AdjudicationDecision.pipeline_run_id,
+                AdjudicationDecision.diarization_label,
+                AdjudicationDecision.created_at.desc(),
+                AdjudicationDecision.id.desc(),
+            )
         )
-        .order_by(
-            AdjudicationDecision.pipeline_run_id,
-            AdjudicationDecision.diarization_label,
-            AdjudicationDecision.created_at.desc(),
-            AdjudicationDecision.id.desc(),
-        )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     # A REVOKE always has label scope (DB CHECK), so every one is loaded here.
     revoked = {
         (row.pipeline_run_id, row.voids_decision_id)
@@ -1324,9 +1326,7 @@ def label_states_for_runs(
     for run_id, label, turns, seconds in turn_rows:
         turn_stats.setdefault(run_id, []).append((label, turns, seconds))
     proposals = (
-        session.execute(
-            select(SpeakerAssignment).where(SpeakerAssignment.pipeline_run_id.in_(ids))
-        )
+        session.execute(select(SpeakerAssignment).where(SpeakerAssignment.pipeline_run_id.in_(ids)))
         .scalars()
         .all()
     )
@@ -1339,9 +1339,7 @@ def label_states_for_runs(
             hints.setdefault(p.pipeline_run_id, {})[p.diarization_label] = p
     decisions = effective_decisions_for_runs(session, ids)
     mc_rows = (
-        session.execute(
-            select(MatchCandidate).where(MatchCandidate.pipeline_run_id.in_(ids))
-        )
+        session.execute(select(MatchCandidate).where(MatchCandidate.pipeline_run_id.in_(ids)))
         .scalars()
         .all()
     )
@@ -1503,9 +1501,7 @@ def adjudication_queue(
     now = datetime.now(tz=UTC)
     runs = session.execute(
         select(PipelineRun)
-        .options(
-            joinedload(PipelineRun.media_item).joinedload(MediaItem.source_metadata)
-        )
+        .options(joinedload(PipelineRun.media_item).joinedload(MediaItem.source_metadata))
         # The shared review rule (UX audit B1): only each media item's current
         # run (newest completed, non-archived) counts, and only for media in
         # the library (not trashed, purged or benchmark). A superseded re-run
@@ -1525,9 +1521,7 @@ def adjudication_queue(
         open_count = len(labels_needing_ruling(session, run.id, states))
         if open_count == 0:
             continue
-        claim_live = (
-            run.review_claim_expires_at is not None and run.review_claim_expires_at > now
-        )
+        claim_live = run.review_claim_expires_at is not None and run.review_claim_expires_at > now
         metadata: MediaSourceMetadata | None = run.media_item.source_metadata
         entries.append(
             QueueEntry(
