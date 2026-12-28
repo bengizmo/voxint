@@ -1,0 +1,15 @@
+{#- One degraded-service banner (#893): Runs, Home, the Media upload panel and
+   the editor's run-progress card all render the same record from
+   routers/jobs.py, so every page says the same thing about a down service.
+   Callers set `outage`; `outage_role` defaults to "alert" (the polled progress
+   card passes none, so a screen reader does not re-announce it every poll). -#}
+<div class="degraded-banner"{% if outage_role is not defined %} role="alert"{% elif outage_role %} role="{{ outage_role }}"{% endif %} data-degraded="{{ outage.name }}">
+  <div class="db-text">
+    <strong>{{ outage.consequence }}</strong> {{ outage.detail }}
+    {%- if not shell.can_open_settings %} Ask an admin to check {{ outage.admin_place }}.{% endif %}
+  </div>
+  {# Settings is admin-only; other roles get the "ask an admin" line instead. #}
+  {% if shell.can_open_settings %}
+  <a class="cb-btn cb-btn-secondary" href="{{ outage.action_url }}">{{ outage.action_label }}</a>
+  {% endif %}
+</div>

@@ -33,8 +33,8 @@ use the new name.</p>
 <p>Summaries and topic lists already made for {{ plan.asset_runs }} of these
 recordings will be marked out of date.</p>
 {% endif %}
-<p class="oc-muted text-sm">Activity notes and saved quotes keep the old name: they
-record what was shown at the time.</p>
+<p class="oc-muted text-sm">Activity notes keep the old name: they record what was shown
+at the time. Saved quotes show the new name.</p>
 <form method="post" action="/speakers/{{ speaker.id }}/rename{% if return_profile %}?return=profile{% endif %}" class="card-actions">
   <input type="hidden" name="nonce" value="{{ nonce }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_rename }}">

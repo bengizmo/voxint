@@ -17,7 +17,7 @@ from httpx import Response
 from sqlalchemy import update
 from sqlalchemy.orm import Session, sessionmaker
 
-from tests.integration.conftest import seed_onboarded
+from tests.integration.conftest import ModelServices, seed_onboarded
 from voxint.api.app import create_app
 from voxint.config import Settings
 from voxint.db.models import MediaItem, PipelineRun, RunStatus, Stage, StageRun, StageStatus
@@ -156,7 +156,7 @@ def _fragment(
     )
 
 
-def test_fragment_queued_waits_for_worker_and_polls(
+def test_fragment_queued_waits_to_start_and_polls(
     session_factory: sessionmaker[Session],
 ) -> None:
     media_id, run_id = _seed(session_factory, status=RunStatus.QUEUED)
@@ -164,7 +164,7 @@ def test_fragment_queued_waits_for_worker_and_polls(
     assert resp.status_code == 200
     assert "HX-Refresh" not in resp.headers
     body = resp.text
-    assert "Waiting for the worker to start" in body
+    assert "Waiting for <a href=\"/runs/" in body and "to start." in body
     assert f'href="/runs/{run_id}"' in body
     assert f'hx-get="/media/{media_id}/editor/progress?run={run_id}&amp;seen=queued"' in body
     assert 'hx-trigger="every 3s"' in body
@@ -312,7 +312,7 @@ def test_editor_renders_stepper_for_a_selected_queued_run(
     )
     assert resp.status_code == 200
     assert 'id="run-progress"' in resp.text
-    assert "Waiting for the worker to start" in resp.text
+    assert "Waiting for <a href=\"/runs/" in resp.text and "to start." in resp.text
 
 
 def test_editor_renders_the_editor_for_a_completed_run(
@@ -347,7 +347,7 @@ def test_fragment_failed_then_requeued_refreshes_back_to_the_stepper(
     resp = _fragment(client, media_id, run_id, seen="failed")
     assert resp.headers["HX-Refresh"] == "true"
     body = _editor(client, media_id)
-    assert "Waiting for the worker to start the next step: Transcribing." in body
+    assert "Waiting to start the next step: Transcribing." in body
     assert 'hx-trigger="every 3s"' in body
 
 
@@ -393,7 +393,7 @@ def test_selection_newer_live_run_beats_an_older_failed_one(
     live = _add_run(session_factory, media_id, status=RunStatus.QUEUED, age=30)
     body = _editor(_app(session_factory), media_id)
     assert _polled_run(body, media_id) == str(live)
-    assert "Waiting for the worker to start" in body
+    assert "Waiting for <a href=\"/runs/" in body and "to start." in body
 
 
 def test_selection_older_live_run_beats_a_newer_failed_one(
@@ -512,3 +512,62 @@ def test_run_card_uses_the_lay_stage_label_beside_the_stepper(
     body = _editor(_app(session_factory), media_id, f"?run={run_id}")
     assert '<span class="muted text-sm">Separating voices</span>' in body
     assert "diarize_embed" not in body
+
+
+# ---- a model service the run still needs is down (#893) ---------------------------
+
+
+def test_queued_run_with_the_transcriber_down_says_it_will_stop(
+    session_factory: sessionmaker[Session], model_services: ModelServices
+) -> None:
+    model_services.down = {"transcription"}
+    media_id, run_id = _seed(session_factory, status=RunStatus.QUEUED)
+    client = _app(session_factory)
+    for body in (_fragment(client, media_id, run_id).text, _editor(client, media_id)):
+        assert "<strong>Transcription is paused.</strong>" in body
+        assert (
+            "The transcription service is not ready. Runs retry for a few minutes,"
+            " then stop before they are transcribed. Try them again once it is back."
+        ) in body
+        assert 'href="/settings/status">View system status</a>' in body
+        # The polled card must not re-announce the banner every few seconds.
+        card = body.split('id="run-progress"', 1)[1]
+        assert 'data-degraded="transcription"' in card
+        assert 'role="alert" data-degraded' not in card
+        assert "while models load" not in body
+        assert "worker" not in card.split("</section>", 1)[0]
+
+
+def test_run_past_transcription_is_not_warned_about_the_transcriber(
+    session_factory: sessionmaker[Session], model_services: ModelServices
+) -> None:
+    model_services.down = {"transcription"}
+    media_id, run_id = _seed(
+        session_factory,
+        status=RunStatus.RUNNING,
+        current_stage=Stage.DIARIZE_EMBED,
+        stages=((Stage.DIARIZE_EMBED, StageStatus.RUNNING, 5),),
+    )
+    body = _fragment(_app(session_factory), media_id, run_id).text
+    assert "data-degraded" not in body
+    assert "while models load" in body
+
+    model_services.down = {"transcription", "speaker embedding"}
+    body = _fragment(_app(session_factory), media_id, run_id).text
+    assert "<strong>Speaker matching is paused.</strong>" in body
+    assert "The speaker matching service is not ready." in body
+    assert "transcription service" not in body
+
+
+def test_settled_run_shows_no_service_warning(
+    session_factory: sessionmaker[Session], model_services: ModelServices
+) -> None:
+    model_services.down = {"transcription", "diarization", "speaker embedding"}
+    media_id, run_id = _seed(
+        session_factory,
+        status=RunStatus.FAILED,
+        current_stage=Stage.TRANSCRIBE,
+        stages=((Stage.TRANSCRIBE, StageStatus.FAILED, 30),),
+        error="interrupted: lease expired",
+    )
+    assert "data-degraded" not in _fragment(_app(session_factory), media_id, run_id).text

@@ -7,6 +7,7 @@ they are skipped when it is absent. The database is wiped per test.
 import os
 import re
 from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
@@ -16,10 +17,54 @@ from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
+from voxint.api.resource_status import ResourceSnapshot, ServiceResourceView
 from voxint.app_settings import complete_onboarding
 from voxint.db.models import Base
 
 TEST_DB_URL = os.environ.get("VOXINT_TEST_DATABASE_URL")
+
+
+@dataclass
+class ModelServices:
+    """Which model services the Home, Media and editor pages see as down."""
+
+    down: set[str] = field(default_factory=set)
+
+    def snapshot(self) -> ResourceSnapshot:
+        return ResourceSnapshot(
+            gpus=(),
+            services=tuple(
+                ServiceResourceView(
+                    name=name,
+                    up=name not in self.down,
+                    device=None,
+                    telemetry_available=False,
+                    gpu_uuid=None,
+                    admission=None,
+                    cpu=None,
+                )
+                for name in ("transcription", "diarization", "speaker embedding")
+            ),
+            collected_age_seconds=0.0,
+        )
+
+
+@pytest.fixture(autouse=True)
+def model_services(monkeypatch: pytest.MonkeyPatch) -> ModelServices:
+    """Feed the service-outage banner (#893) a fixed snapshot.
+
+    Without this the Home, Media and editor pages would probe the default
+    service URLs on a cache miss, so a test's result would hang on what is
+    listening on the test host. All services start up; a test marks some down
+    with ``model_services.down = {...}``. The Runs page reads its snapshot
+    through its own import and keeps its cache-priming tests.
+    """
+    services = ModelServices()
+    monkeypatch.setattr(
+        "voxint.api.routers.jobs.collect_resource_status_or_empty",
+        lambda settings: services.snapshot(),
+    )
+    return services
 
 
 @pytest.fixture(autouse=True)

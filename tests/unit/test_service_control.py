@@ -15,6 +15,7 @@ from voxint.api.csrf import CSRF_SERVICE_CONTROL, mint_csrf_token
 from voxint.api.routers import deps
 from voxint.api.routers import settings as routes
 from voxint.api.service_control import (
+    MANUAL_RESTART_HINT,
     SERVICE_KEYS,
     SERVICES,
     ControlOutcome,
@@ -71,6 +72,41 @@ def test_noop_controller() -> None:
                     f"launchctl bootout gui/$(id -u)/{service.launchd_label}"
                 )
         assert controller.terminal_hint("invalid_key") is None
+
+
+def test_noop_controller_names_no_command_for_an_unknown_install() -> None:
+    """#893: guessing `docker compose` misled a non-Docker install."""
+    for kind in ("unknown", "something-else"):
+        controller = NoopController("disabled", install_kind=kind)
+        for key in SERVICES:
+            for action in ("restart", "start", "stop"):
+                assert controller.terminal_hint(key, action) is None
+
+
+def test_unknown_install_rows_carry_the_plain_restart_hint() -> None:
+    rows = routes._build_components(
+        [
+            {"name": name, "state": "not_ready", "detail": "unreachable", "remediation": ""}
+            for name in ("transcription", "diarization", "speaker embedding")
+        ],
+        NoopController("disabled"),
+    )
+    for row in rows:
+        if row["is_model_service"]:
+            assert row["terminal_hint"] is None
+            assert row["manual_hint"] == MANUAL_RESTART_HINT
+        else:
+            assert row.get("manual_hint") is None
+    docker_rows = routes._build_components(
+        [{"name": "transcription", "state": "ready", "detail": "ready", "remediation": ""}],
+        NoopController("disabled", install_kind="docker"),
+    )
+    (transcriber,) = [row for row in docker_rows if row["is_model_service"]]
+    assert transcriber["manual_hint"] is None
+    html = routes.templates.env.get_template("settings/_service_row.html").render(
+        c=transcriber | {"manual_hint": MANUAL_RESTART_HINT, "terminal_hint": None}
+    )
+    assert MANUAL_RESTART_HINT in html and "cr-hint" not in html
 
 
 @pytest.fixture
