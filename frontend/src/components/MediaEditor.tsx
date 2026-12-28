@@ -1339,11 +1339,14 @@ export function MediaEditor({
       onLabelsChanged(result, { keepUndo: true });
       if (index >= 0) setCursor(index);
       if (!(after && after.text !== cur.text) && status) setAssignStatus(status);
+      // The Join button is gone with the pieces: keep a keyboard user on the
+      // line rather than at the top of the page (#880 browser lane).
+      refocusIfLost();
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
-  }, [busyRef, setBusy, claimCsrf, postForm, runId, segments, onLabelsChanged, refetchAfterUndoConflict, setCursor]);
+  }, [busyRef, setBusy, claimCsrf, postForm, runId, segments, onLabelsChanged, refetchAfterUndoConflict, setCursor, refocusIfLost]);
 
   // True when the line's speaker was written.
   const reassignSegment = useCallback(
@@ -2863,6 +2866,8 @@ export function MediaEditor({
               onLabelsChanged(data);
               if (index >= 0) setCursor(index);
               if (!lineChanges) setAssignStatus(status);
+              // The toast's Undo is gone: back to the line (#880 browser lane).
+              refocusIfLost();
               return;
             }
             if (undoInfo.kind !== "split") {

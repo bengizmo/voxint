@@ -1917,12 +1917,17 @@ describe("split lines (#833)", () => {
       segments: joined, progress: { verified: 0, total: 2 }, labels: defaultLabelStates,
       joined: true, undo,
     });
+    player.focusCursorRow.mockClear();
     fireEvent.click(screen.getByRole("button", { name: "Join back into one line" }));
     expect(
       await screen.findByText("Joined the line. It keeps Alice; Bob's piece now reads as Alice."),
     ).toBeTruthy();
     // The toast says it, so no status repeats the join.
     expect(screen.queryByText("Joined back into one line.")).toBeNull();
+    // The Join button went with the pieces: focus goes back to the line, not
+    // the top of the page (#880 browser lane).
+    await waitFor(() => expect(player.focusCursorRow).toHaveBeenCalled());
+    player.focusCursorRow.mockClear();
     respond({
       segments: [pieces[0], bobPiece, segments[1]], progress: { verified: 1, total: 2 },
       labels: defaultLabelStates,
@@ -1937,6 +1942,7 @@ describe("split lines (#833)", () => {
     expect(sent.get("restore_verified")).toBe("true");
     await waitFor(() => expect(screen.queryByText(/Joined the line/)).toBeNull());
     expect(screen.getByRole("button", { name: "Join back into one line" })).toBeTruthy();
+    await waitFor(() => expect(player.focusCursorRow).toHaveBeenCalled());
   });
 
   it("keeps the cursor on its line and says the line was split again (#880 L5)", async () => {
