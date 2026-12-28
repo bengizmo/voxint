@@ -6,6 +6,8 @@ import csv
 import dataclasses
 import io
 import math
+import re
+import unicodedata
 import uuid
 from collections.abc import Callable
 from datetime import date
@@ -34,6 +36,7 @@ from voxint.api.routers.deps import (
     require_onboarded,
     templates,
 )
+from voxint.api.saved_quotes import csv_safe, savable_runs
 from voxint.api.semantic_layout import semantic_layout
 from voxint.api.similar_query import similar_passages
 from voxint.db.models import Project, Speaker
@@ -42,6 +45,20 @@ explore_router = APIRouter(dependencies=[Depends(require_onboarded)])
 router = explore_router
 
 _PAGE_SIZE = 50
+
+# The Explore CSV is named after its search (#893): "voxint-explore-the-budget.csv".
+_CSV_STEM = "voxint-explore"
+_SLUG_MAX = 60
+_NOT_SLUG = re.compile(r"[^a-z0-9]+")
+
+
+def _csv_filename(query: str) -> str:
+    """The download name for a search's CSV: the query as an ASCII slug, or
+    the plain stem when nothing of it survives (an empty or non-Latin query)."""
+    ascii_text = unicodedata.normalize("NFKD", query).encode("ascii", "ignore").decode()
+    slug = _NOT_SLUG.sub("-", ascii_text.lower()).strip("-")
+    slug = slug[:_SLUG_MAX].rstrip("-")
+    return f"{_CSV_STEM}-{slug}.csv" if slug else f"{_CSV_STEM}.csv"
 
 
 def _filters(
@@ -65,7 +82,7 @@ def _filters(
     )
 
 
-def _row_to_dict(row: KWICRow) -> dict[str, Any]:
+def _row_to_dict(row: KWICRow, savable: frozenset[uuid.UUID]) -> dict[str, Any]:
     return {
         "left_context": row.left_context,
         "hit": row.hit,
@@ -79,6 +96,9 @@ def _row_to_dict(row: KWICRow) -> dict[str, Any]:
         "start_seconds": row.start_seconds,
         "confidence": row.confidence,
         "suspect": row.suspect,
+        # saved_quotes.savable_runs: projects on, recording in a project
+        # that is not archived (#893).
+        "can_save_quote": row.run_id in savable,
     }
 
 
@@ -150,8 +170,15 @@ def explore(
     )
     stats = corpus_stats(session, project_id)
     ts = term_stats(session, project_id)
+    # Saving files a quote under its recording's project, so only hits that
+    # saved_quotes.savable_runs allows offer it (#893).
+    savable = savable_runs(
+        session,
+        (r.run_id for r in results.rows),
+        projects_enabled=request.app.state.settings.console_projects_enabled,
+    )
     explore_props = {
-        "rows": [_row_to_dict(r) for r in results.rows],
+        "rows": [_row_to_dict(r, savable) for r in results.rows],
         "total": results.total,
         "query": results.query,
         "page": page,
@@ -167,8 +194,11 @@ def explore(
         },
         "termStats": ts.terms[:200],
         "tagStats": [dataclasses.asdict(t) for t in tag_stats(session, project_id)],
-        "csrfQuoteSave": mint_csrf_token(
-            request.app.state.csrf_secret, CSRF_QUOTE_SAVE,
+        # Minted only when some hit on the page can be saved (#893).
+        "csrfQuoteSave": (
+            mint_csrf_token(request.app.state.csrf_secret, CSRF_QUOTE_SAVE)
+            if savable
+            else None
         ),
     }
     context = {
@@ -218,11 +248,6 @@ def explore_csv(
         confidence=confidence,
         suspect=suspect,
     )
-    def _csv_safe(value: str) -> str:
-        if value and value[0] in ("=", "+", "-", "@"):
-            return "'" + value
-        return value
-
     results = kwic_search(session, filters, limit=500, offset=0)
     output = io.StringIO(newline="")
     writer = csv.writer(output)
@@ -243,19 +268,19 @@ def explore_csv(
     for row in results.rows:
         writer.writerow(
             (
-                _csv_safe(row.left_context),
-                _csv_safe(row.hit),
-                _csv_safe(row.right_context),
-                _csv_safe(row.speaker_name or ""),
+                csv_safe(row.left_context),
+                csv_safe(row.hit),
+                csv_safe(row.right_context),
+                csv_safe(row.speaker_name or ""),
                 row.run_id,
-                _csv_safe(row.media_title),
+                csv_safe(row.media_title),
                 row.start_seconds,
                 "" if row.confidence is None else f"{row.confidence:.3f}",
-                row.suspect,
-                _csv_safe(row.speaker_list_name or ""),
+                "true" if row.suspect else "false",
+                csv_safe(row.speaker_list_name or ""),
             )
         )
-    headers = {"Content-Disposition": 'attachment; filename="voxint-explore.csv"'}
+    headers = {"Content-Disposition": f'attachment; filename="{_csv_filename(q)}"'}
     return StreamingResponse(
         iter((output.getvalue(),)),
         media_type="text/csv",

@@ -151,8 +151,8 @@ class TestResolutionStates:
             session.commit()
 
             by_index = _speakers_by_index(session, run_id)
-            assert by_index[0] == "(excluded) S0"
-            assert by_index[1] == "Unknown (S1)"
+            assert by_index[0] == "S0 (not a person)"
+            assert by_index[1] == "S1 (can't tell)"
             assert by_index[2] == "S2"  # no evidence → raw label
 
     def test_orphan_label_without_turn_falls_back_to_raw(

@@ -482,7 +482,7 @@ def test_decision_correction_and_stale_token(
         headers={"HX-Request": "true"},
     )
     assert unknown.status_code == 200
-    assert "Unknown (S1)" in client.get(f"/review/{run_id}/export.txt").text
+    assert "S1 (can't tell)" in client.get(f"/review/{run_id}/export.txt").text
 
     # A rotated claim kills the old token: 409, and no ledger row is written.
     fresh = claim_token(client, run_id)

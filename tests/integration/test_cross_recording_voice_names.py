@@ -875,8 +875,8 @@ def test_excluded_unknown_and_unlabelled_lines_read_as_the_transcript_does(
         shown = {r.right_context.split()[-1]: (r.speaker_name, r.speaker_list_name) for r in rows}
         assert shown == {
             "speaker_00": ("Ada Roster", "Ada Roster"),
-            "speaker_01": ("(excluded) Voice 2", None),
-            "speaker_02": ("Unknown (Voice 3)", None),
+            "speaker_01": ("Voice 2 (not a person)", None),
+            "speaker_02": ("Voice 3 (can't tell)", None),
             "nolabel": ("(no speaker)", None),
         }
         assert {tail: name for tail, (name, _) in shown.items()} == transcript

@@ -420,9 +420,9 @@ def test_label_rulings_and_canonical_grouping() -> None:
     )
     assert [t.speaker for t in result] == [
         "Alex",
-        "(excluded) Voice 2",
+        "Voice 2 (not a person)",
         "Alex",
-        "Unknown (Voice 3)",
+        "Voice 3 (can't tell)",
         "Alex",
     ]
     states[B] = replace(states[A], label=B, speaker_name="Sam")

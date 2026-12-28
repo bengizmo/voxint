@@ -39,6 +39,27 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   [Back up and restore](docs/operations.md#back-up-and-restore).
 
 ### Changed
+- **A voice you rule Not a person or Can't tell reads in the same words as its
+  buttons** (#893). Its lines, the screen reader announcement, Explore, both
+  CSV files and every download used to call it "(excluded) Voice 3" or
+  "Unknown (Voice 3)". They now say "Voice 3 (not a person)" and
+  "Voice 3 (can't tell)". This changes the speaker names inside downloads
+  made from now on, so compare old and new files with that in mind. Summaries
+  and topic lists already made for recordings with such a voice show as out of
+  date until you make them again, and search results keep the old wording
+  until you run `voxint embed backfill`.
+- **Explore offers Save to quote board only where saving can work** (#893).
+  A saved quote goes on its recording's project board, and projects are not
+  switched on in a default install, so the save button failed on every hit
+  with "This recording is not assigned to a project." The Save column now
+  appears only when projects are on, and only hits from a recording in a
+  project have a save button.
+- **The Explore CSV is named after the search, and `suspect` reads `true` or
+  `false`** (#893). A search for "the budget" downloads as
+  `voxint-explore-the-budget.csv` instead of always `voxint-explore.csv`; a
+  search with no letters or digits Voxint can use in a file name keeps the
+  old name. The `suspect` column said `True` and `False`. Column names are
+  unchanged.
 
 - **Plainer words for speakers, the tour, restarts and transcript versions**
   (#893). Home's **Speakers identified** tile is now **Speakers added**: it
@@ -87,8 +108,8 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   say Voice 6, and add that it is saved as "Voice 1": in Explore when you hover
   the name (as text on a phone), on the quote board beside it. A voice with no
   name yet now shows its "Voice N" in results instead of no name. A line with no
-  speaker reads as it does in the transcript, such as "(excluded) Voice 3",
-  "Unknown (Voice 2)" or "(no speaker)", and a voice matched automatically
+  speaker reads as it does in the transcript, such as "Voice 3 (not a person)",
+  "Voice 2 (can't tell)" or "(no speaker)", and a voice matched automatically
   shows its name. Saved quotes
   now show the voice's current name, so a rename made after you saved a quote
   shows on the board and in its CSV. Your speakers list and the Speakers page

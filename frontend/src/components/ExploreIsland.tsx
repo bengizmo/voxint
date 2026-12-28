@@ -28,6 +28,10 @@ export interface KWICRow {
   start_seconds: number;
   confidence: number | null;
   suspect: boolean;
+  // Whether this hit can go on a quote board: projects are on and its
+  // recording is in one (#893). The save goes to that project, so a hit from
+  // a recording outside any project offers no save at all.
+  can_save_quote?: boolean;
 }
 
 export interface ExploreIslandProps {
@@ -52,7 +56,8 @@ export interface ExploreIslandProps {
   };
   termStats?: TermDatum[];
   tagStats?: TagStat[];
-  csrfQuoteSave?: string;
+  // Sent only when some hit on the page can be saved (#893).
+  csrfQuoteSave?: string | null;
 }
 
 export interface TagStat {
@@ -340,7 +345,7 @@ export function ExploreIsland({
   const handleSaved = useCallback((key: string) => {
     setSavedSet((prev) => new Set(prev).add(key));
   }, []);
-  const showSave = !!csrfQuoteSave && !!query;
+  const showSave = !!csrfQuoteSave && !!query && rows.some((row) => row.can_save_quote);
   // KWIC emits one row per segment (one ts_headline per matching segment),
   // so the row key is unique per render; the fetch cache is per segment and
   // lives for the page.
@@ -531,13 +536,15 @@ export function ExploreIsland({
                       </td>
                       {showSave ? (
                         <td className="px-1 py-1 text-center">
-                          <SaveButton
-                            row={row}
-                            query={query}
-                            csrfToken={csrfQuoteSave!}
-                            savedSet={savedSet}
-                            onSaved={handleSaved}
-                          />
+                          {row.can_save_quote ? (
+                            <SaveButton
+                              row={row}
+                              query={query}
+                              csrfToken={csrfQuoteSave!}
+                              savedSet={savedSet}
+                              onSaved={handleSaved}
+                            />
+                          ) : null}
                         </td>
                       ) : null}
                     </tr>

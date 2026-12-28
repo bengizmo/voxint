@@ -139,7 +139,7 @@ class SegmentSource:
 
     ``speaker`` is the *attributed* name resolved via
     :func:`voxint.adjudication.transcript.display_name` (a resolved identity, an
-    ``(excluded)``/``Unknown`` annotation, or the raw diarization label when
+    ``(not a person)``/``(can't tell)`` annotation, or the raw diarization label when
     nothing resolves), then passed through :func:`sanitize_speaker` so the
     ``: [ ]`` delimiters and control/format characters cannot blur or forge a
     field in the line-oriented ``[i] speaker: text`` prompt. It matches the

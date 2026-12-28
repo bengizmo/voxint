@@ -14,6 +14,7 @@ const props: ExploreIslandProps = {
     left_context: "and then", hit: "um", right_context: "we went", speaker_name: "Ada",
     speaker_id: "s1", run_id: "run", media_title: "interview-with-a-long-name.wav",
     segment_id: "seg", start_seconds: 12, confidence: null, suspect: false,
+    can_save_quote: true,
   }],
   total: 1, query: "um", page: 1, pageSize: 50,
   stats: { total_segments: 30, total_runs: 2, total_speakers: 3, total_hours: 1 },
@@ -66,6 +67,31 @@ it("stacks each result as a card below 600 px, quote first (#880)", () => {
   expect(after[0].textContent).toContain("interview-with-a-long-name.wav · 0:12");
   expect(after[1].querySelector("button[aria-label='More like this passage']")).toBeTruthy();
   expect(after[2].querySelector("button[aria-label='Save to quote board']")).toBeTruthy();
+});
+
+it("offers no save column when no hit can go on a quote board (#893)", () => {
+  // Projects off: the server sends no token and no hit is savable.
+  const off = { ...props.rows[0], can_save_quote: false };
+  render(<ExploreIsland {...props} rows={[off]} csrfQuoteSave={null} />);
+  expect(screen.queryByRole("button", { name: "Save to quote board" })).toBeNull();
+  expect(screen.queryByRole("columnheader", { name: "Save" })).toBeNull();
+  // Source and More like this are all that follow the phone card's quote.
+  const row = screen.getByTestId("kwic-row");
+  const cells = Array.from(row.children);
+  expect(cells.slice(cells.indexOf(screen.getByTestId("kwic-card-quote")) + 1)).toHaveLength(2);
+});
+
+it("shows the save column, and a save only on hits from a project's recording (#893)", () => {
+  const inProject = { ...props.rows[0], segment_id: "in", can_save_quote: true };
+  const outside = { ...props.rows[0], segment_id: "out", can_save_quote: false };
+  render(<ExploreIsland {...props} rows={[inProject, outside]} total={2} />);
+  expect(screen.getByRole("columnheader", { name: "Save" })).toBeTruthy();
+  const [first, second] = screen.getAllByTestId("kwic-row");
+  expect(first.querySelector("button[aria-label='Save to quote board']")).toBeTruthy();
+  // No dead glyph: the cell keeps the columns aligned and holds nothing.
+  const last = second.lastElementChild!;
+  expect(last.querySelector("button")).toBeNull();
+  expect(last.textContent).toBe("");
 });
 
 it("keeps the words nearest the hit visible in the left context (#880)", () => {

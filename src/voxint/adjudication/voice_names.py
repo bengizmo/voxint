@@ -97,6 +97,11 @@ NAMED_RESOLUTIONS = frozenset(
 )
 _NOT_A_CLASH = frozenset({Resolution.HUMAN_EXCLUDE, Resolution.HUMAN_UNKNOWN})
 
+# What an excluded or unknown label reads as, after its own name, in the words
+# the rail's buttons use (#893): "Voice 3 (not a person)", "Voice 3 (can't tell)".
+EXCLUDED_NOTE = "not a person"
+UNKNOWN_NOTE = "can't tell"
+
 _SPEAKER_RE = re.compile(r"^SPEAKER_(\d+)$")
 
 
@@ -118,9 +123,9 @@ def label_display_name(state: LabelState | None, label: str | None) -> str:
     if state.resolution in NAMED_RESOLUTIONS:
         return state.speaker_name or humanize_label(label)
     if state.resolution is Resolution.HUMAN_EXCLUDE:
-        return f"(excluded) {humanize_label(label)}"
+        return f"{humanize_label(label)} ({EXCLUDED_NOTE})"
     if state.resolution is Resolution.HUMAN_UNKNOWN:
-        return f"Unknown ({humanize_label(label)})"
+        return f"{humanize_label(label)} ({UNKNOWN_NOTE})"
     return humanize_label(label)
 
 

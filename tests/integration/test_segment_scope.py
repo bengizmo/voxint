@@ -201,7 +201,7 @@ def test_later_label_ruling_leaves_segment_override_intact(
     # The overridden segment keeps its segment speaker; the other S0 segment
     # follows the new label exclude.
     assert "Other Person: hello there" in export
-    assert "(excluded) S0: how are you" in export
+    assert "S0 (not a person): how are you" in export
 
 
 def test_segment_override_canonicalizes_through_merge(
