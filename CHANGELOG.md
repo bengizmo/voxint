@@ -48,6 +48,18 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   and topic lists already made for recordings with such a voice show as out of
   date until you make them again, and search results keep the old wording
   until you run `voxint embed backfill`.
+- **Explore offers Save to quote board only where saving can work** (#893).
+  A saved quote goes on its recording's project board, and projects are not
+  switched on in a default install, so the save button failed on every hit
+  with "This recording is not assigned to a project." The Save column now
+  appears only when projects are on, and only hits from a recording in a
+  project have a save button.
+- **The Explore CSV is named after the search, and `suspect` reads `true` or
+  `false`** (#893). A search for "the budget" downloads as
+  `voxint-explore-the-budget.csv` instead of always `voxint-explore.csv`; a
+  search with no letters or digits Voxint can use in a file name keeps the
+  old name. The `suspect` column said `True` and `False`. Column names are
+  unchanged.
 - **A voice Voxint saved automatically keeps this recording's number** (#880).
   Auto-saved voices are numbered across all your recordings, so a voice that is
   Voice 6 in a recording could be saved as "Voice 1", and its lines, the merge

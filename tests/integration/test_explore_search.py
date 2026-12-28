@@ -15,6 +15,11 @@ tests pin both halves of the contract:
 
 from __future__ import annotations
 
+import csv
+import html
+import io
+import json
+import re
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -307,12 +312,15 @@ def test_source_is_the_recordings_display_name(
     assert titles == {"council-7.wav", "Council meeting"}
 
 
-def _client(sf: sessionmaker[Session], tmp_path: Path) -> TestClient:
+def _client(
+    sf: sessionmaker[Session], tmp_path: Path, *, projects: bool = False
+) -> TestClient:
     settings = Settings(
         _env_file=None,  # type: ignore[call-arg]
         voxint_user=CREDS[0],
         voxint_password=CREDS[1],
         media_root=tmp_path,
+        console_projects_enabled=projects,
     )
     client = TestClient(create_app(settings=settings, session_factory=sf))
     client.auth = CREDS
@@ -415,3 +423,118 @@ def test_single_word_miss_is_not_retried_as_a_phrase(
     result = _search(session_factory, "budgett")
     assert result.match_mode == "words"
     assert result.total == 0
+
+
+# ---------------------------------------------------------------------------
+# Saving a hit to a quote board (#893)
+# ---------------------------------------------------------------------------
+
+
+def _in_project(session: Session, source_path: str) -> None:
+    from voxint.db.models import MediaFolder, Project
+
+    project = Project(name=f"Project {uuid.uuid4()}")
+    session.add(project)
+    session.flush()
+    folder = MediaFolder(path=f"folder-{uuid.uuid4()}", project_id=project.id)
+    session.add(folder)
+    session.flush()
+    session.execute(
+        MediaItem.__table__.update()
+        .where(MediaItem.source_path == source_path)
+        .values(media_folder_id=folder.id)
+    )
+
+
+def _explore_props(client: TestClient, query: str) -> dict[str, object]:
+    body = client.get("/explore", params={"q": query}).text
+    match = re.search(r"data-island=\"explore\" data-props='([^']+)'", body)
+    assert match
+    return json.loads(html.unescape(match.group(1)))  # type: ignore[no-any-return]
+
+
+def _savable(props: dict[str, object]) -> dict[str, bool]:
+    rows = props["rows"]
+    assert isinstance(rows, list)
+    return {row["media_title"]: row["can_save_quote"] for row in rows}
+
+
+@pytest.mark.parametrize("projects", [False, True])
+def test_explore_offers_saving_only_where_a_quote_board_exists(
+    session_factory: sessionmaker[Session], tmp_path: Path, projects: bool
+) -> None:
+    """With projects off (the default install) no hit offers saving and no save
+    token is sent, even for a recording in a project; with them on, only the
+    hits from a project's recording do."""
+    client = _client(session_factory, tmp_path, projects=projects)
+    with session_factory() as session:
+        _seed(session, ["budget inside"], source_path="e2e/inside.wav")
+        _seed(session, ["budget outside"], source_path="e2e/outside.wav")
+        _in_project(session, "e2e/inside.wav")
+        session.commit()
+    props = _explore_props(client, "budget")
+    if projects:
+        assert _savable(props) == {"inside.wav": True, "outside.wav": False}
+        assert isinstance(props["csrfQuoteSave"], str) and props["csrfQuoteSave"]
+    else:
+        assert _savable(props) == {"inside.wav": False, "outside.wav": False}
+        assert props["csrfQuoteSave"] is None
+
+
+def test_explore_sends_no_save_token_when_no_hit_is_in_a_project(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    client = _client(session_factory, tmp_path, projects=True)
+    with session_factory() as session:
+        _seed(session, ["budget outside"], source_path="e2e/outside.wav")
+        session.commit()
+    props = _explore_props(client, "budget")
+    assert _savable(props) == {"outside.wav": False}
+    assert props["csrfQuoteSave"] is None
+
+
+# ---------------------------------------------------------------------------
+# The Explore CSV (#893)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("query", "filename"),
+    [
+        ("the budget", "voxint-explore-the-budget.csv"),
+        ('"Café" -noise / 2025', "voxint-explore-cafe-noise-2025.csv"),
+        ("", "voxint-explore.csv"),
+        ("会议", "voxint-explore.csv"),
+        ("a" * 80, f"voxint-explore-{'a' * 60}.csv"),
+    ],
+)
+def test_explore_csv_is_named_after_the_search(
+    session_factory: sessionmaker[Session], tmp_path: Path, query: str, filename: str
+) -> None:
+    client = _client(session_factory, tmp_path)
+    response = client.get("/explore/csv", params={"q": query})
+    assert response.status_code == 200
+    assert response.headers["content-disposition"] == f'attachment; filename="{filename}"'
+
+
+def test_explore_csv_keeps_its_columns_and_writes_suspect_as_true_or_false(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    client = _client(session_factory, tmp_path)
+    with session_factory() as session:
+        _, ids = _seed(session, ["budget clear", "budget unsure"])
+        session.execute(
+            TranscriptSegment.__table__.update()
+            .where(TranscriptSegment.id == ids[1])
+            .values(suspect=True)
+        )
+        session.commit()
+    reader = csv.DictReader(io.StringIO(client.get("/explore/csv", params={"q": "budget"}).text))
+    assert reader.fieldnames == [
+        "left_context", "hit", "right_context", "speaker_name", "run_id",
+        "media_title", "start_seconds", "confidence", "suspect", "speaker_list_name",
+    ]
+    assert {row["right_context"]: row["suspect"] for row in reader} == {
+        "clear": "false",
+        "unsure": "true",
+    }

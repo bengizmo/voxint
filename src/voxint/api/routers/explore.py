@@ -6,6 +6,8 @@ import csv
 import dataclasses
 import io
 import math
+import re
+import unicodedata
 import uuid
 from collections.abc import Callable
 from datetime import date
@@ -36,12 +38,26 @@ from voxint.api.routers.deps import (
 )
 from voxint.api.semantic_layout import semantic_layout
 from voxint.api.similar_query import similar_passages
-from voxint.db.models import Project, Speaker
+from voxint.db.models import MediaFolder, MediaItem, PipelineRun, Project, Speaker
 
 explore_router = APIRouter(dependencies=[Depends(require_onboarded)])
 router = explore_router
 
 _PAGE_SIZE = 50
+
+# The Explore CSV is named after its search (#893): "voxint-explore-the-budget.csv".
+_CSV_STEM = "voxint-explore"
+_SLUG_MAX = 60
+_NOT_SLUG = re.compile(r"[^a-z0-9]+")
+
+
+def _csv_filename(query: str) -> str:
+    """The download name for a search's CSV: the query as an ASCII slug, or
+    the plain stem when nothing of it survives (an empty or non-Latin query)."""
+    ascii_text = unicodedata.normalize("NFKD", query).encode("ascii", "ignore").decode()
+    slug = _NOT_SLUG.sub("-", ascii_text.lower()).strip("-")
+    slug = slug[:_SLUG_MAX].rstrip("-")
+    return f"{_CSV_STEM}-{slug}.csv" if slug else f"{_CSV_STEM}.csv"
 
 
 def _filters(
@@ -65,7 +81,7 @@ def _filters(
     )
 
 
-def _row_to_dict(row: KWICRow) -> dict[str, Any]:
+def _row_to_dict(row: KWICRow, savable_runs: frozenset[uuid.UUID]) -> dict[str, Any]:
     return {
         "left_context": row.left_context,
         "hit": row.hit,
@@ -79,7 +95,33 @@ def _row_to_dict(row: KWICRow) -> dict[str, Any]:
         "start_seconds": row.start_seconds,
         "confidence": row.confidence,
         "suspect": row.suspect,
+        # Saving a quote files it under the recording's project, so only a
+        # hit from a recording in a project offers it (#893).
+        "can_save_quote": row.run_id in savable_runs,
     }
+
+
+def _runs_in_a_project(
+    request: Request, session: Session, rows: list[KWICRow]
+) -> frozenset[uuid.UUID]:
+    """The runs among ``rows`` whose recording belongs to a project, or none
+    while projects are off.
+
+    Projects ship dark (``console_projects_enabled``): with the flag off no
+    one can reach a quote board, so Explore offers no save at all. Same chain
+    as :func:`~voxint.api.saved_quotes.resolve_project_id`, batched for the
+    page.
+    """
+    if not request.app.state.settings.console_projects_enabled or not rows:
+        return frozenset()
+    run_ids = {row.run_id for row in rows}
+    found = session.execute(
+        select(PipelineRun.id)
+        .join(MediaItem, PipelineRun.media_item_id == MediaItem.id)
+        .join(MediaFolder, MediaItem.media_folder_id == MediaFolder.id)
+        .where(PipelineRun.id.in_(run_ids), MediaFolder.project_id.isnot(None))
+    ).scalars()
+    return frozenset(found)
 
 
 def _filter_projects(session: Session) -> list[dict[str, Any]]:
@@ -150,8 +192,9 @@ def explore(
     )
     stats = corpus_stats(session, project_id)
     ts = term_stats(session, project_id)
+    savable_runs = _runs_in_a_project(request, session, results.rows)
     explore_props = {
-        "rows": [_row_to_dict(r) for r in results.rows],
+        "rows": [_row_to_dict(r, savable_runs) for r in results.rows],
         "total": results.total,
         "query": results.query,
         "page": page,
@@ -167,8 +210,11 @@ def explore(
         },
         "termStats": ts.terms[:200],
         "tagStats": [dataclasses.asdict(t) for t in tag_stats(session, project_id)],
-        "csrfQuoteSave": mint_csrf_token(
-            request.app.state.csrf_secret, CSRF_QUOTE_SAVE,
+        # Minted only when some hit on the page can be saved (#893).
+        "csrfQuoteSave": (
+            mint_csrf_token(request.app.state.csrf_secret, CSRF_QUOTE_SAVE)
+            if savable_runs
+            else None
         ),
     }
     context = {
@@ -251,11 +297,11 @@ def explore_csv(
                 _csv_safe(row.media_title),
                 row.start_seconds,
                 "" if row.confidence is None else f"{row.confidence:.3f}",
-                row.suspect,
+                "true" if row.suspect else "false",
                 _csv_safe(row.speaker_list_name or ""),
             )
         )
-    headers = {"Content-Disposition": 'attachment; filename="voxint-explore.csv"'}
+    headers = {"Content-Disposition": f'attachment; filename="{_csv_filename(q)}"'}
     return StreamingResponse(
         iter((output.getvalue(),)),
         media_type="text/csv",
