@@ -2636,7 +2636,39 @@ ledger. Every auto-enrollment decision also persists per-label diagnostic
 data (similarity, margin, vote agreement, top candidate, roster size at
 decision time) in the `auto_enroll_evidence` table, including near-misses
 that did not meet thresholds. This evidence is retained for threshold tuning
-and debugging without re-running the pipeline.
+and debugging without re-running the pipeline. It holds one row per voice
+label, so a later pass over the same run replaces it.
+
+### After a restart
+
+A restart from transcription or earlier keeps the run id, revokes every ruling
+on the run, deletes the speaker embeddings the run produced, and raises the
+run's `processing_cycle` by one, all in one transaction. The new diarization
+reuses the label names (`SPEAKER_00` and so on). Auto-enrollment's ruling is
+keyed `auto_enroll:{run}:{label}:c{processing_cycle}`, so the restarted run
+writes a new ruling for each label instead of colliding with the revoked one.
+A worker retry in the same cycle reproduces the key and changes nothing.
+Rulings written before issue #881 carry the older key without the `:c` suffix; they
+are kept as they are.
+
+- A label that matches a roster speaker is linked to them. A speaker left
+  with no embeddings and no live ruling after the restart is archived by the
+  restart, so it cannot be matched, and the label gets a new, higher
+  "Voice N".
+- A restart from a stage after transcription raises the cycle but keeps the
+  rulings, so the existing auto-enroll ruling still resolves its label and
+  nothing is written again.
+- An auto-enroll ruling revoked by anything other than a restart (a revoke
+  whose key does not start with `restart-void:`) is not redone in the cycle
+  it was written in. For an old-format ruling the cycle is unknown, so such a
+  revoke keeps that label from being auto-enrolled again.
+- Auto-enrollment reads the cycle before it looks at the labels and again
+  once it holds the run row's lock. If a restart committed in between, or the
+  run is no longer completed, the pass stops without writing anything; the
+  restarted run auto-enrolls when it completes. Lock order is the
+  auto-enrollment advisory lock, then the run row, then speaker rows. A
+  restart locks the run row first and never takes the advisory lock, so the
+  two wait for each other instead of deadlocking.
 
 ### Backfill
 
@@ -2652,7 +2684,10 @@ docker compose exec api voxint speakers auto-enroll-backfill --run-id <uuid>  # 
 `--dry-run` runs the full enrollment logic inside a transaction and rolls back,
 printing per-run counts (created, matched, skipped) without persisting anything.
 The backfill processes runs oldest-first and is safe to interrupt: each run
-commits independently.
+commits independently. It reads each run's cycle under that run's lock, not
+once at startup. A run restarted, or back in processing, after the backfill
+listed it is reported as `left alone` and counted in the summary; run the
+backfill again once that run completes.
 
 ## Upgrading the titanet embedding space
 

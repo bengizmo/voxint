@@ -44,6 +44,7 @@ from voxint.db.models import (
     SpeakerNameEvent,
     TranscriptSegment,
 )
+from voxint.speakers.auto_enroll import auto_enroll_key
 
 CREDS = ("reviewer", "s3cret")
 
@@ -405,7 +406,7 @@ def test_a_saved_placeholder_voice_gets_a_placeholder_chip(
             speaker_id=placeholder.id,
             decision=Decision.AUTO_ENROLL,
             operator="system:auto_enroll",
-            idempotency_key=f"auto_enroll:{run_id}:SPEAKER_00",
+            idempotency_key=auto_enroll_key(run_id, "SPEAKER_00", 1),
         )
         session.add(
             AutoEnrollEvidence(

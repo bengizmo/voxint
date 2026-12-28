@@ -447,9 +447,18 @@ def test_auto_enroll_setting_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_idempotency_key_format() -> None:
-    run_id = uuid.uuid4()
+    """The key carries the run's processing cycle (#881), so a restart's new
+    ruling never collides with the voided one, while a retry in the same cycle
+    reproduces the key exactly. The pre-#881 form stays recognizable."""
+    from voxint.speakers.auto_enroll import auto_enroll_key, legacy_auto_enroll_key
+
+    run_id = uuid.UUID("00000000-0000-4000-8000-000000000001")
     label = "SPEAKER_00"
-    key = f"auto_enroll:{run_id}:{label}"
-    assert key.startswith("auto_enroll:")
-    assert str(run_id) in key
-    assert label in key
+    assert auto_enroll_key(run_id, label, 1) == (
+        "auto_enroll:00000000-0000-4000-8000-000000000001:SPEAKER_00:c1"
+    )
+    assert legacy_auto_enroll_key(run_id, label) == (
+        "auto_enroll:00000000-0000-4000-8000-000000000001:SPEAKER_00"
+    )
+    assert auto_enroll_key(run_id, label, 2) != auto_enroll_key(run_id, label, 1)
+    assert auto_enroll_key(run_id, label, 3) == auto_enroll_key(run_id, label, 3)

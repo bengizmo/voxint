@@ -25,6 +25,7 @@ from voxint.db.models import (
     SpeakerAssignment,
     SpeakerEmbedding,
 )
+from voxint.speakers.auto_enroll import auto_enroll_key
 
 
 @pytest.fixture(autouse=True)
@@ -68,7 +69,9 @@ def rule(
         decision=decision,
         operator="system:auto_enroll" if decision == Decision.AUTO_ENROLL else "seed",
         idempotency_key=(
-            f"auto_enroll:{run}:{label}" if decision == Decision.AUTO_ENROLL else str(uuid.uuid4())
+            auto_enroll_key(run, label, 1)
+            if decision == Decision.AUTO_ENROLL
+            else str(uuid.uuid4())
         ),
     )
 
@@ -190,6 +193,9 @@ def test_placeholder_detection(
         s.flush()
         old_id = speaker.id
         rule(s, run, speaker, decision)
+        # A match links a speaker that existed before the pass: its own
+        # transaction (creation is proven by sharing the transaction, #881).
+        s.commit()
         other = make_completed_run(s)
         add_turn(s, other, 0, "SPEAKER_00")
         rule(s, other, speaker, Decision.AUTO_ENROLL, evidence="linked")
@@ -454,6 +460,8 @@ def test_identity_creation_provenance(
         s.flush()
         old_id = speaker.id
         if linked:
+            # The matched speaker predates the pass (#881's creation proof).
+            s.commit()
             rule(s, run, speaker, Decision.AUTO_ENROLL, evidence="linked")
         else:
             rule(s, origin, speaker, Decision.AUTO_ENROLL)

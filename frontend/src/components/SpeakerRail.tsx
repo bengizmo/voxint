@@ -66,7 +66,18 @@ export type UndoPayload =
   | { kind: "relabel"; decisionId: string; expiresAt: string }
   // A fresh split (issue #833): undo joins the line back while its revision
   // still matches.
-  | { kind: "split"; segmentId: string; revision: string; expiresAt: string };
+  | { kind: "split"; segmentId: string; revision: string; expiresAt: string }
+  // A join (issue #880): undo splits the line again with each piece's own
+  // speaker. summary is filled in client-side: which speaker the line keeps.
+  | {
+      kind: "join";
+      segmentId: string;
+      joinKey: string;
+      revision: string;
+      restoreVerified: boolean;
+      expiresAt: string;
+      summary?: string;
+    };
 
 interface SpeakerRailProps {
   runId: string;

@@ -35,6 +35,12 @@ class ConflictingReplayError(Exception):
 # writer may store a key there.
 UNDO_KEY_PREFIX = "undo:"
 
+# The REVOKE rows a restart from transcription writes (``_void_run_decisions``)
+# are keyed ``restart-void:<run id>:<decision id>``. Auto-enrollment tells a
+# restart's void apart from an operator's undo by this prefix (issue #881): an
+# undone auto-save stays undone, a restart-voided one may be saved again.
+RESTART_VOID_KEY_PREFIX = "restart-void:"
+
 
 class WordRangeError(ValueError):
     """A word-range scope is malformed or out of the parent's word bounds.

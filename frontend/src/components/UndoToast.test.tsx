@@ -12,7 +12,7 @@ import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, apiFetch } from "../lib/api-client";
 import type { LabelsResult } from "./SpeakerRail";
-import { UndoToast, UndoneNotice, undoneText, useUndoneNotice } from "./UndoToast";
+import { UndoToast, UndoneNotice, joinUndoText, undoneText, useUndoneNotice } from "./UndoToast";
 
 vi.mock("../lib/api-client", async (original) => ({
   ...(await original<typeof import("../lib/api-client")>()),
@@ -106,6 +106,21 @@ describe("UndoToast", () => {
       { kind: "split", segmentId: "seg-1", revision: "rev-1", expiresAt: inMinutes(5) },
       "Line split.",
     ],
+    [
+      {
+        kind: "join", segmentId: "seg-1", joinKey: "join:rev-1", revision: "jrev-1",
+        restoreVerified: false, expiresAt: inMinutes(5),
+      },
+      "Joined the line.",
+    ],
+    [
+      {
+        kind: "join", segmentId: "seg-1", joinKey: "join:rev-1", revision: "jrev-1",
+        restoreVerified: true, expiresAt: inMinutes(5),
+        summary: "Joined the line. It keeps Alice; Bob's piece now reads as Alice.",
+      },
+      "Joined the line. It keeps Alice; Bob's piece now reads as Alice.",
+    ],
   ])("labels a %o undo", (undo, text) => {
     setup({ undo });
     expect(screen.getByRole("status").textContent).toContain(text);
@@ -136,6 +151,14 @@ describe("UndoToast", () => {
       { kind: "split", segmentId: "seg-1", revision: "rev-1", expiresAt: inMinutes(5) },
       "/review/run-1/undo/split",
       { segment_id: "seg-1", revision: "rev-1", nonce: "join:rev-1" },
+    ],
+    [
+      {
+        kind: "join", segmentId: "seg-1", joinKey: "join:rev-1", revision: "jrev-1",
+        restoreVerified: true, expiresAt: inMinutes(5),
+      },
+      "/review/run-1/undo/join",
+      { segment_id: "seg-1", join_key: "join:rev-1", revision: "jrev-1", restore_verified: "true" },
     ],
   ])(
     "posts a %o undo to its endpoint and hands back the labels",
@@ -659,5 +682,43 @@ describe("useUndoneNotice (#880)", () => {
     // The newer toast goes: the old notice must not come back.
     rerender({ undo: null });
     expect(result.current[0]).toBeNull();
+  });
+});
+
+
+describe("joinUndoText (#880)", () => {
+  const piece = (speaker: string, own: boolean) => ({
+    speaker, wordRangeSpeakerId: own ? `id-${speaker}` : null,
+  });
+
+  it("says only that it joined when no piece had a speaker of its own", () => {
+    expect(joinUndoText([piece("Alice", false), piece("Alice", false)], "Alice")).toBe(
+      "Joined the line.",
+    );
+  });
+
+  it("ignores a piece whose own speaker is the line's", () => {
+    expect(joinUndoText([piece("Alice", true), piece("Alice", false)], "Alice")).toBe(
+      "Joined the line.",
+    );
+  });
+
+  it("names the speaker the line keeps and the piece that changes", () => {
+    expect(joinUndoText([piece("Alice", false), piece("Bob", true)], "Alice")).toBe(
+      "Joined the line. It keeps Alice; Bob's piece now reads as Alice.",
+    );
+  });
+
+  it("names every dropped speaker once and counts their pieces", () => {
+    expect(
+      joinUndoText(
+        [piece("Bob", true), piece("Carol", true), piece("Bob", true), piece("Dan", true)],
+        "Alice",
+      ),
+    ).toBe("Joined the line. It keeps Alice; Bob's, Carol's and Dan's pieces now read as Alice.");
+  });
+
+  it("falls back to the plain text when the kept speaker is unknown", () => {
+    expect(joinUndoText([piece("Bob", true)], null)).toBe("Joined the line.");
   });
 });
