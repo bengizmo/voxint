@@ -182,6 +182,33 @@ it("assigns the clicked segment rather than the previous cursor", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+it("names the assigned speaker as the line reads it (#893)", async () => {
+  // An auto-saved voice is "Voice 1" in the speakers list but reads as its
+  // recording's label on the line; the status must agree with the line.
+  const relabeled = segments.map((seg, index) =>
+    index === 1 ? { ...seg, speaker: "S5" } : seg);
+  vi.mocked(apiFetch).mockResolvedValueOnce({
+    json: async () => ({ segments: relabeled, progress: { verified: 0, total: 2 } }),
+  } as unknown as Response);
+  setup({ claimCsrf: "claim-csrf" });
+  fireEvent.click(screen.getByRole("radio", { name: "Just this line" }));
+  fireEvent.click(screen.getByRole("option", { name: "Bob" }));
+  expect(await screen.findByText("Assigned to S5.")).toBeTruthy();
+  expect(screen.queryByText("Assigned to Bob.")).toBeNull();
+});
+
+it("falls back to the speakers-list name when the line has none (#893)", async () => {
+  const relabeled = segments.map((seg, index) =>
+    index === 1 ? { ...seg, speaker: " " } : seg);
+  vi.mocked(apiFetch).mockResolvedValueOnce({
+    json: async () => ({ segments: relabeled, progress: { verified: 0, total: 2 } }),
+  } as unknown as Response);
+  setup({ claimCsrf: "claim-csrf" });
+  fireEvent.click(screen.getByRole("radio", { name: "Just this line" }));
+  fireEvent.click(screen.getByRole("option", { name: "Bob" }));
+  expect(await screen.findByText("Assigned to Bob.")).toBeTruthy();
+});
+
 it("offers undo for a segment relabel and adopts the undo result", async () => {
   const expiresAt = new Date(Date.now() + 300_000).toISOString();
   const relabeled = segments.map((seg, index) =>
