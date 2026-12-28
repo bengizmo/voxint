@@ -1160,3 +1160,21 @@ def test_join_of_a_verified_line_without_piece_speakers_keeps_it_on_undo(
     assert undo["restoreVerified"] is True
     body = _undo_join(client, run_id, token, undo).json()
     assert body["progress"] == {"verified": 1, "total": 1}
+
+
+@pytest.mark.parametrize("prefix", ["unjoin:", "split-join:"])
+def test_split_and_join_refuse_nonces_in_the_undo_key_spaces(
+    client: TestClient, session_factory: sessionmaker[Session], prefix: str
+) -> None:
+    # Review L3: those prefixes are the keys a join and its undo write.
+    run_id, seg_id, _ = _seed(session_factory)
+    token = _claim(client, run_id)
+    split = client.post(
+        f"/review/{run_id}/segments/{seg_id}/split",
+        data={"token": token, "word_index": 2, "nonce": f"{prefix}abcdefgh:2"},
+    )
+    assert split.status_code == 422
+    revision = _split(client, run_id, seg_id, token, 2)["undo"]["revision"]
+    joined = _join(client, run_id, seg_id, token, revision, nonce=f"{prefix}abcdefgh")
+    assert joined.status_code == 422
+    assert len(_lines(client, run_id)) == 2

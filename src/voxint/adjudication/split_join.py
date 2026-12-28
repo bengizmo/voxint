@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -313,6 +314,11 @@ def join_undoable(session: Session, segment: TranscriptSegment) -> bool:
     return word_count(segment) is not None
 
 
+# Key spaces only a join and its undo write: a client split or join nonce in
+# one could pass for those writes (review L3), so the routes refuse them.
+RESERVED_KEY_PREFIXES = ("unjoin:", "split-join:")
+
+
 def _unjoin_cut_key(join_key: str, word_index: int) -> str:
     return f"unjoin:{join_key}:{word_index}"
 
@@ -384,8 +390,10 @@ def undo_join(
             "A word at the join has a clean-up mark now. Clear it first, then undo."
         )
 
-    resets = list(
-        session.execute(
+    reset_key = re.compile(rf"{re.escape(_reset_key_prefix(join_key))}\d+-\d+")
+    resets = [
+        row
+        for row in session.execute(
             select(AdjudicationDecision).where(
                 AdjudicationDecision.pipeline_run_id == segment.pipeline_run_id,
                 AdjudicationDecision.transcript_segment_id == segment.id,
@@ -394,7 +402,9 @@ def undo_join(
                 ),
             )
         ).scalars()
-    )
+        # Exactly this join's resets, never another key that shares the prefix.
+        if row.idempotency_key is not None and reset_key.fullmatch(row.idempotency_key)
+    ]
     tombstones = merge_map(session)
     restores: list[tuple[AdjudicationDecision, AdjudicationDecision]] = []
     for reset in sorted(resets, key=lambda row: (row.start_word_index, row.end_word_index)):

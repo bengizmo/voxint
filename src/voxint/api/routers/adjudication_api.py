@@ -107,6 +107,7 @@ from voxint.adjudication.slots import (
     verify_claim,
 )
 from voxint.adjudication.split_join import (
+    RESERVED_KEY_PREFIXES,
     SplitDriftError,
     join_revision,
     join_split,
@@ -1303,6 +1304,8 @@ def split_segment(
         raise HTTPException(
             status_code=409, detail=str(exc), headers=_CLAIM_CONFLICT_HEADERS
         ) from exc
+    if nonce is not None:
+        _refuse_reserved_key(nonce)
     segment = session.get(TranscriptSegment, segment_id)
     if segment is None or segment.pipeline_run_id != run_id:
         raise HTTPException(status_code=404, detail="no such segment in this run")
@@ -1387,6 +1390,13 @@ def split_segment(
     return response
 
 
+def _refuse_reserved_key(nonce: str) -> None:
+    """A split or join nonce may not sit in the key spaces a join and its undo
+    write (``unjoin:``, ``split-join:``), where it could pass for those writes."""
+    if nonce.startswith(RESERVED_KEY_PREFIXES):
+        raise HTTPException(status_code=422, detail="this request key is reserved")
+
+
 @router.post("/review/{run_id}/undo/split")
 def join_split_line(
     run_id: uuid.UUID,
@@ -1420,6 +1430,7 @@ def join_split_line(
             status_code=409, detail=str(exc), headers=_CLAIM_CONFLICT_HEADERS
         ) from exc
     _require_csrf(request, CSRF_CLAIM, csrf_token)
+    _refuse_reserved_key(nonce)
     segment = session.get(TranscriptSegment, segment_id)
     if segment is None or segment.pipeline_run_id != run_id:
         raise HTTPException(status_code=404, detail="no such segment in this run")
