@@ -527,6 +527,10 @@ class LineName:
 
     name: str
     saved_as: str | None = None
+    # The resolved speaker's name in the speakers list, the same in every
+    # recording, or None when the line has no speaker (unnamed, excluded,
+    # unknown). The CSV files carry it so a sheet can key on one voice.
+    list_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -628,12 +632,18 @@ def line_names(
             override = overrides.get(segment_id)
             if override is not None:
                 out[segment_id] = LineName(
-                    names.override(override, seg), names.override_saved_as(override)
+                    names.override(override, seg),
+                    names.override_saved_as(override),
+                    override.speaker_name,
                 )
                 continue
             label = seg.diarization_label
             state = states.get(label or "")
-            out[segment_id] = LineName(names.label(state, label), names.saved_as(state))
+            out[segment_id] = LineName(
+                names.label(state, label),
+                names.saved_as(state),
+                state.speaker_name if state is not None and _named_speaker(state) else None,
+            )
     return out
 
 

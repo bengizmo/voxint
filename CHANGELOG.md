@@ -65,8 +65,14 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   the name (as text on a phone), on the quote board beside it. A voice with no
   name yet now shows its "Voice N" in results instead of no name. Saved quotes
   now show the voice's current name, so a rename made after you saved a quote
-  shows on the board and in its CSV. The CSV columns are unchanged. Your
-  speakers list and the Speakers page keep the stored names.
+  shows on the board and in its CSV. Your speakers list and the Speakers page
+  keep the stored names.
+- **New last column in the Explore and quote CSV files: `speaker_list_name`**
+  (#880). `speaker_name` now matches the screen, so two different voices can
+  both read Voice 2 there when each recording calls its own voice Voice 2.
+  `speaker_list_name` holds the name in your speakers list, which is the same
+  in every recording, so a spreadsheet can sort or filter by voice. It is
+  empty when the line has no speaker. The other columns keep their places.
 - **Subtitle files now come out in shorter captions** (#872). `.srt` and
   `.vtt` used to give each transcript line one caption, which could run 17
   seconds and 230 characters on a single line. Each line is now cut at the

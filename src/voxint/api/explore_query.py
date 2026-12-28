@@ -84,6 +84,9 @@ class KWICRow:
     # The speakers-list name of an unnamed auto-saved voice shown by its
     # recording's own number, else None.
     speaker_saved_as: str | None = None
+    # The resolved speaker's speakers-list name, the same in every recording,
+    # or None when the line has no speaker (the CSV's speaker_list_name).
+    speaker_list_name: str | None = None
 
 
 @dataclass
@@ -270,6 +273,7 @@ def _name_voices(session: Session, rows: list[KWICRow]) -> None:
         shown = names[row.segment_id]
         row.speaker_name = shown.name
         row.speaker_saved_as = shown.saved_as
+        row.speaker_list_name = shown.list_name
 
 
 def _search(

@@ -196,7 +196,9 @@ def export_quotes_csv(
 
     Returns (csv_content, filename). Capped at 10,000 rows with a
     truncation notice when the project has more. ``speaker_name`` is the name
-    the quote board shows (:func:`quote_voice_names`).
+    the quote board shows (:func:`quote_voice_names`); the last column,
+    ``speaker_list_name``, is the speaker's speakers-list name, the same in
+    every recording, empty when the line has no speaker.
     """
     cap = 10_000
     quotes, total = list_quotes(session, project_id, limit=cap)
@@ -213,6 +215,7 @@ def export_quotes_csv(
         "start_seconds",
         "note",
         "saved_at",
+        "speaker_list_name",
     ))
     for q in quotes:
         writer.writerow((
@@ -225,6 +228,7 @@ def export_quotes_csv(
             q.start_seconds,
             _csv_safe(q.note or ""),
             q.created_at.isoformat() if q.created_at else "",
+            _csv_safe(names[q.segment_id].list_name or ""),
         ))
     if total > cap:
         writer.writerow((f"# {total - cap} additional quotes not exported (cap: {cap})",))

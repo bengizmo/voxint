@@ -237,6 +237,7 @@ def explore_csv(
             "start_seconds",
             "confidence",
             "suspect",
+            "speaker_list_name",
         )
     )
     for row in results.rows:
@@ -251,6 +252,7 @@ def explore_csv(
                 row.start_seconds,
                 "" if row.confidence is None else f"{row.confidence:.3f}",
                 row.suspect,
+                _csv_safe(row.speaker_list_name or ""),
             )
         )
     headers = {"Content-Disposition": 'attachment; filename="voxint-explore.csv"'}

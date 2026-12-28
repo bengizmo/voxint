@@ -959,7 +959,10 @@ files) call `line_names`, which loads every input for all of a page's runs at
 once (a fixed number of queries however many recordings the page hits), and
 carry the stored name as `speaker_saved_as`. A saved quote's `speaker_name` column keeps
 what the result showed when it was saved; the board and its CSV show the line's
-current name instead, so renames show there. The CSV columns are unchanged.
+current name instead, so renames show there. Both CSV files end with a
+`speaker_list_name` column: the resolved speaker's speakers-list name, the same
+in every recording, empty when the line has no speaker. `speaker_name` is the
+on-screen name, which two voices from different recordings can share.
 
 | Voices that read the same | Shown |
 |---|---|

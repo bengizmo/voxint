@@ -355,7 +355,10 @@ old name, because they record what was shown at the time.
 In Explore and on the quote board, an auto-saved voice reads the way its
 recording numbers it, such as **Voice 6**. Its speakers-list name follows as
 **saved as "Voice 1"**: in Explore it shows when you hover the name, and as
-text on a phone.
+text on a phone. In the CSV files, `speaker_name` is the name on screen
+and the last column, `speaker_list_name`, is the name in your speakers list
+("Voice 1"), which stays the same in every recording. Sort or filter on
+`speaker_list_name` to group one voice across recordings.
 
 Renaming someone who already has a real name, from a line's speaker menu, needs
 no check: it is an ordinary rename, with the same undo.

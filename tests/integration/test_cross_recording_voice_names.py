@@ -30,7 +30,12 @@ from tests.integration.test_speakers_name_cli import cli_db, rule  # noqa: F401
 from voxint.adjudication.ledger import record_decision
 from voxint.adjudication.naming import plan_naming
 from voxint.adjudication.resolver import label_states, label_states_for_runs, segment_states
-from voxint.adjudication.voice_names import LineName, line_names, run_voice_names
+from voxint.adjudication.voice_names import (
+    NAMED_RESOLUTIONS,
+    LineName,
+    line_names,
+    run_voice_names,
+)
 from voxint.api.app import create_app
 from voxint.api.csrf import CSRF_QUOTE_SAVE, mint_csrf_token
 from voxint.api.explore_query import KWICFilters, kwic_search
@@ -302,12 +307,17 @@ def _reference_names(
         override = overrides.get(segment_id)
         if override is not None:
             out[segment_id] = LineName(
-                names.override(override, seg), names.override_saved_as(override)
+                names.override(override, seg),
+                names.override_saved_as(override),
+                override.speaker_name,
             )
         else:
             state = states.get(seg.diarization_label or "")
+            named = state is not None and state.resolution in NAMED_RESOLUTIONS
             out[segment_id] = LineName(
-                names.label(state, seg.diarization_label), names.saved_as(state)
+                names.label(state, seg.diarization_label),
+                names.saved_as(state),
+                state.speaker_name if named and state is not None else None,
             )
     return out
 
@@ -400,13 +410,50 @@ def test_the_explore_page_and_csv_carry_the_recordings_name(
 
     exported = client.get("/explore/csv", params={"q": "waterfront"}).text
     reader = csv.DictReader(io.StringIO(exported))
-    # The columns are unchanged; the speaker column holds the screen's name.
+    # speaker_name holds the screen's name; the new last column the
+    # speakers-list name, empty for a line with no speaker.
     assert reader.fieldnames == [
         "left_context", "hit", "right_context", "speaker_name", "run_id",
-        "media_title", "start_seconds", "confidence", "suspect",
+        "media_title", "start_seconds", "confidence", "suspect", "speaker_list_name",
     ]
-    by_tail = {row["right_context"].split()[-1]: row["speaker_name"] for row in reader}
-    assert by_tail == {"speaker_00": "Ada Roster", "speaker_01": "Voice 2", "speaker_02": "Voice 3"}
+    by_tail = {
+        row["right_context"].split()[-1]: (row["speaker_name"], row["speaker_list_name"])
+        for row in reader
+    }
+    assert by_tail == {
+        "speaker_00": ("Ada Roster", "Ada Roster"),
+        "speaker_01": ("Voice 2", "Voice 1"),
+        "speaker_02": ("Voice 3", ""),
+    }
+
+
+def test_the_csvs_tell_apart_voices_two_recordings_both_call_voice_2(
+    session_factory: sessionmaker[Session], client: TestClient
+) -> None:
+    """Two different auto-saved voices both read "Voice 2" in their own
+    recordings; speaker_list_name keeps them apart in both CSV files."""
+    with session_factory() as s:
+        project = Project(name=f"Project {uuid.uuid4()}")
+        s.add(project)
+        s.flush()
+        run_a, run_b = _run(s, project), _run(s, project)
+        _auto_saved(s, run_a, stored="Voice 1")
+        _auto_saved(s, run_b, stored="Voice 7")
+        segments = {run: _segment(s, run, "SPEAKER_01").id for run in (run_a, run_b)}
+        project_id = project.id
+    exported = client.get("/explore/csv", params={"q": "waterfront"}).text
+    rows = [
+        (row["run_id"], row["speaker_name"], row["speaker_list_name"])
+        for row in csv.DictReader(io.StringIO(exported))
+        if row["right_context"].endswith("speaker_01")
+    ]
+    assert sorted(rows) == sorted(
+        [(str(run_a), "Voice 2", "Voice 1"), (str(run_b), "Voice 2", "Voice 7")]
+    )
+    for run, segment in segments.items():
+        _save(client, run, segment, "Voice 2")
+    quoted = {(r["speaker_name"], r["speaker_list_name"]) for r in _quote_csv(client, project_id)}
+    assert quoted == {("Voice 2", "Voice 1"), ("Voice 2", "Voice 7")}
 
 
 # ---- saved quotes ---------------------------------------------------------------
@@ -462,8 +509,9 @@ def test_a_saved_quote_names_the_voice_as_its_recording_does_now(
     assert row["speaker_name"] == "Voice 2"
     assert list(row) == [
         "search_query", "left_context", "hit", "right_context", "speaker_name",
-        "media_title", "start_seconds", "note", "saved_at",
+        "media_title", "start_seconds", "note", "saved_at", "speaker_list_name",
     ]
+    assert row["speaker_list_name"] == "Voice 1"
 
     # A rename after saving shows on the board and in the CSV.
     with session_factory() as s:
@@ -471,4 +519,4 @@ def test_a_saved_quote_names_the_voice_as_its_recording_does_now(
     (quote,) = _board(client, project_id)
     assert (quote["speaker_name"], quote["speaker_saved_as"]) == ("Priya Shah", None)
     (row,) = _quote_csv(client, project_id)
-    assert row["speaker_name"] == "Priya Shah"
+    assert (row["speaker_name"], row["speaker_list_name"]) == ("Priya Shah", "Priya Shah")
