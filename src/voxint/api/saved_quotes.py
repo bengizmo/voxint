@@ -11,6 +11,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from voxint.adjudication.voice_names import LineName, LineRef, line_names
+from voxint.api.explore_query import kwic_offset
 from voxint.db.models import (
     MediaFolder,
     MediaItem,
@@ -139,6 +141,29 @@ def list_quotes(
     return rows, total
 
 
+def quote_voice_names(
+    session: Session, quotes: list[SavedQuote]
+) -> dict[uuid.UUID, LineName]:
+    """Each quote's voice as its recording names it now, keyed by quote id.
+
+    ``SavedQuote.speaker_name`` is the name the search result showed when the
+    quote was saved. The quote board and its CSV do not show it: they name the
+    quoted line's voice the way the recording does today, so a rename, a
+    reassignment or an auto-saved voice's own number (#880) reads the same as
+    the transcript the quote opens. The line always exists (a quote is deleted
+    with its segment); a quote whose line was deleted while the request ran
+    has no entry, and readers leave it out. Every input loads once for all
+    the quotes' recordings.
+    """
+    names = line_names(session, (quote_ref(q) for q in quotes), locate=kwic_offset)
+    return {q.id: names[quote_ref(q)] for q in quotes if quote_ref(q) in names}
+
+
+def quote_ref(q: SavedQuote) -> LineRef:
+    """The quoted line, placed by the cut the quote saved."""
+    return LineRef(q.run_id, q.segment_id, (q.left_context, q.hit, q.right_context))
+
+
 def delete_quote(session: Session, quote_id: uuid.UUID) -> bool:
     """Hard-delete a saved quote. Returns True if the row existed."""
     quote = session.get(SavedQuote, quote_id)
@@ -178,10 +203,14 @@ def export_quotes_csv(
     """Export saved quotes for a project as CSV.
 
     Returns (csv_content, filename). Capped at 10,000 rows with a
-    truncation notice when the project has more.
+    truncation notice when the project has more. ``speaker_name`` is the name
+    the quote board shows (:func:`quote_voice_names`); the last column,
+    ``speaker_list_name``, is the speaker's speakers-list name, the same in
+    every recording, empty when the line has no speaker.
     """
     cap = 10_000
     quotes, total = list_quotes(session, project_id, limit=cap)
+    names = quote_voice_names(session, quotes)
     output = io.StringIO(newline="")
     writer = csv.writer(output)
     writer.writerow((
@@ -194,18 +223,22 @@ def export_quotes_csv(
         "start_seconds",
         "note",
         "saved_at",
+        "speaker_list_name",
     ))
     for q in quotes:
+        if q.id not in names:
+            continue  # its line was deleted while this export ran
         writer.writerow((
             _csv_safe(q.search_query),
             _csv_safe(q.left_context),
             _csv_safe(q.hit),
             _csv_safe(q.right_context),
-            _csv_safe(q.speaker_name or ""),
+            _csv_safe(names[q.id].name),
             _csv_safe(q.media_title),
             q.start_seconds,
             _csv_safe(q.note or ""),
             q.created_at.isoformat() if q.created_at else "",
+            _csv_safe(names[q.id].list_name or ""),
         ))
     if total > cap:
         writer.writerow((f"# {total - cap} additional quotes not exported (cap: {cap})",))

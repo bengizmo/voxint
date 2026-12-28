@@ -15,7 +15,12 @@ export interface KWICRow {
   left_context: string;
   hit: string;
   right_context: string;
+  // The voice as its recording names it (#880): an auto-saved voice reads
+  // "Voice 6" here, as it does in the recording it opens.
   speaker_name: string | null;
+  // Its speakers-list name ("Voice 1") when that differs from how the
+  // recording numbers it; absent or null otherwise.
+  speaker_saved_as?: string | null;
   speaker_id: string | null;
   run_id: string;
   media_title: string;
@@ -466,8 +471,24 @@ export function ExploreIsland({
                         {row.speaker_name ? (
                           <span
                             className="mr-1 inline-block rounded-[var(--r-sm)] border border-[var(--ink-3)] px-1 text-[var(--ink-2)]"
+                            data-testid="kwic-speaker"
+                            title={
+                              row.speaker_saved_as
+                                ? `Saved in your speakers list as \u201c${row.speaker_saved_as}\u201d`
+                                : undefined
+                            }
                           >
                             {row.speaker_name}
+                          </span>
+                        ) : null}
+                        {row.speaker_name && row.speaker_saved_as ? (
+                          // A tooltip on a wide screen; on a phone card, where
+                          // the line wraps, the note shows as muted text.
+                          <span
+                            className="sr-only text-[var(--ink-3)] max-[600px]:not-sr-only max-[600px]:mr-1"
+                            data-testid="kwic-speaker-saved-as"
+                          >
+                            {`saved as \u201c${row.speaker_saved_as}\u201d`}
                           </span>
                         ) : null}
                         <a

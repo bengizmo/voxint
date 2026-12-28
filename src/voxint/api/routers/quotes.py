@@ -8,6 +8,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from voxint.adjudication.voice_names import LineName
 from voxint.api.csrf import CSRF_QUOTE_MANAGE, CSRF_QUOTE_SAVE
 from voxint.api.routers.deps import (
     OperatorDep,
@@ -160,15 +161,20 @@ def export_quotes_csv_endpoint(
     )
 
 
-def quote_to_dict(q: SavedQuote) -> dict[str, Any]:
-    """Serialize a SavedQuote to a dict for island props."""
+def quote_to_dict(q: SavedQuote, shown: LineName) -> dict[str, Any]:
+    """Serialize a SavedQuote to a dict for island props.
+
+    ``shown`` is the quoted line's voice as its recording names it now (see
+    :func:`~voxint.api.saved_quotes.quote_voice_names`), not the save-time
+    snapshot."""
     return {
         "id": str(q.id),
         "search_query": q.search_query,
         "left_context": q.left_context,
         "hit": q.hit,
         "right_context": q.right_context,
-        "speaker_name": q.speaker_name,
+        "speaker_name": shown.name,
+        "speaker_saved_as": shown.saved_as,
         "media_title": q.media_title,
         "run_id": str(q.run_id),
         "start_seconds": q.start_seconds,

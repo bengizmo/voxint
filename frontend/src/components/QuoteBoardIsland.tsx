@@ -6,7 +6,12 @@ export interface SavedQuoteRow {
   left_context: string;
   hit: string;
   right_context: string;
+  // The quoted line's voice as its recording names it now, not as it was
+  // named when the quote was saved (#880).
   speaker_name: string | null;
+  // An auto-saved voice's speakers-list name when the recording numbers it
+  // differently; absent or null otherwise.
+  speaker_saved_as?: string | null;
   media_title: string;
   run_id: string;
   start_seconds: number;
@@ -221,8 +226,19 @@ export function QuoteBoardIsland({
                 </td>
                 <td className="whitespace-nowrap px-2 py-1 text-[length:var(--t-micro)]">
                   {q.speaker_name ? (
-                    <span className="mr-1 inline-block rounded-[var(--r-sm)] border border-[var(--line)] px-1 text-[var(--ink-2)]">
+                    <span
+                      className="mr-1 inline-block rounded-[var(--r-sm)] border border-[var(--line)] px-1 text-[var(--ink-2)]"
+                      data-testid="quote-speaker"
+                    >
                       {q.speaker_name}
+                    </span>
+                  ) : null}
+                  {q.speaker_name && q.speaker_saved_as ? (
+                    <span
+                      className="mr-1 text-[var(--ink-3)]"
+                      data-testid="quote-speaker-saved-as"
+                    >
+                      {`saved as \u201c${q.speaker_saved_as}\u201d`}
                     </span>
                   ) : null}
                   <a
