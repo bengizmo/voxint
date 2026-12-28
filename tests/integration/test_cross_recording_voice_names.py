@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tests.integration.conftest import seed_onboarded
 from tests.integration.test_shared_naming import name
+from tests.integration.test_speaker_enrollment import GATES
 from tests.integration.test_speakers_name_cli import cli_db, rule  # noqa: F401
 from voxint.adjudication.ledger import record_decision
 from voxint.adjudication.naming import plan_naming
@@ -40,7 +41,13 @@ from voxint.adjudication.voice_names import (
 )
 from voxint.api.app import create_app
 from voxint.api.csrf import CSRF_QUOTE_SAVE, mint_csrf_token
-from voxint.api.explore_query import KWICFilters, KWICRow, kwic_offset, kwic_search
+from voxint.api.explore_query import (
+    KWICFilters,
+    KWICRow,
+    _name_voices,
+    kwic_offset,
+    kwic_search,
+)
 from voxint.config import Settings
 from voxint.db.models import (
     AdjudicationDecision,
@@ -51,6 +58,7 @@ from voxint.db.models import (
     PipelineRun,
     Project,
     RunStatus,
+    SavedQuote,
     SegmentReviewState,
     SegmentSplitBoundary,
     Speaker,
@@ -790,3 +798,162 @@ def test_a_saved_as_name_equal_to_the_shown_name_is_dropped(
         hits = _hits(s)
         assert hits["speaker_01"] == ("Voice 2", None)
         assert hits["speaker_02"] == ("Voice 2", None)
+
+
+# ---- edge cases ------------------------------------------------------------------
+
+
+def _ghost_quote(project_id: uuid.UUID, run: uuid.UUID) -> SavedQuote:
+    """A quote whose line no longer exists, as a concurrent restart from
+    transcription leaves one between the list query and the naming one."""
+    return SavedQuote(
+        id=uuid.uuid4(), project_id=project_id, segment_id=uuid.uuid4(), run_id=run,
+        search_query="waterfront", left_context="the", hit="waterfront",
+        right_context="plan", speaker_name=None, media_title="Gone", start_seconds=0.0,
+        note=None, operator="seed",
+    )
+
+
+def test_a_line_deleted_mid_request_is_left_out_not_a_500(
+    session_factory: sessionmaker[Session], client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with session_factory() as s:
+        project = Project(name=f"Project {uuid.uuid4()}")
+        s.add(project)
+        s.flush()
+        run = _run(s, project)
+        segment = _segment(s, run, "SPEAKER_00").id
+        project_id = project.id
+        s.commit()
+        ghost_row = KWICRow(
+            left_context="the", hit="waterfront", right_context="plan", speaker_name=None,
+            speaker_id=None, run_id=run, media_title="Gone", segment_id=uuid.uuid4(),
+            start_seconds=0.0, confidence=None, suspect=False,
+        )
+        assert _name_voices(s, [ghost_row]) == []
+    _save(client, run, segment, "Ada Roster")
+
+    import voxint.api.routers.projects as projects_router
+    import voxint.api.saved_quotes as saved_quotes
+
+    real_list = saved_quotes.list_quotes
+
+    def with_ghost(session: Session, pid: uuid.UUID, **kwargs: Any) -> Any:
+        quotes, total = real_list(session, pid, **kwargs)
+        return [*quotes, _ghost_quote(pid, run)], total + 1
+
+    monkeypatch.setattr(saved_quotes, "list_quotes", with_ghost)
+    monkeypatch.setattr(projects_router, "list_quotes", with_ghost)
+    assert [q["speaker_name"] for q in _board(client, project_id)] == ["Ada Roster"]
+    assert [r["speaker_name"] for r in _quote_csv(client, project_id)] == ["Ada Roster"]
+
+
+def test_excluded_unknown_and_unlabelled_lines_read_as_the_transcript_does(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """The chip and the CSV print exactly the transcript's speaker text for
+    lines with no speaker, with an empty speaker_list_name."""
+    with session_factory() as s:
+        run = _run(s)
+        for label, decision in (("SPEAKER_01", Decision.EXCLUDE), ("SPEAKER_02", Decision.UNKNOWN)):
+            record_decision(
+                s, pipeline_run_id=run, diarization_label=label, decision=decision,
+                operator="seed", idempotency_key=str(uuid.uuid4()),
+            )
+        s.add(
+            TranscriptSegment(
+                pipeline_run_id=run, segment_index=50, start_seconds=50.0, end_seconds=51.0,
+                raw_text="the waterfront plan nolabel", diarization_label=None,
+            )
+        )
+        s.commit()
+        transcript = {
+            line.text.split()[-1]: line.speaker
+            for line in attributed_transcript(s, run, text=TranscriptText.CORRECTED)
+        }
+        rows = kwic_search(s, KWICFilters(query="waterfront"), limit=200).rows
+        shown = {r.right_context.split()[-1]: (r.speaker_name, r.speaker_list_name) for r in rows}
+        assert shown == {
+            "speaker_00": ("Ada Roster", "Ada Roster"),
+            "speaker_01": ("(excluded) Voice 2", None),
+            "speaker_02": ("Unknown (Voice 3)", None),
+            "nolabel": ("(no speaker)", None),
+        }
+        assert {tail: name for tail, (name, _) in shown.items()} == transcript
+
+
+def test_runs_with_no_turns_or_a_label_without_turns(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """A run with no diarization turns has no label states, and a line whose
+    label has no turn has none either: both read their "Voice N"."""
+    with session_factory() as s:
+        bare = _run(s)
+        s.query(DiarizationTurn).filter_by(pipeline_run_id=bare).delete()
+        mixed = _run(s)
+        s.add(
+            TranscriptSegment(
+                pipeline_run_id=mixed, segment_index=60, start_seconds=60.0, end_seconds=61.0,
+                raw_text="the waterfront plan speaker_05", diarization_label="SPEAKER_05",
+            )
+        )
+        s.commit()
+        refs = _lines(s, [bare, mixed])
+        names = line_names(s, refs)
+        assert names == _reference_names(s, refs)
+        by_run = {
+            (ref.run_id, label): names[ref].name
+            for ref in refs
+            for label in [s.get(TranscriptSegment, ref.segment_id).diarization_label]  # type: ignore[union-attr]
+        }
+        assert by_run[(bare, "SPEAKER_00")] == "Voice 1"
+        assert by_run[(mixed, "SPEAKER_00")] == "Ada Roster"
+        assert by_run[(mixed, "SPEAKER_05")] == "Voice 6"
+
+
+def test_one_placeholder_reads_each_recordings_own_recorded_label(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Auto-enrollment recorded the same placeholder on SPEAKER_01 in one run
+    and on SPEAKER_02 in another; a second label gives it the voice in each,
+    so each run's own ledger picks its number."""
+    with session_factory() as s:
+        run_a, run_b = _run(s), _run(s)
+        saved = _auto_saved(s, run_a, stored="Voice 1")
+        rule(s, run_a, saved, Decision.ASSIGN, label="SPEAKER_02")
+        rule(s, run_b, saved, Decision.AUTO_ENROLL, label="SPEAKER_02", evidence="linked")
+        rule(s, run_b, saved, Decision.ASSIGN, label="SPEAKER_01")
+        s.commit()
+        refs = _lines(s, [run_a, run_b])
+        names = line_names(s, refs)
+        assert names == _reference_names(s, refs)
+        shown = {(ref.run_id, names[ref].name) for ref in refs if names[ref].saved_as}
+        assert shown == {(run_a, "Voice 2"), (run_b, "Voice 3")}
+
+
+def test_line_names_skips_a_line_of_another_run_and_takes_no_lines(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as s:
+        run_a, run_b = _run(s), _run(s)
+        s.commit()
+        stray = LineRef(run_b, _segment(s, run_a, "SPEAKER_00").id)
+        assert line_names(s, [stray]) == {}
+        assert line_names(s, []) == {}
+
+
+def test_the_batched_label_states_match_with_gates(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as s:
+        runs = [_busy_run(s), _run(s)]
+        s.add(
+            SpeakerAssignment(
+                pipeline_run_id=runs[1], diarization_label="SPEAKER_02",
+                speaker_id=s.query(Speaker).filter_by(display_name="Ada Roster").one().id,
+                method="cosine", confidence=0.9, grounded=True,
+            )
+        )
+        s.commit()
+        batched = label_states_for_runs(s, runs, GATES)
+        assert all(batched[r] == label_states(s, r, GATES) for r in runs)

@@ -273,7 +273,7 @@ def kwic_search(
         else frozenset()
     )
     result = _search(session, filters, limit=limit, offset=offset, aliases=aliases)
-    _name_voices(session, result.rows)
+    result.rows = _name_voices(session, result.rows)
     if filters.speaker_id is not None:
         # Only a split line can match in SQL yet name another voice here (its
         # hit falls in a piece ruled to someone else); the count above still
@@ -309,16 +309,23 @@ def _ref(row: KWICRow) -> LineRef:
     return LineRef(row.run_id, row.segment_id, (row.left_context, row.hit, row.right_context))
 
 
-def _name_voices(session: Session, rows: list[KWICRow]) -> None:
-    """Replace each row's speaker name with its recording's shown name."""
+def _name_voices(session: Session, rows: list[KWICRow]) -> list[KWICRow]:
+    """Name each row's voice as its recording shows it. A row whose line was
+    deleted after the search read it (a restart from transcription) has no
+    name and is left out."""
     names = line_names(session, (_ref(row) for row in rows), locate=kwic_offset)
+    kept: list[KWICRow] = []
     for row in rows:
-        shown = names[_ref(row)]
+        shown = names.get(_ref(row))
+        if shown is None:
+            continue
+        kept.append(row)
         row.speaker_name = shown.name
         row.speaker_saved_as = shown.saved_as
         row.speaker_list_name = shown.list_name
         row.speaker_id = shown.speaker_id
         row.piece_speakers = shown.piece_speakers
+    return kept
 
 
 def _search(

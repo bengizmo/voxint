@@ -151,8 +151,9 @@ def quote_voice_names(
     quoted line's voice the way the recording does today, so a rename, a
     reassignment or an auto-saved voice's own number (#880) reads the same as
     the transcript the quote opens. The line always exists (a quote is deleted
-    with its segment), so there is always a current name. Batched: one pass
-    per distinct recording, not per quote.
+    with its segment); a quote whose line was deleted while the request ran
+    has no entry, and readers leave it out. Every input loads once for all
+    the quotes' recordings.
     """
     names = line_names(session, (quote_ref(q) for q in quotes), locate=kwic_offset)
     return {q.id: names[quote_ref(q)] for q in quotes if quote_ref(q) in names}
@@ -225,6 +226,8 @@ def export_quotes_csv(
         "speaker_list_name",
     ))
     for q in quotes:
+        if q.id not in names:
+            continue  # its line was deleted while this export ran
         writer.writerow((
             _csv_safe(q.search_query),
             _csv_safe(q.left_context),

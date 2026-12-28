@@ -134,6 +134,11 @@ def segment_speaker(override: SegmentOverride, seg: TranscriptSegment) -> str:
     return override.speaker_name or seg.diarization_label or "(no speaker)"
 
 
+def _override_plain(override: SegmentOverride, label: str | None) -> str:
+    """:func:`segment_speaker` from the line's label alone."""
+    return override.speaker_name or label or "(no speaker)"
+
+
 def _qualified(plain: str, qualifier: str | None) -> str:
     return f"{plain} ({qualifier})" if qualifier else plain
 
@@ -192,10 +197,14 @@ class VoiceNames:
 
     def override(self, override: SegmentOverride, seg: TranscriptSegment) -> str:
         """The name a per-line override shows in this recording."""
+        return self.override_on(override, seg.diarization_label)
+
+    def override_on(self, override: SegmentOverride, label: str | None) -> str:
+        """:meth:`override` for a line known only by its diarization label."""
         if override.speaker_name and override.speaker_id in self.placeholder_labels:
             return humanize_label(self.placeholder_labels[override.speaker_id])
         qualifier = self.qualifiers.get(override.speaker_id) if override.speaker_name else None
-        return _qualified(segment_speaker(override, seg), qualifier)
+        return _qualified(_override_plain(override, label), qualifier)
 
     def override_saved_as(self, override: SegmentOverride) -> str | None:
         """The speakers-list name of the unnamed placeholder a per-line
@@ -607,18 +616,18 @@ def _shown(
     names: VoiceNames,
     states: Mapping[str, LabelState],
     override: SegmentOverride | None,
-    seg: TranscriptSegment,
+    label: str | None,
 ) -> LineName:
     """A line's (or piece's) name: its override if any, else its label. The
     saved-as name is dropped when it reads the same as the shown name (a
     placeholder saved as "Voice 2" from this recording's own Voice 2), so no
     surface shows "Voice 2, saved as Voice 2"."""
+    speaker_id: uuid.UUID | None
     if override is not None:
-        name = names.override(override, seg)
+        name = names.override_on(override, label)
         saved_as = names.override_saved_as(override)
         list_name, speaker_id = override.speaker_name, override.speaker_id
     else:
-        label = seg.diarization_label
         state = states.get(label or "")
         speaker_id = _named_speaker(state)
         name, saved_as = names.label(state, label), names.saved_as(state)
@@ -652,10 +661,18 @@ def line_names(
         return {}
     run_ids = list(dict.fromkeys(ref.run_id for ref in refs))
     wanted = {ref.segment_id for ref in refs}
-    segments = session.scalars(
-        select(TranscriptSegment).where(TranscriptSegment.id.in_(list(wanted)))
-    ).all()
-    by_id = {seg.id: seg for seg in segments}
+    # Only the columns naming needs: a quote CSV can list 10,000 lines. Split
+    # lines load in full below, for their words.
+    by_id = {
+        segment_id: (run_id, label)
+        for segment_id, run_id, label in session.execute(
+            select(
+                TranscriptSegment.id,
+                TranscriptSegment.pipeline_run_id,
+                TranscriptSegment.diarization_label,
+            ).where(TranscriptSegment.id.in_(list(wanted)))
+        )
+    }
 
     states_by_run = label_states_for_runs(session, run_ids)
     overrides_by_run = segment_states_for_runs(session, run_ids)
@@ -730,26 +747,29 @@ def line_names(
         for ref in refs:
             if ref.run_id != run_id:
                 continue
-            seg = by_id.get(ref.segment_id)
-            if seg is None or seg.pipeline_run_id != run_id:
+            found = by_id.get(ref.segment_id)
+            if found is None or found[0] != run_id:
                 continue
-            line_override = overrides.get(seg.id)
-            pieces = children.get(seg.id)
+            label = found[1]
+            line_override = overrides.get(ref.segment_id)
+            pieces = children.get(ref.segment_id)
             if pieces is None or len(pieces) < 2:
-                out[ref] = _shown(names, states, line_override, seg)
+                out[ref] = _shown(names, states, line_override, label)
                 continue
             # A split line: each piece as the transcript shows it.
             per_piece = [
                 _shown(
-                    names, states, ranges.get((seg.id, p.word_start, p.word_end)) or line_override,
-                    seg,
+                    names,
+                    states,
+                    ranges.get((ref.segment_id, p.word_start, p.word_end)) or line_override,
+                    label,
                 )
                 for p in pieces
             ]
             hit_piece: int | None = None
             if locate is not None and ref.kwic is not None:
-                parent = split_by_id[seg.id]
-                fixed = corrected.get(seg.id)
+                parent = split_by_id[ref.segment_id]
+                fixed = corrected.get(ref.segment_id)
                 text = (
                     fixed
                     if fixed is not None

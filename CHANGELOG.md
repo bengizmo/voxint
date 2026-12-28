@@ -63,7 +63,10 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   Voice 1 while the recording it opened called the same voice Voice 6. They now
   say Voice 6, and add that it is saved as "Voice 1": in Explore when you hover
   the name (as text on a phone), on the quote board beside it. A voice with no
-  name yet now shows its "Voice N" in results instead of no name. Saved quotes
+  name yet now shows its "Voice N" in results instead of no name. A line with no
+  speaker reads as it does in the transcript, such as "(excluded) Voice 3",
+  "Unknown (Voice 2)" or "(no speaker)", and a voice matched automatically
+  shows its name. Saved quotes
   now show the voice's current name, so a rename made after you saved a quote
   shows on the board and in its CSV. Your speakers list and the Speakers page
   keep the stored names. Filtering Explore by a speaker now finds the same lines that show
