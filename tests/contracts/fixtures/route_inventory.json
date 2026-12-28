@@ -664,6 +664,12 @@
     ]
   ],
   [
+    "/review/{run_id}/undo/join",
+    [
+      "POST"
+    ]
+  ],
+  [
     "/review/{run_id}/undo/merge",
     [
       "POST"

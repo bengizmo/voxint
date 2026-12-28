@@ -576,6 +576,12 @@
     ]
   ],
   [
+    "/review/{run_id}/undo/join",
+    [
+      "POST"
+    ]
+  ],
+  [
     "/review/{run_id}/word-marks",
     [
       "GET"

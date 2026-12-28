@@ -7,7 +7,6 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 ## [Unreleased]
 
 ### Added
-
 - **`voxint backup` and `voxint restore`** (#872). `voxint backup` saves
   everything Voxint keeps in its database (transcripts, edits and decisions,
   speaker names, the voice library, settings and accounts) to one `.tar` file
@@ -40,7 +39,6 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   [Back up and restore](docs/operations.md#back-up-and-restore).
 
 ### Changed
-
 - **A voice Voxint saved automatically keeps this recording's number** (#880).
   Auto-saved voices are numbered across all your recordings, so a voice that is
   Voice 6 in a recording could be saved as "Voice 1", and its lines, the merge
@@ -120,6 +118,16 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   same run, that pass now stops without writing anything, and
   `voxint speakers auto-enroll-backfill` reports such a run as left alone
   rather than enrolling voices from a transcript that is being replaced.
+
+- **Joining a split line can be undone, and says which speaker it keeps**
+  (#880). **Join back into one line** now shows a note with **Undo** for five
+  minutes, like a split does. Undo splits the line again at the same word and
+  gives each piece back the speaker it had, and puts the verified mark back as
+  it was before the join. When a piece had its own speaker, the note names the speaker the
+  joined line keeps and whose piece now reads as that speaker, so the change is
+  no longer silent. Undo is refused once the joined line's speaker, words or
+  clean-up marks change, or it is split or joined again. A line edited before
+  the join offers no Undo, and a join whose reply was lost shows none on retry.
 - **Start reviewing opens the speaker menu again.** In the wide editor it
   moved to the first line with a voice that needs you but left that line's
   speaker menu shut: the click that opened the menu also counted as a click
