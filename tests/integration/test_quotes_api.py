@@ -392,6 +392,38 @@ def test_project_page_renders_the_quote_board_props(
     assert quote["run_id"] == str(run_id)
 
 
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [("", "for months"), ("the council debated the", "")],
+    ids=["hit-starts-the-line", "hit-ends-the-line"],
+)
+def test_save_a_hit_at_either_end_of_its_line(
+    client: TestClient, session_factory: sessionmaker[Session], left: str, right: str
+) -> None:
+    """The island posts an empty context for a hit with no words on that side;
+    it saves and reads back as it was (#893)."""
+    run_id, segment_id, project_id = _seed_project_run(session_factory)
+    form = _save_form(run_id, segment_id, client, left_context=left, right_context=right)
+    resp = client.post("/quotes", data=form)
+    assert resp.status_code == 201, resp.text
+    page = client.get(f"/projects/{project_id}").text
+    match = re.search(r"data-island=\"quote-board\"\s+data-props='([^']+)'", page)
+    assert match
+    (quote,) = json.loads(html.unescape(match.group(1)))["quotes"]
+    assert (quote["left_context"], quote["hit"], quote["right_context"]) == (
+        left, "waterfront rezoning", right,
+    )
+
+
+def test_save_without_the_hit_is_still_422(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, segment_id, _ = _seed_project_run(session_factory)
+    resp = client.post("/quotes", data=_save_form(run_id, segment_id, client, hit=""))
+    assert resp.status_code == 422
+    assert _quotes(session_factory) == []
+
+
 # ---- ondelete behavior ------------------------------------------------------
 
 

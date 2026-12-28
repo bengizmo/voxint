@@ -40,11 +40,14 @@ def save_quote_endpoint(
     segment_id: Annotated[uuid.UUID, Form()],
     run_id: Annotated[uuid.UUID, Form()],
     search_query: Annotated[str, Form(min_length=1, max_length=500)],
-    left_context: Annotated[str, Form()],
     hit: Annotated[str, Form()],
-    right_context: Annotated[str, Form()],
     media_title: Annotated[str, Form()],
     start_seconds: Annotated[float, Form()],
+    # A hit at the start or end of its line has no words on that side, and
+    # FastAPI reads an empty form field as missing, so both default to ""
+    # (#893). The hit itself stays required.
+    left_context: Annotated[str, Form()] = "",
+    right_context: Annotated[str, Form()] = "",
     csrf_token: Annotated[str | None, Form()] = None,
     speaker_name: Annotated[str | None, Form()] = None,
     note: Annotated[str | None, Form()] = None,
