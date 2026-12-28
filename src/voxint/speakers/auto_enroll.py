@@ -317,6 +317,15 @@ def auto_enroll_tombstone_exists(
 
     A row from an older cycle, voided by a restart or by an undo in that
     cycle, does not block. Live rulings are :func:`_label_has_decision`'s job.
+
+    This is defensive only: no undo path accepts an AUTO_ENROLL row today
+    (``undo_decision`` and ``undo_enrollment`` refuse it), so in practice only
+    restarts void these rows. It assumes a new cycle means a new diarization,
+    which a restart from Enhance + match breaks (it bumps the cycle and keeps
+    the turns and rulings). If an undo of an auto-save is ever added, an undo
+    followed by such a restart would let the label be saved again on the
+    same diarization; that undo path should then block on a non-restart
+    REVOKE of any cycle's row, as rule (b) does for legacy rows.
     ``run_id``, ``label`` and ``processing_cycle`` are literals or outer
     columns (``PipelineRun.id``, ``DiarizationTurn.label``,
     ``PipelineRun.processing_cycle``) the predicate correlates to.
@@ -463,7 +472,12 @@ def auto_enroll_run(
     Lock order (issue #881): the advisory lock, then the run row FOR UPDATE,
     then speaker rows. A restart takes the run row FOR UPDATE first and never
     the advisory lock, and everything here before the run lock only reads, so
-    the two cannot deadlock: whichever holds the run row finishes first. The
+    a pass and a restart of the SAME run cannot deadlock: whichever holds the
+    run row finishes first. Across two runs they can: a pass on run T holding
+    FOR SHARE on speaker X while a restart of run R, having archived an
+    orphaned speaker Y, waits for X, and the pass then tries to lock Y.
+    Postgres aborts one side (an "exception" evidence row, or a restart error
+    the operator retries). That predates #881 and is left as it is. The
     run's ``processing_cycle`` is read before the labels and centroids are
     computed and again under the run lock; a restart committed in between
     changes it, and this pass then stops without writing anything
@@ -536,6 +550,28 @@ def auto_enroll_run(
         )
         return AutoEnrollResult(created=0, matched=0, skipped=0, stale=True)
 
+    # Re-derive the open labels under the lock, before writing anything: a
+    # concurrent worker or an operator may have ruled on a label, or an undo
+    # may have landed, since the first label_states() read. Without this,
+    # stale "skipped" evidence (eligibility or existing_decision) would
+    # overwrite what that ruling's own pass recorded. A label dropped here
+    # still counts as skipped: it was open when this pass began. A label
+    # tombstoned before the pass began is not in ``unresolved`` at all.
+    looked_at = [s.label for s in unresolved]
+    still_unresolved = {
+        s.label
+        for s in label_states(session, run_id)
+        if s.resolution is Resolution.UNRESOLVED
+    }
+    undone = _tombstoned_labels(
+        session, run_id, cycle, [lbl for lbl in looked_at if lbl in still_unresolved]
+    )
+    open_now = {lbl for lbl in looked_at if lbl in still_unresolved and lbl not in undone}
+    eligibility_skips = {
+        lbl: skip for lbl, skip in eligibility_skips.items() if lbl in open_now
+    }
+    candidate_labels = [lbl for lbl in candidate_labels if lbl in open_now]
+
     for label, (
         reason,
         skipped_space,
@@ -562,26 +598,8 @@ def auto_enroll_run(
                 label,
             )
 
-    if not centroids_by_label:
-        return AutoEnrollResult(created=0, matched=0, skipped=len(unresolved))
-
-    # Re-derive unresolved set under the lock: a concurrent worker may have
-    # enrolled these labels between our initial label_states() read and the
-    # lock acquisition. Without this, the per-label _label_has_decision check
-    # would overwrite good linked/created evidence with skipped/existing_decision.
-    still_unresolved = {
-        s.label
-        for s in label_states(session, run_id)
-        if s.resolution is Resolution.UNRESOLVED
-    }
-    candidate_labels = [lbl for lbl in candidate_labels if lbl in still_unresolved]
-    # An undo committed since the first check: leave the label alone.
-    undone = _tombstoned_labels(session, run_id, cycle, candidate_labels)
-    candidate_labels = [lbl for lbl in candidate_labels if lbl not in undone]
-
     created = 0
     matched = 0
-    skipped = len(unresolved) - len(candidate_labels)
 
     for label in candidate_labels:
         space, centroid, entries = centroids_by_label[label]
@@ -603,7 +621,6 @@ def auto_enroll_run(
                         eligible_turns,
                         eligible_seconds,
                     )
-                    skipped += 1
                     continue
 
                 roster = roster_centroids(session, space)
@@ -624,7 +641,6 @@ def auto_enroll_run(
                             eligible_turns,
                             eligible_seconds,
                         )
-                        skipped += 1
                         continue
                     decision = record_decision(
                         session,
@@ -694,7 +710,6 @@ def auto_enroll_run(
                             eligible_turns,
                             eligible_seconds,
                         )
-                        skipped += 1
                         continue
 
                     decision = record_decision(
@@ -742,7 +757,6 @@ def auto_enroll_run(
                 run_id,
                 label,
             )
-            skipped += 1
             try:
                 with session.begin_nested():
                     _persist_evidence(
@@ -763,6 +777,8 @@ def auto_enroll_run(
                     label,
                 )
 
+    # Every label open when the pass began and not enrolled by it.
+    skipped = len(unresolved) - created - matched
     logger.info(
         "auto-enroll run %s: %d created, %d matched, %d skipped",
         run_id,

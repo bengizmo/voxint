@@ -1833,3 +1833,46 @@ def test_placeholder_stays_one_when_the_restarted_cycle_skips_its_label(
         assert _evidence_for(session, first)["S0"].decision == AE_DECISION_SKIPPED
         assert unnamed_placeholder_ids(session, [placeholder]) == {placeholder}
 
+
+def test_ruling_committed_before_the_lock_keeps_stale_eligibility_evidence_out(
+    session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review (Kimi Medium, worker L4): a label found too short to enroll, then
+    ruled on by an operator while the pass waited for the lock. The pass must
+    not write its stale "skipped" evidence over the label; the label still
+    counts as skipped because it was open when the pass began."""
+    from voxint.speakers import auto_enroll as _ae
+    from voxint.speakers.matching import eligible_label_vectors as _real_elv
+
+    with session_factory() as session:
+        run_id = _make_run(session)
+        _add_turns(session, run_id, "S0", vector=_unit(0), count=1)
+        session.commit()
+
+    def _elv_then_rule(session: Session, rid: uuid.UUID, gates: MatchingGates) -> dict:  # type: ignore[type-arg]
+        out = _real_elv(session, rid, gates)
+        with session_factory() as s2:
+            speaker = Speaker(display_name="Priya")
+            s2.add(speaker)
+            s2.flush()
+            record_decision(
+                s2,
+                pipeline_run_id=rid,
+                diarization_label="S0",
+                decision=Decision.ASSIGN,
+                operator="ben",
+                idempotency_key="ruled-while-waiting",
+                speaker_id=speaker.id,
+            )
+            s2.commit()
+        return out
+
+    monkeypatch.setattr(_ae, "eligible_label_vectors", _elv_then_rule)
+    with session_factory() as session:
+        result = auto_enroll_run(session, run_id, GATES)
+        session.commit()
+
+    assert (result.created, result.matched, result.skipped) == (0, 0, 1)
+    with session_factory() as session:
+        assert _evidence_for(session, run_id) == {}
