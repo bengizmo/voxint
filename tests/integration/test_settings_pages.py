@@ -195,6 +195,9 @@ def test_status_page_reports_health_and_unknown_install(
     body = client.get("/settings/status").text
     assert "PARTS OF VOXINT" in body
     assert "Install type unknown" in body
+    # #893: an unknown install gets no guessed Docker command.
+    assert "docker compose restart" not in body.split("</style>")[-1]
+    assert "Restart this service the same way you started it." in body
     assert "Console &amp; API" in body
     assert "Database" in body
     assert "Processor" in body

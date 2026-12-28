@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
-from tests.integration.conftest import seed_onboarded
+from tests.integration.conftest import ModelServices, seed_onboarded
 from voxint.api.app import create_app
 from voxint.api.media_query import media_library
 from voxint.config import Settings
@@ -788,8 +788,9 @@ def test_upload_panel_copy_is_plain(client: TestClient) -> None:
     assert "'Sent for transcription'" in page.text
     assert "Queued for transcription" not in page.text
     # A deferred upload is not counted as sent (review L3): the summary
-    # reports it as waiting for the worker, as its row does.
-    assert "' waiting for the worker'" in page.text
+    # reports it as saved to start later, as its row does (#893).
+    assert "' saved to start later'" in page.text
+    assert "waiting for the worker" not in page.text
     # One added file is "it", not "them"; the deferred row ends with a period.
     assert "' The library below now lists it.'" in page.text
     assert "so transcription will start on its own later.'" in page.text
@@ -904,3 +905,19 @@ def test_folder_options_name_the_project_without_an_em_dash(
 
     assert re.search(r"<option value=\"[^\"]+\">day1, Oral history</option>", page)
     assert "day1 \u2014 Oral history" not in page
+
+
+def test_upload_panel_warns_before_a_file_is_sent_when_transcription_is_down(
+    client: TestClient, model_services: ModelServices
+) -> None:
+    """#893: the upload panel said nothing while the transcriber was down."""
+    model_services.down = {"transcription"}
+    page = client.get("/media?add=upload").text
+    panel = page.split('id="upload-panel"', 1)[1].split("</div>\n\n", 1)[0]
+    assert 'data-degraded="transcription"' in panel
+    assert "<strong>Transcription is paused.</strong>" in panel
+    assert "The transcription service is not ready." in panel
+    assert panel.index("data-degraded") < panel.index('action="/media/submit"')
+
+    model_services.down = set()
+    assert "data-degraded" not in client.get("/media?add=upload").text

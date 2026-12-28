@@ -15,6 +15,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
+from sqlalchemy.orm import Session
 
 from voxint.adjudication.resolver import label_states
 from voxint.adjudication.review_state import verified_progress
@@ -61,6 +62,7 @@ from voxint.api.routers.deps import (
     require_onboarded,
     templates,
 )
+from voxint.api.routers.jobs import DegradedService, current_service_outage
 from voxint.api.routers.legacy_runs import (
     _ASSET_KIND_TITLES,
     _run_assets_state,
@@ -76,7 +78,7 @@ from voxint.api.tutorial_view import _tutorial_banner
 from voxint.api.voice_suggestions import unnamed_suggestion_sources
 from voxint.app_settings import get_app_settings, resolve_effective_translation_target_language
 from voxint.config import Settings
-from voxint.db.models import MediaItem, PipelineRun, RunStatus, UserRole
+from voxint.db.models import MediaItem, PipelineRun, RunStatus, Stage, UserRole
 from voxint.enrichment.cleanup_jobs import cleanup_offered
 from voxint.enrichment.translation_jobs import (
     active_or_last_job as active_or_last_translation_job,
@@ -108,6 +110,25 @@ from voxint.speakers.voice_sample import (
 from voxint.tutorial.steps import TutorialPage
 
 router = APIRouter(dependencies=[Depends(require_onboarded)])
+
+
+_OUTAGE_PHASES = frozenset({"waiting_to_start", "waiting_for_worker", "running"})
+_STAGE_VALUES = frozenset(stage.value for stage in Stage)
+
+
+def _progress_outage(
+    session: Session, settings: Settings, run: PipelineRun, progress: RunProgress
+) -> DegradedService | None:
+    """The model-service banner for a run still waiting or working (#893).
+
+    Only services a remaining step needs count, from the run's current step on
+    (all of them before the first step starts), so a run past Transcribe is not
+    warned about a down transcriber.
+    """
+    if progress.phase not in _OUTAGE_PHASES:
+        return None
+    stage = Stage(run.current_stage) if run.current_stage in _STAGE_VALUES else None
+    return current_service_outage(session, settings, from_stage=stage)
 
 
 def _progress_roles(request: Request) -> dict[str, bool]:
@@ -361,11 +382,13 @@ def media_detail_page(
             }
 
     progress: RunProgress | None = None
+    progress_outage: DegradedService | None = None
     progress_run_id = _progress_run_id(detail)
     if progress_run_id is not None:
         progress_run = session.get(PipelineRun, progress_run_id)
         if progress_run is not None:
             progress = load_run_progress(session, progress_run, now=datetime.now(tz=UTC))
+            progress_outage = _progress_outage(session, settings, progress_run, progress)
 
     run_id_for_tutorial = detail.selected_run.id if detail.selected_run else None
     # #769: say so when the newest clean-up pass left segments unprocessed.
@@ -409,6 +432,7 @@ def media_detail_page(
             "token": token if claim_valid else None,
             "progress": {"verified": verified_n, "total": total},
             "run_progress": progress,
+            "progress_outage": progress_outage,
             **_progress_roles(request),
             "active_nav": "media",
             "tutorial": tutorial,
@@ -441,12 +465,14 @@ def editor_run_progress(
     if pipeline_run is None or pipeline_run.media_item_id != media_id:
         raise HTTPException(status_code=404, detail="not found")
     progress = load_run_progress(session, pipeline_run, now=datetime.now(tz=UTC))
+    settings: Settings = request.app.state.settings
     response = templates.TemplateResponse(
         request,
         "editor/_run_progress.html",
         {
             "request": request,
             "progress": progress,
+            "progress_outage": _progress_outage(session, settings, pipeline_run, progress),
             "media_id": media_id,
             **_progress_roles(request),
         },

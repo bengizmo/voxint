@@ -33,6 +33,8 @@
       </form>
     {% elif c.is_model_service and c.terminal_hint %}
       <span class="oc-muted cr-hint" style="font-size:var(--t-xs)">{{ c.terminal_hint }}</span>
+    {% elif c.is_model_service and c.manual_hint %}
+      <span class="oc-muted" style="font-size:var(--t-xs)">{{ c.manual_hint }}</span>
     {% elif c.action_url %}
       {% if c.action_style == "primary" %}
         <a class="cb-btn cb-btn-primary" href="{{ c.action_url }}">{{ c.action_label }}</a>

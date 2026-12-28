@@ -53,6 +53,10 @@
 {% endif %}
 <section class="oc-section" aria-label="Needs your attention">
   <h2 class="oc-section-title">NEEDS YOUR ATTENTION</h2>
+  {% if service_outage %}
+  {# #893: a down model service is the first thing to know, before any count. #}
+  {% with outage=service_outage %}{% include "fragments/_service_outage.html" %}{% endwith %}
+  {% endif %}
   <div class="attention-cards">
     <div class="attention-card{% if review_backlog %} attention-warn{% endif %}">
       <span class="attention-count">{{ review_backlog }}</span>
@@ -82,7 +86,7 @@
       <span class="attention-count">{{ failed_runs }}</span>
       <div class="attention-body">
         <strong class="attention-label">failed runs</strong>
-        <span class="attention-note">{% if failed_runs %}stopped with an error{% else %}nothing broke{% endif %}</span>
+        <span class="attention-note">{% if failed_runs %}stopped with an error{% elif service_outage %}none yet, but see the warning above{% else %}nothing broke{% endif %}</span>
       </div>
       {% if failed_runs %}<a class="attention-arrow" href="/runs?view=failed" aria-label="View failed runs">→</a>{% endif %}
     </div>

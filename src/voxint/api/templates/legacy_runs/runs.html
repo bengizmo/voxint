@@ -21,16 +21,7 @@
 
 {% block body %}
 {% for d in degraded %}
-<div class="degraded-banner" role="alert">
-  <div class="db-text">
-    <strong>{{ d.consequence }}</strong> {{ d.detail }}
-    {%- if not shell.can_open_settings %} Ask an admin to check {{ d.admin_place }}.{% endif %}
-  </div>
-  {# Settings is admin-only; other roles get the "ask an admin" line instead. #}
-  {% if shell.can_open_settings %}
-  <a class="cb-btn cb-btn-secondary" href="{{ d.action_url }}">{{ d.action_label }}</a>
-  {% endif %}
-</div>
+{% with outage=d %}{% include "fragments/_service_outage.html" %}{% endwith %}
 {% endfor %}
 {% if ai_cleanup_off and not show_archived %}
 <p class="oc-muted runs-ai-note" data-ai-cleanup-off style="font-size:var(--t-sm);margin:0 0 var(--space-3)">

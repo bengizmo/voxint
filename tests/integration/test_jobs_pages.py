@@ -79,7 +79,15 @@ def _make_run(
         return run.id
 
 
-def _prime_resource_cache(settings: Settings, *, transcription_up: bool) -> None:
+def _prime_resource_cache(
+    settings: Settings,
+    *,
+    transcription_up: bool = True,
+    diarization_up: bool = True,
+    embedding_up: bool = True,
+) -> None:
+    """Fill the resource cache from fake /healthz answers; a down service
+    answers 503 (reachable, model not loaded)."""
     def healthy(service: str) -> httpx.Response:
         return httpx.Response(
             200,
@@ -91,14 +99,15 @@ def _prime_resource_cache(settings: Settings, *, transcription_up: bool) -> None
             },
         )
 
+    def answer(service: str, up: bool) -> httpx.Response:
+        if up:
+            return healthy(service)
+        return httpx.Response(503, json={"status": "degraded", "model": None})
+
     responses = {
-        _ASR_PORT: (
-            healthy("whisper")
-            if transcription_up
-            else httpx.Response(503, json={"status": "degraded", "model": None})
-        ),
-        _DIARIZER_PORT: healthy("pyannote"),
-        _EMBEDDER_PORT: healthy("titanet"),
+        _ASR_PORT: answer("whisper", transcription_up),
+        _DIARIZER_PORT: answer("pyannote", diarization_up),
+        _EMBEDDER_PORT: answer("titanet", embedding_up),
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -184,7 +193,41 @@ def test_runs_page_uses_cached_service_degradation_for_banner_and_strip(
     assert response.status_code == 200
     assert "Pipeline idle" in response.text
     assert "Transcription is paused." in response.text
-    assert "paused: transcriber is down" in response.text
+    # #893: while idle the banner alone carries the news; the strip does not
+    # repeat it.
+    assert "paused: transcriber is down" not in response.text
+    assert "Transcribe paused" not in response.text
+
+
+def test_runs_page_shows_one_banner_for_every_down_model_service(
+    session_factory: sessionmaker[Session],
+    tmp_path: Path,
+    clean_resource_cache: None,
+) -> None:
+    """#893: three down services used to give three banners plus a strip
+    listing each again. Now one banner names them all."""
+    client, settings = _progress_client(session_factory, tmp_path)
+    _prime_resource_cache(
+        settings, transcription_up=False, diarization_up=False, embedding_up=False
+    )
+
+    body = client.get("/runs").text
+
+    # One model-service banner; the AI clean-up one (llm_enabled, no model) is
+    # separate news and stays.
+    assert body.count('data-degraded="transcription"') == 1
+    assert body.count("data-degraded=") == 2 and 'data-degraded="enrichment"' in body
+    assert 'data-degraded="diarization"' not in body
+    assert "<strong>Transcription is paused.</strong>" in body
+    assert (
+        "The transcription, voice separation and speaker matching services are not"
+        " ready. Runs retry for a few minutes, then stop before they are transcribed."
+        " Try them again once they are back." in body
+    )
+    assert "Voice separation is paused." not in body
+    assert "Speaker matching is paused." not in body
+    assert 'class="ps-degraded"' not in body
+    assert 'href="/settings/status">View system status</a>' in body
 
 
 # ---- /runs AI clean-up note vs warning (UX audit P8) ----

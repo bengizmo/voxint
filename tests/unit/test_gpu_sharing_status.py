@@ -687,7 +687,9 @@ def test_detect_degraded_suppresses_model_banners_for_expected_stops() -> None:
         services, ai_cleanup=ready, expected_stop_services=frozenset({"diarization"})
     )
     assert [d.name for d in only] == ["transcription"]
-    assert len(_detect_degraded(services, ai_cleanup=ready)) == 2
+    # #893: two down services share one banner that names both.
+    (both_down,) = _detect_degraded(services, ai_cleanup=ready)
+    assert "transcription and voice separation services are not ready" in both_down.detail
 
 
 def test_pipeline_summary_carries_the_gpu_note() -> None:
