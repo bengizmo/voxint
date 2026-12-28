@@ -1796,3 +1796,40 @@ def test_placeholder_survives_a_restart_relink_as_a_placeholder(
         assert old.speaker_id == new.speaker_id == placeholder
         assert _evidence_for(session, first)["S0"].decision == AE_DECISION_LINKED
         assert unnamed_placeholder_ids(session, [placeholder]) == {placeholder}
+
+
+def test_placeholder_stays_one_when_the_restarted_cycle_skips_its_label(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Review M1: a placeholder kept alive by another run's embedding, whose
+    label is too short to enroll in the restarted cycle. That pass rewrites
+    the label's evidence to "skipped" and writes no new row; the cycle-1 row
+    still proves auto-enrollment created the speaker."""
+    from voxint.adjudication.voice_names import unnamed_placeholder_ids
+
+    first = _enrolled_run(session_factory, _unit(0))
+    with session_factory() as session:
+        (created_row,) = _ae_rows(session, first, "S0")
+        placeholder = created_row.speaker_id
+        assert placeholder is not None
+        second = _make_run(session)
+        _add_turns(session, second, "S0", vector=_unit(0))
+        session.commit()
+    with session_factory() as session:
+        assert auto_enroll_run(session, second, GATES).matched == 1
+        session.commit()
+
+    _restart(session_factory, first)
+    with session_factory() as session:
+        _add_turns(session, first, "S0", vector=_unit(0), count=1)
+        session.commit()
+    _rediarize(session_factory, first, {})
+    with session_factory() as session:
+        result = auto_enroll_run(session, first, GATES)
+        session.commit()
+    assert (result.created, result.matched, result.skipped) == (0, 0, 1)
+    with session_factory() as session:
+        assert len(_ae_rows(session, first, "S0")) == 1
+        assert _evidence_for(session, first)["S0"].decision == AE_DECISION_SKIPPED
+        assert unnamed_placeholder_ids(session, [placeholder]) == {placeholder}
+

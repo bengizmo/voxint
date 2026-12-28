@@ -112,7 +112,11 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   "Voice N". A restart deletes the voice samples the run made, so a saved
   voice with no samples left from other recordings is archived as before.
   Rulings saved before this release keep their old key and need no
-  migration. If a restart lands while auto-enrollment is working on the
+  migration. Whether Voxint created a saved voice is now read from the
+  ruling itself (the voice and the ruling were made in the same step), not
+  from the per-voice diagnostic row a later pass rewrites, so a saved voice
+  stays a voice waiting for a name after its recording is restarted. Saved
+  voices from releases older than the diagnostic row now count too. If a restart lands while auto-enrollment is working on the
   same run, that pass now stops without writing anything, and
   `voxint speakers auto-enroll-backfill` reports such a run as left alone
   rather than enrolling voices from a transcript that is being replaced.

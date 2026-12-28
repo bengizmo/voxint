@@ -53,7 +53,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from sqlalchemy import Select, and_, or_, select
+from sqlalchemy import Select, select
 from sqlalchemy.orm import Session, aliased
 
 from voxint.adjudication.resolver import (
@@ -68,7 +68,6 @@ from voxint.adjudication.resolver import (
 from voxint.adjudication.splits import DerivedChild, boundaries_for_run, derive_children
 from voxint.db.models import (
     AdjudicationDecision,
-    AutoEnrollEvidence,
     Decision,
     Speaker,
     SpeakerNameEvent,
@@ -466,41 +465,18 @@ def run_voice_names(
 
 def auto_created_decisions() -> Select[uuid.UUID | None]:
     """The ledger rows that prove auto-enrollment CREATED a speaker (not just
-    matched it): the system's own label-scope auto_enroll decision, with proof
-    that this row created its speaker.
+    matched it): the system's own label-scope auto_enroll decision whose
+    speaker was created in the same transaction.
 
-    One (run, label) can hold several such rows: a restart from transcription
-    voids the ruling and the next cycle may save the label again (issue #881).
-    The ``auto_enroll_evidence`` row is per (run, label) and each pass rewrites
-    it, so its "created" describes only the newest row. An older row's proof
-    is that its speaker was created in the same transaction (both
-    ``created_at`` defaults are the transaction's start time): a matched
-    speaker existed before the pass began. Nothing here reads the idempotency
-    key, whose format changed in #881."""
-    newer = aliased(AdjudicationDecision)
-    superseded = (
-        select(1)
-        .where(
-            newer.pipeline_run_id == AdjudicationDecision.pipeline_run_id,
-            newer.diarization_label == AdjudicationDecision.diarization_label,
-            newer.transcript_segment_id.is_(None),
-            newer.decision == Decision.AUTO_ENROLL.value,
-            newer.operator == "system:auto_enroll",
-            newer.created_at > AdjudicationDecision.created_at,
-        )
-        .correlate(AdjudicationDecision)
-        .exists()
-    )
-    evidence_created = (
-        select(1)
-        .where(
-            AutoEnrollEvidence.pipeline_run_id == AdjudicationDecision.pipeline_run_id,
-            AutoEnrollEvidence.diarization_label == AdjudicationDecision.diarization_label,
-            AutoEnrollEvidence.decision == "created",
-        )
-        .correlate(AdjudicationDecision)
-        .exists()
-    )
+    Both ``created_at`` columns default to the database's ``now()``, the
+    transaction's start, and only ``auto_enroll_run`` writes
+    ``system:auto_enroll`` rows, one transaction per run. So a speaker that
+    shares the row's ``created_at`` was created by that pass; a matched
+    speaker existed before the pass began. The proof is fixed when the row is
+    written. It does not read ``auto_enroll_evidence``, which each pass over a
+    (run, label) rewrites (a restarted run can hold several auto-enroll rows
+    for one label, issue #881), and it does not read the idempotency key,
+    whose format changed in #881."""
     created_together = (
         select(1)
         .where(
@@ -514,10 +490,7 @@ def auto_created_decisions() -> Select[uuid.UUID | None]:
         AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
         AdjudicationDecision.operator == "system:auto_enroll",
         AdjudicationDecision.transcript_segment_id.is_(None),
-        or_(
-            and_(~superseded, evidence_created),
-            and_(superseded, created_together),
-        ),
+        created_together,
     )
 
 
