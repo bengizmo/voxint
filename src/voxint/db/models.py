@@ -3675,9 +3675,13 @@ class SavedQuote(Base):
     """A KWIC concordance row saved as project-scoped evidence (issue #338).
 
     Quotes are denormalized snapshots of what the operator saw on the Explore
-    page at save time: the KWIC context, speaker name, and media title are
-    frozen so the quote board renders without re-executing the search.
-    Deduplicated by (project, segment, search query).
+    page at save time: the KWIC context and media title are frozen so the
+    quote board renders without re-executing the search. ``speaker_name``
+    keeps the name the result showed when saved, but no reader shows it: the
+    board and the quote CSV name the quoted line's voice as its recording
+    does now (#880, ``saved_quotes.quote_voice_names``), placing the hit on a
+    split line from the saved KWIC context. Deduplicated by (project,
+    segment, search query).
     """
 
     __tablename__ = "saved_quotes"

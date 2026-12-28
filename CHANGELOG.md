@@ -55,6 +55,30 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   out of date until you make them again. Search results keep the old name
   until the search index is rebuilt: run `voxint embed backfill`, which
   re-indexes only the recordings whose text changed.
+- **Search results and saved quotes name a voice the way its recording does**
+  (#880). An Explore result, a saved quote and both of their CSV files used to
+  show an auto-saved voice by its speakers-list name, so a result could say
+  Voice 1 while the recording it opened called the same voice Voice 6. They now
+  say Voice 6, and add that it is saved as "Voice 1": in Explore when you hover
+  the name (as text on a phone), on the quote board beside it. A voice with no
+  name yet now shows its "Voice N" in results instead of no name. A line with no
+  speaker reads as it does in the transcript, such as "(excluded) Voice 3",
+  "Unknown (Voice 2)" or "(no speaker)", and a voice matched automatically
+  shows its name. Saved quotes
+  now show the voice's current name, so a rename made after you saved a quote
+  shows on the board and in its CSV. Your speakers list and the Speakers page
+  keep the stored names. Filtering Explore by a speaker now finds the same lines that show
+  that speaker's name, including lines matched by voice, lines whose later
+  ruling was undone, and lines of a speaker merged into this one.
+- **New last column in the Explore and quote CSV files: `speaker_list_name`**
+  (#880). `speaker_name` now matches the screen, so two different voices can
+  both read Voice 2 there when each recording calls its own voice Voice 2.
+  `speaker_list_name` holds the name in your speakers list. One saved voice
+  has the same name there in every recording, so it is usually the better
+  column to sort or filter by. It is not a unique key: two people in your
+  speakers list can share a name, and a hit that falls across two voices on a
+  split line reads both, such as "Ada / Priya". It is empty when the line has
+  no speaker. The other columns keep their places.
 - **Subtitle files now come out in shorter captions** (#872). `.srt` and
   `.vtt` used to give each transcript line one caption, which could run 17
   seconds and 230 characters on a single line. Each line is now cut at the
