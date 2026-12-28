@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 
-import { isStackedEditor } from "../lib/stacked-layout";
+import { isStackedEditor, useStackedEditor } from "../lib/stacked-layout";
 import { ApiError, apiFetch } from "../lib/api-client";
 import type { WordMarkUndo } from "../lib/word-marks";
 import type { WriteGuard } from "../lib/editor-mutations";
@@ -57,13 +57,16 @@ export interface LabelsResult {
 export type UndoPayload =
   | WordMarkUndo
   // speakerName is filled in client-side from the enroll response, so the
-  // toast can name the person the operator just created.
-  | { kind: "enroll"; decisionId: string; expiresAt: string; speakerName?: string }
+  // toast can name the person the operator just created. label too (#893),
+  // so its undo can say what came back.
+  | { kind: "enroll"; decisionId: string; expiresAt: string; speakerName?: string; label?: string }
   | NameUndo
   | MergeUndo
-  // summary is filled in client-side (#880): what the decision did.
-  | { kind: "decide"; decisionId: string; expiresAt: string; summary?: string }
-  | { kind: "relabel"; decisionId: string; expiresAt: string }
+  // summary is filled in client-side (#880): what the decision did; label
+  // (#893): the voice it ruled on, for the undo's notice.
+  | { kind: "decide"; decisionId: string; expiresAt: string; summary?: string; label?: string }
+  // summary is filled in client-side for a split piece (#893).
+  | { kind: "relabel"; decisionId: string; expiresAt: string; summary?: string }
   // A fresh split (issue #833): undo joins the line back while its revision
   // still matches.
   | { kind: "split"; segmentId: string; revision: string; expiresAt: string }
@@ -106,6 +109,30 @@ interface SpeakerRailProps {
   writeGuard?: WriteGuard;
   // The claim's CSRF token: naming a voice can rename a saved one everywhere.
   claimCsrf?: string | null;
+  // Transcript lines per voice, as the editor counts them (a split line once).
+  // Absent: the cards give only the seconds of speech.
+  lineCounts?: ReadonlyMap<string, number>;
+  // Stacked (a phone), the rail shows one voice card that needs you and folds
+  // the rest away (#893). The editor may own whether they are shown, so its
+  // jumps can open the rail to a folded card.
+  showAllVoices?: boolean;
+  onShowAllVoices?: (show: boolean) => void;
+  // Stacked, the rail's "Go to the lines": the cursor's line, focused.
+  onGoToLines?: () => void;
+}
+
+/** "9 lines, 45s." on a card: lines as the editor counts them (#893). */
+function speechText(state: LabelStateShape, lineCounts: ReadonlyMap<string, number> | undefined): string {
+  const seconds = `${Math.round(state.totalSeconds)}s`;
+  return lineCounts
+    ? `${countNoun(lineCounts.get(state.label) ?? 0, "line")}, ${seconds}.`
+    : `${seconds} of speech.`;
+}
+
+/** The folded rail's line (#893): how many more voices need you. */
+export function moreVoicesText(more: number): string {
+  if (more === 0) return "No other voice needs you.";
+  return more === 1 ? "1 more voice needs you." : `${more} more voices need you.`;
 }
 
 type Speaker = { id: string; displayName: string; placeholder?: boolean };
@@ -412,6 +439,7 @@ function SpeakerCard({
   resetKey = 0,
   onChooseTaken,
   anotherNameable = false,
+  lineCounts,
 }: {
   state: LabelStateShape;
   reviewToken: string | null;
@@ -432,6 +460,7 @@ function SpeakerCard({
   onChooseTaken?: (notice: CardNotice) => void;
   // Another voice here can still be named (delta D3).
   anotherNameable?: boolean;
+  lineCounts?: ReadonlyMap<string, number>;
 }) {
   const copy = headline(state);
   const explanation = whyExplanation(state);
@@ -468,7 +497,7 @@ function SpeakerCard({
       <p className="muted text-sm">{copy.detail}</p>
       <div className="flex items-center">
         <p className="muted text-sm">
-          {countNoun(state.turnCount, "turn")}, {Math.round(state.totalSeconds)}s.
+          {speechText(state, lineCounts)}
           {state.llmHintName && (
             <> Heard name (unverified): &ldquo;{state.llmHintName}&rdquo;.</>
           )}
@@ -553,6 +582,15 @@ function SpeakerCard({
       )}
     </div>
   );
+}
+
+/** Whether focus fell to the page, or is still on `from`, the control the
+ *  action started from, which may now be gone or disabled (#893). Focus the
+ *  operator moved anywhere else is theirs. */
+function focusLost(from: Element | null): boolean {
+  const active = document.activeElement;
+  if (!active || active === document.body || !active.isConnected) return true;
+  return active === from;
 }
 
 /** Whether a name is an active, named person's (case aside). */
@@ -747,6 +785,7 @@ function MergePanel({
   onMerge,
   onClaimLost,
   writeGuard,
+  lineCounts,
 }: {
   runId: string;
   reviewToken: string | null;
@@ -757,7 +796,14 @@ function MergePanel({
   writeGuard: WriteGuard;
   onMerge: (data: LabelsResult) => void;
   onClaimLost: () => void;
+  lineCounts?: ReadonlyMap<string, number>;
 }) {
+  // Where focus was when Preview or Confirm was pressed.
+  const actionFromRef = useRef<Element | null>(null);
+  const openerRef = useRef<HTMLElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  // Set when a preview arrives, so focus moves to it (#893).
+  const focusPreviewRef = useRef(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [target, setTarget] = useState("");
   const [newName, setNewName] = useState("");
@@ -765,6 +811,13 @@ function MergePanel({
   const [previewBusy, setPreviewBusy] = useState(false);
   const [mergeBusy, setMergeBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The Preview button is busy while it loads, which drops its focus: move
+  // focus to what the preview says, unless the operator went elsewhere.
+  useEffect(() => {
+    if (!preview || !focusPreviewRef.current) return;
+    focusPreviewRef.current = false;
+    if (focusLost(actionFromRef.current)) previewRef.current?.focus();
+  }, [preview]);
 
   const toggleLabel = (label: string) => {
     setSelected((prev) => {
@@ -779,6 +832,7 @@ function MergePanel({
 
   const doPreview = async () => {
     if (!reviewToken || selected.size < 2 || !target) return;
+    actionFromRef.current = document.activeElement;
     setPreviewBusy(true);
     setError(null);
     try {
@@ -798,6 +852,7 @@ function MergePanel({
         body: body.toString(),
       });
       const data = (await res.json()) as MergePreview;
+      focusPreviewRef.current = true;
       setPreview(data);
     } catch (err) {
       if (err instanceof ApiError && err.conflictKind === "claim") {
@@ -814,6 +869,7 @@ function MergePanel({
 
   const doMerge = async () => {
     if (!reviewToken || !preview || writeGuard.busyRef.current) return;
+    actionFromRef.current = document.activeElement;
     writeGuard.busyRef.current = true;
     setMergeBusy(true);
     writeGuard.setBusy(true);
@@ -836,16 +892,22 @@ function MergePanel({
         body: body.toString(),
       });
       const merged = (await res.json()) as LabelsResult;
-      // The toast names the target as the preview did (#880).
+      // The toast names the target as the preview did (#880), and the voices
+      // it merged (#893).
       const data =
-        merged.undo?.kind === "merge" && preview.speakerId
+        merged.undo?.kind === "merge"
           ? {
               ...merged,
               undo: {
                 ...merged.undo,
-                speakerName: mergeTargetName(
-                  labelStates, preview.speakerId, merged.undo.speakerName ?? preview.speakerName,
-                ),
+                voices: preview.labels.map(humanizeLabel),
+                ...(preview.speakerId
+                  ? {
+                      speakerName: mergeTargetName(
+                        labelStates, preview.speakerId, merged.undo.speakerName ?? preview.speakerName,
+                      ),
+                    }
+                  : {}),
               },
             }
           : merged;
@@ -854,6 +916,12 @@ function MergePanel({
       setTarget("");
       setNewName("");
       onMerge(data);
+      // The Confirm button is gone with the preview: keep focus in the panel,
+      // on its heading, rather than drop it to the page (#893). The toast
+      // says what the merge did.
+      requestAnimationFrame(() => {
+        if (focusLost(actionFromRef.current)) openerRef.current?.focus({ preventScroll: true });
+      });
     } catch (err) {
       if (err instanceof ApiError && err.conflictKind === "claim") {
         onClaimLost();
@@ -887,7 +955,7 @@ function MergePanel({
   return (
     <div className="card my-2">
       <details>
-        <summary>
+        <summary ref={openerRef}>
           <h3 style={{ display: "inline" }}>Are two of these voices the same person?</h3>
         </summary>
         <p className="muted text-sm my-1">
@@ -917,7 +985,9 @@ function MergePanel({
                   ({s.displayName !== humanizeLabel(s.label)
                     ? `${humanizeLabel(s.label)}, `
                     : ""}
-                  {countNoun(s.turnCount, "turn")})
+                  {lineCounts
+                    ? countNoun(lineCounts.get(s.label) ?? 0, "line")
+                    : `${Math.round(s.totalSeconds)}s`})
                 </span>
               </span>
             </label>
@@ -931,7 +1001,7 @@ function MergePanel({
             mode="controlled"
             value={target === "new" ? "" : target}
             label="Who they are"
-            placeholder={target === "new" ? newName : "choose"}
+            placeholder={target === "new" ? newName : "Choose who they are…"}
             disabled={busy || mergeBusy}
             onSelect={(id) => {
               setTarget(id);
@@ -963,7 +1033,7 @@ function MergePanel({
           </button>
         </div>
         {preview && (
-          <div className="my-1" aria-live="polite">
+          <div className="my-1" aria-live="polite" ref={previewRef} tabIndex={-1}>
             <p className="text-sm">
               Merge {preview.labels.map((label) => nameOf(label)).join(", ")} →{" "}
               {mergeTargetName(labelStates, preview.speakerId, preview.speakerName)} (
@@ -1039,7 +1109,15 @@ export function SpeakerRail({
   onPlayLine,
   writeGuard,
   claimCsrf = null,
+  lineCounts,
+  showAllVoices,
+  onShowAllVoices,
+  onGoToLines,
 }: SpeakerRailProps) {
+  const stacked = useStackedEditor();
+  const [ownShowAll, setOwnShowAll] = useState(false);
+  const showAll = showAllVoices ?? ownShowAll;
+  const setShowAll = onShowAllVoices ?? setOwnShowAll;
   const [labelStates, setLabelStates] =
     useState<LabelStateShape[]>(initialStates);
   const [localBusy, setBusy] = useState(false);
@@ -1056,7 +1134,9 @@ export function SpeakerRail({
   }, []);
   // Set when a card's action succeeds: its card may leave "Needs you", and
   // focus then goes to the next voice instead of the page (#880 item 14).
-  const refocusAfterRef = useRef<{ index: number } | null>(null);
+  // `pointer`: the action came from a mouse or touch, so focus moves without
+  // scrolling (#893; #880 review L5 kept the rail still under the pointer).
+  const refocusAfterRef = useRef<{ index: number; pointer: boolean } | null>(null);
   const summaryRef = useRef<HTMLParagraphElement>(null);
   // Whether the last action in the rail came from a pointer, not a key.
   const pointerActionRef = useRef(false);
@@ -1104,12 +1184,12 @@ export function SpeakerRail({
   // card), for the focus move after the write.
   const markRefocus = useCallback(
     (label: string) => {
-      // A mouse or touch decision leaves focus where the browser put it:
-      // Safari focuses no button on click, and moving focus would scroll
-      // the rail under the pointer (review L5).
-      if (pointerActionRef.current) return;
+      // A mouse or touch decision used to leave focus where the browser put
+      // it, which is the page once the card goes (#893). It now moves too,
+      // without scrolling: Safari focuses no button on click, and a scroll
+      // would move the rail under the pointer (review L5).
       const index = partition(labelStates, lineOwners).needsYou.findIndex((s) => s.label === label);
-      refocusAfterRef.current = { index: Math.max(0, index) };
+      refocusAfterRef.current = { index: Math.max(0, index), pointer: pointerActionRef.current };
     },
     [labelStates, lineOwners],
   );
@@ -1215,6 +1295,11 @@ export function SpeakerRail({
 
   const groups = partition(labelStates, lineOwners);
   const anyNameable = labelStates.some(nameableVoice);
+  // Stacked, the cards come before the lines: show one card that needs you
+  // and fold the rest away, so the review starts on the first screen (#893).
+  // A settled rail drops below the transcript instead, and stays whole.
+  const folded = stacked && !showAll && groups.needsYou.length > 0;
+  const shownIndex = Math.max(0, Math.min(reviewMode ? reviewIndex : 0, groups.needsYou.length - 1));
 
   // After a card's action lands, focus left on the page (its card gone)
   // moves to the voice now in its place under "Needs you", else to the
@@ -1225,8 +1310,13 @@ export function SpeakerRail({
     refocusAfterRef.current = null;
     const active = document.activeElement;
     if (active && active !== document.body && active.isConnected) return;
-    const next = groups.needsYou[Math.min(pending.index, groups.needsYou.length - 1)];
+    // Folded, the next voice is the one card still shown.
+    const next = groups.needsYou[folded ? shownIndex : Math.min(pending.index, groups.needsYou.length - 1)];
     const target = next ? document.getElementById(voiceCardId(next.label)) : summaryRef.current;
+    if (pending.pointer) {
+      target?.focus({ preventScroll: true });
+      return;
+    }
     if (!next && isStackedEditor()) {
       // Stacked, the rail drops below the transcript once no voice needs
       // naming: focus its summary without the long scroll down, and show the
@@ -1304,6 +1394,27 @@ export function SpeakerRail({
     void decide(label, action, speakerId);
   };
   const enrollFromRow: Enroll = (label, name) => enroll(label, name);
+  // Stacked, while a voice needs you: what is folded away, the toggle, and
+  // the jump to the lines. One voice alone leaves nothing to fold.
+  const foldControls = stacked && groups.needsYou.length > 0 ? (
+    <div className="rail-fold card-actions text-sm">
+      <span>{moreVoicesText(groups.needsYou.length - 1)}</span>
+      {labelStates.length > 1 && (
+        <button
+          type="button"
+          className="text-sm secondary"
+          onClick={() => setShowAll(!showAll)}
+        >
+          {showAll ? "Show fewer voices" : "Show all voices"}
+        </button>
+      )}
+      {onGoToLines && (
+        <button type="button" className="text-sm secondary" onClick={onGoToLines}>
+          Go to the lines
+        </button>
+      )}
+    </div>
+  ) : null;
 
   return (
     <div
@@ -1351,9 +1462,9 @@ export function SpeakerRail({
               {reviewMode ? "Exit review" : "Review voices"}
             </button>
           </h3>
-          {groups.needsYou.map((state, index) => (
+          {groups.needsYou.map((state, index) => (folded && index !== shownIndex) ? null : (
+            <Fragment key={state.label}>
             <div
-              key={state.label}
               id={voiceCardId(state.label)}
               // The editor's "Go to" and "Start reviewing" focus this wrapper
               // (#872). It takes its name from the card's own heading, so a
@@ -1393,12 +1504,15 @@ export function SpeakerRail({
                 resetKey={resetKeys[state.label] ?? 0}
                 onChooseTaken={chooseTaken}
                 anotherNameable={anyNameable}
+                lineCounts={lineCounts}
               />
             </div>
+            {index === shownIndex && foldControls}
+            </Fragment>
           ))}
         </section>
       )}
-      {groups.tooShort.length > 0 && (
+      {!folded && groups.tooShort.length > 0 && (
         <details className="rail-group">
           <summary className="rail-group-title">
             Too little speech to identify{" "}
@@ -1429,11 +1543,12 @@ export function SpeakerRail({
               resetKey={resetKeys[state.label] ?? 0}
               onChooseTaken={chooseTaken}
               anotherNameable={anyNameable}
+              lineCounts={lineCounts}
             />
           ))}
         </details>
       )}
-      {groups.matchedAutomatically.length > 0 && (
+      {!folded && groups.matchedAutomatically.length > 0 && (
         <details className="rail-group" open={settled || undefined}>
           <summary className="rail-group-title">
             Matched automatically{" "}
@@ -1463,7 +1578,7 @@ export function SpeakerRail({
           ))}
         </details>
       )}
-      {groups.yourRulings.length > 0 && (
+      {!folded && groups.yourRulings.length > 0 && (
         <details className="rail-group" open={settled || undefined}>
           <summary className="rail-group-title">
             Voices you settled{" "}
@@ -1488,7 +1603,7 @@ export function SpeakerRail({
           ))}
         </details>
       )}
-      {writable && reviewToken && (
+      {!folded && writable && reviewToken && (
         <MergePanel
           runId={runId}
           reviewToken={reviewToken}
@@ -1499,6 +1614,7 @@ export function SpeakerRail({
           writeGuard={writeGuard ?? { busy, busyRef, setBusy }}
           onMerge={adoptResult}
           onClaimLost={onClaimLost}
+          lineCounts={lineCounts}
         />
       )}
       {naming.dialog}

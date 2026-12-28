@@ -56,6 +56,9 @@ export interface MergeUndo {
   oldName?: string | null;
   shownName?: string | null;
   otherRecordings?: number;
+  // Filled in client-side (#893): the merged voices as this recording numbers
+  // them, so the toast can say "S0 and S1 are now Ada Roster."
+  voices?: string[];
 }
 
 export interface NameTaken {
@@ -174,14 +177,28 @@ export function mergeRenameCopy(plan: NamingPlan): MergeRenameCopy {
   };
 }
 
-/** The undo toast's line after a merge. */
+/** "S0", "S0 and S1", "S0, S1 and S2". */
+export function nameList(names: readonly string[]): string {
+  if (names.length <= 1) return names.join("");
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** The undo toast's line after a merge: which voices became whom (#893). */
 export function mergeUndoText(undo: MergeUndo): string {
-  if (!undo.oldName) return "Voices merged.";
-  const name = undo.speakerName ?? "one speaker";
+  const name = undo.speakerName ?? null;
+  const voices = undo.voices ?? [];
+  const lead =
+    name && voices.length > 1
+      ? `${nameList(voices)} are now ${name}.`
+      : name
+        ? `Merged into ${name}.`
+        : "Voices merged.";
+  if (!undo.oldName) return lead;
+  const target = name ?? "one speaker";
   const others = undo.otherRecordings ?? 0;
   const where = others > 0 ? ` here and in ${recordings(others)}` : "";
   // The voice as this recording showed it, not its speakers-list name (#880).
-  return `Merged into ${name}. Renamed ${undo.shownName ?? undo.oldName} to ${name}${where}.`;
+  return `${lead} Renamed ${undo.shownName ?? undo.oldName} to ${target}${where}.`;
 }
 
 /** The undo toast's line after a rename. */

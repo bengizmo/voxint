@@ -76,7 +76,9 @@ import { NameVoiceForm } from "./NameVoiceForm";
 import { SpeakerAssignPopover } from "./SpeakerAssignPopover";
 import { SpeakerCombobox } from "./SpeakerCombobox";
 import { type LabelsResult, SpeakerRail } from "./SpeakerRail";
-import { UndoToast, UndoneNotice, joinNonce, joinUndoText, undoneText, useUndoneNotice } from "./UndoToast";
+import {
+  UndoToast, UndoneNotice, joinNonce, joinUndoText, pieceUndoText, undoneText, useUndoneNotice, wordMarkUndoText,
+} from "./UndoToast";
 import { useNamingFlow } from "./NamingConfirm";
 import { findMergeCandidates, type MergeSuggestion } from "../lib/merge-candidates";
 import { MergeSuggestionToast } from "./MergeSuggestionToast";
@@ -952,7 +954,7 @@ export function MediaEditor({
   useEffect(() => {
     if (!splitMode) setSplitTarget(null);
   }, [splitMode]);
-  const writeWordMark = useCallback(async (segmentId: string, start: number, end: number, action: WordMarkAction) => {
+  const writeWordMark = useCallback(async (segmentId: string, start: number, end: number, action: WordMarkAction, word?: string) => {
     if (!writable || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
@@ -968,7 +970,8 @@ export function MediaEditor({
       success = true;
       if (result.undo) {
         markUndoFocus.current = segmentId;
-        setUndoInfo(result.undo);
+        const summary = word ? wordMarkUndoText(action, word) : null;
+        setUndoInfo(summary ? { ...result.undo, summary } : result.undo);
       }
     } finally {
       busyRef.current = false;
@@ -979,13 +982,15 @@ export function MediaEditor({
   const actOnUnit = useCallback((key: "f" | "o" | "clear") => {
     const unit = focusedUnitRef.current;
     if (!unit || focusParentId === null) return;
+    // The word as the line shows it, for the toast (#893).
+    const word = Array.from(currentRef.current?.text ?? "").slice(unit.from, unit.to).join("").trim();
     if (key === "clear") {
-      if (unit.mark) void writeWordMark(focusParentId, unit.start, unit.end, "clear");
+      if (unit.mark) void writeWordMark(focusParentId, unit.start, unit.end, "clear", word);
       return;
     }
     const choice = toggleWordMark(unit, key, marksSnapshot?.payload.detectionError ?? null);
     if (choice.error) setError(choice.error);
-    else if (choice.action) void writeWordMark(focusParentId, unit.start, unit.end, choice.action);
+    else if (choice.action) void writeWordMark(focusParentId, unit.start, unit.end, choice.action, word);
   }, [focusParentId, writeWordMark, marksSnapshot]);
   const isSplitParent = siblingCount(segments, focusParentId) > 1;
   // A line that still has an active cut but renders whole: its text was
@@ -1066,13 +1071,26 @@ export function MediaEditor({
   // screen-reader user (#872). Once the write settles, put focus back on the
   // cursor's line (the next one after an advance), unless the operator has
   // focused something else meanwhile.
-  const refocusIfLost = useCallback(() => {
-    requestAnimationFrame(() => {
+  //
+  // The check runs after React commits the write's result, not in a frame
+  // queued from the reply: that frame can run before the commit, while the
+  // control that was used (a clicked cut word, #893 browser lane) is still on
+  // the page, and focus then falls to <body> when the commit removes it. A
+  // detached element counts as lost too. The frame after the commit checks
+  // again, for a browser that moves focus off a removed control late.
+  const [refocusRequest, setRefocusRequest] = useState(0);
+  const refocusIfLost = useCallback(() => setRefocusRequest((n) => n + 1), []);
+  useEffect(() => {
+    if (refocusRequest === 0) return;
+    const refocus = () => {
       const active = document.activeElement;
-      if (active && active !== document.body) return;
+      if (active && active !== document.body && active.isConnected) return;
       playerRef.current?.focusCursorRow();
-    });
-  }, []);
+    };
+    refocus();
+    const frameId = requestAnimationFrame(refocus);
+    return () => cancelAnimationFrame(frameId);
+  }, [refocusRequest]);
 
   const postJson = useCallback(
     (
@@ -1240,12 +1258,15 @@ export function MediaEditor({
             ? targetIdx
             : Math.max(nextTarget(result.segments, 0), 0),
         );
+        // The word that was clicked is gone with split mode: keep a keyboard
+        // user on the line rather than at the top of the page (#893).
+        refocusIfLost();
       } finally {
         busyRef.current = false;
         setBusy(false);
       }
     },
-    [postForm, runId, busyRef, setBusy, setCursor],
+    [postForm, runId, busyRef, setBusy, setCursor, refocusIfLost],
   );
 
   // True when the piece's speaker was written.
@@ -1276,8 +1297,19 @@ export function MediaEditor({
         if (!result) return false;
         setSegments(result.segments);
         setProgress(result.progress);
-        // A replay carries no undo; keep any toast that is still valid.
-        if (result.undo) setUndoInfo(result.undo);
+        // A replay carries no undo; keep any toast that is still valid. Only
+        // this piece changed, not the line (#893): say whose it is now, as the
+        // transcript shows it.
+        if (result.undo) {
+          const piece = result.segments.find(
+            (s) => s.sourceSegmentId === seg.sourceSegmentId && s.wordStart === seg.wordStart,
+          );
+          setUndoInfo(
+            result.undo.kind === "relabel" && piece?.speaker
+              ? { ...result.undo, summary: pieceUndoText(piece.speaker) }
+              : result.undo,
+          );
+        }
         void reloadAnnotationsRef.current?.();
         void refreshMarksRef.current();
         return true;
@@ -1564,9 +1596,11 @@ export function MediaEditor({
               s.wordStart === seg.wordStart &&
               s.wordEnd === seg.wordEnd,
           ) ?? seg;
+        // The toast says "This piece now reads <name>." (#893): the status
+        // only adds what the undo does.
         if (await reassignChild(piece, speakerId)) {
           setAssignStatus(
-            `${shown} now has this piece. Undo puts back the piece's earlier speaker; ${voice} keeps the name ${shown}.`,
+            `Undo puts back the piece's earlier speaker; ${voice} keeps the name ${shown}.`,
           );
         }
       }),
@@ -2089,11 +2123,21 @@ export function MediaEditor({
   }, []);
 
   const done = progress.total > 0 && remaining === 0;
+  // Stacked (a phone), the rail folds away all but one card that needs you
+  // (#893); a jump to a folded card opens the rail first.
+  const [showAllVoices, setShowAllVoices] = useState(false);
+  const pendingVoiceCardRef = useRef<string | null>(null);
   // Bring a voice that needs you into view: its card in the rail, where it
   // can be heard and named (#872).
   const showVoiceCard = useCallback((label: string) => {
     const card = document.getElementById(voiceCardId(label));
-    if (!card) return;
+    if (!card) {
+      if (!showAllVoices && isStackedEditor() && needsYou.some((state) => state.label === label)) {
+        pendingVoiceCardRef.current = label;
+        setShowAllVoices(true);
+      }
+      return;
+    }
     // Ring the card until focus leaves it: a plain :focus style would also
     // ring it on any click inside the card (programmatic focus after a click
     // does not match :focus-visible).
@@ -2104,7 +2148,23 @@ export function MediaEditor({
       block: "nearest",
     });
     card.focus({ preventScroll: true });
-  }, []);
+  }, [showAllVoices, needsYou]);
+  useEffect(() => {
+    const label = pendingVoiceCardRef.current;
+    if (!showAllVoices || label === null) return;
+    pendingVoiceCardRef.current = null;
+    showVoiceCard(label);
+  }, [showAllVoices, showVoiceCard]);
+  // The folded rail's "Go to the lines" (#893): the cursor's line, focused.
+  const goToLines = useCallback(() => {
+    // revealSegment renders and centres the line; focus it once it is there.
+    if (cursor >= 0) playerRef.current?.revealSegment(cursor);
+    requestAnimationFrame(() => playerRef.current?.focusCursorRow());
+  }, [cursor]);
+  const lineCounts = useMemo(
+    () => new Map([...labelResolutions].map(([label, entry]) => [label, entry.segmentCount])),
+    [labelResolutions],
+  );
   // What Start reviewing falls back to when no line shows a voice that needs you.
   const firstVoiceNeedingYou = needsYou[0] ?? null;
   // Auto-saved "Voice N" speakers: a voice resolved to one still has no name.
@@ -2253,9 +2313,9 @@ export function MediaEditor({
             {/* Its own block (#880), so a line's refusal below never runs on
                 into the last sentence. */}
             <span data-cleanup-help style={{ display: "block" }}>
-              Clean-up mode. {coarsePointer ? "Tap" : "Choose"} a word, then <strong>Keep</strong> keeps
-              an underlined filler word in, and <strong>Omit</strong> leaves the word out. Both apply to
-              reading copies made with filler words removed; the saved transcript does not change.
+              Clean-up mode. {coarsePointer ? "Tap" : "Choose"} a word. <strong>Omit</strong> leaves a word out
+              of your reviewed downloads. <strong>Keep</strong> keeps an underlined filler word in, which
+              only matters when you remove filler words. The saved transcript does not change.
               {coarsePointer ? (
                 <> Tap <strong>Done</strong> when you are finished.</>
               ) : (
@@ -2797,6 +2857,10 @@ export function MediaEditor({
             onPlayLine={capability.seekEnabled ? jumpTo : undefined}
             writeGuard={writeGuard}
             claimCsrf={claimCsrf}
+            lineCounts={lineCounts}
+            showAllVoices={showAllVoices}
+            onShowAllVoices={setShowAllVoices}
+            onGoToLines={goToLines}
           />
         </div>
 
@@ -2873,10 +2937,15 @@ export function MediaEditor({
             if (undoInfo.kind !== "split") {
               // A rename's undo says what it did to summaries and topic lists.
               // A merge's notice already carries that note: say it once.
-              const notice = undoneText(undoInfo, data.undone?.note);
+              const notice = undoneText(
+                undoInfo, data.undone?.note, data.labels, lineOwners(data.segments, data.labels),
+              );
               setAssignStatus(notice ? null : data.undone?.note ?? null);
               setUndoneNote(notice);
               onLabelsChanged(data);
+              // The toast's Undo is gone with the toast: back to the line,
+              // as after a join's undo (#893).
+              refocusIfLost();
               return;
             }
             // The pieces are one line again: keep the cursor on it. A stale
@@ -2896,6 +2965,7 @@ export function MediaEditor({
             onLabelsChanged({ ...data, undo: undefined });
             if (index >= 0) setCursor(index);
             if (!lineChanges && status) setAssignStatus(status);
+            refocusIfLost();
           }}
           onUndoStart={() => {
             if (undoInfo.kind === "word-mark") markUndoRequest.current = beginMarksWrite();
