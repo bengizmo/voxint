@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.review_scope import media_shown
@@ -173,6 +173,11 @@ def jobs_badge_count(session: Session) -> int:
     return int(runs + aux)
 
 
+# An open job of a hidden recording stays listed so it can be cancelled; the
+# row names only the job kind, never transcript text.
+_OPEN = ("queued", "running")
+
+
 def _run_shown(run_id: Any) -> Any:
     """The job's run belongs to a shown recording, not trashed or purged (#901)."""
     return (
@@ -199,7 +204,7 @@ def recent_aux_jobs(
 
     for asset in session.execute(
         select(RunAssetJob)
-        .where(_run_shown(RunAssetJob.pipeline_run_id))
+        .where(or_(_run_shown(RunAssetJob.pipeline_run_id), RunAssetJob.status.in_(_OPEN)))
         .order_by(RunAssetJob.created_at.desc(), RunAssetJob.id.desc())
         .limit(bound)
     ).scalars():
@@ -218,7 +223,7 @@ def recent_aux_jobs(
 
     for translation in session.execute(
         select(TranslationJob)
-        .where(_run_shown(TranslationJob.pipeline_run_id))
+        .where(or_(_run_shown(TranslationJob.pipeline_run_id), TranslationJob.status.in_(_OPEN)))
         .order_by(TranslationJob.created_at.desc(), TranslationJob.id.desc())
         .limit(bound)
     ).scalars():
@@ -237,7 +242,7 @@ def recent_aux_jobs(
 
     for cleanup in session.execute(
         select(CleanupJob)
-        .where(_run_shown(CleanupJob.pipeline_run_id))
+        .where(or_(_run_shown(CleanupJob.pipeline_run_id), CleanupJob.status.in_(_OPEN)))
         .order_by(CleanupJob.created_at.desc(), CleanupJob.id.desc())
         .limit(bound)
     ).scalars():
@@ -256,7 +261,7 @@ def recent_aux_jobs(
 
     for embedding in session.execute(
         select(EmbeddingJob)
-        .where(_run_shown(EmbeddingJob.pipeline_run_id))
+        .where(or_(_run_shown(EmbeddingJob.pipeline_run_id), EmbeddingJob.status.in_(_OPEN)))
         .order_by(EmbeddingJob.created_at.desc(), EmbeddingJob.id.desc())
         .limit(bound)
     ).scalars():

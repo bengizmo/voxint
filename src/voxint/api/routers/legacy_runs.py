@@ -30,7 +30,7 @@ from sqlalchemy import exists, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from voxint.adjudication.review_scope import media_gone, media_gone_text
+from voxint.adjudication.review_scope import media_gone, media_gone_text, run_media_gone
 from voxint.adjudication.transcript import (
     TranscriptText,
     attributed_transcript,
@@ -2380,7 +2380,8 @@ def run_assets_cancel(
     request_asset_cancel(session, job_id)
     # Commit now so the executor's post-call check sees it immediately.
     session.commit()
-    if _wants_island_json(request):
+    # A hidden recording's cancel answers without the panel's content (#901).
+    if _wants_island_json(request) or run_media_gone(session, run_id) is not None:
         return JSONResponse({"cancelled": True})
     return _run_assets_response(request, session, run_id)
 
@@ -2486,7 +2487,8 @@ def run_translation_cancel(
     request_translation_cancel(session, job_id)
     # Commit now so the executor's post-call check sees it immediately.
     session.commit()
-    if _wants_island_json(request):
+    # A hidden recording's cancel answers without the panel's content (#901).
+    if _wants_island_json(request) or run_media_gone(session, run_id) is not None:
         return JSONResponse({"cancelled": True})
     return _run_translation_response(request, session, run_id)
 
@@ -2586,6 +2588,9 @@ def run_cleanup_cancel(
     request_cleanup_cancel(session, job_id)
     # Commit now so the executor's next cancel check sees it.
     session.commit()
+    if run_media_gone(session, run_id) is not None:
+        # The clean-up page is hidden for this recording (#901).
+        return JSONResponse({"cancelled": True})
     return RedirectResponse(f"/runs/{run_id}/cleanup", status_code=303)
 
 

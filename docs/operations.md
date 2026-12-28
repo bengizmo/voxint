@@ -1869,7 +1869,8 @@ trash view) or was permanently deleted. Every route addressed by a run id
 (exports, assets, translation, clean-up, audio, the review endpoints and
 `/api/v1/runs/{id}`) answers 404 for a trashed recording and 410 for a purged
 one, with no content, and refuses writes (Restart, Retry, generate, save) with
-409. Emptying the trash deletes the audio files but keeps the runs, transcripts
+409. Cancelling an open job (still listed on the Runs jobs panel) and
+releasing an editor claim still work. Emptying the trash deletes the audio files but keeps the runs, transcripts
 and rulings in the database, hidden; restoring a trashed item brings everything
 back. A speaker's lifetime numbers still count a trashed recording.
 

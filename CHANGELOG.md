@@ -20,7 +20,8 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   (#901 review). Its run page shows the same plain page; exports, assets,
   translation, clean-up, audio and `GET /api/v1/runs/{id}` answer 404 (trash)
   or 410 (purged) with no content; Retry, the generate actions and editor
-  saves are refused. The project page, a speaker's "Heard in" list and
+  saves are refused, while cancelling its open jobs (still listed on the
+  Runs jobs panel) and releasing an editor claim keep working. The project page, a speaker's "Heard in" list and
   insights, voice suggestions and the Runs jobs panel leave it out, and
   Explore's tag counts and meaning search read each recording's current run.
 - Explore no longer repeats a line once for every older run of a recording

@@ -343,6 +343,14 @@ _HIDDEN_RUN_PASS_THROUGH = re.compile(
 )
 
 
+# Writes that only stop work and reveal nothing, so a hidden recording's open
+# jobs can still be cancelled and an open editor tab can drop its claim.
+_HIDDEN_RUN_WRITE_PASS_THROUGH = re.compile(
+    r"^/(?:runs/[0-9a-fA-F-]{36}/(?:assets|translation|cleanup)/[0-9a-fA-F-]{36}/cancel"
+    r"|review/[0-9a-fA-F-]{36}/release)$"
+)
+
+
 def refuse_hidden_run(request: Request, session: Session, *, pages: bool = True) -> None:
     """Refuse a run-id route whose recording is trashed or purged (#901).
 
@@ -350,7 +358,9 @@ def refuse_hidden_run(request: Request, session: Session, *, pages: bool = True)
     answers 409 with the plain reason. Restoring from the trash lifts it. The
     run page and the pure redirects pass through (see
     ``_HIDDEN_RUN_PASS_THROUGH``); ``/runs/{id}/transcript?read=1`` renders
-    text, so it is guarded. ``pages=False`` (the JSON API) passes nothing.
+    text, so it is guarded. Cancelling a job and releasing a claim pass too
+    (``_HIDDEN_RUN_WRITE_PASS_THROUGH``). ``pages=False`` (the JSON API)
+    passes nothing.
     """
     raw = request.path_params.get("run_id")
     if raw is None:
@@ -368,6 +378,8 @@ def refuse_hidden_run(request: Request, session: Session, *, pages: bool = True)
         ):
             return
         raise HTTPException(status_code=GONE_STATUS[gone], detail=GONE_DETAIL[gone])
+    if pages and _HIDDEN_RUN_WRITE_PASS_THROUGH.match(request.url.path):
+        return
     raise HTTPException(status_code=409, detail=media_gone_text(gone))
 
 

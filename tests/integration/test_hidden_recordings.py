@@ -54,6 +54,7 @@ _CSRF_KEY = "hidden-recordings-test-csrf-key"
 BASE = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 GATES = MatchingGates()
 
+
 def _trash(media: MediaItem) -> None:
     media.trashed_at = BASE + timedelta(days=5)
 
@@ -230,9 +231,7 @@ def test_meaning_search_and_the_map_hide_a_hidden_recording(
             meaning = {
                 row.pipeline_run_id
                 for row in session.execute(
-                    with_run_joins(
-                        select(*base_columns(), SegmentEmbedding.pipeline_run_id)
-                    )
+                    with_run_joins(select(*base_columns(), SegmentEmbedding.pipeline_run_id))
                 )
             }
             _points, total = semantic_layout._load_points(session, None)
@@ -271,8 +270,11 @@ def test_explore_shows_a_line_once_for_a_recording_run_three_times(
         )
         # A newer run that failed replaces nothing.
         _add_run(
-            session, media, ["Emerald at noon."],
-            created_at=BASE + timedelta(days=4), status=RunStatus.FAILED,
+            session,
+            media,
+            ["Emerald at noon."],
+            created_at=BASE + timedelta(days=4),
+            status=RunStatus.FAILED,
         )
         session.commit()
 
@@ -314,10 +316,17 @@ def test_quote_board_hides_a_hidden_recordings_quotes(
         ).one()
         session.add(
             SavedQuote(
-                project_id=project.id, segment_id=seg_id, run_id=run_id,
-                search_query="council", left_context="The ", hit="council",
-                right_context=" debated.", speaker_name=None, media_title="interview",
-                start_seconds=0.0, operator="op",
+                project_id=project.id,
+                segment_id=seg_id,
+                run_id=run_id,
+                search_query="council",
+                left_context="The ",
+                hit="council",
+                right_context=" debated.",
+                speaker_name=None,
+                media_title="interview",
+                start_seconds=0.0,
+                operator="op",
             )
         )
         session.commit()
@@ -360,8 +369,13 @@ def test_runs_list_and_home_feed_hide_a_hidden_recording(
     assert listed() == ({other_run}, {other_run})
     with session_factory() as session:
         archived_view = runs_query.list_runs(
-            session, status=None, review=None, cursor=None, page_size=50,
-            gates=GATES, archived=True,
+            session,
+            status=None,
+            review=None,
+            cursor=None,
+            page_size=50,
+            gates=GATES,
+            archived=True,
         )
         assert archived_view.items == []
     _restore(session_factory, media_id)
@@ -734,3 +748,58 @@ def test_voice_suggestions_never_name_a_hidden_recording(
     assert named() == {}
     _restore(session_factory, source_id)
     assert voice_id in named()
+
+
+# ---------------------------------------------------------------------------
+# Stopping work on a hidden recording (#901 delta review)
+# ---------------------------------------------------------------------------
+
+
+def test_a_trashed_recordings_open_job_can_be_cancelled(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    from voxint.api.csrf import CSRF_ASSETS_CANCEL
+    from voxint.api.jobs_query import recent_aux_jobs
+    from voxint.db.models import RunAssetJob
+
+    media_id, run_id = _seed_one(session_factory, [f"The {SECRET} spoke."])
+    with session_factory() as session:
+        job = RunAssetJob(pipeline_run_id=run_id, asset_kind="summary", config={})
+        session.add(job)
+        session.commit()
+        job_id = job.id
+    _hide(session_factory, media_id, "trashed")
+
+    with session_factory() as session:
+        # Still listed, so the operator can find it and stop it.
+        assert job_id in {j.id for j in recent_aux_jobs(session)}
+    response = client.post(
+        f"/runs/{run_id}/assets/{job_id}/cancel",
+        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_ASSETS_CANCEL)},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"cancelled": True}
+    assert SECRET not in response.text
+    with session_factory() as session:
+        assert session.get_one(RunAssetJob, job_id).status == "cancelled"
+        # A finished job of a hidden recording leaves the panel.
+        assert job_id not in {j.id for j in recent_aux_jobs(session)}
+
+
+def test_an_open_tab_can_release_its_claim_after_a_trash(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    from voxint.adjudication.slots import claim_run
+
+    media_id, run_id = _seed_one(session_factory, ["Line."])
+    with session_factory() as session:
+        token = claim_run(session, run_id, reviewer=CREDS[0], ttl_seconds=600)
+        session.commit()
+    _hide(session_factory, media_id, "trashed")
+
+    response = client.post(
+        f"/review/{run_id}/release", data={"token": str(token)}, follow_redirects=False
+    )
+    assert response.status_code == 303
+    with session_factory() as session:
+        assert session.get_one(PipelineRun, run_id).review_claimed_by is None
