@@ -45,6 +45,7 @@ verified mark, the undo payload carries that, and the undo restores it.
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -52,7 +53,7 @@ from datetime import UTC, datetime
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from voxint.adjudication.ledger import ConflictingReplayError, record_decision
+from voxint.adjudication.ledger import ConflictingReplayError, WordRangeError, record_decision
 from voxint.adjudication.resolver import word_range_states
 from voxint.adjudication.review_state import set_verified
 from voxint.adjudication.splits import (
@@ -60,6 +61,7 @@ from voxint.adjudication.splits import (
     UnsplittableError,
     active_cut_indices,
     record_split,
+    word_count,
 )
 from voxint.adjudication.undo import (
     UndoArchivedSpeakerError,
@@ -268,8 +270,41 @@ def join_revision(session: Session, segment: TranscriptSegment, join_key: str) -
             )
         ).scalars()
     )
-    material = "|".join(["joined", join_key, str(count), str(newest), *cut_ids])
+    material = "|".join(
+        ["joined", join_key, str(count), str(newest), _text_fingerprint(session, segment), *cut_ids]
+    )
     return hashlib.sha256(material.encode()).hexdigest()[:32]
+
+
+def _text_fingerprint(session: Session, segment: TranscriptSegment) -> str:
+    """A digest of everything the line's word indexes and shown text depend on:
+    its words, raw and enhanced text, pack-correction trace, and the operator's
+    correction. A change to any of them after a join refuses the join's undo,
+    which would otherwise reuse word indexes into different words."""
+    review = session.get(SegmentReviewState, segment.id)
+    material = json.dumps(
+        [
+            segment.words,
+            segment.raw_text,
+            segment.enhanced_text,
+            segment.correction_trace,
+            review.corrected_text if review is not None else None,
+        ],
+        sort_keys=True,
+        default=str,
+    )
+    return hashlib.sha256(material.encode()).hexdigest()
+
+
+def join_undoable(session: Session, segment: TranscriptSegment) -> bool:
+    """Whether a just-joined line could be split again by its undo: it has
+    splittable words and no operator correction (a corrected line can't be
+    split). A join of any other line offers no undo, since it could only be
+    refused."""
+    review = session.get(SegmentReviewState, segment.id)
+    if review is not None and review.corrected_text is not None:
+        return False
+    return word_count(segment) is not None
 
 
 def _unjoin_cut_key(join_key: str, word_index: int) -> str:
@@ -321,13 +356,15 @@ def undo_join(
     _check_grace(joined_at, grace_seconds, "the undo grace window has passed")
     if active_cut_indices(session, segment.id):
         raise UndoDriftError("This line was split again since, so the join can't be undone.")
-    if join_revision(session, segment, join_key) != expected_revision:
-        raise UndoDriftError(
-            "This line's speaker was changed since the join, so it can't be undone."
-        )
     review = session.get(SegmentReviewState, segment.id)
     if review is not None and review.corrected_text is not None:
+        # A join of a corrected line offers no undo, so this text is newer.
         raise UndoDriftError("This line's text was edited since the join, so it can't be undone.")
+    if join_revision(session, segment, join_key) != expected_revision:
+        raise UndoDriftError(
+            "This line was changed since the join (its speaker, words, or a split),"
+            " so the join can't be undone."
+        )
     marks = effective_marks(session, segment.pipeline_run_id)
     if any(
         seg_id == segment.id and start < cut.word_index < end
@@ -376,22 +413,16 @@ def undo_join(
                 idempotency_key=key,
             )
         except UnsplittableError as exc:
-            raise UndoDriftError(str(exc)) from exc
+            raise UndoDriftError(
+                "This line can't be split at that word any more, so the join can't be undone."
+            ) from exc
     for reset, prior in restores:
-        record_decision(
-            session,
-            pipeline_run_id=segment.pipeline_run_id,
-            diarization_label=reset.diarization_label,
-            decision=Decision.ASSIGN,
-            operator=operator,
-            idempotency_key=undo_key(reset.id),
-            speaker_id=prior.speaker_id,
-            transcript_segment_id=segment.id,
-            start_word_index=reset.start_word_index,
-            end_word_index=reset.end_word_index,
-            user_id=user_id,
-            is_undo=True,
-        )
+        try:
+            _restore(session, segment, reset, prior, operator, user_id)
+        except WordRangeError as exc:
+            raise UndoDriftError(
+                "This line's words changed since the join, so it can't be undone."
+            ) from exc
     review = session.get(SegmentReviewState, segment.id)
     verified_now = review is not None and review.verified_at is not None
     if restore_verified and not verified_now:
@@ -401,6 +432,31 @@ def undo_join(
         set_verified(session, segment=segment, verified=False)
     session.flush()
     return UnjoinResult(replay=False, restored=len(restores))
+
+
+def _restore(
+    session: Session,
+    segment: TranscriptSegment,
+    reset: AdjudicationDecision,
+    prior: AdjudicationDecision,
+    operator: str,
+    user_id: uuid.UUID | None,
+) -> None:
+    """Append the undo of one join reset: the range's earlier speaker again."""
+    record_decision(
+        session,
+        pipeline_run_id=segment.pipeline_run_id,
+        diarization_label=reset.diarization_label,
+        decision=Decision.ASSIGN,
+        operator=operator,
+        idempotency_key=undo_key(reset.id),
+        speaker_id=prior.speaker_id,
+        transcript_segment_id=segment.id,
+        start_word_index=reset.start_word_index,
+        end_word_index=reset.end_word_index,
+        user_id=user_id,
+        is_undo=True,
+    )
 
 
 def _ruling_before(

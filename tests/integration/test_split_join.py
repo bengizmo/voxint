@@ -11,6 +11,7 @@ line, and clean-up marks and highlights survive split and join unchanged.
 
 import time
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -1048,3 +1049,57 @@ def test_join_undo_after_a_later_split_and_join_is_a_409(
     assert resp.status_code == 409
     assert _ledger_counts(session_factory, seg_id) == counts
     assert len(_lines(client, run_id)) == 1
+
+
+def test_join_undo_after_the_words_changed_is_a_409(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    # Review Kimi High 2: the words the cut and piece ranges index changed
+    # after the join, without a correction or a ruling.
+    run_id, seg_id, other = _seed(session_factory)
+    token = _claim(client, run_id)
+    _, undo = _split_assign_verify_join(client, run_id, seg_id, token, other)
+    with session_factory() as session:
+        seg = session.get(TranscriptSegment, seg_id)
+        assert seg is not None
+        seg.words = [{**_WORDS[0], "end": 0.9, "word": "Hello there"}, *_WORDS[2:]]
+        session.commit()
+    counts = _ledger_counts(session_factory, seg_id)
+    resp = _undo_join(client, run_id, token, undo)
+    assert resp.status_code == 409
+    assert _ledger_counts(session_factory, seg_id) == counts
+
+
+def test_join_of_a_corrected_split_line_offers_no_undo(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    # Review Kimi Medium: a line corrected before the join can't be split
+    # again, so its join offers no undo that could only be refused.
+    from voxint.db.models import SegmentReviewState
+
+    run_id, seg_id, _ = _seed(session_factory)
+    token = _claim(client, run_id)
+    revision = _split(client, run_id, seg_id, token, 2)["undo"]["revision"]
+    with session_factory() as session:
+        session.add(SegmentReviewState(
+            transcript_segment_id=seg_id, pipeline_run_id=run_id, corrected_text="Hi",
+            corrected_at=datetime.now(UTC),
+        ))
+        session.commit()
+    body = _join(client, run_id, seg_id, token, revision).json()
+    assert body["joined"] is True and "undo" not in body
+
+
+def test_join_of_a_re_enhanced_split_line_offers_no_undo(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id, _ = _seed(session_factory)
+    token = _claim(client, run_id)
+    revision = _split(client, run_id, seg_id, token, 2)["undo"]["revision"]
+    with session_factory() as session:
+        seg = session.get(TranscriptSegment, seg_id)
+        assert seg is not None
+        seg.enhanced_text = "Hello there, big world!"
+        session.commit()
+    body = _join(client, run_id, seg_id, token, revision).json()
+    assert body["joined"] is True and "undo" not in body

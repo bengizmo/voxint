@@ -110,6 +110,7 @@ from voxint.adjudication.split_join import (
     SplitDriftError,
     join_revision,
     join_split,
+    join_undoable,
     split_revision,
     undo_join,
 )
@@ -1437,7 +1438,9 @@ def join_split_line(
     # and the console announces a join only when this is true.
     joined = not active_cut_indices(session, segment_id)
     undo: dict[str, Any] | None = None
-    if not result.replay:
+    # No undo for a line its undo could never split again (corrected, or
+    # re-enhanced so its words no longer derive): it could only be refused.
+    if not result.replay and joined and join_undoable(session, segment):
         settings: Settings = request.app.state.settings
         undo = {
             "kind": "join",
