@@ -101,6 +101,21 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   line, the downloads print it whole and the note goes away.
 
 ### Fixed
+- **Voices are saved automatically again after a restart from transcription**
+  (#881). Restarting a recording from transcription (or earlier) clears its
+  speaker rulings and works out the voices again under the same names
+  (`SPEAKER_00` and so on). Auto-enrollment then skipped every voice it had
+  saved before the restart, or recorded an error for it, so those voices
+  stayed unsaved. Each ruling it writes now carries the run's processing cycle
+  in its idempotency key, so the restarted run saves its voices again: one
+  that matches a known speaker is linked to them, and any other gets a new
+  "Voice N". A restart deletes the voice samples the run made, so a saved
+  voice with no samples left from other recordings is archived as before.
+  Rulings saved before this release keep their old key and need no
+  migration. If a restart lands while auto-enrollment is working on the
+  same run, that pass now stops without writing anything, and
+  `voxint speakers auto-enroll-backfill` reports such a run as left alone
+  rather than enrolling voices from a transcript that is being replaced.
 - **Start reviewing opens the speaker menu again.** In the wide editor it
   moved to the first line with a voice that needs you but left that line's
   speaker menu shut: the click that opened the menu also counted as a click

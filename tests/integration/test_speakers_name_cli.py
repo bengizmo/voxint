@@ -25,6 +25,7 @@ from voxint.db.models import (
     SpeakerAssignment,
     SpeakerEmbedding,
 )
+from voxint.speakers.auto_enroll import auto_enroll_key
 
 
 @pytest.fixture(autouse=True)
@@ -68,7 +69,9 @@ def rule(
         decision=decision,
         operator="system:auto_enroll" if decision == Decision.AUTO_ENROLL else "seed",
         idempotency_key=(
-            f"auto_enroll:{run}:{label}" if decision == Decision.AUTO_ENROLL else str(uuid.uuid4())
+            auto_enroll_key(run, label, 1)
+            if decision == Decision.AUTO_ENROLL
+            else str(uuid.uuid4())
         ),
     )
 

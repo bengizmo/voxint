@@ -53,7 +53,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from sqlalchemy import Select, String, and_, cast, select
+from sqlalchemy import Select, and_, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from voxint.adjudication.resolver import (
@@ -70,6 +70,7 @@ from voxint.db.models import (
     AdjudicationDecision,
     AutoEnrollEvidence,
     Decision,
+    Speaker,
     SpeakerNameEvent,
     SpeakerNameEventKind,
     TranscriptSegment,
@@ -465,29 +466,58 @@ def run_voice_names(
 
 def auto_created_decisions() -> Select[uuid.UUID | None]:
     """The ledger rows that prove auto-enrollment CREATED a speaker (not just
-    matched it): the system's own auto_enroll decision, keyed the way the
-    auto-enroll stage keys it, with "created" evidence for the same label."""
-    return (
-        select(AdjudicationDecision.speaker_id)
-        .join(
-            AutoEnrollEvidence,
-            and_(
-                AutoEnrollEvidence.pipeline_run_id == AdjudicationDecision.pipeline_run_id,
-                AutoEnrollEvidence.diarization_label == AdjudicationDecision.diarization_label,
-                AutoEnrollEvidence.decision == "created",
-            ),
-        )
+    matched it): the system's own label-scope auto_enroll decision, with proof
+    that this row created its speaker.
+
+    One (run, label) can hold several such rows: a restart from transcription
+    voids the ruling and the next cycle may save the label again (issue #881).
+    The ``auto_enroll_evidence`` row is per (run, label) and each pass rewrites
+    it, so its "created" describes only the newest row. An older row's proof
+    is that its speaker was created in the same transaction (both
+    ``created_at`` defaults are the transaction's start time): a matched
+    speaker existed before the pass began. Nothing here reads the idempotency
+    key, whose format changed in #881."""
+    newer = aliased(AdjudicationDecision)
+    superseded = (
+        select(1)
         .where(
-            AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
-            AdjudicationDecision.operator == "system:auto_enroll",
-            AdjudicationDecision.idempotency_key
-            == (
-                "auto_enroll:"
-                + cast(AdjudicationDecision.pipeline_run_id, String)
-                + ":"
-                + AdjudicationDecision.diarization_label
-            ),
+            newer.pipeline_run_id == AdjudicationDecision.pipeline_run_id,
+            newer.diarization_label == AdjudicationDecision.diarization_label,
+            newer.transcript_segment_id.is_(None),
+            newer.decision == Decision.AUTO_ENROLL.value,
+            newer.operator == "system:auto_enroll",
+            newer.created_at > AdjudicationDecision.created_at,
         )
+        .correlate(AdjudicationDecision)
+        .exists()
+    )
+    evidence_created = (
+        select(1)
+        .where(
+            AutoEnrollEvidence.pipeline_run_id == AdjudicationDecision.pipeline_run_id,
+            AutoEnrollEvidence.diarization_label == AdjudicationDecision.diarization_label,
+            AutoEnrollEvidence.decision == "created",
+        )
+        .correlate(AdjudicationDecision)
+        .exists()
+    )
+    created_together = (
+        select(1)
+        .where(
+            Speaker.id == AdjudicationDecision.speaker_id,
+            Speaker.created_at == AdjudicationDecision.created_at,
+        )
+        .correlate(AdjudicationDecision)
+        .exists()
+    )
+    return select(AdjudicationDecision.speaker_id).where(
+        AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
+        AdjudicationDecision.operator == "system:auto_enroll",
+        AdjudicationDecision.transcript_segment_id.is_(None),
+        or_(
+            and_(~superseded, evidence_created),
+            and_(superseded, created_together),
+        ),
     )
 
 
