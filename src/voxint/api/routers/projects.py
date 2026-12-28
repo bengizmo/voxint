@@ -253,7 +253,7 @@ def _quote_board_props(
     quotes, total = list_quotes(session, detail.id, limit=200)
     names = quote_voice_names(session, quotes)
     return {
-        "quotes": [quote_to_dict(q, names[q.segment_id]) for q in quotes],
+        "quotes": [quote_to_dict(q, names[q.id]) for q in quotes],
         "total": total,
         "projectId": str(detail.id),
         "projectName": detail.name,

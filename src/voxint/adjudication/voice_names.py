@@ -50,7 +50,7 @@ and goes when it does.
 
 import re
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -71,14 +71,17 @@ from voxint.adjudication.resolver import (
 )
 from voxint.adjudication.splits import (
     DerivedChild,
+    WordToken,
     boundaries_for_run,
     boundaries_for_runs,
     derive_children,
+    splittable_words,
 )
 from voxint.db.models import (
     AdjudicationDecision,
     AutoEnrollEvidence,
     Decision,
+    SegmentReviewState,
     SpeakerNameEvent,
     SpeakerNameEventKind,
     TranscriptSegment,
@@ -545,28 +548,98 @@ class PlaceholderLookups:
     recorded: Mapping[uuid.UUID, set[tuple[uuid.UUID, str]]]
 
 
+@dataclass(frozen=True)
+class LineRef:
+    """One line a cross-recording reader lists: its run and segment, and, for
+    a search hit or a saved quote, the KWIC cut it shows (left context, hit,
+    right context), which places the hit inside a split line."""
+
+    run_id: uuid.UUID
+    segment_id: uuid.UUID
+    kwic: tuple[str, str, str] | None = None
+
+
+# Finds the hit's character offset in a line's text from its KWIC cut, or None
+# when the cut does not occur exactly once (the caller owns the cut rule).
+Locate = Callable[[str, tuple[str, str, str]], int | None]
+
+
+def _piece_at(words: list[WordToken], text: str, offset: int) -> int | None:
+    """The index of the word holding character ``offset`` of ``text``, or
+    None when ``text`` is not the words' own text (a corrected line)."""
+    joined = "".join(w.text for w in words)
+    core = joined.strip()
+    if text.strip() != core:
+        return None
+    pos = offset - text.find(core) + joined.find(core)
+    at = 0
+    for index, word in enumerate(words):
+        if at <= pos < at + len(word.text):
+            return index
+        at += len(word.text)
+    return None
+
+
+def _combined(parts: list[LineName]) -> LineName:
+    """One name for a split line whose hit cannot be placed in a piece: the
+    pieces' distinct names in order ("Ada / Priya"), so the result never
+    names one voice for words another voice speaks."""
+    distinct = list(dict.fromkeys(parts))
+    if len(distinct) == 1:
+        return distinct[0]
+    names = list(dict.fromkeys(part.name for part in distinct))
+    listed = list(dict.fromkeys(part.list_name for part in distinct if part.list_name))
+    return LineName(" / ".join(names), None, " / ".join(listed) or None)
+
+
+def _shown(
+    names: VoiceNames,
+    states: Mapping[str, LabelState],
+    override: SegmentOverride | None,
+    seg: TranscriptSegment,
+) -> LineName:
+    """A line's (or piece's) name: its override if any, else its label."""
+    if override is not None:
+        return LineName(
+            names.override(override, seg),
+            names.override_saved_as(override),
+            override.speaker_name,
+        )
+    label = seg.diarization_label
+    state = states.get(label or "")
+    return LineName(
+        names.label(state, label),
+        names.saved_as(state),
+        state.speaker_name if state is not None and _named_speaker(state) else None,
+    )
+
+
 def line_names(
-    session: Session, lines: Iterable[tuple[uuid.UUID, uuid.UUID]]
-) -> dict[uuid.UUID, LineName]:
+    session: Session,
+    lines: Iterable[LineRef],
+    *,
+    locate: Locate | None = None,
+) -> dict[LineRef, LineName]:
     """Each line's shown name, for readers that list lines from many
     recordings (Explore results, saved quotes, their CSV files).
 
-    ``lines`` are ``(run_id, segment_id)`` pairs; the result is keyed by
-    segment id. A line reads as its recording names it (a per-line override
-    first, else its label), through the same :class:`VoiceNames` the
-    recording's own pages use, built from the same inputs
-    :func:`run_voice_names` loads. Every input is loaded for all the runs at
-    once, so the query count does not grow with the number of recordings.
-    A word-range override is not consulted for the line's own name: these
-    readers list whole lines, as the search that found them does.
+    A line reads as the recording's transcript shows it, through the same
+    :class:`VoiceNames` the recording's own pages use, built from the same
+    inputs :func:`run_voice_names` loads: a per-line override first, else its
+    label. A split line shows the name of the piece that holds the hit (that
+    piece's own range override, else the line's override, else its label);
+    ``locate`` finds the hit from the ref's KWIC cut. When the hit cannot be
+    placed (no cut, or text corrected after the split) and the pieces differ,
+    the name lists each piece's name. Every input is loaded for all the runs
+    at once, so the query count does not grow with the number of recordings.
+    A ref whose line no longer exists (deleted while the request ran) has no
+    entry.
     """
-    by_run: dict[uuid.UUID, set[uuid.UUID]] = {}
-    for run_id, segment_id in lines:
-        by_run.setdefault(run_id, set()).add(segment_id)
-    if not by_run:
+    refs = list(dict.fromkeys(lines))
+    if not refs:
         return {}
-    run_ids = list(by_run)
-    wanted = {segment_id for ids in by_run.values() for segment_id in ids}
+    run_ids = list(dict.fromkeys(ref.run_id for ref in refs))
+    wanted = {ref.segment_id for ref in refs}
     segments = session.scalars(
         select(TranscriptSegment).where(TranscriptSegment.id.in_(list(wanted)))
     ).all()
@@ -613,37 +686,77 @@ def line_names(
         recorded=_auto_enrolled_labels_for_runs(session, run_ids, candidates),
     )
 
-    out: dict[uuid.UUID, LineName] = {}
-    for run_id, segment_ids in by_run.items():
+    split_ids = [seg_id for seg_id, pieces in children.items() if pieces and len(pieces) > 1]
+    corrected: dict[uuid.UUID, str | None] = (
+        {
+            segment_id: text
+            for segment_id, text in session.execute(
+                select(
+                    SegmentReviewState.transcript_segment_id, SegmentReviewState.corrected_text
+                ).where(SegmentReviewState.transcript_segment_id.in_(split_ids))
+            )
+        }
+        if split_ids and locate is not None
+        else {}
+    )
+    split_by_id = {seg.id: seg for seg in split_lines}
+
+    out: dict[LineRef, LineName] = {}
+    for run_id in run_ids:
         states = {state.label: state for state in states_by_run.get(run_id, [])}
         overrides = overrides_by_run.get(run_id, {})
+        ranges = ranges_by_run.get(run_id, {})
         names = build_voice_names(
             session,
             states.values(),
-            visible_overrides(overrides, ranges_by_run.get(run_id, {}), children),
+            visible_overrides(overrides, ranges, children),
             labels_by_run.get(run_id, []),
             run_id=run_id,
             lookups=lookups,
         )
-        for segment_id in segment_ids:
-            seg = by_id.get(segment_id)
+
+        for ref in refs:
+            if ref.run_id != run_id:
+                continue
+            seg = by_id.get(ref.segment_id)
             if seg is None or seg.pipeline_run_id != run_id:
                 continue
-            override = overrides.get(segment_id)
-            if override is not None:
-                out[segment_id] = LineName(
-                    names.override(override, seg),
-                    names.override_saved_as(override),
-                    override.speaker_name,
-                )
+            line_override = overrides.get(seg.id)
+            pieces = children.get(seg.id)
+            if pieces is None or len(pieces) < 2:
+                out[ref] = _shown(names, states, line_override, seg)
                 continue
-            label = seg.diarization_label
-            state = states.get(label or "")
-            out[segment_id] = LineName(
-                names.label(state, label),
-                names.saved_as(state),
-                state.speaker_name if state is not None and _named_speaker(state) else None,
-            )
+            # A split line: each piece as the transcript shows it.
+            per_piece = [
+                _shown(
+                    names, states, ranges.get((seg.id, p.word_start, p.word_end)) or line_override,
+                    seg,
+                )
+                for p in pieces
+            ]
+            hit_piece: int | None = None
+            if locate is not None and ref.kwic is not None:
+                parent = split_by_id[seg.id]
+                fixed = corrected.get(seg.id)
+                text = (
+                    fixed
+                    if fixed is not None
+                    else parent.enhanced_text
+                    if parent.enhanced_text is not None
+                    else parent.raw_text
+                )
+                offset = locate(text, ref.kwic)
+                words = splittable_words(parent)
+                word = (
+                    _piece_at(words, text, offset)
+                    if offset is not None and words is not None
+                    else None
+                )
+                if word is not None:
+                    hit_piece = next(
+                        i for i, p in enumerate(pieces) if p.word_start <= word < p.word_end
+                    )
+            out[ref] = per_piece[hit_piece] if hit_piece is not None else _combined(per_piece)
     return out
 
 

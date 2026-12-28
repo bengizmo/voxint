@@ -11,7 +11,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from voxint.adjudication.voice_names import LineName, line_names
+from voxint.adjudication.voice_names import LineName, LineRef, line_names
+from voxint.api.explore_query import kwic_offset
 from voxint.db.models import (
     MediaFolder,
     MediaItem,
@@ -143,7 +144,7 @@ def list_quotes(
 def quote_voice_names(
     session: Session, quotes: list[SavedQuote]
 ) -> dict[uuid.UUID, LineName]:
-    """Each quote's voice as its recording names it now, keyed by segment id.
+    """Each quote's voice as its recording names it now, keyed by quote id.
 
     ``SavedQuote.speaker_name`` is the name the search result showed when the
     quote was saved. The quote board and its CSV do not show it: they name the
@@ -153,7 +154,13 @@ def quote_voice_names(
     with its segment), so there is always a current name. Batched: one pass
     per distinct recording, not per quote.
     """
-    return line_names(session, ((q.run_id, q.segment_id) for q in quotes))
+    names = line_names(session, (quote_ref(q) for q in quotes), locate=kwic_offset)
+    return {q.id: names[quote_ref(q)] for q in quotes if quote_ref(q) in names}
+
+
+def quote_ref(q: SavedQuote) -> LineRef:
+    """The quoted line, placed by the cut the quote saved."""
+    return LineRef(q.run_id, q.segment_id, (q.left_context, q.hit, q.right_context))
 
 
 def delete_quote(session: Session, quote_id: uuid.UUID) -> bool:
@@ -223,12 +230,12 @@ def export_quotes_csv(
             _csv_safe(q.left_context),
             _csv_safe(q.hit),
             _csv_safe(q.right_context),
-            _csv_safe(names[q.segment_id].name),
+            _csv_safe(names[q.id].name),
             _csv_safe(q.media_title),
             q.start_seconds,
             _csv_safe(q.note or ""),
             q.created_at.isoformat() if q.created_at else "",
-            _csv_safe(names[q.segment_id].list_name or ""),
+            _csv_safe(names[q.id].list_name or ""),
         ))
     if total > cap:
         writer.writerow((f"# {total - cap} additional quotes not exported (cap: {cap})",))

@@ -14,7 +14,7 @@ from sqlalchemy import Date as SQLDate
 from sqlalchemy import and_, case, cast, delete, func, or_, select, true
 from sqlalchemy.orm import Session, aliased
 
-from voxint.adjudication.voice_names import line_names
+from voxint.adjudication.voice_names import LineRef, line_names
 from voxint.api.presentation import friendly_media_label, title_from_snapshot
 from voxint.api.term_stats import TermStat, compute_tfidf, source_hash
 from voxint.db import search
@@ -266,11 +266,33 @@ def kwic_search(
     return result
 
 
+def kwic_offset(text: str, parts: tuple[str, str, str]) -> int | None:
+    """Where the hit of a KWIC cut ``(left, hit, right)`` starts in ``text``:
+    the one position whose cut, by :func:`_kwic_parts`' trimming, reads the
+    same. None when no position or several do."""
+    left, hit, right = parts
+    if not hit:
+        return None
+    found: int | None = None
+    at = text.find(hit)
+    while at != -1:
+        if _trim_left(text[:at]) == left and _trim_right(text[at + len(hit) :]) == right:
+            if found is not None:
+                return None
+            found = at
+        at = text.find(hit, at + 1)
+    return found
+
+
+def _ref(row: KWICRow) -> LineRef:
+    return LineRef(row.run_id, row.segment_id, (row.left_context, row.hit, row.right_context))
+
+
 def _name_voices(session: Session, rows: list[KWICRow]) -> None:
     """Replace each row's speaker name with its recording's shown name."""
-    names = line_names(session, ((row.run_id, row.segment_id) for row in rows))
+    names = line_names(session, (_ref(row) for row in rows), locate=kwic_offset)
     for row in rows:
-        shown = names[row.segment_id]
+        shown = names[_ref(row)]
         row.speaker_name = shown.name
         row.speaker_saved_as = shown.saved_as
         row.speaker_list_name = shown.list_name

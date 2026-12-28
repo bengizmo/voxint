@@ -962,7 +962,10 @@ what the result showed when it was saved; the board and its CSV show the line's
 current name instead, so renames show there. Both CSV files end with a
 `speaker_list_name` column: the resolved speaker's speakers-list name, the same
 in every recording, empty when the line has no speaker. `speaker_name` is the
-on-screen name, which two voices from different recordings can share.
+on-screen name, which two voices from different recordings can share. On a split line, a hit or quote takes the name of the piece that holds it,
+as the transcript shows that piece; when the hit cannot be placed (the text was
+corrected after the split) and the pieces' voices differ, it lists each one,
+such as `Ada / Priya`.
 
 | Voices that read the same | Shown |
 |---|---|

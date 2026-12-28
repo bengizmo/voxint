@@ -30,15 +30,17 @@ from tests.integration.test_speakers_name_cli import cli_db, rule  # noqa: F401
 from voxint.adjudication.ledger import record_decision
 from voxint.adjudication.naming import plan_naming
 from voxint.adjudication.resolver import label_states, label_states_for_runs, segment_states
+from voxint.adjudication.transcript import TranscriptText, attributed_transcript
 from voxint.adjudication.voice_names import (
     NAMED_RESOLUTIONS,
     LineName,
+    LineRef,
     line_names,
     run_voice_names,
 )
 from voxint.api.app import create_app
 from voxint.api.csrf import CSRF_QUOTE_SAVE, mint_csrf_token
-from voxint.api.explore_query import KWICFilters, kwic_search
+from voxint.api.explore_query import KWICFilters, kwic_offset, kwic_search
 from voxint.config import Settings
 from voxint.db.models import (
     AdjudicationDecision,
@@ -49,6 +51,8 @@ from voxint.db.models import (
     PipelineRun,
     Project,
     RunStatus,
+    SegmentReviewState,
+    SegmentSplitBoundary,
     Speaker,
     TranscriptSegment,
 )
@@ -231,7 +235,7 @@ def test_each_recording_names_its_own_hits(session_factory: sessionmaker[Session
         assert shown[(run_b, "speaker_01")] == ("Voice 2", None)
 
 
-def _queries(s: Session, pairs: list[tuple[uuid.UUID, uuid.UUID]]) -> int:
+def _queries(s: Session, pairs: list[LineRef]) -> int:
     seen = 0
 
     def tick(*_args: Any, **_kwargs: Any) -> None:
@@ -241,15 +245,15 @@ def _queries(s: Session, pairs: list[tuple[uuid.UUID, uuid.UUID]]) -> int:
     bind = s.get_bind()
     event.listen(bind, "before_cursor_execute", tick)
     try:
-        assert len(line_names(s, pairs)) == len(pairs)
+        assert len(line_names(s, pairs, locate=kwic_offset)) == len(pairs)
     finally:
         event.remove(bind, "before_cursor_execute", tick)
     return seen
 
 
-def _lines(s: Session, runs: list[uuid.UUID]) -> list[tuple[uuid.UUID, uuid.UUID]]:
+def _lines(s: Session, runs: list[uuid.UUID]) -> list[LineRef]:
     return [
-        (seg.pipeline_run_id, seg.id)
+        LineRef(seg.pipeline_run_id, seg.id)
         for seg in s.query(TranscriptSegment).filter(TranscriptSegment.pipeline_run_id.in_(runs))
     ]
 
@@ -292,13 +296,12 @@ def test_naming_costs_the_same_queries_for_1_and_10_recordings(
         assert len(set(counts.values())) == 1, counts
 
 
-def _reference_names(
-    s: Session, pairs: list[tuple[uuid.UUID, uuid.UUID]]
-) -> dict[uuid.UUID, LineName]:
+def _reference_names(s: Session, pairs: list[LineRef]) -> dict[LineRef, LineName]:
     """The per-recording path line_names shipped with first (aeb2c7f1):
     label_states, segment_states and run_voice_names, one run at a time."""
-    out: dict[uuid.UUID, LineName] = {}
-    for run_id, segment_id in pairs:
+    out: dict[LineRef, LineName] = {}
+    for ref in pairs:
+        run_id, segment_id = ref.run_id, ref.segment_id
         seg = s.get(TranscriptSegment, segment_id)
         assert seg is not None
         states = {st.label: st for st in label_states(s, run_id)}
@@ -306,7 +309,7 @@ def _reference_names(
         names = run_voice_names(s, run_id, states=states, overrides=overrides)
         override = overrides.get(segment_id)
         if override is not None:
-            out[segment_id] = LineName(
+            out[ref] = LineName(
                 names.override(override, seg),
                 names.override_saved_as(override),
                 override.speaker_name,
@@ -314,7 +317,7 @@ def _reference_names(
         else:
             state = states.get(seg.diarization_label or "")
             named = state is not None and state.resolution in NAMED_RESOLUTIONS
-            out[segment_id] = LineName(
+            out[ref] = LineName(
                 names.label(state, seg.diarization_label),
                 names.saved_as(state),
                 state.speaker_name if named and state is not None else None,
@@ -520,3 +523,172 @@ def test_a_saved_quote_names_the_voice_as_its_recording_does_now(
     assert (quote["speaker_name"], quote["speaker_saved_as"]) == ("Priya Shah", None)
     (row,) = _quote_csv(client, project_id)
     assert (row["speaker_name"], row["speaker_list_name"]) == ("Priya Shah", "Priya Shah")
+
+
+# ---- split lines ----------------------------------------------------------------
+
+SPLIT_WORDS = (" the", " waterfront", " plan", " for", " the", " harbour")
+
+
+def _split_run(s: Session, project: Project | None = None) -> tuple[uuid.UUID, uuid.UUID]:
+    """A run whose one line is split before word 3: "the waterfront plan" |
+    "for the harbour". SPEAKER_00 is Ada Roster."""
+    run = _run(s, project)
+    line = TranscriptSegment(
+        pipeline_run_id=run,
+        segment_index=99,
+        start_seconds=10.0,
+        end_seconds=16.0,
+        raw_text="".join(SPLIT_WORDS),
+        diarization_label="SPEAKER_00",
+        words=[
+            {"word": w, "start": 10.0 + i, "end": 10.5 + i} for i, w in enumerate(SPLIT_WORDS)
+        ],
+    )
+    s.add(line)
+    s.flush()
+    s.add(
+        SegmentSplitBoundary(
+            pipeline_run_id=run, parent_segment_id=line.id, word_index=3, operator="seed"
+        )
+    )
+    s.flush()
+    return run, line.id
+
+
+def _assign(
+    s: Session,
+    run: uuid.UUID,
+    segment: uuid.UUID,
+    speaker: Speaker,
+    words: tuple[int, int] | None = None,
+) -> None:
+    record_decision(
+        s,
+        pipeline_run_id=run,
+        diarization_label="SPEAKER_00",
+        decision=Decision.ASSIGN,
+        operator="seed",
+        idempotency_key=str(uuid.uuid4()),
+        speaker_id=speaker.id,
+        transcript_segment_id=segment,
+        start_word_index=words[0] if words else None,
+        end_word_index=words[1] if words else None,
+    )
+
+
+def _hit_name(s: Session, query: str, segment: uuid.UUID) -> str | None:
+    (row,) = [r for r in kwic_search(s, KWICFilters(query=query)).rows if r.segment_id == segment]
+    return row.speaker_name
+
+
+def _transcript_name(s: Session, run: uuid.UUID, segment: uuid.UUID, word: str) -> str:
+    (line,) = [
+        line
+        for line in attributed_transcript(s, run, text=TranscriptText.CORRECTED)
+        if line.segment_id == segment and word in line.text.split()
+    ]
+    return line.speaker
+
+
+def test_a_hit_in_a_split_piece_takes_that_pieces_speaker(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as s:
+        run, line = _split_run(s)
+        priya = Speaker(display_name="Priya Shah")
+        s.add(priya)
+        s.flush()
+        _assign(s, run, line, priya, (3, 6))
+        s.commit()
+        assert _hit_name(s, "harbour", line) == "Priya Shah"
+        assert _hit_name(s, "harbour", line) == _transcript_name(s, run, line, "harbour")
+        assert _hit_name(s, "plan", line) == "Ada Roster"
+        assert _hit_name(s, "plan", line) == _transcript_name(s, run, line, "plan")
+
+
+def test_a_hidden_whole_line_override_is_never_shown(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Both pieces carry their own ruling, so the transcript never shows the
+    whole-line override; neither does a hit."""
+    with session_factory() as s:
+        run, line = _split_run(s)
+        bo, priya = Speaker(display_name="Bo Hidden"), Speaker(display_name="Priya Shah")
+        ada = s.query(Speaker).filter_by(display_name="Ada Roster").one()
+        s.add_all([bo, priya])
+        s.flush()
+        _assign(s, run, line, bo)
+        _assign(s, run, line, ada, (0, 3))
+        _assign(s, run, line, priya, (3, 6))
+        s.commit()
+        assert _hit_name(s, "plan", line) == "Ada Roster" == _transcript_name(s, run, line, "plan")
+        assert _hit_name(s, "harbour", line) == "Priya Shah"
+
+
+def test_a_hit_that_cannot_be_placed_names_every_piece(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Text corrected after the split no longer maps to the pieces' words:
+    the hit names each piece's voice rather than guessing one."""
+    with session_factory() as s:
+        run, line = _split_run(s)
+        priya = Speaker(display_name="Priya Shah")
+        s.add(priya)
+        s.flush()
+        _assign(s, run, line, priya, (3, 6))
+        s.add(
+            SegmentReviewState(
+                transcript_segment_id=line,
+                pipeline_run_id=run,
+                corrected_text="the waterfront plan for our harbour",
+                corrected_at=datetime.now(tz=UTC),
+            )
+        )
+        s.commit()
+        (row,) = [
+            r for r in kwic_search(s, KWICFilters(query="harbour")).rows if r.segment_id == line
+        ]
+        assert (row.speaker_name, row.speaker_list_name) == (
+            "Ada Roster / Priya Shah",
+            "Ada Roster / Priya Shah",
+        )
+
+
+def test_a_quote_on_a_split_line_takes_its_pieces_speaker(
+    session_factory: sessionmaker[Session], client: TestClient
+) -> None:
+    with session_factory() as s:
+        project = Project(name=f"Project {uuid.uuid4()}")
+        s.add(project)
+        s.flush()
+        run, line = _split_run(s, project)
+        priya = Speaker(display_name="Priya Shah")
+        s.add(priya)
+        s.flush()
+        _assign(s, run, line, priya, (0, 3))
+        s.commit()
+        row = next(
+            r for r in kwic_search(s, KWICFilters(query="plan")).rows if r.segment_id == line
+        )
+        project_id = project.id
+    form = {
+        "segment_id": str(line),
+        "run_id": str(run),
+        "search_query": "plan",
+        "left_context": row.left_context,
+        "hit": row.hit,
+        "right_context": row.right_context,
+        "media_title": "Council meeting",
+        "start_seconds": 13.0,
+        "csrf_token": mint_csrf_token(client.app.state.csrf_secret, CSRF_QUOTE_SAVE),
+    }
+    saved = client.post("/quotes", data=form)
+    assert saved.status_code == 201, saved.text
+    (quote,) = _board(client, project_id)
+    assert quote["speaker_name"] == "Priya Shah"
+    (exported,) = _quote_csv(client, project_id)
+    assert (exported["speaker_name"], exported["speaker_list_name"]) == (
+        "Priya Shah",
+        "Priya Shah",
+    )
