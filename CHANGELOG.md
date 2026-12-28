@@ -416,7 +416,7 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   **Not a person**, **Can't tell** or picking a person, the undo toast says
   what was decided ("Voice 2 is now Priya.") instead of "Decision applied.",
   and undoing a merge now confirms it ("Merge undone. The voices are separate
-  again."). Joining a split line back still has no undo.
+  again.").
 - **The editor counts the voices that need you one way** (#872). The line
   above the transcript, the rail's sentence and its **Needs you** heading used
   three rules, so one screen could say "1 unidentified voice", "3 voices need

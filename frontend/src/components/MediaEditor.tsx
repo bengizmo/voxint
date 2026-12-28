@@ -1410,7 +1410,10 @@ export function MediaEditor({
         if (result.undo) setUndoInfo(result.undo);
         void reloadAnnotationsRef.current?.();
         void refreshMarksRef.current();
-        const name = speakers.find((s) => s.id === speakerId)?.displayName;
+        // Name the speaker as the line now reads: an auto-saved voice reads
+        // as its recording's label ("S5"), not its speakers-list name (#893).
+        const shown = result.segments[lineIndex(result.segments, targetParentId)]?.speaker;
+        const name = shown || speakers.find((s) => s.id === speakerId)?.displayName;
         setAssignStatus(
           speakerId === null
             ? "Reset to the detected speaker."
