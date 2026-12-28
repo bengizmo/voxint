@@ -624,7 +624,18 @@ def test_read_only_viewer_gets_the_note_without_the_naming_link(
 def _tabs(html: str) -> list[str]:
     nav = re.search(r'aria-label="Transcript version">(.*?)</nav>', html, re.S)
     assert nav is not None
-    return re.findall(r">(corrected|enhanced|raw)</a>", nav[1])
+    # #893: the tabs read in plain words; map them back to their text variants.
+    names = {
+        "With your edits": "corrected",
+        "Before your edits": "enhanced",
+        "As transcribed": "raw",
+    }
+    found = re.findall(
+        r">(With your edits|Before your edits|As transcribed|corrected|enhanced|raw)</a>",
+        nav[1],
+    )
+    assert not set(found) & {"corrected", "enhanced", "raw"}, "a tab shows its internal name"
+    return [names[label] for label in found]
 
 
 def test_reading_view_tabs_follow_the_enhanced_rule(

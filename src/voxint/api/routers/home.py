@@ -31,6 +31,8 @@ from voxint.app_settings import get_app_settings, ready_tutorial_run_id
 from voxint.config import Settings
 from voxint.db.models import RunStatus, UserRole
 from voxint.speakers.matching import gates_from_settings
+from voxint.tutorial.progress import TutorialVoiceSummary, tutorial_voice_summary
+from voxint.tutorial.steps import STEP_COPY, TutorialStep
 
 router = APIRouter(dependencies=[Depends(require_onboarded)])
 
@@ -70,6 +72,27 @@ def _tour_card(request: Request, session: Session, role: str) -> dict[str, str] 
         "start_href": tutorial_start_path(request, session, run_id),
         "csrf_tutorial": mint_csrf_token(request.app.state.csrf_secret, CSRF_TUTORIAL),
     }
+
+
+def _tour_finished(request: Request, session: Session) -> TutorialVoiceSummary | None:
+    """What the tour's finish message reports, or ``None`` when it should not show.
+
+    Finishing the tour lands here as ``/?tutorial=done`` (#893). The message
+    shows only while the completion stamp is set and the tutorial run is still
+    there, so a bookmarked or typed ``?tutorial=done`` on an untaken tour shows
+    nothing. Hiding the Home card sets the same stamp, so that URL typed after
+    hiding still shows it (as the old Settings banner did). The summary says
+    what was actually done on the sample (#880).
+    """
+    if request.query_params.get("tutorial") != TutorialStep.DONE.value:
+        return None
+    run_id = ready_tutorial_run_id(session)
+    if run_id is None:
+        return None
+    row = get_app_settings(session)
+    if row is None or row.tutorial_completed_at is None:
+        return None
+    return tutorial_voice_summary(session, run_id)
 
 
 # Outcome codes the tour card's Hide form can come back with (PRG from
@@ -118,6 +141,8 @@ def home(
         "unresolved_voices": sum(entry.unresolved_labels for entry in queue),
         "failed_runs": status_counts.get(RunStatus.FAILED.value, 0),
         "tour_card": _tour_card(request, session, identity.role),
+        "tour_finished": _tour_finished(request, session),
+        "tour_done_copy": STEP_COPY[TutorialStep.DONE],
         "tour_notice": _TOUR_NOTICES.get(request.query_params.get("tour") or ""),
         "activity": group_activity(
             recent_activity(session, limit=30, gates=gates_from_settings(settings))

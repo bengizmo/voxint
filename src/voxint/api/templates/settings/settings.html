@@ -9,20 +9,6 @@
 <div class="settings">
 <h1>Settings</h1>
 
-{% if tutorial_done %}
-<section class="tutorial-banner" role="note" aria-label="Tutorial complete">
-  <h2>You finished the tutorial 🎉</h2>
-  {#- #880: say what was actually done, never claim a full run. #}
-  {% if tutorial_summary %}<p>{{ tutorial_summary.text }}</p>{% endif %}
-  <p>You have seen each step of a review: naming the voices, checking the words,
-     and exporting. When you are ready, submit your own audio or video and do the
-     same with real speakers.</p>
-  <div class="tutorial-actions">
-    <a href="/media?add=upload">Submit your own media →</a>
-  </div>
-</section>
-{% endif %}
-
 <section id="setup" aria-labelledby="setup-heading">
 <h2 id="setup-heading">First-run setup</h2>
 <p class="muted">Onboarding is complete. You can walk through the setup wizard again

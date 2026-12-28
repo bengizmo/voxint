@@ -12,7 +12,7 @@ Settings are organized into tabs along the top of the page:
 
 - **General**: appearance, feature toggles, the guided tutorial.
 - **Media**: your media folders, automatic ingest, and sources and research.
-- **AI**: AI clean-up, translation, glossary, search by meaning, and corrections.
+- **AI**: AI clean-up, translation, custom vocabulary, search by meaning, and corrections.
 
 Below the tabs, several read-only pages (Status, Hardware, Database, Plugins)
 show what is running and how the system is doing. You reach those from the same
@@ -279,36 +279,41 @@ console, the **Learn from my edits** toggle on a project page can surface those
 recurring fixes as suggestions you accept with one click. See
 [domain-packs.md → Learning rules from your edits](../domain-packs.md#learning-rules-from-your-edits-476).
 
-### Glossary *(optional)*
+### Custom vocabulary *(optional)*
 
 List the proper nouns your recordings use (people, places, organizations,
 acronyms), one per line. Voxint hints transcription toward these spellings, which
-is the best single fix for a mangled name. This is the same list the setup wizard
-collects; the Glossary section lets you manage it later without walking through
-the wizard again.
+is the best single fix for a mangled name. This is the same list the setup wizard's
+**Custom vocabulary** step collects; this section lets you manage it later without
+walking through the wizard again.
 
-Type or paste your terms into the box, one per line, and **Save glossary**. Voxint
+Type or paste your terms into the box, one per line, and **Save AI settings**. Voxint
 deduplicates the list and accepts up to 500 terms of at most 120 characters each;
 a term that is too long or a list that is too big is refused with the reason, and
 your text is kept so you can fix it. Saving replaces the whole list.
 
-A glossary term is a hint, not a guarantee: it improves the odds that an unusual
+A vocabulary term is a hint, not a guarantee: it improves the odds that an unusual
 name comes out right, it does not force a spelling. The terms apply to runs that
 **start** after you save, including any already waiting in the queue, and they
 never change a transcript that has already finished. A run can only carry about
-2000 characters of hint, and the domain pack's own words come first, so a very
-long list can push your last terms past that limit; keep it to the names that
+2000 characters of hint, and the default domain pack's own words come first, so a
+very long list can push your last terms past that limit; keep it to the names that
 actually get mistranscribed.
 
-The Glossary and [Corrections](#corrections-optional) solve different problems. A
-glossary term is what you **expect to hear**; use it for a name that is unusual or
-that transcription keeps splitting across a pause, because the glossary steers
+A domain pack is a different thing: a ready-made bundle of words, correction rules
+and AI instructions for one subject, set up by whoever installed Voxint and picked
+per folder on the **Media** tab. A folder given its own pack uses that pack's words
+instead of your custom vocabulary.
+
+Your custom vocabulary and [Corrections](#corrections-optional) solve different
+problems. A vocabulary term is what you **expect to hear**; use it for a name that is
+unusual or that transcription keeps splitting across a pause, because the vocabulary steers
 transcription before the words are grouped into lines. A correction is for a word
 that comes out **wrong the same way every time**, where you already know both the
-wrong form and the right one. Reach for a correction when a glossary term alone has
+wrong form and the right one. Reach for a correction when a vocabulary term alone has
 not fixed a recurring, identical mistake.
 
-On the run's detail page, the **Glossary applied** section shows the exact hint
+On the run's detail page, the **Vocabulary applied** section shows the exact hint
 that run decoded with, so you can confirm which names it was told to expect.
 
 ### Search by meaning *(optional)*

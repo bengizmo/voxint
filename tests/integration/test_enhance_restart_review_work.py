@@ -379,9 +379,13 @@ def test_run_page_marks_the_rewriting_options(
         assert option["data-review-lines"] == "3"
         assert option["data-review-msg"] == review_lines_rewritten_text(3)
         assert "(reviewed lines may change)" in parsed.text[stage.value]
-    for stage in (Stage.ACQUIRE, Stage.PREPARE, Stage.TRANSCRIBE):
+    for stage in (Stage.PREPARE, Stage.TRANSCRIBE):
         assert parsed.options[stage.value]["data-review-lines"] == "0"
         assert "(deletes your edits)" in parsed.text[stage.value]
+    # #893: Acquire is the full restart, offered once as the "" option.
+    assert Stage.ACQUIRE.value not in parsed.options
+    assert "data-review-lines" not in parsed.options[""]
+    assert "(deletes your edits)" in parsed.text[""]
     assert parsed.options["finalize"]["data-review-lines"] == "0"
     assert "data-review-msg" not in parsed.options["finalize"]
     # The full restart's own editorial count is unchanged (1 verification).

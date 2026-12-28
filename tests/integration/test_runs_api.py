@@ -1002,6 +1002,31 @@ def test_empty_filters_render_all(
 # --- run detail + stage ledger ------------------------------------------------
 
 
+def test_run_detail_restart_choices_are_plain_words(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    """#893: the Restart menu names what each choice redoes, never a stage name,
+    and does not offer "getting the recording" twice (it is the same as the start)."""
+    with session_factory() as session:
+        run_id = make_run(session, labels=["S0"], grounded=["S0"])
+    body = client.get(f"/runs/{run_id}").text
+    menu = body[body.index('id="restart-stage"') : body.index("</select>")]
+    for label in (
+        "From the start (redo everything)",
+        "From preparing audio",
+        "From transcribing",
+        "From separating voices",
+        "From the clean-up and speaker matching",
+        "From the last step only",
+    ):
+        assert label in menu
+    assert 'value="acquire"' not in menu
+    for jargon in ("Acquire", "Diarize", "Enhance", "Finalize", "all stages"):
+        assert jargon not in menu
+    assert '<label for="restart-stage">Restart</label>' in body
+    assert "Earlier attempts stay listed under\n    Processing steps below." in body
+
+
 def test_run_detail_shows_stage_ledger(
     client: TestClient, session_factory: sessionmaker[Session]
 ) -> None:
@@ -1046,12 +1071,13 @@ def test_run_detail_shows_stage_ledger(
     # Chronological by started_at — prepare precedes the transcribe attempts.
     # Scoped to the ledger table: cards above it (pipeline models, glossary,
     # detected language) legitimately contain these stage words in prose.
-    ledger = body[body.index("Stage ledger") :]
+    ledger = body[body.index("Processing steps</h2>") :]
     assert ledger.index("prepare") < ledger.index("transcribe")
     # V3 grid-table: the stage ledger renders as a CSS-grid data view with an
     # aria-labelled region.
     assert 'class="grid-table"' in body
-    assert 'aria-label="Stage ledger"' in body
+    assert 'aria-label="Processing steps"' in body
+    assert "Stage ledger" not in body
     assert "STAGE" in body
     # Status is never colour-only on the detail page: the run-status pill and each
     # stage-status pill carry their state word as text inside the span.
@@ -1323,7 +1349,29 @@ def test_transcript_read_mode_preserves_query_in_toggles(
     assert f'href="{base}?text=raw"' in body
     assert f'href="{base}?text=raw&read=1&timestamps=true"' in body
     assert f'href="{base}?text=raw&read=1&timestamps=false"' in body
-    assert 'aria-current="page">raw' in body
+    # #893: the tabs read in plain words; "raw" is "As transcribed".
+    assert 'aria-current="page">As transcribed' in body
+
+
+def test_transcript_tabs_and_file_name_are_plain(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    """#893: the version tabs say what sets each apart, and the page shows the
+    file's name, never its folder path."""
+    with session_factory() as session:
+        run_id = make_run(session, labels=["S0"], segments=[("S0", "raw hi", "enh hi")])
+        source_path = session.get(PipelineRun, run_id).media_item.source_path  # type: ignore[union-attr]
+    body = client.get(f"/runs/{run_id}/transcript", params={"read": "1"}).text
+    nav = body[body.index('aria-label="Transcript version"') :]
+    nav = nav[: nav.index("</nav>")]
+    assert ">With your edits</a>" in nav
+    assert ">Before your edits</a>" in nav
+    assert ">As transcribed</a>" in nav
+    for old in (">corrected<", ">enhanced<", ">raw<"):
+        assert old not in nav
+    assert "Before your edits: Voxint's automatic corrections only." in body
+    assert source_path.startswith("incoming/")
+    assert "incoming/" not in body
 
 
 # test_transcript_read_mode_entry_link_on_normal_view and

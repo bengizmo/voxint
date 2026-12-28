@@ -91,13 +91,23 @@
   {%- endif -%}
 {% endmacro %}
 
+{#- #893: the editor's words. A voice whose lines Voxint gave this person by
+    voice match alone (grounded cosine, never saved automatically) is what the
+    editor files under "Matched automatically". A voice Voxint saved by itself
+    reads "Needs review", as the editor's "Needs you" does when it has a name to
+    confirm; the editor files one with nothing to confirm under "Matched
+    automatically", which this page cannot tell (the aggregate has no
+    candidate). A person with no lines in any current recording has not been
+    heard yet. -#}
 {% macro status_chip(row) %}
   {%- if row.aggregate.verified -%}
     {{ chip("verified") }}
+  {%- elif row.aggregate.files > 0 and row.aggregate.grounded_keys and not row.aggregate.auto_enrolled -%}
+    {{ chip("matched automatically") }}
   {%- elif row.aggregate.files > 0 -%}
     {{ chip("needs review") }}
   {%- else -%}
-    {{ chip("unknown") }}
+    {{ chip("not heard yet") }}
   {%- endif -%}
 {% endmacro %}
 
@@ -146,7 +156,7 @@
     <p class="oc-muted">
       {{ row.aggregate.files }} file{{ "s" if row.aggregate.files != 1 }}
       · {{ format_duration(row.aggregate.seconds) }}
-      · {% if row.aggregate.last_seen %}last heard {{ format_age(row.aggregate.last_seen, now=now) }}{% else %}never heard{% endif %}
+      {%- if row.aggregate.last_seen %} · last heard {{ format_age(row.aggregate.last_seen, now=now) }}{% endif %}
     </p>
     <p>{{ match_pct(row) }}</p>
   </li>

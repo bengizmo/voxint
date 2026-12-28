@@ -19,6 +19,20 @@
 
 {% block body %}
 {% if tour_notice %}<p class="notice" role="status">{{ tour_notice }}</p>{% endif %}
+{% if tour_finished %}
+{#- #893: the tour ends here, on Home. Shown only after a real finish. The
+    first line says what was actually done on the sample (#880). -#}
+<section class="tutorial-banner" role="status" aria-labelledby="tour-done-heading" id="tour-done">
+  <h2 id="tour-done-heading">{{ tour_done_copy.title }}</h2>
+  <p>{{ tour_finished.text }}</p>
+  <p>{{ tour_done_copy.body }}</p>
+  {% if shell.can_write %}
+  <div class="tutorial-actions">
+    <a class="cb-btn cb-btn-primary" href="/media?add=upload">Submit your own media →</a>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
 {% if tour_card %}
 {# First-run cue for the guided tour. Shown while the tutorial run exists and the
    tour is neither finished nor closed; "Hide this" stamps the same completion
@@ -110,9 +124,12 @@
       <div class="tile-value">{{ counts.runs_started }}</div>
       <div class="tile-label">RUNS</div>
     </div>
-    <div class="oc-stat-tile">
+    {#- #893: this counts people and voices added to Speakers in the window
+        (named by you or saved automatically), not confirmed ones, so the label
+        says added. Speakers' "verified" means confirmed by you. -#}
+    <div class="oc-stat-tile" title="People and voices added to Speakers in this time, including voices Voxint saved by itself. It does not mean you have confirmed them.">
       <div class="tile-value">{{ counts.speakers_enrolled }}</div>
-      <div class="tile-label">SPEAKERS IDENTIFIED</div>
+      <div class="tile-label">SPEAKERS ADDED</div>
     </div>
     <div class="oc-stat-tile">
       {% set transcribed = total_duration_parts(counts.seconds_transcribed) %}

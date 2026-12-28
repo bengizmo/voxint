@@ -184,11 +184,48 @@ def test_flag_on_renders_overview_with_numbers(
     assert "2 people" in page.text
     assert "1 verified by you" in page.text
     # Alice (human assign) carries the verified chip; Bob (grounded, no
-    # diagnostics row) shows "needs review", never "weak".
+    # diagnostics row) reads as the editor files him (#893), never "weak" and
+    # never "Needs review", which is kept for voices Voxint saved by itself.
     assert "verified" in page.text
-    assert "Needs review" in page.text
+    assert "Matched automatically" in page.text
+    assert "Needs review" not in page.text
     # Unnamed voices listed first: Bob (unverified) before Alice (verified).
     assert page.text.index("Bob") < page.text.index("Alice")
+
+
+def test_status_chips_use_the_editors_words(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """#893: a person with no lines reads "Not heard yet", never "Unknown"; a
+    voice Voxint saved by itself still reads "Needs review" (the editor's
+    "Needs you"), while a voice match alone reads "Matched automatically"."""
+    client = _make_client(session_factory, tmp_path, speakers_enabled=True)
+    with session_factory() as session:
+        session.add(Speaker(display_name="Quiet Person"))
+        saved_id = _seed_speaker_with_activity(session, "Voice 3", minutes_rank=1, human=False)
+        run_id = session.execute(
+            select(SpeakerAssignment.pipeline_run_id).where(
+                SpeakerAssignment.speaker_id == saved_id
+            )
+        ).scalar_one()
+        record_decision(
+            session,
+            pipeline_run_id=run_id,
+            diarization_label="S0",
+            speaker_id=saved_id,
+            decision=Decision.AUTO_ENROLL,
+            operator="system:auto_enroll",
+            idempotency_key=f"auto_enroll:{run_id}:S0",
+        )
+        _seed_speaker_with_activity(session, "Matched Person", minutes_rank=2, human=False)
+        session.commit()
+    for view in ("table", "cards"):
+        page = client.get(f"/speakers?view={view}").text
+        assert page.count(">Not heard yet</span>") == 1
+        assert page.count(">Needs review</span>") == 1
+        assert page.count(">Matched automatically</span>") == 1
+        assert ">Unknown</span>" not in page
+        assert "never heard" not in page
 
 
 def test_sorts_apply_and_unknown_degrades(

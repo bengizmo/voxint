@@ -41,6 +41,30 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Changed
 
+- **Plainer words for speakers, the tour, restarts and transcript versions**
+  (#893). Home's **Speakers identified** tile is now **Speakers added**: it
+  counts people and voices added to Speakers, including ones saved
+  automatically, never only confirmed ones. On Speakers, a person with no lines
+  yet reads **Not heard yet** instead of **Unknown**, and someone Voxint gave
+  lines by voice match alone reads **Matched automatically**, the editor's
+  word, instead of **Needs review**, which stays for voices Voxint saved by
+  itself. The tour's first step no longer asks a single operator to claim the
+  run the editor has already claimed, or mentions anyone else; with several
+  users it still offers the claim. Finishing the tour lands on Home with
+  **You finished the tour.**, and Settings says when you finished the tour or
+  hid its card. The run page's Restart menu names each choice by what it
+  redoes (**From the start (redo everything)**, **From separating voices**,
+  **From the clean-up and speaker matching** and so on), lists the start once,
+  and the **Stage ledger** card is now **Processing steps**. The reading view's
+  tabs read **With your edits**, **Before your edits** and **As transcribed**,
+  and it shows the file's name without its folder. Settings > AI's
+  **Glossary** is now **Custom vocabulary**, the setup wizard's name for the
+  same list, and the run page's card is **Vocabulary applied**; Settings >
+  Media says what a domain pack is, and that a folder given its own pack uses
+  the pack's words instead of your custom vocabulary. The Media table's
+  **Items** column shows only when folder rows do, and recordings leave it
+  empty. The keyboard shortcuts dialog has no emdashes.
+
 - **A voice Voxint saved automatically keeps this recording's number** (#880).
   Auto-saved voices are numbered across all your recordings, so a voice that is
   Voice 6 in a recording could be saved as "Voice 1", and its lines, the merge

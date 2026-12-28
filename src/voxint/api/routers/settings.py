@@ -172,7 +172,6 @@ from voxint.media.registration import (
     unregister_folder,
 )
 from voxint.plugins import PluginRegistry
-from voxint.tutorial.progress import tutorial_voice_summary
 from voxint.tutorial.seed import seed_tutorial_run
 
 logger = logging.getLogger(__name__)
@@ -2363,15 +2362,6 @@ def _settings_context(
     settings: Settings = request.app.state.settings
     tutorial_run = ready_tutorial_run_id(session)
     row = get_app_settings(session)
-    # Completion celebration after POST /settings/tutorial/complete: shown ONLY
-    # when the tutorial is genuinely completed, so a spoofed or bookmarked
-    # ?tutorial=done on an unseeded/incomplete tutorial does not falsely claim
-    # completion.
-    tutorial_done = (
-        request.query_params.get("tutorial") == "done"
-        and row is not None
-        and row.tutorial_completed_at is not None
-    )
     base_value, base_default, model_value, model_default = llm_endpoint_form_fields(row, settings)
     # Features section (issue #62): one tri-state row per live-read flag. On an
     # invariant-rejected save, render the operator's submitted choices back
@@ -2492,14 +2482,6 @@ def _settings_context(
         "llm_budget_ok": llm_budget_fits_stage_lease(settings),
         "byo_keyless": llm_endpoint_explicitly_set(
             resolve_effective_llm_endpoint(row, settings)[0]
-        ),
-        "tutorial_done": tutorial_done,
-        # What the operator actually did on the tutorial run (#880), so the
-        # celebration never claims work that was skipped.
-        "tutorial_summary": (
-            tutorial_voice_summary(session, tutorial_run)
-            if tutorial_done and tutorial_run is not None
-            else None
         ),
         "csrf_settings": mint_csrf_token(request.app.state.csrf_secret, CSRF_SETTINGS),
         "active_nav": "settings",
@@ -3529,7 +3511,7 @@ async def settings_ai_save(
         return _handle_reset_flag(session, settings, request, reset_flag, tab="ai")
 
     errors: dict[str, Any] = {}
-    section_labels = ["LLM", "Semantic search", "Translation", "Glossary"]
+    section_labels = ["LLM", "Semantic search", "Translation", "Custom vocabulary"]
     section_failed: list[str] = []
     section_partial: list[str] = []
 
@@ -3810,7 +3792,9 @@ def tutorial_complete(
     if not mark_tutorial_complete(session):
         raise HTTPException(status_code=409, detail="no tutorial run to complete")
     session.commit()
-    return RedirectResponse("/settings?tutorial=done", status_code=303)
+    # #893: the tour ends on Home, which says "You finished the tour." and what
+    # was done on the sample.
+    return RedirectResponse("/?tutorial=done", status_code=303)
 
 
 @router.post("/settings/tutorial/replay")

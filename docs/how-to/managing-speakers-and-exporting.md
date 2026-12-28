@@ -31,9 +31,13 @@ Two things to understand from the start:
 
 Open **Speakers** in the sidebar (or go to
 [http://127.0.0.1:8080/speakers](http://127.0.0.1:8080/speakers)). The roster
-is a table showing each speaker's initials badge, name, status (verified,
-needs review, or unknown), file count, minutes of speech, voice match strength,
-and when they were last heard. Speakers you have not confirmed yet come first,
+is a table showing each speaker's initials badge, name, status, file count,
+minutes of speech, voice match strength, and when they were last heard. The
+status uses the editor's words: **Verified** once you have confirmed the person
+in a recording, **Matched automatically** when Voxint gave them lines by voice
+match alone (the editor's **Matched automatically** group), **Needs review** for
+a voice Voxint saved by itself, and **Not heard yet** for a person with no lines
+in any current recording. Speakers you have not confirmed yet come first,
 in two groups: **Saved voices waiting for a name** holds the voices Voxint saved
 on its own that are still called **Voice 1**, **Voice 2** and so on, each listed
 once however many recordings it is in, and **Named, not yet confirmed** holds
@@ -242,12 +246,14 @@ A few links let you adjust the view:
 - **Remove repeated words** leaves out the second copy of a small word said
   twice in a row, such as "the the". **Show repeated words** brings it back.
 
-On the **corrected** tab, the reading view always leaves out the words you
+On the **With your edits** tab, the reading view always leaves out the words you
 marked Omit in clean-up mode (see
 [Keep a filler word, or leave out a word](reviewing-and-adjudicating.md#keep-a-filler-word-or-leave-out-a-word-clean-up-mode)),
 whether or not filler words are shown. So do the reviewed downloads in its
-**Download transcript** menu, as in the editor. The **enhanced** and **raw**
-tabs show the words as transcribed, without your marks, like their downloads.
+**Download transcript** menu, as in the editor. The **Before your edits** and
+**As transcribed** tabs show the words without your marks, like their downloads.
+**Before your edits** has Voxint's automatic corrections and **As transcribed**
+has the words exactly as the transcriber first wrote them.
 
 When a filter is on, or you have marked words, a line under the menu tells you
 how many words were left out. Your saved transcript is not changed; the words

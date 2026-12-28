@@ -273,9 +273,16 @@ A run moves through **six stages**, in order:
 5. **enhance & match**: tidy the transcript and match voices to known speakers.
 6. **finalize**: assemble the finished result.
 
-Open the collapsed **Technical details** section on the run page to find the
-**stage ledger**. It lists each attempt at each stage: when it started, when it
+Open the collapsed **Technical details** section on the run page to find
+**Processing steps**. It lists each attempt at each stage: when it started, when it
 finished, and any error. You rarely need it unless something went wrong.
+
+To process a recording again, use **Restart** under **Manage** on the run page.
+Each choice says where the restart begins, and it redoes that stage and every
+one after it: **From the start (redo everything)**, **From preparing audio**,
+**From transcribing**, **From separating voices**, **From the clean-up and
+speaker matching**, or **From the last step only**. A choice that would undo
+your review work says so and asks you to confirm first.
 
 ![A run's detail page with a summary card showing status, current stage, and the primary action. Manage controls (restart, archive, delete derived audio) and a collapsed Technical details section follow. Content sections (notes, enrichments, speaker timeline, translation) live on the editor page.](../images/run-detail.png)
 
