@@ -10,6 +10,7 @@ Each scenario compares every SQL surface to the Python resolver.
 import uuid
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tests.integration.test_undo_review_counts import (
@@ -29,7 +30,7 @@ from voxint.adjudication.resolver import (
 )
 from voxint.adjudication.splits import record_split
 from voxint.api.media_query import media_library
-from voxint.db.models import Decision, MatchCandidate, MediaItem, TranscriptSegment
+from voxint.db.models import Decision, MatchCandidate, MediaItem, Speaker, TranscriptSegment
 
 WORDS = [
     {"word": " Hey,", "start": 0.0, "end": 0.4},
@@ -210,3 +211,96 @@ def test_a_split_line_with_every_piece_given_away_does_not(
         _give(session, scenario, segment, 2, 4)
         session.commit()
         assert _assert_surfaces_agree(session, scenario, "no piece follows") == 0
+
+
+def _split_and_give_away(session: Session, scenario: Scenario) -> TranscriptSegment:
+    segment = _split_line(session, scenario)
+    _give(session, scenario, segment, 0, 2)
+    _give(session, scenario, segment, 2, 4)
+    session.commit()
+    assert _assert_surfaces_agree(session, scenario, "pieces given away") == 0
+    return segment
+
+
+@pytest.mark.parametrize(
+    "rewrite",
+    [
+        pytest.param({"enhanced_text": " Hey, Pearl saw it all."}, id="reworded"),
+        pytest.param(
+            {"correction_trace": {"entries": [{"rule": "colour", "from": "color"}]}},
+            id="rule-fired",
+        ),
+    ],
+)
+def test_a_restart_that_makes_the_split_line_whole_reopens_it(
+    session_factory: sessionmaker[Session], rewrite: dict[str, object]
+) -> None:
+    """A restart from enhance keeps the cuts but rewrites the line in place
+    (review High): it can no longer split, shows whole under the voice, and
+    every surface counts the voice again."""
+    with session_factory() as session:
+        scenario = _short_voice(session)
+        segment = _split_and_give_away(session, scenario)
+        for column, value in rewrite.items():
+            setattr(segment, column, value)
+        session.commit()
+        assert _assert_surfaces_agree(session, scenario, "after the restart") == 1
+
+
+@pytest.mark.parametrize(
+    "rewrite",
+    [
+        pytest.param({"enhanced_text": "\n Hey, Pearl saw it.\t "}, id="outer-whitespace"),
+        pytest.param({"correction_trace": {"entries": []}}, id="no-rule-fired"),
+    ],
+)
+def test_a_restart_that_keeps_the_line_splittable_does_not(
+    session_factory: sessionmaker[Session], rewrite: dict[str, object]
+) -> None:
+    with session_factory() as session:
+        scenario = _short_voice(session)
+        segment = _split_and_give_away(session, scenario)
+        for column, value in rewrite.items():
+            setattr(segment, column, value)
+        session.commit()
+        assert _assert_surfaces_agree(session, scenario, "after the restart") == 0
+
+
+def test_a_merged_candidate_is_followed_to_its_target(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """The resolver follows a merge to the active target and offers Confirm,
+    so the voice needs you on every surface (review High)."""
+    with session_factory() as session:
+        scenario = _short_voice(session, confirmable=True)
+        candidate = session.scalar(
+            select(MatchCandidate.top_speaker_id).where(
+                MatchCandidate.pipeline_run_id == scenario.run_id
+            )
+        )
+        source = session.get(Speaker, candidate)
+        assert source is not None
+        source.merged_into_id = _speaker(session, "Merged into")
+        source.merged_at = source.created_at
+        session.commit()
+        assert _assert_surfaces_agree(session, scenario, "merged candidate") == 1
+
+
+def test_a_candidate_merged_into_an_archived_speaker_is_not(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        scenario = _short_voice(session, confirmable=True)
+        candidate = session.scalar(
+            select(MatchCandidate.top_speaker_id).where(
+                MatchCandidate.pipeline_run_id == scenario.run_id
+            )
+        )
+        source = session.get(Speaker, candidate)
+        target = session.get(Speaker, _speaker(session, "Archived target"))
+        assert source is not None and target is not None
+        source.merged_into_id = target.id
+        source.merged_at = source.created_at
+        target.deleted_at = target.created_at
+        session.commit()
+        assert _assert_surfaces_agree(session, scenario, "archived target") == 0

@@ -44,7 +44,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session, aliased, joinedload
 
 from voxint.adjudication.review_scope import counts_toward_review
-from voxint.adjudication.splits import boundaries_for_run, derive_children
+from voxint.adjudication.splits import derive_children
 from voxint.api.presentation import title_from_snapshot
 from voxint.db.models import (
     AdjudicationDecision,
@@ -238,7 +238,26 @@ def _confirmable_evidence(
     passed, margin not ambiguous) plus the resolver's "candidate is still an
     active roster speaker" check. Shared by :func:`_confirmable_auto_enroll`
     and :func:`_label_too_little_speech` so the two can never drift.
+
+    The candidate follows a merge to its target, as the resolver's
+    ``canonical()`` does, and that target must be active (not archived, not
+    merged). One hop only: merge writes collapse chains to depth 1
+    (:mod:`voxint.speakers.roster`).
     """
+    top = aliased(Speaker)
+    target = aliased(Speaker)
+    active_candidate = (
+        select(1)
+        .select_from(top)
+        .join(target, target.id == func.coalesce(top.merged_into_id, top.id))
+        .where(
+            top.id == MatchCandidate.top_speaker_id,
+            target.deleted_at.is_(None),
+            target.merged_into_id.is_(None),
+        )
+        .correlate_except(top, target)
+        .exists()
+    )
     return [
         MatchCandidate.pipeline_run_id == run_id,
         MatchCandidate.diarization_label == label,
@@ -259,8 +278,7 @@ def _confirmable_evidence(
             MatchCandidate.margin.is_(None),
             MatchCandidate.margin >= gates.grounded_min_margin,
         ),
-        Speaker.deleted_at.is_(None),
-        Speaker.merged_into_id.is_(None),
+        active_candidate,
     ]
 
 
@@ -271,11 +289,9 @@ def _confirmable_auto_enroll(
 ) -> ColumnElement[bool]:
     """Whether a label's effective auto-enroll has acceptable active evidence.
 
-    One documented approximation relative to the Python resolver, **merge
-    chains**: Python follows multi-level merge chains via ``canonical()``
-    before checking active status. This SQL uses a direct join (single-level),
-    which is conservative: it is slightly under-inclusive for merged speakers
-    whose target is active.
+    The candidate follows one merge hop to an active target
+    (:func:`_confirmable_evidence`); Python follows any chain, but merge
+    writes keep chains at depth 1.
 
     REVOKE rows are handled exactly as in Python: the auto-enroll must be the
     effective ruling (:func:`_effective_label_ruling`), which ignores REVOKE
@@ -295,7 +311,6 @@ def _confirmable_auto_enroll(
                 MatchCandidate.diarization_label == label,
             ),
         )
-        .join(Speaker, MatchCandidate.top_speaker_id == Speaker.id)
         .where(
             AdjudicationDecision.pipeline_run_id == run_id,
             AdjudicationDecision.diarization_label == label,
@@ -347,6 +362,11 @@ def _range_override_active(
     )
 
 
+# The whitespace Python's ``str.strip()`` trims in Latin-1 text, for
+# ``btrim`` (which trims only spaces by default).
+_STRIP_CHARS = " \t\n\r\x0b\x0c\x1c\x1d\x1e\x1f\x85\xa0"
+
+
 def _label_follows_a_line(
     run_id: RunIdRef, label: ColumnExpressionArgument[str]
 ) -> ColumnElement[bool]:
@@ -359,10 +379,15 @@ def _label_follows_a_line(
     active cuts that fall inside ``(0, word_count)``, exactly as
     :func:`~voxint.adjudication.splits.derive_children` cuts them.
 
-    One documented approximation: ``derive_children`` renders a parent whole
-    when its words fail the splittability checks, which SQL cannot repeat. The
-    split writer refuses cuts on such a segment and segment rows are immutable,
-    so a segment with active cuts always derives its pieces.
+    ``derive_children`` renders a parent whole when it is not splittable
+    (:func:`~voxint.adjudication.splits.splittable_words`). A restart from
+    enhance rewrites ``enhanced_text`` and ``correction_trace`` in place and
+    keeps the cuts, so SQL repeats those two checks: a fired correction rule
+    (a non-empty ``entries`` array), or an ``enhanced_text`` that differs from
+    ``raw_text`` beyond outer whitespace, renders the line whole. The
+    structural checks on ``words`` against ``raw_text`` stay a documented
+    approximation: no restart rewrites either column, and the split writer
+    refuses cuts when they fail.
     """
     seg = aliased(TranscriptSegment)
     word_count = func.jsonb_array_length(seg.words)
@@ -403,8 +428,20 @@ def _label_follows_a_line(
         .exists()
     )
     any_cut = cut_alias()
-    is_split = (
-        select(1).where(valid_cut(any_cut)).correlate_except(any_cut).exists()
+    entries = seg.correction_trace["entries"]
+    rule_fired = and_(
+        func.jsonb_typeof(seg.correction_trace) == "object",
+        func.jsonb_typeof(entries) == "array",
+        func.jsonb_array_length(entries) > 0,
+    )
+    reworded = and_(
+        seg.enhanced_text.is_not(None),
+        func.btrim(seg.enhanced_text, _STRIP_CHARS) != func.btrim(seg.raw_text, _STRIP_CHARS),
+    )
+    is_split = and_(
+        ~rule_fired,
+        ~reworded,
+        select(1).where(valid_cut(any_cut)).correlate_except(any_cut).exists(),
     )
     zero = literal(0)
     first_piece_follows = ~_range_override_active(run_id, seg, zero, piece_end(zero))
@@ -444,8 +481,7 @@ def _label_too_little_speech(
     """SQL mirror of :func:`too_little_speech` for a label already unresolved.
 
     The label's match evidence names a too-little-speech reason and offers no
-    candidate the operator could confirm. Shares the merge-chain approximation
-    of :func:`_confirmable_evidence`.
+    candidate the operator could confirm (:func:`_confirmable_evidence`).
     """
     reason = (
         select(1)
@@ -460,7 +496,6 @@ def _label_too_little_speech(
     confirmable = (
         select(1)
         .select_from(MatchCandidate)
-        .join(Speaker, MatchCandidate.top_speaker_id == Speaker.id)
         .where(*_confirmable_evidence(run_id, label, gates))
         .correlate(PipelineRun, DiarizationTurn)
         .exists()
@@ -682,8 +717,11 @@ def needs_ruling(state: LabelState, *, follows_a_line: bool) -> bool:
     )
 
 
-def labels_lines_follow(session: Session, run_id: uuid.UUID) -> set[str]:
-    """The labels a transcript line or split piece of the run shows as its voice.
+def labels_lines_follow(
+    session: Session, run_id: uuid.UUID, labels: Collection[str]
+) -> set[str]:
+    """Which of ``labels`` a transcript line or split piece of the run shows as
+    its voice.
 
     A line follows its diarization label unless it has an active speaker
     override: a whole-segment assign, or for a split piece its own word-range
@@ -691,30 +729,67 @@ def labels_lines_follow(session: Session, run_id: uuid.UUID) -> set[str]:
     speaker yet, over the same walk as :func:`walk_attributions` (split pieces
     from :func:`derive_children`; a parent that derives fewer than two pieces
     shows whole). :func:`_label_follows_a_line` is the SQL mirror.
+
+    Three queries, all limited to the segments of ``labels``: the segments,
+    their segment-scope rulings and their active cuts. An override is active
+    when the newest ruling of its exact scope is an ``assign`` with a speaker,
+    the reduction :func:`segment_states` and :func:`word_range_states` share
+    (:func:`_active_overrides`); only its presence matters here.
     """
-    overrides = segment_states(session, run_id)
-    range_overrides = word_range_states(session, run_id)
-    boundaries = boundaries_for_run(session, run_id)
-    followed: set[str] = set()
-    rows = session.execute(
-        select(TranscriptSegment.id, TranscriptSegment.diarization_label).where(
-            TranscriptSegment.pipeline_run_id == run_id,
-            TranscriptSegment.diarization_label.is_not(None),
+    if not labels:
+        return set()
+    segments = (
+        session.execute(
+            select(TranscriptSegment).where(
+                TranscriptSegment.pipeline_run_id == run_id,
+                TranscriptSegment.diarization_label.in_(list(labels)),
+            )
         )
-    ).all()
-    for segment_id, label in rows:
-        assert label is not None  # the query keeps labelled segments only
-        if label in followed or segment_id in overrides:
+        .scalars()
+        .all()
+    )
+    if not segments:
+        return set()
+    segment_ids = [segment.id for segment in segments]
+    rulings = session.execute(
+        select(AdjudicationDecision)
+        .where(
+            AdjudicationDecision.pipeline_run_id == run_id,
+            AdjudicationDecision.transcript_segment_id.in_(segment_ids),
+        )
+        .order_by(AdjudicationDecision.created_at.desc(), AdjudicationDecision.id.desc())
+    ).scalars()
+    newest: dict[tuple[uuid.UUID, int | None, int | None], AdjudicationDecision] = {}
+    for row in rulings:
+        assert row.transcript_segment_id is not None  # the query keeps segment scope
+        newest.setdefault(
+            (row.transcript_segment_id, row.start_word_index, row.end_word_index), row
+        )
+    overridden = {
+        scope
+        for scope, row in newest.items()
+        if row.decision == Decision.ASSIGN.value and row.speaker_id is not None
+    }
+    cuts: dict[uuid.UUID, list[int]] = {}
+    for parent_id, word_index in session.execute(
+        select(SegmentSplitBoundary.parent_segment_id, SegmentSplitBoundary.word_index)
+        .where(
+            SegmentSplitBoundary.parent_segment_id.in_(segment_ids),
+            SegmentSplitBoundary.joined_at.is_(None),
+        )
+        .order_by(SegmentSplitBoundary.parent_segment_id, SegmentSplitBoundary.word_index)
+    ):
+        cuts.setdefault(parent_id, []).append(word_index)
+    followed: set[str] = set()
+    for segment in segments:
+        label = segment.diarization_label
+        assert label is not None  # the query keeps the given labels only
+        if label in followed or (segment.id, None, None) in overridden:
             continue
-        cuts = boundaries.get(segment_id)
-        if not cuts:
-            followed.add(label)
-            continue
-        segment = session.get(TranscriptSegment, segment_id)
-        assert segment is not None
-        pieces = derive_children(segment, cuts)
+        segment_cuts = cuts.get(segment.id)
+        pieces = derive_children(segment, segment_cuts) if segment_cuts else None
         if pieces is None or len(pieces) < 2 or any(
-            (segment_id, piece.word_start, piece.word_end) not in range_overrides
+            (segment.id, piece.word_start, piece.word_end) not in overridden
             for piece in pieces
         ):
             followed.add(label)
@@ -725,10 +800,10 @@ def labels_needing_ruling(
     session: Session, run_id: uuid.UUID, states: Sequence[LabelState]
 ) -> list[LabelState]:
     """The run's labels that :func:`needs_ruling`, ``states`` being its
-    :func:`label_states`. Reads the transcript only when a voice has too little
-    speech to identify, the one case where its lines matter."""
-    followed: Collection[str] = (
-        labels_lines_follow(session, run_id) if any(map(too_little_speech, states)) else ()
+    :func:`label_states`. Reads the transcript only for voices with too little
+    speech to identify, the one case where their lines matter."""
+    followed = labels_lines_follow(
+        session, run_id, [state.label for state in states if too_little_speech(state)]
     )
     return [
         state
