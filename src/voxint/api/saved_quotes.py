@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from voxint.adjudication.review_scope import media_shown
 from voxint.adjudication.voice_names import LineName, LineRef, line_names
 from voxint.api.explore_query import kwic_offset
 from voxint.db.models import (
@@ -163,8 +164,20 @@ def list_quotes(
     limit: int = 200,
     offset: int = 0,
 ) -> tuple[list[SavedQuote], int]:
-    """Return saved quotes for a project, newest first."""
-    base = select(SavedQuote).where(SavedQuote.project_id == project_id)
+    """Return saved quotes for a project, newest first.
+
+    A quote from a recording in the trash or permanently deleted is left out
+    (#901); restoring the recording brings it back.
+    """
+    base = select(SavedQuote).where(
+        SavedQuote.project_id == project_id,
+        select(1)
+        .select_from(PipelineRun)
+        .join(MediaItem, MediaItem.id == PipelineRun.media_item_id)
+        .where(PipelineRun.id == SavedQuote.run_id, media_shown(MediaItem))
+        .correlate(SavedQuote)
+        .exists(),
+    )
     total = session.scalar(
         select(func.count()).select_from(base.subquery()),
     ) or 0

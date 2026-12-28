@@ -33,10 +33,10 @@ import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Final
+from typing import Final, Literal
 
 from sqlalchemy import ColumnElement, and_, select, tuple_
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import Session, aliased
 from sqlalchemy.orm.util import AliasedClass
 
 from voxint.db.models import MediaItem, PipelineRun, RunStatus
@@ -129,13 +129,82 @@ def is_current_run(run: RunEntity = PipelineRun) -> ColumnElement[bool]:
     return and_(_candidate(run), ~newer_completed_run_exists(run))
 
 
-def media_in_library(media: type[MediaItem] | AliasedClass[MediaItem] = MediaItem) -> (
-    ColumnElement[bool]
-):
+MediaEntity = type[MediaItem] | AliasedClass[MediaItem]
+
+MediaGone = Literal["trash", "purged"]
+
+
+def media_shown(media: MediaEntity = MediaItem) -> ColumnElement[bool]:
+    """Media whose runs and transcripts may show: not trashed, not purged (#901).
+
+    A trashed recording's runs, lines and quotes are hidden from every listing
+    and search until it is restored; a purged one's stay hidden for good.
+    """
+    return and_(media.trashed_at.is_(None), media.purged_at.is_(None))
+
+
+def run_media_shown(run: RunEntity = PipelineRun) -> ColumnElement[bool]:
+    """EXISTS: the run's media item is shown (:func:`media_shown`).
+
+    Correlates to ``run``, so callers need not join ``media_items``.
+    """
+    media = aliased(MediaItem)
+    return (
+        select(1)
+        .where(media.id == run.media_item_id, media_shown(media))
+        .correlate(run)
+        .exists()
+    )
+
+
+def media_gone(media: MediaItem) -> MediaGone | None:
+    """Why a loaded media item is hidden: ``"purged"``, ``"trash"`` or ``None``."""
+    if media.purged_at is not None:
+        return "purged"
+    if media.trashed_at is not None:
+        return "trash"
+    return None
+
+
+def run_media_gone(session: Session, run_id: uuid.UUID) -> MediaGone | None:
+    """Why run ``run_id``'s recording is hidden, or ``None`` (also for no run)."""
+    row = session.execute(
+        select(MediaItem.trashed_at, MediaItem.purged_at)
+        .join(PipelineRun, PipelineRun.media_item_id == MediaItem.id)
+        .where(PipelineRun.id == run_id)
+    ).one_or_none()
+    if row is None:
+        return None
+    if row.purged_at is not None:
+        return "purged"
+    if row.trashed_at is not None:
+        return "trash"
+    return None
+
+
+# What a by-id read of a hidden recording's run answers: no content, only the
+# status (#901). A trashed run reads as missing until it is restored.
+GONE_STATUS: Final[dict[str, int]] = {"trash": 404, "purged": 410}
+GONE_DETAIL: Final[dict[str, str]] = {
+    "trash": "not found",
+    "purged": "This recording was permanently deleted.",
+}
+
+
+def media_gone_text(gone: MediaGone) -> str:
+    """The plain refusal for an action on a hidden recording's run."""
+    if gone == "trash":
+        return (
+            "This recording is in the trash. Restore it from the trash "
+            "before you restart or edit it."
+        )
+    return "This recording was permanently deleted, so it cannot be restarted or edited."
+
+
+def media_in_library(media: MediaEntity = MediaItem) -> ColumnElement[bool]:
     """Media an operator reviews: not trashed, not purged, not benchmark."""
     return and_(
-        media.trashed_at.is_(None),
-        media.purged_at.is_(None),
+        media_shown(media),
         ~media.source_path.startswith(BENCHMARK_SOURCE_PREFIX),
     )
 

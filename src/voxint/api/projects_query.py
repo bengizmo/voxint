@@ -23,6 +23,7 @@ from sqlalchemy import select as sa_select
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.resolver import label_states
+from voxint.adjudication.review_scope import media_shown
 from voxint.db.models import (
     LearnedCorrection,
     LearnedCorrectionEvidence,
@@ -196,6 +197,8 @@ def _derived_speakers(session: Session, project_id: uuid.UUID) -> list[ProjectSp
         .where(MediaFolder.project_id == project_id)
         .where(PipelineRun.status == RunStatus.COMPLETED.value)
         .where(PipelineRun.archived_at.is_(None))
+        # A trashed or purged recording's speakers leave the project (#901).
+        .where(media_shown(MediaItem))
         .subquery()
     )
     run_ids: Sequence[uuid.UUID] = (

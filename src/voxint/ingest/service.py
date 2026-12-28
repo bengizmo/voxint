@@ -39,6 +39,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
+from voxint.adjudication.review_scope import MediaGone, media_gone, media_gone_text
 from voxint.app_settings import get_app_settings
 from voxint.config import Settings, get_settings
 from voxint.db.models import (
@@ -147,6 +148,15 @@ class RunArchivedError(IngestError):
     def __init__(self, run_id: uuid.UUID) -> None:
         super().__init__("this run is archived and cannot be requeued -- unarchive it first")
         self.run_id = run_id
+
+
+class RunMediaGoneError(IngestError):
+    """Restart attempted on a run whose recording is trashed or purged (#901)."""
+
+    def __init__(self, run_id: uuid.UUID, gone: MediaGone) -> None:
+        super().__init__(media_gone_text(gone))
+        self.run_id = run_id
+        self.gone = gone
 
 
 class MissingStageError(IngestError):
@@ -1050,6 +1060,10 @@ def requeue_failed_run(
         raise RunNotFoundError(run_id)
     if run.archived_at is not None:
         raise RunArchivedError(run_id)
+    # Retry is a restart too: never for a hidden recording (#901).
+    gone = media_gone(run.media_item)
+    if gone is not None:
+        raise RunMediaGoneError(run_id, gone)
     held = snapshot(run)
     if held.status is not RunStatus.FAILED:
         raise RunNotFailedError(run_id, held.status)
@@ -1846,6 +1860,11 @@ def restart_run(
     session.refresh(run, with_for_update=True)
     if run.archived_at is not None:
         raise RunArchivedError(run_id)
+    # Before any impact check: a hidden recording's run is never restarted,
+    # from any stage (#901). Restoring it from the trash lifts this.
+    gone = media_gone(run.media_item)
+    if gone is not None:
+        raise RunMediaGoneError(run_id, gone)
     held = snapshot(run)
     if held.status not in _RESTARTABLE_STATUSES:
         raise RunNotRestartableError(run_id, held.status)

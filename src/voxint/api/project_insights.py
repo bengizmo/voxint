@@ -25,6 +25,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.resolver import label_states
+from voxint.adjudication.review_scope import media_shown
 from voxint.api.term_stats import source_hash
 from voxint.db.models import (
     AdjudicationDecision,
@@ -71,7 +72,7 @@ def _normalize(text: str) -> str:
 def _canonical_project_runs(
     session: Session, project_id: uuid.UUID
 ) -> list[tuple[uuid.UUID, uuid.UUID, str]]:
-    """Newest completed non-archived run per media item in the project.
+    """Newest completed non-archived run per shown media item in the project.
 
     Returns (run_id, media_item_id, media_item_title) tuples.
     """
@@ -92,6 +93,8 @@ def _canonical_project_runs(
             MediaFolder.project_id == project_id,
             PipelineRun.status == RunStatus.COMPLETED.value,
             PipelineRun.archived_at.is_(None),
+            # Nothing from a recording in the trash or permanently deleted (#901).
+            media_shown(MediaItem),
         )
         .subquery()
     )

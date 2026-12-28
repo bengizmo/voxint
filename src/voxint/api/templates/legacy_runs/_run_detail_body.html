@@ -137,8 +137,13 @@ The original source recording was kept.</p>
 
 {% if enhancement %}
 {% set compact = false %}
-{% set restartable = run_terminal and not run_archived and shell.can_write %}
+{% set restartable = run_terminal and not run_archived and not media_gone and shell.can_write %}
 {% include "legacy_runs/_enhancement_notice.html" %}
+{% endif %}
+
+{% if media_gone %}
+<p class="notice" id="media-gone-notice">{{ media_gone_text }}{% if media_gone == "trash" %}
+<a href="/media?trashed=1">Go to the trash</a>.{% endif %}</p>
 {% endif %}
 
 {% if run_archived %}
@@ -156,7 +161,7 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
    no such claim, and their Manage card stays. #}
 <section class="card">
 <h2>Manage</h2>
-{% if not run_archived %}
+{% if not run_archived and not media_gone %}
 {% set full_requires_void = restart_impact and restart_impact.requires_void %}
 {% set full_label_risk = restart_impact and restart_impact.label_scope_decisions > 0 and not full_requires_void %}
 {% set full_editorial = restart_impact and restart_impact.has_editorial_work %}

@@ -356,7 +356,10 @@ def _success_notice(
         return {"kind": "success", "text": text}
     purged_n = _nonneg(empty_trash_done)
     if purged_n is not None:
-        text = f"Permanently deleted {_files(purged_n)}."
+        text = (
+            f"Permanently deleted {_files(purged_n)}. The audio files are deleted. "
+            "The transcripts stay hidden and are not shown anywhere."
+        )
         skip = _nonneg(skipped) or 0
         if skip > 0:
             text += f" {_files(skip)} skipped."

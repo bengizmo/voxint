@@ -181,6 +181,7 @@ from voxint.api.routers.deps import (
     _reject_if_archived,
     _require_csrf,
     _run_or_404,
+    hidden_run_guard,
     require_onboarded,
     templates,
 )
@@ -286,7 +287,7 @@ from voxint.speakers.sample_problems import (
 logger = logging.getLogger(__name__)
 
 
-router = APIRouter(dependencies=[Depends(require_onboarded)])
+router = APIRouter(dependencies=[Depends(require_onboarded), Depends(hidden_run_guard)])
 
 
 # Response header marking a 409 as a lost/again-taken claim (issue #59), so the

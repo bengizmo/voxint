@@ -401,9 +401,9 @@
 
 {% if trashed and rows and shell.can_write %}
 <form method="post" action="/media/empty-trash" style="margin-top:var(--space-4)"
-      onsubmit="return confirm('Permanently delete every file in the trash? This removes them from disk and cannot be undone.')">
+      onsubmit="return confirm('Permanently delete the audio files of every recording in the trash? This cannot be undone. Their transcripts stay hidden and are not shown anywhere.')">
   <input type="hidden" name="csrf_token" value="{{ csrf_media_empty_trash }}">
-  <p class="oc-muted">Emptying the trash permanently deletes the files from disk. This cannot be undone.</p>
+  <p class="oc-muted">Emptying the trash deletes the audio files from disk. This cannot be undone. The transcripts stay hidden and are not shown anywhere.</p>
   <button type="submit" class="danger">Empty trash permanently</button>
 </form>
 {% endif %}

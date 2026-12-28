@@ -15,6 +15,12 @@ from sqlalchemy import and_, case, cast, delete, func, or_, select, true
 from sqlalchemy.orm import Session, aliased
 
 from voxint.adjudication.resolver import active_label_ruling, newest_in_scope
+from voxint.adjudication.review_scope import (
+    is_current_run,
+    media_shown,
+    newer_completed_run_exists,
+    run_media_shown,
+)
 from voxint.adjudication.voice_names import LineRef, line_names
 from voxint.api.presentation import friendly_media_label, title_from_snapshot
 from voxint.api.term_stats import TermStat, compute_tfidf, source_hash
@@ -32,7 +38,6 @@ from voxint.db.models import (
     MediaItem,
     MediaSourceMetadata,
     PipelineRun,
-    RunStatus,
     SegmentReviewState,
     SpeakerAssignment,
     TranscriptAnnotation,
@@ -515,10 +520,10 @@ def _scoped_rows(
             MediaSourceMetadata,
             MediaSourceMetadata.media_item_id == MediaItem.id,
         )
-        .where(
-            PipelineRun.status == RunStatus.COMPLETED.value,
-            PipelineRun.archived_at.is_(None),
-        )
+        # Each recording's current run only (#848's rule, #901 item 5), so a
+        # line is not repeated once per older run, and nothing from a
+        # recording in the trash or permanently deleted (#901 item 1).
+        .where(is_current_run(PipelineRun), media_shown(MediaItem))
     )
     if filters.project_id is not None:
         stmt = stmt.join_from(
@@ -698,10 +703,8 @@ def corpus_stats(session: Session, project_id: uuid.UUID | None = None) -> Corpu
     run_ids = (
         select(PipelineRun.id.label("run_id"), PipelineRun.media_item_id)
         .join(MediaItem, MediaItem.id == PipelineRun.media_item_id)
-        .where(
-            PipelineRun.status == RunStatus.COMPLETED.value,
-            PipelineRun.archived_at.is_(None),
-        )
+        # The concordance's scope (_scoped_rows): current runs of shown media.
+        .where(is_current_run(PipelineRun), media_shown(MediaItem))
     )
     if project_id is not None:
         run_ids = run_ids.join(MediaFolder, MediaFolder.id == MediaItem.media_folder_id).where(
@@ -774,9 +777,10 @@ def tag_stats(session: Session, project_id: uuid.UUID | None = None) -> list[Tag
 
     Synchronous SQL by design (issue #331 Phase 7): one indexed join over at
     most 8 tags per annotation, nothing like the TF-IDF cost that justified
-    caching term_stats. Archived tags, soft-deleted annotations, and archived
-    runs are excluded (the run filter keeps the rollup consistent with every
-    other Explore scope query); annotations on runs still under review DO
+    caching term_stats. Archived tags, soft-deleted annotations, archived
+    runs and runs of a trashed or purged recording (#901) are excluded (the
+    run filter keeps the rollup consistent with every other Explore scope
+    query); annotations on runs still under review DO
     count (a highlight is evidence the moment it exists, not once the run
     completes), so deliberately no run STATUS filter.
     """
@@ -797,6 +801,10 @@ def tag_stats(session: Session, project_id: uuid.UUID | None = None) -> list[Tag
             AnnotationTag.archived_at.is_(None),
             TranscriptAnnotation.deleted_at.is_(None),
             PipelineRun.archived_at.is_(None),
+            run_media_shown(PipelineRun),
+            # A recording's older runs are not counted (#901 item 5); a run
+            # still under review counts until a newer one completes.
+            ~newer_completed_run_exists(PipelineRun),
         )
         .group_by(AnnotationTag.id, AnnotationTag.name, AnnotationTag.color)
         .order_by(func.count(AnnotationTagLink.annotation_id).desc(), AnnotationTag.name.asc())
@@ -828,10 +836,14 @@ class TermStatsResult:
 
 
 def _completed_runs_base(project_id: uuid.UUID | None = None) -> Any:
-    """Base select of completed, non-archived run IDs (+ project filter)."""
+    """Base select of each shown recording's current run (+ project filter).
+
+    The concordance's scope (_scoped_rows): an older run or a trashed or
+    purged recording would count its words twice or show hidden text.
+    """
     stmt = select(PipelineRun.id, PipelineRun.updated_at).where(
-        PipelineRun.status == RunStatus.COMPLETED.value,
-        PipelineRun.archived_at.is_(None),
+        is_current_run(PipelineRun),
+        run_media_shown(PipelineRun),
     )
     if project_id is not None:
         stmt = (

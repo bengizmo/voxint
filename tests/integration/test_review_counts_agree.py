@@ -347,7 +347,8 @@ def test_every_page_counts_the_same_review_work(
         assert "Older run" in row
         assert "need review" not in row and "needs review" not in row
         assert f"/review/{run_id}" not in row
-    assert "In the trash" in _row_html(every.text, lib.trashed_run)
+    # A trashed recording's runs leave the list altogether (#901).
+    assert f'id="run-row-{lib.trashed_run}"' not in every.text
     # An older run with open voices is in neither review filter, by design.
     for review in ("needed", "resolved"):
         filtered = client.get(f"/runs?view=all&review={review}").text

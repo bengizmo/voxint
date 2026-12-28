@@ -6,7 +6,10 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
-### Fixed
+### Changed
+- Emptying the trash now says what it does: the audio files are deleted, and
+  the transcripts stay hidden and are not shown anywhere (#901).
+
 - **A voice with too little speech to identify no longer keeps a recording in
   review** (#901). The editor lists such a voice under "Too little speech to
   identify" and does not ask for it, but Media, Runs, Home and the trash still
@@ -18,6 +21,27 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 - **Explore's links open the editor at the match** (#901). A link with
   `?t=SECONDS` now selects the line at that time and scrolls to it, as the
   read-only transcript does. It opened at the first line before.
+
+### Fixed
+- A recording in the trash, or one whose trash was emptied, no longer shows
+  anywhere (#901). Explore's word and meaning search, "more like this", the
+  map, the term and tag counts, the quote board and its CSV, the Runs list,
+  `GET /api/v1/runs` and Home's activity feed all leave it out. Its editor
+  says it is in the trash (with a link to the trash) or was permanently
+  deleted, instead of offering the transcript and downloads, and Restart is
+  refused with the same plain reason. Restoring a trashed recording brings
+  everything back.
+- A hidden recording's content is no longer reachable by a run id either
+  (#901 review). Its run page shows the same plain page; exports, assets,
+  translation, clean-up, audio and `GET /api/v1/runs/{id}` answer 404 (trash)
+  or 410 (purged) with no content; Retry, the generate actions and editor
+  saves are refused, while cancelling its open jobs (still listed on the
+  Runs jobs panel) and releasing an editor claim keep working. The project page, a speaker's "Heard in" list and
+  insights, voice suggestions and the Runs jobs panel leave it out, and
+  Explore's tag counts and meaning search read each recording's current run.
+- Explore no longer repeats a line once for every older run of a recording
+  (#901). It reads each recording's current run, the rule Media and Runs use
+  (#848), and its counts match.
 
 ## [0.55.0] - 2026-12-28
 

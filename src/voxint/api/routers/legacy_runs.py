@@ -30,6 +30,7 @@ from sqlalchemy import exists, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from voxint.adjudication.review_scope import media_gone, media_gone_text, run_media_gone
 from voxint.adjudication.transcript import (
     TranscriptText,
     attributed_transcript,
@@ -87,6 +88,7 @@ from voxint.api.routers.deps import (
     _reject_if_archived,
     _require_csrf,
     _run_or_404,
+    hidden_run_guard,
     require_onboarded,
     templates,
 )
@@ -200,6 +202,7 @@ from voxint.ingest import (
     RestartImpact,
     RestartPrerequisiteError,
     RunArchivedError,
+    RunMediaGoneError,
     RunMediaNotDeletableError,
     RunNotArchivableError,
     RunNotCancellableError,
@@ -260,10 +263,12 @@ from voxint.tutorial.steps import TutorialPage
 logger = logging.getLogger(__name__)
 
 
-core_router = APIRouter(dependencies=[Depends(require_onboarded)])
-actions_router = APIRouter(dependencies=[Depends(require_onboarded)])
+core_router = APIRouter(dependencies=[Depends(require_onboarded), Depends(hidden_run_guard)])
+actions_router = APIRouter(
+    dependencies=[Depends(require_onboarded), Depends(hidden_run_guard)]
+)
 dashboards_router = APIRouter(dependencies=[Depends(require_onboarded)])
-tail_router = APIRouter(dependencies=[Depends(require_onboarded)])
+tail_router = APIRouter(dependencies=[Depends(require_onboarded), Depends(hidden_run_guard)])
 
 
 RUNS_LIVE_ROWS_MAX = 100
@@ -1235,9 +1240,12 @@ def build_run_detail_context(
         RunStatus.FAILED.value,
         RunStatus.CANCELLED.value,
     )
+    # A trashed or purged recording's run cannot be restarted (#901): the
+    # page says why and leaves the Restart form out.
+    media_gone_state = media_gone(run.media_item)
     ri: RestartImpact | None = None
     review_lines = 0
-    if run_terminal and not run_archived:
+    if run_terminal and not run_archived and media_gone_state is None:
         # One word-mark load serves the full-restart count and the #830
         # reviewed-lines count shared by the Diarize + embed and Enhance +
         # match rows (both clear and rewrite the clean-up text).
@@ -1293,6 +1301,10 @@ def build_run_detail_context(
         # archive once the run carries a stamp.
         "run_archived": run_archived,
         "run_terminal": run_terminal,
+        "media_gone": media_gone_state,
+        "media_gone_text": (
+            media_gone_text(media_gone_state) if media_gone_state is not None else None
+        ),
         "restart_impact": ri,
         "restart_stages": (restart_stage_profiles(ri, review_lines=review_lines) if ri else None),
         "review_lines_text": review_lines_rewritten_text,
@@ -1359,6 +1371,22 @@ def run_detail(
     legacy = legacy_start_redirect(request, session, run_id)
     if legacy is not None:
         return RedirectResponse(legacy, status_code=303)
+    # A trashed or purged recording's run shows the editor's gone page and
+    # nothing of the run (#901).
+    run = _run_or_404(session, run_id)
+    gone = media_gone(run.media_item)
+    if gone is not None:
+        return templates.TemplateResponse(
+            request,
+            "editor/gone.html",
+            {
+                "request": request,
+                "media_label": friendly_media_label(None, run.media_item.source_path),
+                "gone": gone,
+                "active_nav": "runs",
+            },
+            status_code=410 if gone == "purged" else 200,
+        )
     return templates.TemplateResponse(
         request,
         "legacy_runs/run_detail.html",
@@ -1648,6 +1676,7 @@ def bulk_retry(
     _SKIP_REASONS: dict[type, str] = {
         RunNotFoundError: "run not found",
         RunArchivedError: "run is archived",
+        RunMediaGoneError: "the recording is in the trash or was permanently deleted",
         RunNotFailedError: "run is not in a failed state",
         MissingStageError: "run has no failed stage to retry",
         StaleRevisionError: "run changed since this page loaded",
@@ -1682,6 +1711,7 @@ def bulk_retry(
         except (
             RunNotFoundError,
             RunArchivedError,
+            RunMediaGoneError,
             RunNotFailedError,
             MissingStageError,
             StaleRevisionError,
@@ -1825,7 +1855,7 @@ def requeue_run(
         requeue_failed_run(session, run_id, expected_revision=revision)
     except RunNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except (RunArchivedError, RunNotFailedError, MissingStageError) as exc:
+    except (RunArchivedError, RunMediaGoneError, RunNotFailedError, MissingStageError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (StaleRevisionError, InvalidTransitionError) as exc:
         # StaleRevisionError: the tab's revision lost the CAS.
@@ -1968,6 +1998,7 @@ def restart_run_route(
     except RunNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (
+        RunMediaGoneError,
         RunRestartBlockedError,
         RunRestartEditorialLossError,
         RunRestartLabelRiskError,
@@ -2349,7 +2380,8 @@ def run_assets_cancel(
     request_asset_cancel(session, job_id)
     # Commit now so the executor's post-call check sees it immediately.
     session.commit()
-    if _wants_island_json(request):
+    # A hidden recording's cancel answers without the panel's content (#901).
+    if _wants_island_json(request) or run_media_gone(session, run_id) is not None:
         return JSONResponse({"cancelled": True})
     return _run_assets_response(request, session, run_id)
 
@@ -2455,7 +2487,8 @@ def run_translation_cancel(
     request_translation_cancel(session, job_id)
     # Commit now so the executor's post-call check sees it immediately.
     session.commit()
-    if _wants_island_json(request):
+    # A hidden recording's cancel answers without the panel's content (#901).
+    if _wants_island_json(request) or run_media_gone(session, run_id) is not None:
         return JSONResponse({"cancelled": True})
     return _run_translation_response(request, session, run_id)
 
@@ -2555,6 +2588,9 @@ def run_cleanup_cancel(
     request_cleanup_cancel(session, job_id)
     # Commit now so the executor's next cancel check sees it.
     session.commit()
+    if run_media_gone(session, run_id) is not None:
+        # The clean-up page is hidden for this recording (#901).
+        return JSONResponse({"cancelled": True})
     return RedirectResponse(f"/runs/{run_id}/cleanup", status_code=303)
 
 

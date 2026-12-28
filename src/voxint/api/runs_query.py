@@ -38,6 +38,8 @@ from voxint.adjudication.review_scope import (
     BENCHMARK_SOURCE_PREFIX,
     counts_toward_review,
     is_superseded,
+    media_shown,
+    run_media_shown,
 )
 from voxint.api.languages import language_label
 from voxint.api.presentation import title_from_snapshot
@@ -236,10 +238,10 @@ class RunListItem:
     stage_started_at: datetime | None = None
     # Why a completed run's voices are left out of the review counts, or None
     # when they count (the shared rule, adjudication.review_scope): "older"
-    # (a newer completed run of the same recording replaced it), "trash" (its
-    # recording is in the trash), "removed" (its recording was permanently
-    # removed from the trash) or "benchmark" (benchmark media). Archived
-    # runs keep None: the archived view is its own listing.
+    # (a newer completed run of the same recording replaced it) or
+    # "benchmark" (benchmark media). A trashed or purged recording's runs are
+    # not listed at all (#901). Archived runs keep None: the archived view is
+    # its own listing.
     not_counted: str | None = None
 
 
@@ -580,8 +582,6 @@ def list_runs(
             label_count(PipelineRun.id).label("label_count"),
             claim_live.label("claim_live"),
             is_superseded(PipelineRun).label("superseded"),
-            MediaItem.trashed_at.label("media_trashed_at"),
-            MediaItem.purged_at.label("media_purged_at"),
             case(
                 (
                     PipelineRun.status.in_(("completed", "failed")),
@@ -608,6 +608,9 @@ def list_runs(
         stmt = stmt.where(PipelineRun.archived_at.is_not(None))
     else:
         stmt = stmt.where(PipelineRun.archived_at.is_(None))
+    # A recording in the trash or permanently deleted takes its runs out of
+    # both views (#901); restoring it from the trash brings them back.
+    stmt = stmt.where(media_shown(MediaItem))
 
     # Lifecycle tabs are the broad first cut. The existing status/review
     # predicates below remain independent and narrow this set with AND.
@@ -643,10 +646,11 @@ def list_runs(
     # needed = review work (the shared rule: the recording's current run, in
     # the library) with labels left to rule on; resolved = a completed run
     # with nothing left to rule on. They are NOT complements: an older run
-    # (or a trashed, removed or benchmark recording's run) that still has open
-    # labels is in neither, on purpose, because it is not review work. It
-    # stays reachable under status=completed and the All tab, labelled "Older
-    # run" / "In the trash" / "Removed" / "Benchmark". claimed is a
+    # (or a benchmark recording's run) that still has open labels is in
+    # neither, on purpose, because it is not review work. It stays reachable
+    # under status=completed and the All tab, labelled "Older run" /
+    # "Benchmark" (a trashed or purged recording's runs are not listed,
+    # #901). claimed is a
     # live-lease predicate independent of status. Combined with an incompatible
     # status= (e.g. status=failed&review=needed) they yield an empty page, by
     # design — the filters are composable, not status-independent.
@@ -774,16 +778,12 @@ def _not_counted(row: Any) -> str | None:
 
     Mirrors :func:`~voxint.adjudication.review_scope.counts_toward_review` for
     a row already fetched: superseded first (the case re-runs create), then the
-    library checks.
+    benchmark check. The listing never holds a trashed or purged recording's run.
     """
     if row.status != RunStatus.COMPLETED.value or row.archived_at is not None:
         return None
     if row.superseded:
         return "older"
-    if row.media_purged_at is not None:
-        return "removed"
-    if row.media_trashed_at is not None:
-        return "trash"
     if row.source_path.startswith(BENCHMARK_SOURCE_PREFIX):
         return "benchmark"
     return None
@@ -824,6 +824,7 @@ def searchable_languages(
         stmt = stmt.where(PipelineRun.archived_at.is_not(None))
     else:
         stmt = stmt.where(PipelineRun.archived_at.is_(None))
+    stmt = stmt.where(run_media_shown(PipelineRun))
     codes = set(session.execute(stmt).scalars().all())
     if include is not None:
         codes.add(include)
