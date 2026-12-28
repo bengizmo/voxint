@@ -263,10 +263,12 @@ def _seed_run_with_prompt(
 def test_render_shows_applied_glossary_prompt(
     client: TestClient, session_factory: sessionmaker[Session]
 ) -> None:
-    # The "Glossary applied" card shows the exact recorded initial_prompt (issue #123).
+    # The "Vocabulary applied" card shows the exact recorded initial_prompt
+    # (issue #123; renamed from "Glossary applied" in #893, one name for the list).
     run_id = _seed_run_with_prompt(session_factory, initial_prompt="Zoning Board, NUCA")
     body = client.get(f"/runs/{run_id}").text
-    assert "Glossary applied" in body
+    assert "Vocabulary applied" in body
+    assert "Glossary" not in body
     assert "Zoning Board, NUCA" in body
 
 
@@ -276,10 +278,11 @@ def test_render_glossary_empty_state_when_prompt_null(
     # A run with no recorded prompt shows the honest empty state, not a blank card.
     run_id = _seed_run_with_prompt(session_factory, initial_prompt=None)
     body = client.get(f"/runs/{run_id}").text
-    assert "Glossary applied" in body
+    assert "Vocabulary applied" in body
+    assert "Glossary" not in body
     # A phrase unique to the glossary empty state (the models card also says
     # "Not recorded"), so this pins the glossary branch specifically.
-    assert "began recording the applied glossary" in body
+    assert "began recording the vocabulary it used" in body
 
 
 def _seed_run_with_language(

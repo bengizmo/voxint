@@ -21,6 +21,7 @@ from voxint.tutorial.steps import (
     FIRST_STEP,
     LEGACY_START_TOKEN,
     PAGE_ROUTE_NAME,
+    REVIEW_CLAIM_NOTE_MULTI_USER,
     RUN_BODY_NON_ADMIN,
     STEP_COPY,
     STEP_PAGE,
@@ -32,6 +33,14 @@ from voxint.tutorial.steps import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Each editor step before export: the step its continue link opens, and the
+# link's words.
+_EDITOR_NEXT: dict[TutorialStep, tuple[TutorialStep, str]] = {
+    TutorialStep.REVIEW: (TutorialStep.ADJUDICATE, "Continue to naming the voices \u2192"),
+    TutorialStep.ADJUDICATE: (TutorialStep.CHECK_WORDS, "Continue to checking the words \u2192"),
+    TutorialStep.CHECK_WORDS: (TutorialStep.EXPORT, "I've checked the words \u2192"),
+}
 
 
 def _tutorial_media_id(session: Session, run_id: uuid.UUID) -> uuid.UUID | None:
@@ -194,39 +203,26 @@ def _tutorial_banner(
             banner["csrf_tutorial"] = mint_csrf_token(secret, CSRF_TUTORIAL)
         else:
             banner["body"] = RUN_BODY_NON_ADMIN
-    elif step is TutorialStep.REVIEW:
-        banner["next_href"] = (
-            f"{request.url.path}?run={tutorial_run_id}"
-            f"&token={token}&tutorial=adjudicate"
-            if token is not None
-            else None
-        )
-        banner["next_label"] = "I've claimed — continue →" if token else None
-        if token is None:
+    elif step in _EDITOR_NEXT:
+        # REVIEW, ADJUDICATE and CHECK_WORDS: the editor steps before export.
+        # A single operator's editor claims the run by itself when it loads
+        # (#893), so the banner never asks them to claim it, and its continue
+        # link needs no token: the next page claims again. With several users
+        # the editor waits for a claim, so without a live one the banner offers
+        # the claim instead of a continue link.
+        multi_user = request.app.state.settings.voxint_multi_user
+        nxt, label = _EDITOR_NEXT[step]
+        if token is not None or not multi_user:
+            token_qs = f"&token={token}" if token is not None else ""
+            banner["next_href"] = (
+                f"{request.url.path}?run={tutorial_run_id}{token_qs}&tutorial={nxt.value}"
+            )
+            banner["next_label"] = label
+        else:
             banner["claim_run_id"] = tutorial_run_id
             banner["csrf_claim"] = mint_csrf_token(secret, CSRF_CLAIM)
-    elif step is TutorialStep.ADJUDICATE:
-        banner["next_href"] = (
-            f"{request.url.path}?run={tutorial_run_id}"
-            f"&token={token}&tutorial=check_words"
-            if token is not None
-            else None
-        )
-        banner["next_label"] = "Continue to checking the words →" if token else None
-        if token is None:
-            banner["claim_run_id"] = tutorial_run_id
-            banner["csrf_claim"] = mint_csrf_token(secret, CSRF_CLAIM)
-    elif step is TutorialStep.CHECK_WORDS:
-        banner["next_href"] = (
-            f"{request.url.path}?run={tutorial_run_id}"
-            f"&token={token}&tutorial=export"
-            if token is not None
-            else None
-        )
-        banner["next_label"] = "I've checked the words →" if token else None
-        if token is None:
-            banner["claim_run_id"] = tutorial_run_id
-            banner["csrf_claim"] = mint_csrf_token(secret, CSRF_CLAIM)
+            if step is TutorialStep.REVIEW:
+                banner["body"] = f"{copy.body} {REVIEW_CLAIM_NOTE_MULTI_USER}"
     elif step is TutorialStep.EXPORT:
         banner["export_href"] = f"/review/{tutorial_run_id}/export.txt"
         run_path = _step_path(request, TutorialStep.RUN, run_id=tutorial_run_id)

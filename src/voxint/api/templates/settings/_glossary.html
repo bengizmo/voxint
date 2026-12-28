@@ -1,18 +1,21 @@
-{# Settings → Glossary (issue #123, restyled #379): manage the operator's expected
-   proper nouns from the console. Now inside the AI tab form — no own <form> or
-   Save button. Self-contained: renders from _settings_context. #}
+{# Settings → Custom vocabulary (issue #123, restyled #379): manage the operator's
+   expected proper nouns from the console. Now inside the AI tab form, with no own
+   <form> or Save button. Self-contained: renders from _settings_context.
+   #893: the same list the setup wizard's "Custom vocabulary" step edits
+   (app_settings.vocabulary), so both use that one name. The section id stays
+   "glossary" so saved links and redirects keep working. #}
 <section id="glossary" aria-labelledby="glossary-heading">
-<h2 id="glossary-heading">Glossary</h2>
+<h2 id="glossary-heading">Custom vocabulary</h2>
 <p class="muted">List the proper nouns your recordings use (people, places,
    organizations, acronyms), one per line. Voxint hints transcription toward these
    spellings, which is the best fix for a mangled name. A hint improves the odds; it
    does not guarantee a spelling. Terms apply to runs that start after you save,
    including any already waiting in the queue, and they never change a transcript
    that has already finished.</p>
-<p class="muted">A glossary term is what you expect to hear. If a word comes out
+<p class="muted">A vocabulary term is what you expect to hear. If a word comes out
    wrong the same way every time, add a <a href="#corrections">Correction</a> instead,
    which replaces a known wrong spelling with the one you want. A name split across a
-   pause is handled here, not by corrections: the glossary steers transcription before
+   pause is handled here, not by corrections: the vocabulary steers transcription before
    the words are grouped into lines.</p>
 {% if glossary_error %}
   <p class="notice" role="alert">{{ glossary_error }}</p>
@@ -23,7 +26,8 @@
               placeholder="Zoning Board&#10;NUCA&#10;Dr. Ilana Rosen">{{ vocabulary_text }}</textarea>
   </div>
   <p class="muted">{{ vocabulary|length }} term{{ "" if vocabulary|length == 1 else "s" }}.
-     A run can only carry about 2000 characters of hint, and the domain pack's own
-     words (Media tab) come first, so a very long list can push your last terms past that limit.
-     Keep it to the names that actually get mistranscribed.</p>
+     A run can only carry about 2000 characters of hint, and the default domain pack's
+     own words come first, so a very long list can push your last terms past that limit.
+     Keep it to the names that actually get mistranscribed. A folder given its own
+     domain pack (Media tab) uses that pack's words instead of this list.</p>
 </section>

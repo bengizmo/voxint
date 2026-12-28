@@ -87,6 +87,10 @@
 
 {% if view == "table" %}
   {# ---- Table rows ---- #}
+  {#- #893: the ITEMS column (a folder's recording count) exists only while
+      folder rows show; a recording's own cell in it stays empty. Must match
+      media.html's header. -#}
+  {% set items_column = folder_groups|length > 0 %}
   {% if not paginated %}
     {# Folder-grouped rows (small library, everything fits on one page) #}
     {% for group in folder_groups %}
@@ -133,7 +137,7 @@
         {{ ((media_labels or {}).get(row.id) or friendly_media_label(row.source_title, row.source_path)) }}
         {{ file_missing_notice(row) }}
       </span>
-      <span class="num gt-narrow-hide">—</span>
+      <span class="num gt-narrow-hide"></span>
       <span class="num">{{ format_duration(row.duration_seconds) }}</span>
       <span>{{ media_status(row) }}</span>
       <span class="num"{% if trashed %} data-label="Trashed"{% endif %}>
@@ -162,7 +166,7 @@
       {% endif %}
       {{ file_missing_notice(row) }}
     </span>
-    <span class="num gt-narrow-hide">—</span>
+    {% if items_column %}<span class="num gt-narrow-hide"></span>{% endif %}
     <span class="num">{{ format_duration(row.duration_seconds) }}</span>
     <span>{{ media_status(row) }}</span>
     <span class="num"{% if trashed %} data-label="Trashed"{% endif %}>

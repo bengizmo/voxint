@@ -251,7 +251,12 @@ def test_run_page_says_why_and_how_to_retry(
     assert "Text clean-up is incomplete." in body
     assert says in body
     manage = '<a href="#restart-form">Manage</a>'
-    assert f"restart from <strong>Enhance + match</strong> under {manage}" in body
+    # #893: the notice names the Restart choice by its own plain label.
+    assert (
+        f"restart, choosing <strong>From the clean-up and speaker matching</strong> "
+        f"under {manage}"
+    ) in body
+    assert "<strong>Enhance + match</strong>" not in body
     assert "LLM clean-up partial" in body
     # The Restart control starts on the stage the notice names.
     assert '<option value="enhance_match" selected' in body
@@ -344,7 +349,7 @@ def test_archived_run_says_how_to_retry_without_a_restart_control(
         run.archived_at = BASE
         session.commit()
     body = _text(client.get(f"/runs/{run_id}").text)
-    assert "Enhance + match</strong> once this run is un-archived." in body
+    assert "speaker matching</strong> once this run is un-archived." in body
     assert 'href="#restart-form"' not in body
 
 

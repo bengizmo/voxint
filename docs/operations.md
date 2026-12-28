@@ -1616,7 +1616,8 @@ circuit or budget stop skipped form one stretch at the end. A listing reads
 every run's outcome in at most two extra database queries, however many runs
 the page holds.
 
-The retry is Restart from **Enhance + match** on the run page; see
+The retry is a restart from Enhance + match on the run page (the Restart menu's
+**From the clean-up and speaker matching**); see
 [quality-gates.md](quality-gates.md) for how the clean-up fails and retries.
 
 ### The browser console
@@ -1651,7 +1652,7 @@ The same API serves a browser console (HTTP Basic, `VOXINT_USER` /
   "Not recorded". A **Detected language** block names the language and, when one
   was recorded, whisper's own **language-detection score**, labelled as the
   model's confidence in its own guess rather than a measure of transcript
-  accuracy; runs from before the feature read as unrecorded. A **Glossary
+  accuracy; runs from before the feature read as unrecorded. A **Vocabulary
   applied** block shows the exact bounded vocabulary hint whisper decoded with for
   that run (the operator glossary unioned with the run's domain-pack words, as
   the whisper service submitted it to the transcriber after fitting it to the
@@ -1767,8 +1768,13 @@ The same API serves a browser console (HTTP Basic, `VOXINT_USER` /
   as the 409 detail and the `voxint restart` warnings
   (`restart_void_text`, `restart_label_risk_text`,
   `restart_editorial_loss_text`, `review_lines_rewritten_text`), so the three
-  surfaces say the same thing (#872). The default
-  "The beginning (all stages)" option applies the full-restart blocker matrix.
+  surfaces say the same thing (#872). The options name each stage in plain
+  words (#893, `RESTART_POINT_LABELS`): "From preparing audio", "From
+  transcribing", "From separating voices" (DIARIZE_EMBED), "From the clean-up and
+  speaker matching" (ENHANCE_MATCH) and "From the last step only" (FINALIZE).
+  ACQUIRE is not listed separately, because restarting from it is the full
+  restart. The default "From the start (redo everything)" option applies the
+  full-restart blocker matrix.
   Selecting a later stage and clicking Restart posts the `from_stage` field to
   the existing endpoint.
 

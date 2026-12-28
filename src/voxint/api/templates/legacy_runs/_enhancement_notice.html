@@ -27,8 +27,8 @@ segment{{ "" if total == 1 else "s" }}.
 {% if enhancement.stopped %}{% if left == 1 %}The other segment shows{% else %}The other {{ left }} segments show{% endif %}{% else %}{% if left == 1 %}That segment shows{% else %}Those segments show{% endif %}{% endif %}
 the transcription without the model's clean-up.</p>
 <p>{% if enhancement.stopped == "circuit" %}Check that the language model is running
-(<a href="/settings/status">system status</a>), then restart{% else %}To try again, restart{% endif %}
-from <strong>Enhance + match</strong>{% if restartable %} under <a href="#restart-form">Manage</a>{% elif not run_terminal %}
+(<a href="/settings/status">system status</a>), then restart{% else %}To try again, restart{% endif %},
+choosing <strong>From the clean-up and speaker matching</strong>{% if restartable %} under <a href="#restart-form">Manage</a>{% elif not run_terminal %}
 once this run has finished{% elif run_archived %} once this run is un-archived{% else %}
 (this needs an account that can make changes){% endif %}.
 That keeps the transcription, your text corrections and your speaker

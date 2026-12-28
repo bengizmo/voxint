@@ -486,6 +486,32 @@ def test_table_view_renders_a_table(
     assert "grid-table" in resp.text
 
 
+def test_table_hides_the_items_column_without_folder_rows(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    """#893: ITEMS counts a folder's recordings. With no folder rows it was a
+    column of dashes, so it is left out, header and cells alike."""
+    with session_factory() as session:
+        _add_media(session, source_path="incoming/g.wav", title="No folder")
+        session.commit()
+    body = client.get("/media?view=table").text
+    assert "<span>ITEMS</span>" not in body
+    assert "grid-template-columns: 2.2rem 1fr auto auto auto auto;" in body
+    grid = body[body.index('aria-label="Media library"') :]
+    assert 'class="num gt-narrow-hide"' not in grid
+
+
+def test_table_items_column_counts_folders_and_leaves_files_empty(
+    client: TestClient, _seeded_folders: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    body = client.get("/media?view=table").text
+    assert "<span>ITEMS</span>" in body
+    assert "grid-template-columns: 2.2rem 1fr auto auto auto auto auto;" in body
+    assert '<span class="num" data-label="Items">3</span>' in body
+    assert '<span class="num gt-narrow-hide">—</span>' not in body
+    assert '<span class="num gt-narrow-hide"></span>' in body
+
+
 def test_unknown_view_degrades_to_table(
     client: TestClient, session_factory: sessionmaker[Session]
 ) -> None:
