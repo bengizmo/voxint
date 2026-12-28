@@ -66,6 +66,7 @@ from voxint.api.routers.deps import (
     viewer_write_guard,
 )
 from voxint.api.service_control import (
+    MANUAL_RESTART_HINT,
     SERVICE_KEYS,
     SERVICES,
     ControlOutcome,
@@ -1245,6 +1246,9 @@ def _build_components(
         if container_state == ServiceState.STOPPED:
             dot = "off"
             state_text = "stopped"
+        terminal_hint = (
+            controller.terminal_hint(service_key) if service_key and not sharing_owned else None
+        )
         rows.append(
             {
                 "label": label,
@@ -1253,9 +1257,14 @@ def _build_components(
                     controller.controllable if service_key and not sharing_owned else False
                 ),
                 "state": container_state,
-                "terminal_hint": (
-                    controller.terminal_hint(service_key)
-                    if service_key and not sharing_owned
+                "terminal_hint": terminal_hint,
+                # #893: no command fits an unknown install, so say it in words.
+                "manual_hint": (
+                    MANUAL_RESTART_HINT
+                    if service_key
+                    and not sharing_owned
+                    and not controller.controllable
+                    and terminal_hint is None
                     else None
                 ),
                 "is_model_service": service_key is not None,
@@ -3019,6 +3028,8 @@ def settings_service_row(service_key: str, request: Request, admin: AdminDep) ->
         hint = controller.terminal_hint(service_key)
         if hint:
             action = f"<code>{escape(hint)}</code>"
+        else:
+            action = f'<span class="oc-muted">{escape(MANUAL_RESTART_HINT)}</span>'
     response = HTMLResponse(
         _service_row_html(
             service_key,

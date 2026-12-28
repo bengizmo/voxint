@@ -151,6 +151,9 @@
 {# ?add=upload|server|fetch (Home's upload buttons) renders that panel open, so the
    deep link lands ready to use with or without JavaScript. #}
 <div id="upload-panel" class="add-media-panel" data-upload-panel{% if open_panel != "upload" %} hidden{% endif %}>
+  {% if service_outage %}
+  {% with outage=service_outage %}{% include "fragments/_service_outage.html" %}{% endwith %}
+  {% endif %}
   <form method="post" action="/media/submit" enctype="multipart/form-data">
     <input type="hidden" name="submission_id" value="{{ submission_id }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_media_submit }}">
@@ -740,7 +743,7 @@
         var hasPending = queue.some(function (e) { return e.status === 'pending' || e.status === 'failed'; });
         if (!hasPending) window.removeEventListener('beforeunload', beforeUnload);
         summaryBase = (queued - waiting) + ' of ' + batch.length + ' sent for transcription' +
-          (waiting ? ', ' + waiting + ' waiting for the worker' : '') +
+          (waiting ? ', ' + waiting + ' saved to start later' : '') +
           (failed ? ' (' + failed + ' failed)' : '') +
           (forbidden ? '. Uploads stopped: authorization failed. Reload before retrying.' :
             stopping ? '. Stopped; remaining files are pending.' : '.');

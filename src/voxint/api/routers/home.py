@@ -25,6 +25,7 @@ from voxint.api.routers.deps import (
     require_onboarded,
     templates,
 )
+from voxint.api.routers.jobs import current_service_outage
 from voxint.api.stats_query import run_status_counts, windowed_counts
 from voxint.api.tutorial_view import tutorial_start_path
 from voxint.app_settings import get_app_settings, ready_tutorial_run_id
@@ -117,6 +118,8 @@ def home(
         "review_backlog": len(queue),
         "unresolved_voices": sum(entry.unresolved_labels for entry in queue),
         "failed_runs": status_counts.get(RunStatus.FAILED.value, 0),
+        # #893: the same model-service banner the Runs page shows.
+        "service_outage": current_service_outage(session, settings),
         "tour_card": _tour_card(request, session, identity.role),
         "tour_notice": _TOUR_NOTICES.get(request.query_params.get("tour") or ""),
         "activity": group_activity(
