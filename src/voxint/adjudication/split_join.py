@@ -242,10 +242,11 @@ def join_split(
 
 
 def join_revision(session: Session, segment: TranscriptSegment, join_key: str) -> str:
-    """A short token for a joined line's speaker rulings: the join key plus the
-    count and newest id of every segment-scope ruling on the line (both
-    append-only), so any ruling on the line after the join yields a different
-    token. Label-scope rulings are left out, as in :func:`split_revisions`."""
+    """A short token for a joined line's state: the join key, the count and
+    newest id of every segment-scope ruling on the line, and every cut the line
+    ever had, active or joined (all append-only). Any ruling, split or join on
+    the line after this join yields a different token. Label-scope rulings are
+    left out, as in :func:`split_revisions`."""
     scoped = (
         AdjudicationDecision.pipeline_run_id == segment.pipeline_run_id,
         AdjudicationDecision.transcript_segment_id == segment.id,
@@ -259,7 +260,15 @@ def join_revision(session: Session, segment: TranscriptSegment, join_key: str) -
         .order_by(AdjudicationDecision.created_at.desc(), AdjudicationDecision.id.desc())
         .limit(1)
     ).scalar_one_or_none()
-    material = f"joined|{join_key}|{count}|{newest}"
+    cut_ids = sorted(
+        str(cut_id)
+        for cut_id in session.execute(
+            select(SegmentSplitBoundary.id).where(
+                SegmentSplitBoundary.parent_segment_id == segment.id
+            )
+        ).scalars()
+    )
+    material = "|".join(["joined", join_key, str(count), str(newest), *cut_ids])
     return hashlib.sha256(material.encode()).hexdigest()[:32]
 
 

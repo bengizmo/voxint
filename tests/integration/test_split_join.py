@@ -1031,3 +1031,20 @@ def test_join_undo_requires_claim_and_csrf(
     assert _undo_join(client, run_id, token, undo, csrf=False).status_code in (403, 422)
     assert _undo_join(client, run_id, str(uuid.uuid4()), undo).status_code == 409
     assert len(_lines(client, run_id)) == 1
+
+
+def test_join_undo_after_a_later_split_and_join_is_a_409(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    # Review M1: a later split and join that wrote no ruling still refuse the
+    # first join's undo, so it never overrides the newer work.
+    run_id, seg_id, other = _seed(session_factory)
+    token = _claim(client, run_id)
+    _, undo = _split_assign_verify_join(client, run_id, seg_id, token, other)
+    revision = _split(client, run_id, seg_id, token, 1)["undo"]["revision"]
+    assert _join(client, run_id, seg_id, token, revision).status_code == 200
+    counts = _ledger_counts(session_factory, seg_id)
+    resp = _undo_join(client, run_id, token, undo)
+    assert resp.status_code == 409
+    assert _ledger_counts(session_factory, seg_id) == counts
+    assert len(_lines(client, run_id)) == 1
