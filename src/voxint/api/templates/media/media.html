@@ -151,6 +151,9 @@
 {# ?add=upload|server|fetch (Home's upload buttons) renders that panel open, so the
    deep link lands ready to use with or without JavaScript. #}
 <div id="upload-panel" class="add-media-panel" data-upload-panel{% if open_panel != "upload" %} hidden{% endif %}>
+  {% if service_outage %}
+  {% with outage=service_outage %}{% include "fragments/_service_outage.html" %}{% endwith %}
+  {% endif %}
   <form method="post" action="/media/submit" enctype="multipart/form-data">
     <input type="hidden" name="submission_id" value="{{ submission_id }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_media_submit }}">

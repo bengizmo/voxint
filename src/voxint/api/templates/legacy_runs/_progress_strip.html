@@ -4,13 +4,17 @@
    the whole strip (including its own hx-trigger, which the server adapts between
    15s active and 60s idle). The page-level timer script in runs.html ticks
    [data-started-at] elements every second — no script lives inside this fragment.
+
+   While idle, a down model service is left to the page's one service banner
+   (#893): repeating "Transcribe paused" here only said the same thing twice.
+   With work in flight, each step cell still marks which step is held up.
 -#}
 <div class="progress-strip" data-progress-strip
      hx-get="/runs/progress-strip"
      hx-trigger="every {{ '60s' if dashboard.is_idle else '15s' }}"
      hx-swap="outerHTML">
   {% if dashboard.is_idle %}
-  <div class="ps-idle">Pipeline idle{% if dashboard.workload.queue_paused %} &middot; <span class="ps-wl-paused">queue paused</span>{% endif %}{% if dashboard.gpu_sharing_note %} &middot; <span class="ps-wl-paused" data-gpu-sharing-note>{{ dashboard.gpu_sharing_note }}</span>{% endif %}{% for s in dashboard.stages if s.degraded %} &middot; <span class="ps-degraded">{{ humanize_stage(s.stage) }} paused: {{ s.degraded_reason }}</span>{% endfor %}</div>
+  <div class="ps-idle">Pipeline idle{% if dashboard.workload.queue_paused %} &middot; <span class="ps-wl-paused">queue paused</span>{% endif %}{% if dashboard.gpu_sharing_note %} &middot; <span class="ps-wl-paused" data-gpu-sharing-note>{{ dashboard.gpu_sharing_note }}</span>{% endif %}</div>
   {% else %}
   <div class="ps-stages">
     {% for s in dashboard.stages %}

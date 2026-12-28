@@ -528,7 +528,9 @@ def test_polled_service_row_has_no_controls_under_gpu_sharing(
     off = _client(session_factory, _settings(gpu_phase_enabled=False)).get(
         "/settings/status/services/transcription/row"
     )
-    assert off.status_code == 200 and "<code>" in off.text  # the terminal hint, as before
+    # Controls off and no install type: no guessed command, a plain hint (#893).
+    assert off.status_code == 200 and "<code>" not in off.text
+    assert "Restart this service the same way you started it." in off.text
 
 
 @pytest.mark.parametrize("action", ["start", "stop", "restart"])
