@@ -304,6 +304,10 @@ it("keeps a short voice that owns a line under Needs you, with one count (#872)"
   const tooShort = screen.getByText(/Too little speech to identify/).closest("details");
   expect(tooShort?.textContent).toContain("Voice 2");
   expect(tooShort?.textContent).not.toContain("Voice 1");
+  // Its card does not ask for it either (#901): such a voice keeps no
+  // recording in review.
+  expect(tooShort?.textContent).not.toContain("needs you");
+  expect(tooShort?.querySelector(".pill")?.textContent).toBe("optional");
 });
 
 it("names the created person on the enroll undo so the toast can say who", async () => {

@@ -22,7 +22,7 @@ from voxint.adjudication.resolver import (
     Resolution,
     adjudication_queue,
     label_states,
-    needs_ruling,
+    labels_needing_ruling,
     review_needed_label_count,
     review_needed_label_exists,
     speaker_attributed_exists,
@@ -272,7 +272,7 @@ EXPECTED_OPEN_AFTER_UNDO = {
 
 def _assert_surfaces_agree(session: Session, scenario: Scenario, stage: str) -> int:
     states = label_states(session, scenario.run_id, gates=GATES)
-    python_open = sum(1 for state in states if needs_ruling(state))
+    python_open = len(labels_needing_ruling(session, scenario.run_id, states))
     python_unresolved = sum(1 for state in states if state.resolution is Resolution.UNRESOLVED)
     run_id = scenario.run_id
 

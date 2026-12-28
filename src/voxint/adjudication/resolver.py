@@ -14,7 +14,9 @@ is where they meet, at read time:
 A label is **unresolved** when it has neither an effective human decision nor
 a grounded cosine proposal. A label **needs ruling** (issue #472) when it is
 unresolved OR is a confirmable auto-enrolled label whose live evidence yields
-a candidate the operator can one-click confirm. A run that counts toward review
+a candidate the operator can one-click confirm, except an unresolved voice with
+too little speech to identify that no line follows (issue #901), which the
+editor lists apart. A run that counts toward review
 (its media item's current run, see :mod:`voxint.adjudication.review_scope`)
 with at least one needs-ruling label is in the adjudication queue.
 """
@@ -35,12 +37,14 @@ from sqlalchemy import (
     and_,
     distinct,
     func,
+    literal,
     or_,
     select,
 )
 from sqlalchemy.orm import Session, aliased, joinedload
 
 from voxint.adjudication.review_scope import counts_toward_review
+from voxint.adjudication.splits import boundaries_for_run, derive_children
 from voxint.api.presentation import title_from_snapshot
 from voxint.db.models import (
     AdjudicationDecision,
@@ -52,10 +56,17 @@ from voxint.db.models import (
     MediaSourceMetadata,
     PipelineRun,
     SegmentReviewState,
+    SegmentSplitBoundary,
     Speaker,
     SpeakerAssignment,
+    TranscriptSegment,
 )
-from voxint.speakers.matching import MatchingGates
+from voxint.speakers.matching import (
+    REASON_NO_ELIGIBLE_TURNS,
+    REASON_TOO_FEW_TURNS,
+    REASON_TOO_LITTLE_SPEECH,
+    MatchingGates,
+)
 from voxint.speakers.policy import BandResult, MatchBand, band_for
 from voxint.speakers.roster import canonicalize, merge_map
 
@@ -215,6 +226,44 @@ def unresolved_label_count(run_id: RunIdRef) -> ScalarSelect[int]:
     )
 
 
+def _confirmable_evidence(
+    run_id: RunIdRef,
+    label: ColumnExpressionArgument[str],
+    gates: MatchingGates,
+) -> list[ColumnElement[bool]]:
+    """WHERE clauses over ``MatchCandidate`` joined to its top ``Speaker``:
+    the label's evidence offers a candidate the operator can one-click confirm.
+
+    SQL mirror of ``band_for``'s ``candidate_prompt_allowed`` (accept gate
+    passed, margin not ambiguous) plus the resolver's "candidate is still an
+    active roster speaker" check. Shared by :func:`_confirmable_auto_enroll`
+    and :func:`_label_too_little_speech` so the two can never drift.
+    """
+    return [
+        MatchCandidate.pipeline_run_id == run_id,
+        MatchCandidate.diarization_label == label,
+        MatchCandidate.similarity.is_not(None),
+        MatchCandidate.vote_agreement.is_not(None),
+        MatchCandidate.similarity >= gates.min_cosine,
+        or_(
+            MatchCandidate.margin >= gates.min_margin,
+            and_(
+                MatchCandidate.margin.is_(None),
+                MatchCandidate.roster_size == 1,
+            ),
+        ),
+        MatchCandidate.vote_agreement >= gates.min_vote_agreement,
+        MatchCandidate.eligible_turns >= gates.min_turns,
+        MatchCandidate.eligible_seconds >= gates.min_seconds,
+        or_(
+            MatchCandidate.margin.is_(None),
+            MatchCandidate.margin >= gates.grounded_min_margin,
+        ),
+        Speaker.deleted_at.is_(None),
+        Speaker.merged_into_id.is_(None),
+    ]
+
+
 def _confirmable_auto_enroll(
     run_id: RunIdRef,
     label: ColumnExpressionArgument[str],
@@ -252,37 +301,191 @@ def _confirmable_auto_enroll(
             AdjudicationDecision.diarization_label == label,
             AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
             _effective_label_ruling(run_id, label, AdjudicationDecision),
-            MatchCandidate.similarity.is_not(None),
-            MatchCandidate.vote_agreement.is_not(None),
-            MatchCandidate.similarity >= gates.min_cosine,
-            or_(
-                MatchCandidate.margin >= gates.min_margin,
-                and_(
-                    MatchCandidate.margin.is_(None),
-                    MatchCandidate.roster_size == 1,
-                ),
-            ),
-            MatchCandidate.vote_agreement >= gates.min_vote_agreement,
-            MatchCandidate.eligible_turns >= gates.min_turns,
-            MatchCandidate.eligible_seconds >= gates.min_seconds,
-            or_(
-                MatchCandidate.margin.is_(None),
-                MatchCandidate.margin >= gates.grounded_min_margin,
-            ),
-            Speaker.deleted_at.is_(None),
-            Speaker.merged_into_id.is_(None),
+            *_confirmable_evidence(run_id, label, gates),
         )
         .correlate(PipelineRun, DiarizationTurn)
         .exists()
     )
 
 
+# The matcher's reasons for "too little speech to compare" (issue #872): the
+# editor files an unresolved voice with one of these, no confirmable candidate
+# and no line of its own under "Too little speech to identify" (#901).
+TOO_LITTLE_SPEECH_REASONS: frozenset[str] = frozenset(
+    {REASON_TOO_FEW_TURNS, REASON_TOO_LITTLE_SPEECH, REASON_NO_ELIGIBLE_TURNS}
+)
+
+
+def _range_override_active(
+    run_id: RunIdRef,
+    segment: type[TranscriptSegment],
+    start: ColumnExpressionArgument[int],
+    end: ColumnExpressionArgument[int],
+) -> ColumnElement[bool]:
+    """EXISTS an active override for exactly ``segment``'s ``[start, end)``.
+
+    SQL mirror of
+    :func:`_active_overrides` over :func:`word_range_states` rows: the newest
+    row of the scope is an ``assign`` with a speaker.
+    """
+    ruling = aliased(AdjudicationDecision)
+    return (
+        select(1)
+        .where(
+            ruling.pipeline_run_id == run_id,
+            ruling.transcript_segment_id == segment.id,
+            ruling.start_word_index == start,
+            ruling.end_word_index == end,
+            ruling.decision == Decision.ASSIGN.value,
+            ruling.speaker_id.is_not(None),
+            newest_in_scope(ruling),
+        )
+        # correlate_except: the piece bounds may name an outer cut alias,
+        # which plain correlate() would pull into this FROM as a cross join.
+        .correlate_except(ruling)
+        .exists()
+    )
+
+
+def _label_follows_a_line(
+    run_id: RunIdRef, label: ColumnExpressionArgument[str]
+) -> ColumnElement[bool]:
+    """SQL mirror of :func:`labels_lines_follow` for one label.
+
+    True when a transcript line or split piece of the run is diarized under
+    ``label`` and has no active speaker override of its own (no whole-segment
+    assign, and for a split piece no word-range assign either), so the editor
+    shows that line under this voice. Pieces are the parent's words cut at its
+    active cuts that fall inside ``(0, word_count)``, exactly as
+    :func:`~voxint.adjudication.splits.derive_children` cuts them.
+
+    One documented approximation: ``derive_children`` renders a parent whole
+    when its words fail the splittability checks, which SQL cannot repeat. The
+    split writer refuses cuts on such a segment and segment rows are immutable,
+    so a segment with active cuts always derives its pieces.
+    """
+    seg = aliased(TranscriptSegment)
+    word_count = func.jsonb_array_length(seg.words)
+
+    def cut_alias() -> type[SegmentSplitBoundary]:
+        return aliased(SegmentSplitBoundary)
+
+    def valid_cut(cut: type[SegmentSplitBoundary]) -> ColumnElement[bool]:
+        return and_(
+            cut.parent_segment_id == seg.id,
+            cut.joined_at.is_(None),
+            cut.word_index > 0,
+            cut.word_index < word_count,
+        )
+
+    def piece_end(start: ColumnExpressionArgument[int]) -> ColumnElement[int]:
+        later = cut_alias()
+        return func.coalesce(
+            select(func.min(later.word_index))
+            .where(valid_cut(later), later.word_index > start)
+            .correlate_except(later)
+            .scalar_subquery(),
+            word_count,
+        )
+
+    whole_override = aliased(AdjudicationDecision)
+    has_whole_override = (
+        select(1)
+        .where(
+            whole_override.pipeline_run_id == run_id,
+            whole_override.transcript_segment_id == seg.id,
+            whole_override.start_word_index.is_(None),
+            whole_override.decision == Decision.ASSIGN.value,
+            whole_override.speaker_id.is_not(None),
+            newest_in_scope(whole_override),
+        )
+        .correlate_except(whole_override)
+        .exists()
+    )
+    any_cut = cut_alias()
+    is_split = (
+        select(1).where(valid_cut(any_cut)).correlate_except(any_cut).exists()
+    )
+    zero = literal(0)
+    first_piece_follows = ~_range_override_active(run_id, seg, zero, piece_end(zero))
+    cut = cut_alias()
+    later_piece_follows = (
+        select(1)
+        .where(
+            valid_cut(cut),
+            ~_range_override_active(run_id, seg, cut.word_index, piece_end(cut.word_index)),
+        )
+        .correlate_except(cut)
+        .exists()
+    )
+    return (
+        select(1)
+        .where(
+            seg.pipeline_run_id == run_id,
+            seg.diarization_label == label,
+            ~has_whole_override,
+            or_(
+                seg.words.is_(None),
+                ~is_split,
+                first_piece_follows,
+                later_piece_follows,
+            ),
+        )
+        .correlate(PipelineRun, DiarizationTurn)
+        .exists()
+    )
+
+
+def _label_too_little_speech(
+    run_id: RunIdRef,
+    label: ColumnExpressionArgument[str],
+    gates: MatchingGates,
+) -> ColumnElement[bool]:
+    """SQL mirror of :func:`too_little_speech` for a label already unresolved.
+
+    The label's match evidence names a too-little-speech reason and offers no
+    candidate the operator could confirm. Shares the merge-chain approximation
+    of :func:`_confirmable_evidence`.
+    """
+    reason = (
+        select(1)
+        .where(
+            MatchCandidate.pipeline_run_id == run_id,
+            MatchCandidate.diarization_label == label,
+            MatchCandidate.reason.in_(sorted(TOO_LITTLE_SPEECH_REASONS)),
+        )
+        .correlate(PipelineRun, DiarizationTurn)
+        .exists()
+    )
+    confirmable = (
+        select(1)
+        .select_from(MatchCandidate)
+        .join(Speaker, MatchCandidate.top_speaker_id == Speaker.id)
+        .where(*_confirmable_evidence(run_id, label, gates))
+        .correlate(PipelineRun, DiarizationTurn)
+        .exists()
+    )
+    return and_(reason, ~confirmable)
+
+
 def _label_review_needed(
     run_id: RunIdRef, label: ColumnExpressionArgument[str], gates: MatchingGates
 ) -> ColumnElement[bool]:
-    """Whether a label is unresolved or has a confirmable auto-enroll."""
+    """Whether a label is unresolved or has a confirmable auto-enroll.
+
+    An unresolved voice with too little speech to identify and no line of its
+    own does not count (issue #901): the editor lists it apart, under "Too
+    little speech to identify", and never asks for it. SQL mirror of
+    :func:`labels_needing_ruling`.
+    """
     return or_(
-        _label_unresolved(run_id, label),
+        and_(
+            _label_unresolved(run_id, label),
+            ~and_(
+                _label_too_little_speech(run_id, label, gates),
+                ~_label_follows_a_line(run_id, label),
+            ),
+        ),
         _confirmable_auto_enroll(run_id, label, gates),
     )
 
@@ -442,20 +645,96 @@ class LabelState:
     match_eligible_seconds: float = 0.0
 
 
-def needs_ruling(state: LabelState) -> bool:
+def too_little_speech(state: LabelState) -> bool:
+    """True for an unresolved voice the matcher had too little speech to compare.
+
+    Its match reason is one of :data:`TOO_LITTLE_SPEECH_REASONS` and it offers
+    no candidate to confirm. The editor files such a voice under "Too little
+    speech to identify" unless a line shows it (``groupOf`` in the frontend's
+    ``speaker-bands.ts``, issue #872).
+    """
+    return (
+        state.resolution is Resolution.UNRESOLVED
+        and state.match_reason in TOO_LITTLE_SPEECH_REASONS
+        and not (state.candidate_speaker_id is not None and state.candidate_prompt_allowed)
+    )
+
+
+def needs_ruling(state: LabelState, *, follows_a_line: bool) -> bool:
     """True when the operator still has an open question on this label.
 
     Covers two cases: a truly unresolved label (no decision, no grounded
     cosine) AND a confirmable auto-enrolled label whose live evidence yields
     a candidate the operator can confirm with one click (issue #472).
+
+    An unresolved voice with too little speech to identify
+    (:func:`too_little_speech`) needs no ruling unless a line follows it
+    (``follows_a_line``, see :func:`labels_lines_follow`): the editor lists it
+    apart and never asks for it, so it does not keep a recording in the queue
+    (issue #901).
     """
     if state.resolution is Resolution.UNRESOLVED:
-        return True
+        return follows_a_line or not too_little_speech(state)
     return (
         state.resolution is Resolution.AUTO_ENROLL
         and state.candidate_speaker_id is not None
         and state.candidate_prompt_allowed
     )
+
+
+def labels_lines_follow(session: Session, run_id: uuid.UUID) -> set[str]:
+    """The labels a transcript line or split piece of the run shows as its voice.
+
+    A line follows its diarization label unless it has an active speaker
+    override: a whole-segment assign, or for a split piece its own word-range
+    assign. The same rule as the editor's ``lineOwners`` for a voice with no
+    speaker yet, over the same walk as :func:`walk_attributions` (split pieces
+    from :func:`derive_children`; a parent that derives fewer than two pieces
+    shows whole). :func:`_label_follows_a_line` is the SQL mirror.
+    """
+    overrides = segment_states(session, run_id)
+    range_overrides = word_range_states(session, run_id)
+    boundaries = boundaries_for_run(session, run_id)
+    followed: set[str] = set()
+    rows = session.execute(
+        select(TranscriptSegment.id, TranscriptSegment.diarization_label).where(
+            TranscriptSegment.pipeline_run_id == run_id,
+            TranscriptSegment.diarization_label.is_not(None),
+        )
+    ).all()
+    for segment_id, label in rows:
+        assert label is not None  # the query keeps labelled segments only
+        if label in followed or segment_id in overrides:
+            continue
+        cuts = boundaries.get(segment_id)
+        if not cuts:
+            followed.add(label)
+            continue
+        segment = session.get(TranscriptSegment, segment_id)
+        assert segment is not None
+        pieces = derive_children(segment, cuts)
+        if pieces is None or len(pieces) < 2 or any(
+            (segment_id, piece.word_start, piece.word_end) not in range_overrides
+            for piece in pieces
+        ):
+            followed.add(label)
+    return followed
+
+
+def labels_needing_ruling(
+    session: Session, run_id: uuid.UUID, states: Sequence[LabelState]
+) -> list[LabelState]:
+    """The run's labels that :func:`needs_ruling`, ``states`` being its
+    :func:`label_states`. Reads the transcript only when a voice has too little
+    speech to identify, the one case where its lines matter."""
+    followed: Collection[str] = (
+        labels_lines_follow(session, run_id) if any(map(too_little_speech, states)) else ()
+    )
+    return [
+        state
+        for state in states
+        if needs_ruling(state, follows_a_line=state.label in followed)
+    ]
 
 
 def effective_decisions(
@@ -1168,7 +1447,7 @@ def adjudication_queue(
     entries: list[QueueEntry] = []
     for run in runs:
         states = label_states(session, run.id, gates=gates)
-        open_count = sum(1 for s in states if needs_ruling(s))
+        open_count = len(labels_needing_ruling(session, run.id, states))
         if open_count == 0:
             continue
         claim_live = (

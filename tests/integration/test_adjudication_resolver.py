@@ -12,7 +12,7 @@ from voxint.adjudication.resolver import (
     adjudication_queue,
     effective_decisions,
     label_states,
-    needs_ruling,
+    labels_needing_ruling,
     review_backlog_count,
     review_needed_label_count,
 )
@@ -671,7 +671,7 @@ def test_review_needed_python_sql_parity(
                 select(review_needed_label_count(run_id, gates))
             ).scalar()
             states = label_states(session, run_id, gates=gates)
-            python_count = sum(1 for state in states if needs_ruling(state))
+            python_count = len(labels_needing_ruling(session, run_id, states))
             assert sql_count == python_count, (
                 f"SQL={sql_count}, Python={python_count} for {scenario}"
             )

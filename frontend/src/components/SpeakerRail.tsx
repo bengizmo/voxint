@@ -135,6 +135,17 @@ export function moreVoicesText(more: number): string {
   return more === 1 ? "1 more voice needs you." : `${more} more voices need you.`;
 }
 
+/** A voice card's status pill. A voice with too little speech to identify
+ *  keeps no recording in review, so its card never says "needs you" (#901). */
+export function cardPill(
+  state: LabelStateShape,
+  tooShort: boolean,
+): { text: string; className: string } {
+  if (state.resolution === "auto_enroll") return { text: "saved automatically", className: "grounded" };
+  if (tooShort) return { text: "optional", className: "muted" };
+  return { text: "needs you", className: "unresolved" };
+}
+
 type Speaker = { id: string; displayName: string; placeholder?: boolean };
 type Groups = readonly SpeakerGroup<Speaker>[] | undefined;
 type Decide = (label: string, action: string, speakerId?: string) => void;
@@ -440,6 +451,7 @@ function SpeakerCard({
   onChooseTaken,
   anotherNameable = false,
   lineCounts,
+  tooShort = false,
 }: {
   state: LabelStateShape;
   reviewToken: string | null;
@@ -461,8 +473,11 @@ function SpeakerCard({
   // Another voice here can still be named (delta D3).
   anotherNameable?: boolean;
   lineCounts?: ReadonlyMap<string, number>;
+  // Filed under "Too little speech to identify": not asked for (#901).
+  tooShort?: boolean;
 }) {
   const copy = headline(state);
+  const pill = cardPill(state, tooShort);
   const explanation = whyExplanation(state);
   const canCreate = canSaveAsNewPerson(state, speakers);
   const problem = canCreate ? null : sampleProblemOf(state);
@@ -478,13 +493,7 @@ function SpeakerCard({
     >
       <h3>
         <span id={voiceCardNameId(state.label)}>{humanizeLabel(state.label)}</span>{" "}
-        <span
-          className={`pill ${state.resolution === "auto_enroll" ? "grounded" : "unresolved"}`}
-        >
-          {state.resolution === "auto_enroll"
-            ? "saved automatically"
-            : "needs you"}
-        </span>
+        <span className={`pill ${pill.className}`}>{pill.text}</span>
       </h3>
       <p className="rail-title">
         {copy.linkSpeakerId ? (
@@ -1544,6 +1553,7 @@ export function SpeakerRail({
               onChooseTaken={chooseTaken}
               anotherNameable={anyNameable}
               lineCounts={lineCounts}
+              tooShort
             />
           ))}
         </details>
