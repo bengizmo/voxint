@@ -147,7 +147,9 @@ The rail puts voices into these groups:
   compare, because its line downloads as "Voice N" until you name it.
 - **Too little speech to identify** is closed at first. It holds only voices
   that have no line of their own and too little speech to compare. You can
-  still name them or rule on them here.
+  still name them or rule on them here, but you don't have to. These voices
+  don't keep a recording in review: Home, Media, Runs and the trash count the
+  recording as reviewed once every other voice is settled.
 - **Matched automatically** is closed while work remains. These voices are
   settled by a strong voice match or an automatic save.
 - **Voices you settled** is also closed while work remains. It holds decisions
@@ -163,7 +165,8 @@ matches, and your rulings.](../images/review-workbench.png)
 ### Read a voice card
 
 A card starts with the voice label and a pill such as **needs you** or **saved
-automatically**. Its headline and reason explain what Voxint found:
+automatically**. A card under **Too little speech to identify** says
+**optional**. Its headline and reason explain what Voxint found:
 
 - **Possibly Jordan** means the voice resembles a known person but needs your
   check. The reason reads **Not strong enough to confirm without your check.**
