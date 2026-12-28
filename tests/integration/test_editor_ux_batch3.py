@@ -462,8 +462,8 @@ def _seed_rulings(session: Session) -> tuple[uuid.UUID, uuid.UUID]:
 _RULED_NAMES = {
     "SPEAKER_00": "Priya",
     "SPEAKER_01": "Priya",
-    "SPEAKER_02": "Unknown (Voice 3)",
-    "SPEAKER_03": "(excluded) Voice 4",
+    "SPEAKER_02": "Voice 3 (can't tell)",
+    "SPEAKER_03": "Voice 4 (not a person)",
     "SPEAKER_04": "Voice 5",
 }
 

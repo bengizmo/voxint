@@ -39,6 +39,15 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   [Back up and restore](docs/operations.md#back-up-and-restore).
 
 ### Changed
+- **A voice you rule Not a person or Can't tell reads in the same words as its
+  buttons** (#893). Its lines, the screen reader announcement, Explore, both
+  CSV files and every download used to call it "(excluded) Voice 3" or
+  "Unknown (Voice 3)". They now say "Voice 3 (not a person)" and
+  "Voice 3 (can't tell)". This changes the speaker names inside downloads
+  made from now on, so compare old and new files with that in mind. Summaries
+  and topic lists already made for recordings with such a voice show as out of
+  date until you make them again, and search results keep the old wording
+  until you run `voxint embed backfill`.
 - **A voice Voxint saved automatically keeps this recording's number** (#880).
   Auto-saved voices are numbered across all your recordings, so a voice that is
   Voice 6 in a recording could be saved as "Voice 1", and its lines, the merge
@@ -62,8 +71,8 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   say Voice 6, and add that it is saved as "Voice 1": in Explore when you hover
   the name (as text on a phone), on the quote board beside it. A voice with no
   name yet now shows its "Voice N" in results instead of no name. A line with no
-  speaker reads as it does in the transcript, such as "(excluded) Voice 3",
-  "Unknown (Voice 2)" or "(no speaker)", and a voice matched automatically
+  speaker reads as it does in the transcript, such as "Voice 3 (not a person)",
+  "Voice 2 (can't tell)" or "(no speaker)", and a voice matched automatically
   shows its name. Saved quotes
   now show the voice's current name, so a rename made after you saved a quote
   shows on the board and in its CSV. Your speakers list and the Speakers page

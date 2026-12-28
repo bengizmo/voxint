@@ -18,7 +18,7 @@ Two facts, computed from attribution walks the page already ran:
   come from both layouts a download uses: each emission's segment-level
   attribution (timed text, subtitles, JSON) and the word-level speaker turns
   (the reading copies, where a voice that only talks inside another voice's
-  line gets its own turn). ``Unknown (...)`` and ``(excluded) ...`` rulings are
+  line gets its own turn). ``... (can't tell)`` and ``... (not a person)`` rulings are
   deliberate, and a segment with no diarization label prints ``(no speaker)``
   for no voice at all, so neither is counted. Voices are counted by identity,
   so two voices that both print "Voice 2" count as two.

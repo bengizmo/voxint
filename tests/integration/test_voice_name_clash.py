@@ -445,7 +445,7 @@ def test_two_people_whose_names_differ_only_in_case_are_left_alone(
 
 @pytest.mark.parametrize(
     ("ruling", "shown"),
-    [(Decision.EXCLUDE, "(excluded) Voice 2"), (Decision.UNKNOWN, "Unknown (Voice 2)")],
+    [(Decision.EXCLUDE, "Voice 2 (not a person)"), (Decision.UNKNOWN, "Voice 2 (can't tell)")],
 )
 def test_excluded_and_unknown_voices_are_not_clashes(
     session_factory: sessionmaker[Session], ruling: Decision, shown: str

@@ -987,7 +987,7 @@ hold fewer hits than the page size, or none.
 | Only roster speakers, an unnamed auto-saved placeholder only an override names among them (stored names are unique, so they differ in case) | the placeholder shows `(saved voice)`; a name a person chose stays plain |
 | Only roster speakers a person named, differing in case | no qualifier (the text already differs) |
 | A roster speaker whose stored name already ends in ` (saved voice)` (saved before such names were refused), beside another voice that reads the same once that ending is set aside | it gets the qualifier too: `Voice 2 (saved voice) (saved voice)` |
-| An excluded or unknown voice (`(excluded) Voice 2`, `Unknown (Voice 2)`) | not a clash |
+| A voice ruled Not a person or Can't tell (`Voice 2 (not a person)`, `Voice 2 (can't tell)`) | not a clash |
 
 A run's voices are its label states, every label its lines carry that has no
 state (it still prints `Voice N`), and every speaker an active per-line or
@@ -1255,8 +1255,9 @@ How it is built:
   Since #872 the segment-level formats use the same word speakers (see
   "Speaker changes inside a segment" below).
 - **Your rulings win.** A segment you assigned to a speaker, and each piece of a
-  segment you split, stays whole under the speaker you chose. Excluded and
-  unknown voices keep their `(excluded)` and `Unknown` labels.
+  segment you split, stays whole under the speaker you chose. A voice you ruled
+  Not a person or Can't tell keeps its note, as in `Voice 3 (not a person)` and
+  `Voice 3 (can't tell)`.
 - **Edited text.** Word timings belong to the raw transcript. If the enhanced or
   corrected text differs from the raw text only in punctuation and
   capitalization, the words still line up and the segment is split by speaker.

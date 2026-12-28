@@ -273,7 +273,7 @@ def test_unnamed_voices_are_placeholders_and_unresolved_labels(
         session.commit()
         identities = _identities(session, run_id)
         assert {name for _key, name in identities} == {
-            "Voice 1", "Voice 2", "Priya", "Voice 3", "Unknown (Voice 5)",
+            "Voice 1", "Voice 2", "Priya", "Voice 3", "Voice 5 (can't tell)",
         }
         assert unnamed_voice_names(session, identities) == ("Voice 1", "Voice 2")
 

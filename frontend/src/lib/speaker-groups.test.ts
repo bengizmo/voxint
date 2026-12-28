@@ -111,7 +111,7 @@ describe("two voices that read the same (#846)", () => {
     expect(labelLineName(unnamed)).toBeNull();
     const plain = state({ displayName: "Priya", resolution: "human_assign", speakerId: "priya", speakerName: "Priya" });
     expect(labelLineName(plain)).toBe("Priya");
-    const excluded = state({ displayName: "(excluded) Voice 1", resolution: "human_exclude" });
+    const excluded = state({ displayName: "Voice 1 (not a person)", resolution: "human_exclude" });
     expect(labelLineName(excluded)).toBeNull();
   });
 

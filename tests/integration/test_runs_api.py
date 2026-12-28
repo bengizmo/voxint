@@ -1356,12 +1356,12 @@ def test_transcript_read_mode_attribution_matches_export(
     read = client.get(f"/runs/{run_id}/transcript", params={"read": "1"}).text
     assert f'<strong class="read-speaker">{s0}:</strong>' in read  # grounded → display name
     assert "s0 enh" in read  # default corrected → enhanced fallback
-    assert '<strong class="read-speaker">(excluded) S1:</strong>' in read
+    assert '<strong class="read-speaker">S1 (not a person):</strong>' in read
     assert "s1 raw" in read  # enhanced NULL → raw fallback
     export = client.get(f"/review/{run_id}/export.txt").text
-    assert s0 in export and "(excluded) S1" in export
+    assert s0 in export and "S1 (not a person)" in export
     markdown = client.get(f"/review/{run_id}/export.md").text
-    assert f"**{s0}:**" in markdown and "**(excluded) S1:**" in markdown
+    assert f"**{s0}:**" in markdown and "**S1 (not a person):**" in markdown
     # A raw read view ignores the enhancement, exactly like the raw export.
     raw = client.get(f"/runs/{run_id}/transcript", params={"read": "1", "text": "raw"}).text
     assert "s0 raw" in raw and "s0 enh" not in raw

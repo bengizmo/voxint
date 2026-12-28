@@ -287,13 +287,13 @@ class TestRenderSource:
             make_source(
                 segments=(
                     SegmentSource(0, "Alice Ramirez", "Opening remarks."),
-                    SegmentSource(1, "(excluded) S1", "Background noise."),
+                    SegmentSource(1, "S1 (not a person)", "Background noise."),
                 )
             ),
             max_chars=10_000,
         )
         assert "[0] Alice Ramirez: Opening remarks." in document
-        assert "[1] (excluded) S1: Background noise." in document
+        assert "[1] S1 (not a person): Background noise." in document
 
     def test_truncates_head_and_tail_over_budget(self) -> None:
         long_segments = tuple(

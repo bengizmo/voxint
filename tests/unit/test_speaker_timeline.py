@@ -293,5 +293,5 @@ def test_lane_display_name_follows_the_transcript_rule(
     assert names == {
         "SPEAKER_00": "Priya",
         "SPEAKER_01": "Voice 2",
-        "SPEAKER_02": "(excluded) Voice 3",
+        "SPEAKER_02": "Voice 3 (not a person)",
     }

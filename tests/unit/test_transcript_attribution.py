@@ -98,14 +98,14 @@ def test_display_name_assign_without_name_humanizes_label(resolution: Resolution
 
 def test_display_name_exclude_annotates_label() -> None:
     state = _state(Resolution.HUMAN_EXCLUDE, None)
-    assert label_display_name(state, "SPEAKER_00") == "(excluded) Voice 1"
-    assert label_display_name(state, "Host") == "(excluded) Host"
+    assert label_display_name(state, "SPEAKER_00") == "Voice 1 (not a person)"
+    assert label_display_name(state, "Host") == "Host (not a person)"
 
 
 def test_display_name_unknown_annotates_label() -> None:
     state = _state(Resolution.HUMAN_UNKNOWN, None)
-    assert label_display_name(state, "SPEAKER_00") == "Unknown (Voice 1)"
-    assert label_display_name(state, "Host") == "Unknown (Host)"
+    assert label_display_name(state, "SPEAKER_00") == "Voice 1 (can't tell)"
+    assert label_display_name(state, "Host") == "Host (can't tell)"
 
 
 def test_display_name_unresolved_falls_back_to_label() -> None:
