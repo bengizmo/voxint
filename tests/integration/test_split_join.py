@@ -1103,3 +1103,60 @@ def test_join_of_a_re_enhanced_split_line_offers_no_undo(
         session.commit()
     body = _join(client, run_id, seg_id, token, revision).json()
     assert body["joined"] is True and "undo" not in body
+
+
+def test_join_undo_with_a_wrong_verified_flag_is_a_409(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    # Review M2: the line was not verified before the join, so a client
+    # asking the undo to verify it is refused, not trusted.
+    run_id, seg_id, other = _seed(session_factory)
+    token = _claim(client, run_id)
+    _split(client, run_id, seg_id, token, 2)
+    pieces = _assign_piece(client, run_id, seg_id, token, other, 2, 4)["segments"]
+    undo = _join(client, run_id, seg_id, token, pieces[0]["splitRevision"]).json()["undo"]
+    assert undo["restoreVerified"] is False
+    resp = _undo_join(client, run_id, token, {**undo, "restoreVerified": True})
+    assert resp.status_code == 409
+    assert _lines(client, run_id)[0]["verified"] is False
+
+
+def test_join_undo_puts_the_verified_mark_back_as_it_was(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    # Review L4: verifying the joined line, then undoing the join, leaves the
+    # split line unverified, as it was before the join.
+    run_id, seg_id, _ = _seed(session_factory)
+    token = _claim(client, run_id)
+    pieces = _split(client, run_id, seg_id, token, 2)["segments"]
+    undo = _join(client, run_id, seg_id, token, pieces[0]["splitRevision"]).json()["undo"]
+    _verify(client, run_id, seg_id, token)
+    body = _undo_join(client, run_id, token, undo).json()
+    assert [p["verified"] for p in body["segments"]] == [False, False]
+
+
+def test_join_undo_unverifies_a_line_verified_after_the_join(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id, other = _seed(session_factory)
+    token = _claim(client, run_id)
+    _split(client, run_id, seg_id, token, 2)
+    pieces = _assign_piece(client, run_id, seg_id, token, other, 2, 4)["segments"]
+    undo = _join(client, run_id, seg_id, token, pieces[0]["splitRevision"]).json()["undo"]
+    _verify(client, run_id, seg_id, token)
+    body = _undo_join(client, run_id, token, undo).json()
+    assert [p["speaker"] for p in body["segments"]] == ["S0", "Other Person"]
+    assert body["progress"] == {"verified": 0, "total": 1}
+
+
+def test_join_of_a_verified_line_without_piece_speakers_keeps_it_on_undo(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id, _ = _seed(session_factory)
+    token = _claim(client, run_id)
+    pieces = _split(client, run_id, seg_id, token, 2)["segments"]
+    _verify(client, run_id, seg_id, token)
+    undo = _join(client, run_id, seg_id, token, pieces[0]["splitRevision"]).json()["undo"]
+    assert undo["restoreVerified"] is True
+    body = _undo_join(client, run_id, token, undo).json()
+    assert body["progress"] == {"verified": 1, "total": 1}

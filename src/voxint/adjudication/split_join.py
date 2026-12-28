@@ -38,8 +38,9 @@ would use, so a reset is undone at most once). Newest-wins then shows exactly
 the pieces and speakers the line had before the join. The caller sends the
 :func:`join_revision` the join returned; any speaker ruling on the line since
 changes it and the undo is refused, as are a new cut, an edit to the line's
-text, and a clean-up mark across a joined word. When the join cleared the
-verified mark, the undo payload carries that, and the undo restores it.
+text, and a clean-up mark across a joined word. The undo payload carries
+whether the line was verified before the join (bound into the revision, so a
+wrong value is refused), and the undo sets the mark back to that.
 """
 
 from __future__ import annotations
@@ -90,12 +91,12 @@ class SplitDriftError(ValueError):
 @dataclass(frozen=True)
 class JoinResult:
     """What a join wrote: ``replay`` when the key adopted an earlier join, the
-    number of word-range resets it appended, and whether it cleared the line's
-    verified mark (the join's undo restores it)."""
+    number of word-range resets it appended, and whether the line was verified
+    before the join (its undo puts the mark back exactly as it was)."""
 
     replay: bool
     resets: int
-    cleared_verified: bool = False
+    was_verified: bool = False
 
 
 @dataclass(frozen=True)
@@ -233,22 +234,24 @@ def join_split(
         cut.joined_at = now
         cut.joined_by = operator
         cut.join_key = join_key
-    cleared_verified = False
-    if resets:
-        row = session.get(SegmentReviewState, segment.id)
-        if row is not None and row.verified_at is not None:
-            set_verified(session, segment=segment, verified=False)
-            cleared_verified = True
+    row = session.get(SegmentReviewState, segment.id)
+    was_verified = row is not None and row.verified_at is not None
+    if resets and was_verified:
+        set_verified(session, segment=segment, verified=False)
     session.flush()
-    return JoinResult(replay=False, resets=resets, cleared_verified=cleared_verified)
+    return JoinResult(replay=False, resets=resets, was_verified=was_verified)
 
 
-def join_revision(session: Session, segment: TranscriptSegment, join_key: str) -> str:
+def join_revision(
+    session: Session, segment: TranscriptSegment, join_key: str, *, was_verified: bool
+) -> str:
     """A short token for a joined line's state: the join key, the count and
     newest id of every segment-scope ruling on the line, and every cut the line
     ever had, active or joined (all append-only). Any ruling, split or join on
     the line after this join yields a different token. Label-scope rulings are
-    left out, as in :func:`split_revisions`."""
+    left out, as in :func:`split_revisions`. ``was_verified`` (the line's mark
+    before the join) is bound in too, so the undo can't be told a different
+    one."""
     scoped = (
         AdjudicationDecision.pipeline_run_id == segment.pipeline_run_id,
         AdjudicationDecision.transcript_segment_id == segment.id,
@@ -271,7 +274,10 @@ def join_revision(session: Session, segment: TranscriptSegment, join_key: str) -
         ).scalars()
     )
     material = "|".join(
-        ["joined", join_key, str(count), str(newest), _text_fingerprint(session, segment), *cut_ids]
+        [
+            "joined", join_key, str(count), str(newest), str(was_verified),
+            _text_fingerprint(session, segment), *cut_ids,
+        ]
     )
     return hashlib.sha256(material.encode()).hexdigest()[:32]
 
@@ -360,7 +366,10 @@ def undo_join(
     if review is not None and review.corrected_text is not None:
         # A join of a corrected line offers no undo, so this text is newer.
         raise UndoDriftError("This line's text was edited since the join, so it can't be undone.")
-    if join_revision(session, segment, join_key) != expected_revision:
+    if (
+        join_revision(session, segment, join_key, was_verified=restore_verified)
+        != expected_revision
+    ):
         raise UndoDriftError(
             "This line was changed since the join (its speaker, words, or a split),"
             " so the join can't be undone."
@@ -423,13 +432,12 @@ def undo_join(
             raise UndoDriftError(
                 "This line's words changed since the join, so it can't be undone."
             ) from exc
+    # The mark as it was before the join ("as if never decided"): a mark the
+    # join cleared comes back, and one set on the joined line goes again.
     review = session.get(SegmentReviewState, segment.id)
     verified_now = review is not None and review.verified_at is not None
-    if restore_verified and not verified_now:
-        set_verified(session, segment=segment, verified=True)
-    elif restores and verified_now and not restore_verified:
-        # Verified after the join, on speakers the restored pieces no longer have.
-        set_verified(session, segment=segment, verified=False)
+    if verified_now != restore_verified:
+        set_verified(session, segment=segment, verified=restore_verified)
     session.flush()
     return UnjoinResult(replay=False, restored=len(restores))
 

@@ -1446,8 +1446,10 @@ def join_split_line(
             "kind": "join",
             "segmentId": str(segment_id),
             "joinKey": nonce,
-            "revision": join_revision(session, segment, nonce),
-            "restoreVerified": result.cleared_verified,
+            "revision": join_revision(
+                session, segment, nonce, was_verified=result.was_verified
+            ),
+            "restoreVerified": result.was_verified,
             "expiresAt": (
                 datetime.now(UTC) + timedelta(seconds=settings.UNDO_GRACE_SECONDS)
             ).isoformat(),
@@ -1477,7 +1479,9 @@ def undo_join_line(
     Claim- and CSRF-gated like every undo. ``revision`` is the token the join
     returned; a speaker ruling on the line since, a new cut, an edit to its
     text, or a clean-up mark across a joined word is a 409 and writes nothing.
-    ``restore_verified`` puts back the verified mark the join cleared. A retry
+    ``restore_verified`` is whether the line was verified before the join, as
+    the join returned it; the undo sets the mark back to that (a wrong value
+    changes the revision, so it is a 409). A retry
     adopts the first undo. Returns the label-states shape every undo returns."""
     try:
         run = verify_claim(session, run_id, token, for_update=True)
