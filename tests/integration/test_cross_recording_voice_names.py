@@ -765,3 +765,28 @@ def test_the_speaker_filter_keeps_only_hits_in_that_speakers_piece(
         (hit,) = _filtered(s, "harbour", priya)
         assert (hit.segment_id, hit.speaker_name, hit.speaker_id) == (line, "Priya Shah", priya.id)
         assert [r.segment_id for r in _filtered(s, "plan", priya)] == []
+
+
+def test_a_saved_as_name_equal_to_the_shown_name_is_dropped(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """A placeholder saved as "Voice 2" from this recording's own Voice 2
+    reads "Voice 2" with no "saved as" note, on its label's lines and on a
+    line an override gives it."""
+    with session_factory() as s:
+        run = _run(s)
+        saved = _auto_saved(s, run, stored="Voice 2")
+        record_decision(
+            s,
+            pipeline_run_id=run,
+            diarization_label="SPEAKER_02",
+            decision=Decision.ASSIGN,
+            operator="seed",
+            idempotency_key=str(uuid.uuid4()),
+            speaker_id=saved.id,
+            transcript_segment_id=_segment(s, run, "SPEAKER_02").id,
+        )
+        s.commit()
+        hits = _hits(s)
+        assert hits["speaker_01"] == ("Voice 2", None)
+        assert hits["speaker_02"] == ("Voice 2", None)

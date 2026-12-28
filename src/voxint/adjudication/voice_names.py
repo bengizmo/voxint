@@ -609,23 +609,21 @@ def _shown(
     override: SegmentOverride | None,
     seg: TranscriptSegment,
 ) -> LineName:
-    """A line's (or piece's) name: its override if any, else its label."""
+    """A line's (or piece's) name: its override if any, else its label. The
+    saved-as name is dropped when it reads the same as the shown name (a
+    placeholder saved as "Voice 2" from this recording's own Voice 2), so no
+    surface shows "Voice 2, saved as Voice 2"."""
     if override is not None:
-        return LineName(
-            names.override(override, seg),
-            names.override_saved_as(override),
-            override.speaker_name,
-            override.speaker_id,
-        )
-    label = seg.diarization_label
-    state = states.get(label or "")
-    speaker_id = _named_speaker(state)
-    return LineName(
-        names.label(state, label),
-        names.saved_as(state),
-        state.speaker_name if state is not None and speaker_id is not None else None,
-        speaker_id,
-    )
+        name = names.override(override, seg)
+        saved_as = names.override_saved_as(override)
+        list_name, speaker_id = override.speaker_name, override.speaker_id
+    else:
+        label = seg.diarization_label
+        state = states.get(label or "")
+        speaker_id = _named_speaker(state)
+        name, saved_as = names.label(state, label), names.saved_as(state)
+        list_name = state.speaker_name if state is not None and speaker_id is not None else None
+    return LineName(name, None if saved_as == name else saved_as, list_name, speaker_id)
 
 
 def line_names(
