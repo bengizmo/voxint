@@ -1178,3 +1178,158 @@ def test_split_and_join_refuse_nonces_in_the_undo_key_spaces(
     joined = _join(client, run_id, seg_id, token, revision, nonce=f"{prefix}abcdefgh")
     assert joined.status_code == 422
     assert len(_lines(client, run_id)) == 2
+
+
+# --------------------------------------------------------------------------- #
+# join undo: the branches the review listed as untested
+# --------------------------------------------------------------------------- #
+
+
+def test_join_undo_with_a_mark_across_the_old_cut_is_a_409(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    from voxint.db.models import SegmentWordMark
+
+    run_id, seg_id, other = _seed(session_factory)
+    token = _claim(client, run_id)
+    _, undo = _split_assign_verify_join(client, run_id, seg_id, token, other)
+    with session_factory() as session:
+        # A two-word clean-up unit spanning words 1 and 2, across the old cut.
+        session.add(SegmentWordMark(
+            pipeline_run_id=run_id, segment_id=seg_id, start_word_index=1,
+            end_word_index=3, action="omit", operator="reviewer",
+            idempotency_key=uuid.uuid4().hex,
+        ))
+        session.commit()
+    counts = _ledger_counts(session_factory, seg_id)
+    resp = _undo_join(client, run_id, token, undo)
+    assert resp.status_code == 409
+    assert "clean-up mark" in resp.json()["detail"]
+    assert _ledger_counts(session_factory, seg_id) == counts
+
+
+def test_join_undo_replay_after_the_window_still_adopts(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id, other = _seed(session_factory)
+    token = _claim(client, run_id)
+    _, undo = _split_assign_verify_join(client, run_id, seg_id, token, other)
+    first = _undo_join(client, run_id, token, undo)
+    assert first.status_code == 200
+    app = client.app
+    app.state.settings = app.state.settings.model_copy(  # type: ignore[attr-defined]
+        update={"UNDO_GRACE_SECONDS": 1}
+    )
+    time.sleep(1.2)
+    replay = _undo_join(client, run_id, token, undo)
+    assert replay.status_code == 200
+    assert replay.json()["segments"] == first.json()["segments"]
+
+
+def test_join_undo_restores_a_piece_speaker_merged_since(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    from voxint.speakers.roster import merge_speakers
+
+    run_id, seg_id, other = _seed(session_factory)
+    token = _claim(client, run_id)
+    _, undo = _split_assign_verify_join(client, run_id, seg_id, token, other)
+    with session_factory() as session:
+        target = Speaker(display_name="Merged Target")
+        session.add(target)
+        session.flush()
+        target_id = target.id
+        merge_speakers(session, other, target_id)
+        session.commit()
+    body = _undo_join(client, run_id, token, undo).json()
+    assert [p["speaker"] for p in body["segments"]] == ["S0", "Merged Target"]
+    assert body["segments"][1]["wordRangeSpeakerId"] == str(target_id)
+
+
+def test_join_undo_restores_a_reset_over_a_stale_range(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    from voxint.adjudication.ledger import record_decision
+    from voxint.adjudication.resolver import word_range_states
+    from voxint.db.models import Decision
+
+    run_id, seg_id, other = _seed(session_factory)
+    token = _claim(client, run_id)
+    _split(client, run_id, seg_id, token, 2)
+    with session_factory() as session:
+        # A ruling on [1, 4), which is not a piece of the cut at word 2: the
+        # join resets it too, and its undo brings it back as it was.
+        record_decision(
+            session, pipeline_run_id=run_id, diarization_label="S0",
+            decision=Decision.ASSIGN, operator="reviewer", idempotency_key=uuid.uuid4().hex,
+            speaker_id=other, transcript_segment_id=seg_id,
+            start_word_index=1, end_word_index=4,
+        )
+        session.commit()
+    revision = _lines(client, run_id)[0]["splitRevision"]
+    undo = _join(client, run_id, seg_id, token, revision).json()["undo"]
+    with session_factory() as session:
+        assert (seg_id, 1, 4) not in word_range_states(session, run_id)
+    assert _undo_join(client, run_id, token, undo).status_code == 200
+    with session_factory() as session:
+        held = word_range_states(session, run_id)[(seg_id, 1, 4)]
+    assert held.speaker_id == other
+    # The pieces themselves had no speaker of their own.
+    assert [p["speaker"] for p in _lines(client, run_id)] == ["S0", "S0"]
+
+
+def _undo_directly(
+    session_factory: sessionmaker[Session], seg_id: uuid.UUID, undo: dict[str, Any],
+) -> None:
+    """Call the undo with a revision taken AFTER a change, so it gets past the
+    revision check to the write step the change breaks."""
+    from voxint.adjudication.split_join import join_revision, undo_join
+
+    with session_factory() as session:
+        seg = session.get(TranscriptSegment, seg_id)
+        assert seg is not None
+        revision = join_revision(
+            session, seg, undo["joinKey"], was_verified=undo["restoreVerified"]
+        )
+        undo_join(
+            session, segment=seg, join_key=undo["joinKey"], expected_revision=revision,
+            operator="reviewer", grace_seconds=300,
+            restore_verified=undo["restoreVerified"],
+        )
+
+
+def test_join_undo_of_a_line_that_became_unsplittable_is_drift(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    from voxint.adjudication.undo import UndoDriftError
+
+    run_id, seg_id, other = _seed(session_factory)
+    token = _claim(client, run_id)
+    _, undo = _split_assign_verify_join(client, run_id, seg_id, token, other)
+    with session_factory() as session:
+        seg = session.get(TranscriptSegment, seg_id)
+        assert seg is not None
+        seg.enhanced_text = "Hello there, big world!"
+        session.commit()
+    with pytest.raises(UndoDriftError, match="can't be split at that word any more"):
+        _undo_directly(session_factory, seg_id, undo)
+    # The route refuses it earlier, on the revision.
+    assert _undo_join(client, run_id, token, undo).status_code == 409
+
+
+def test_join_undo_of_a_range_past_the_new_word_count_is_drift(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    from voxint.adjudication.undo import UndoDriftError
+
+    run_id, seg_id, other = _seed(session_factory)
+    token = _claim(client, run_id)
+    _, undo = _split_assign_verify_join(client, run_id, seg_id, token, other)
+    with session_factory() as session:
+        seg = session.get(TranscriptSegment, seg_id)
+        assert seg is not None
+        seg.words = [{**_WORDS[0], "end": 0.9, "word": "Hello there"}, *_WORDS[2:]]
+        session.commit()
+    # Three words now: the cut at 2 still fits, the piece range [2, 4) doesn't.
+    with pytest.raises(UndoDriftError, match="words changed since the join"):
+        _undo_directly(session_factory, seg_id, undo)
