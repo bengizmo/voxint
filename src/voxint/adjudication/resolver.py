@@ -21,7 +21,7 @@ with at least one needs-ruling label is in the adjudication queue.
 
 import enum
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TypeAlias, TypeVar
@@ -751,15 +751,28 @@ def label_states(
         | {canonical(mc.top_speaker_id) for mc in mc_rows if mc.top_speaker_id}
     )
     speaker_ids.discard(None)
+    names, active_ids = _speaker_directory(session, speaker_ids)
+    return _build_label_states(
+        turn_stats, cosine_by_label, hint_by_label, decisions, mc_by_label,
+        tombstones, names, active_ids, gates,
+    )
+
+
+def _speaker_directory(
+    session: Session, speaker_ids: set[uuid.UUID | None]
+) -> tuple[dict[uuid.UUID, str], set[uuid.UUID]]:
+    """Display names of ``speaker_ids``, and which of them are active roster
+    identities (not archived, not merged away). One query."""
+    ids = {sid for sid in speaker_ids if sid is not None}
     speaker_rows: list[Row[uuid.UUID, str, datetime | None, uuid.UUID | None]] = (
         list(
             session.execute(
                 select(
                     Speaker.id, Speaker.display_name, Speaker.deleted_at, Speaker.merged_into_id
-                ).where(Speaker.id.in_(speaker_ids))
+                ).where(Speaker.id.in_(ids))
             )
         )
-        if speaker_ids
+        if ids
         else []
     )
     names: dict[uuid.UUID, str] = {}
@@ -768,6 +781,27 @@ def label_states(
         names[sid] = name
         if deleted_at is None and merged_into is None:
             active_ids.add(sid)
+    return names, active_ids
+
+
+def _build_label_states(
+    turn_stats: Sequence[tuple[str, int, float | None]],
+    cosine_by_label: Mapping[str, SpeakerAssignment],
+    hint_by_label: Mapping[str, SpeakerAssignment],
+    decisions: Mapping[str, AdjudicationDecision],
+    mc_by_label: Mapping[str, MatchCandidate],
+    tombstones: dict[uuid.UUID, uuid.UUID],
+    names: Mapping[uuid.UUID, str],
+    active_ids: Collection[uuid.UUID],
+    gates: MatchingGates | None,
+) -> list[LabelState]:
+    """One run's label states from its loaded rows: the reduction
+    :func:`label_states` and :func:`label_states_for_runs` share, so a run
+    resolves the same whichever loaded it. ``names`` and ``active_ids`` may
+    cover more speakers than this run's."""
+
+    def canonical(speaker_id: uuid.UUID | None) -> uuid.UUID | None:
+        return canonicalize(speaker_id, tombstones) if speaker_id else None
 
     states: list[LabelState] = []
     for label, turns, seconds in turn_stats:
@@ -871,6 +905,197 @@ def label_states(
             )
         )
     return states
+
+
+def effective_decisions_for_runs(
+    session: Session, run_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, dict[str, AdjudicationDecision]]:
+    """:func:`effective_decisions` for many runs in one query, keyed by run.
+
+    Loads the runs' label-scope rows, REVOKEs included, and applies the same
+    rule per run: a REVOKE and the row it names (in the same run) drop out,
+    then the newest row per label wins."""
+    if not run_ids:
+        return {}
+    rows = session.execute(
+        select(AdjudicationDecision)
+        .where(
+            AdjudicationDecision.pipeline_run_id.in_(list(run_ids)),
+            AdjudicationDecision.transcript_segment_id.is_(None),
+        )
+        .order_by(
+            AdjudicationDecision.pipeline_run_id,
+            AdjudicationDecision.diarization_label,
+            AdjudicationDecision.created_at.desc(),
+            AdjudicationDecision.id.desc(),
+        )
+    ).scalars().all()
+    # A REVOKE always has label scope (DB CHECK), so every one is loaded here.
+    revoked = {
+        (row.pipeline_run_id, row.voids_decision_id)
+        for row in rows
+        if row.decision == Decision.REVOKE.value and row.voids_decision_id is not None
+    }
+    effective: dict[uuid.UUID, dict[str, AdjudicationDecision]] = {}
+    for row in rows:
+        if row.decision == Decision.REVOKE.value or (row.pipeline_run_id, row.id) in revoked:
+            continue
+        effective.setdefault(row.pipeline_run_id, {}).setdefault(row.diarization_label, row)
+    return effective
+
+
+def label_states_for_runs(
+    session: Session,
+    run_ids: Collection[uuid.UUID],
+    gates: MatchingGates | None = None,
+) -> dict[uuid.UUID, list[LabelState]]:
+    """:func:`label_states` for many runs at once, keyed by run: six queries
+    however many runs, for readers that list lines from many recordings. Each
+    run's list equals what :func:`label_states` returns for it."""
+    ids = list(dict.fromkeys(run_ids))
+    if not ids:
+        return {}
+    turn_rows = session.execute(
+        select(
+            DiarizationTurn.pipeline_run_id,
+            DiarizationTurn.label,
+            func.count().label("turns"),
+            func.sum(DiarizationTurn.end_seconds - DiarizationTurn.start_seconds),
+        )
+        .where(DiarizationTurn.pipeline_run_id.in_(ids))
+        .group_by(DiarizationTurn.pipeline_run_id, DiarizationTurn.label)
+        .order_by(DiarizationTurn.pipeline_run_id, DiarizationTurn.label)
+    ).all()
+    turn_stats: dict[uuid.UUID, list[tuple[str, int, float | None]]] = {}
+    for run_id, label, turns, seconds in turn_rows:
+        turn_stats.setdefault(run_id, []).append((label, turns, seconds))
+    proposals = (
+        session.execute(
+            select(SpeakerAssignment).where(SpeakerAssignment.pipeline_run_id.in_(ids))
+        )
+        .scalars()
+        .all()
+    )
+    cosine: dict[uuid.UUID, dict[str, SpeakerAssignment]] = {}
+    hints: dict[uuid.UUID, dict[str, SpeakerAssignment]] = {}
+    for p in proposals:
+        if p.method == AssignmentMethod.COSINE.value:
+            cosine.setdefault(p.pipeline_run_id, {})[p.diarization_label] = p
+        elif p.method == AssignmentMethod.LLM_HINT.value:
+            hints.setdefault(p.pipeline_run_id, {})[p.diarization_label] = p
+    decisions = effective_decisions_for_runs(session, ids)
+    mc_rows = (
+        session.execute(
+            select(MatchCandidate).where(MatchCandidate.pipeline_run_id.in_(ids))
+        )
+        .scalars()
+        .all()
+    )
+    matches: dict[uuid.UUID, dict[str, MatchCandidate]] = {}
+    for mc in mc_rows:
+        matches.setdefault(mc.pipeline_run_id, {})[mc.diarization_label] = mc
+    tombstones = merge_map(session)
+
+    def canonical(speaker_id: uuid.UUID | None) -> uuid.UUID | None:
+        return canonicalize(speaker_id, tombstones) if speaker_id else None
+
+    speaker_ids = (
+        {
+            canonical(p.speaker_id)
+            for by_label in cosine.values()
+            for p in by_label.values()
+            if p.speaker_id
+        }
+        | {
+            canonical(d.speaker_id)
+            for by_label in decisions.values()
+            for d in by_label.values()
+            if d.speaker_id
+        }
+        | {canonical(mc.top_speaker_id) for mc in mc_rows if mc.top_speaker_id}
+    )
+    names, active_ids = _speaker_directory(session, speaker_ids)
+    return {
+        run_id: _build_label_states(
+            turn_stats.get(run_id, []),
+            cosine.get(run_id, {}),
+            hints.get(run_id, {}),
+            decisions.get(run_id, {}),
+            matches.get(run_id, {}),
+            tombstones,
+            names,
+            active_ids,
+            gates,
+        )
+        for run_id in ids
+    }
+
+
+def segment_states_for_runs(
+    session: Session, run_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, dict[uuid.UUID, SegmentOverride]]:
+    """:func:`segment_states` for many runs at once (three queries), keyed by
+    run. Segment ids are unique across runs, so one reduction serves all."""
+    if not run_ids:
+        return {}
+    rows = session.execute(
+        select(AdjudicationDecision)
+        .where(
+            AdjudicationDecision.pipeline_run_id.in_(list(run_ids)),
+            AdjudicationDecision.transcript_segment_id.is_not(None),
+            AdjudicationDecision.start_word_index.is_(None),
+        )
+        .order_by(
+            AdjudicationDecision.transcript_segment_id,
+            AdjudicationDecision.created_at.desc(),
+            AdjudicationDecision.id.desc(),
+        )
+    ).scalars()
+    newest: dict[uuid.UUID, AdjudicationDecision] = {}
+    for row in rows:
+        assert row.transcript_segment_id is not None
+        newest.setdefault(row.transcript_segment_id, row)
+    out: dict[uuid.UUID, dict[uuid.UUID, SegmentOverride]] = {}
+    for key, override in _active_overrides(session, newest).items():
+        out.setdefault(override.decision.pipeline_run_id, {})[key] = override
+    return out
+
+
+def word_range_states_for_runs(
+    session: Session, run_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, dict[WordRangeKey, SegmentOverride]]:
+    """:func:`word_range_states` for many runs at once (three queries), keyed
+    by run."""
+    if not run_ids:
+        return {}
+    rows = session.execute(
+        select(AdjudicationDecision)
+        .where(
+            AdjudicationDecision.pipeline_run_id.in_(list(run_ids)),
+            AdjudicationDecision.transcript_segment_id.is_not(None),
+            AdjudicationDecision.start_word_index.is_not(None),
+        )
+        .order_by(
+            AdjudicationDecision.transcript_segment_id,
+            AdjudicationDecision.start_word_index,
+            AdjudicationDecision.end_word_index,
+            AdjudicationDecision.created_at.desc(),
+            AdjudicationDecision.id.desc(),
+        )
+    ).scalars()
+    newest: dict[WordRangeKey, AdjudicationDecision] = {}
+    for row in rows:
+        assert (
+            row.transcript_segment_id is not None
+            and row.start_word_index is not None
+            and row.end_word_index is not None
+        )
+        key = (row.transcript_segment_id, row.start_word_index, row.end_word_index)
+        newest.setdefault(key, row)
+    out: dict[uuid.UUID, dict[WordRangeKey, SegmentOverride]] = {}
+    for key, override in _active_overrides(session, newest).items():
+        out.setdefault(override.decision.pipeline_run_id, {})[key] = override
+    return out
 
 
 @dataclass(frozen=True)
