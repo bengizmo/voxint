@@ -165,7 +165,7 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
   <input type="hidden" name="revision" value="{{ run.revision }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_restart }}">
   <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap">
-    <label for="restart-stage">Restart from</label>
+    <label for="restart-stage">Restart</label>
     <select name="from_stage" id="restart-stage" class="restart-stage-select">
       {# #872: each option carries its warnings in plain words, written by the
          same helpers as the restart errors and the CLI. #}
@@ -178,9 +178,11 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
         data-void-msg="{{ restart_void_text(restart_impact) }}"{% endif %}{% if full_label_risk %}
         data-label-msg="{{ restart_label_risk_text(restart_impact.label_scope_decisions) }}"{% endif %}{% if full_editorial %}
         data-editorial-msg="{{ restart_editorial_text(restart_impact.corrections, restart_impact.verifications, restart_impact.word_marks) }}"{% endif %}
-        >The beginning (all stages){% if full_requires_void %} {{ restart_void_suffix(restart_impact) }}{% elif full_label_risk %} (names may move){% elif full_editorial %} (deletes your edits){% endif %}</option>
+        >From the start (redo everything){% if full_requires_void %} {{ restart_void_suffix(restart_impact) }}{% elif full_label_risk %} (names may move){% elif full_editorial %} (deletes your edits){% endif %}</option>
       {% if restart_stages %}
-      {% for sp in restart_stages %}
+      {#- #893: restarting from getting the recording is the same restart as the
+          start, so it is not offered twice. -#}
+      {% for sp in restart_stages if sp.stage != "acquire" %}
       {% set sp_editorial = sp.corrections > 0 or sp.verifications > 0 or sp.word_marks > 0 %}
       <option value="{{ sp.stage }}"{% if enhancement and sp.stage == "enhance_match" %} selected{% endif %}
         data-requires-void="{{ sp.requires_void|tojson }}"
@@ -248,8 +250,8 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
     </label>
   </div>
   {% endif %}
-  <span class="oc-muted" id="restart-hint">Earlier attempts stay listed in the Stage
-    ledger below.</span>
+  <span class="oc-muted" id="restart-hint">Earlier attempts stay listed under
+    Processing steps below.</span>
 </form>
 <script>
 (function() {
@@ -429,15 +431,15 @@ which model answered rather than proving the exact build.</p>
    run with, the operator's glossary unioned with the pack's words. Read-only; NULL
    means the run had no vocabulary or predates this record. #}
 <section class="card">
-<h2>Glossary applied</h2>
+<h2>Vocabulary applied</h2>
 <p class="oc-muted">The vocabulary hint transcription saw for this run, the terms from
-your glossary and the run's domain pack. It records what the model was told to expect,
+your custom vocabulary and the run's domain pack. It records what the model was told to expect,
 not that every term was spelled this way.</p>
 {% if run.initial_prompt %}
 <p><code>{{ run.initial_prompt }}</code></p>
 {% else %}
 <p class="oc-muted">Not recorded. This run has not been transcribed yet, had no
-vocabulary, or it finished before Voxint began recording the applied glossary.</p>
+vocabulary, or it finished before Voxint began recording the vocabulary it used.</p>
 {% endif %}
 </section>
 
@@ -506,11 +508,11 @@ finished before Voxint began recording the detected language.</p>
 </section>
 
 <section class="card">
-<h2>Stage ledger</h2>
+<h2>Processing steps</h2>
 {% if not stage_runs %}
 <p class="oc-muted">No stage attempts recorded yet.</p>
 {% else %}
-<div class="grid-table" style="grid-template-columns: auto auto auto auto auto auto auto 1fr;" role="region" aria-label="Stage ledger">
+<div class="grid-table" style="grid-template-columns: auto auto auto auto auto auto auto 1fr;" role="region" aria-label="Processing steps">
   <div class="gt-header">
     <span>STAGE</span><span>ATTEMPT</span><span>STATUS</span><span>WORKER</span>
     <span>STARTED</span><span>FINISHED</span><span>LEASE EXPIRES</span><span>ERROR</span>

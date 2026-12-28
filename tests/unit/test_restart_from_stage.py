@@ -804,6 +804,27 @@ class TestRestartStageProfiles:
 
         assert len(restart_stage_profiles(RestartImpact(0, 0, 0))) == 6
 
+    def test_labels_say_what_each_restart_redoes(self) -> None:
+        """#893: the run page's Restart choices are plain words, never the
+        pipeline's stage names."""
+        from voxint.ingest.service import restart_stage_profiles
+
+        labels = {
+            str(profile["stage"]): profile["label"]
+            for profile in restart_stage_profiles(RestartImpact(0, 0, 0))
+        }
+        assert labels == {
+            "acquire": "From getting the recording",
+            "prepare": "From preparing audio",
+            "transcribe": "From transcribing",
+            "diarize_embed": "From separating voices",
+            "enhance_match": "From the clean-up and speaker matching",
+            "finalize": "From the last step only",
+        }
+        for label in labels.values():
+            for jargon in ("Acquire", "Diarize", "embed", "Enhance", "Finalize", "+"):
+                assert jargon not in str(label)
+
 
 def _parse_and_run(*args: str) -> int:
     from voxint.cli import build_parser

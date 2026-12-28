@@ -3,17 +3,26 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import Enum
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
 from starlette.responses import RedirectResponse
 
-from voxint.api.resource_status import ResourceStripView
+from voxint.api.resource_status import (
+    ResourceSnapshot,
+    ResourceStripView,
+    collect_resource_status_or_empty,
+)
 from voxint.api.routers.deps import require_onboarded
-from voxint.db.models import RunStatus
+from voxint.config import Settings
+from voxint.db.models import STAGE_ORDER, RunStatus, Stage
+
+if TYPE_CHECKING:
+    from voxint.gpu_phase.visibility import GpuSharingState
 
 router = APIRouter(dependencies=[Depends(require_onboarded)])
 
@@ -70,22 +79,118 @@ class DegradedService:
     action_label: str = "View system status"
     # Where an admin would look, for roles that can't open Settings themselves.
     admin_place: str = "the Status page in Settings"
+    # The pipeline step a model-service outage stops runs at; None otherwise.
+    stage: str | None = None
 
 
-_SERVICE_CONSEQUENCES: Final[dict[str, tuple[str, str]]] = {
-    "transcription": (
-        "Transcription is paused.",
-        "New recordings will queue but not process until the transcriber is back.",
-    ),
-    "diarization": (
-        "Voice separation is paused.",
-        "Runs still transcribe, but speakers will not be identified.",
-    ),
+# Model services in pipeline order: the first one down names the banner. Each
+# entry is (headline, service name in a sentence, the step a run stops at).
+_SERVICE_CONSEQUENCES: Final[dict[str, tuple[str, str, Stage]]] = {
+    "transcription": ("Transcription is paused.", "transcription", Stage.TRANSCRIBE),
+    "diarization": ("Voice separation is paused.", "voice separation", Stage.DIARIZE_EMBED),
     "speaker embedding": (
         "Speaker matching is paused.",
-        "Runs still finish, but new voices will not be matched to known speakers.",
+        "speaker matching",
+        Stage.DIARIZE_EMBED,
     ),
 }
+
+# What happens to a run that reaches the blocked step. The worker retries a
+# transient failure (a refused connection, a 503 while a model loads) with
+# backoff up to STAGE_MAX_ATTEMPTS, then leaves the run failed; nothing
+# re-queues it later, so the copy says it stops rather than waits.
+_STOP_AT: Final[dict[Stage, str]] = {
+    Stage.TRANSCRIBE: "Runs retry for a few minutes, then stop before they are transcribed.",
+    Stage.DIARIZE_EMBED: (
+        "Runs are transcribed, then retry for a few minutes and stop before"
+        " speakers are identified."
+    ),
+}
+
+
+def _join_names(names: Sequence[str]) -> str:
+    if len(names) == 1:
+        return names[0]
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def down_model_services(
+    services: Iterable[tuple[str, bool]],
+    *,
+    expected_stop_services: frozenset[str] = frozenset(),
+) -> tuple[str, ...]:
+    """The model services that are not ready, in pipeline order.
+
+    ``expected_stop_services``: services GPU sharing stopped on purpose
+    (#748); the GPU-sharing banner explains that wait instead, and runs stay
+    queued for it rather than failing.
+    """
+    down = {name for name, up in services if not up and name not in expected_stop_services}
+    return tuple(name for name in _SERVICE_CONSEQUENCES if name in down)
+
+
+def model_service_outage(
+    down: Sequence[str], *, from_stage: Stage | None = None
+) -> DegradedService | None:
+    """One banner for every down model service (#893), or ``None``.
+
+    ``from_stage`` limits it to services a run still needs: a run already past
+    Transcribe is not held up by the transcriber. The first blocked step in
+    pipeline order names the headline and the consequence.
+    """
+    order = list(STAGE_ORDER)
+    floor = order.index(from_stage) if from_stage is not None else 0
+    needed = [
+        name
+        for name in _SERVICE_CONSEQUENCES
+        if name in down and order.index(_SERVICE_CONSEQUENCES[name][2]) >= floor
+    ]
+    if not needed:
+        return None
+    headline, _, stage = _SERVICE_CONSEQUENCES[needed[0]]
+    names = [_SERVICE_CONSEQUENCES[name][1] for name in needed]
+    one = len(names) == 1
+    detail = (
+        f"The {_join_names(names)} service{'' if one else 's'}"
+        f" {'is' if one else 'are'} not ready. {_STOP_AT[stage]}"
+        f" Try them again once {'it is' if one else 'they are'} back."
+    )
+    return DegradedService(
+        name=needed[0], consequence=headline, detail=detail, stage=stage.value
+    )
+
+
+def expected_stop_services(
+    snapshot: ResourceSnapshot, state: GpuSharingState | None
+) -> frozenset[str]:
+    """Services GPU sharing stopped on purpose (#748).
+
+    Only while the stored phase is present and fresh (``stage_reason`` set) and
+    the service did not answer at all; anything else keeps its "is down" reason.
+    """
+    if state is None or state.stage_reason is None:
+        return frozenset()
+    return frozenset(s.name for s in snapshot.services if not s.up and s.not_running)
+
+
+def current_service_outage(
+    session: Session, settings: Settings, *, from_stage: Stage | None = None
+) -> DegradedService | None:
+    """The model-service banner for pages outside Runs (Home, Media, editor).
+
+    Reads the same cached resource snapshot and GPU-sharing state as the Runs
+    page, so every page agrees about which services are down. An empty snapshot
+    (telemetry failed) lists no services and so claims nothing.
+    """
+    from voxint.gpu_phase.visibility import read_state
+
+    snapshot = collect_resource_status_or_empty(settings)
+    services = [(s.name, s.up) for s in snapshot.services]
+    if not down_model_services(services):
+        return None  # the common case: no GPU-sharing read at all
+    expected = expected_stop_services(snapshot, read_state(session, settings))
+    down = down_model_services(services, expected_stop_services=expected)
+    return model_service_outage(down, from_stage=from_stage)
 
 
 def _detect_degraded(
@@ -94,19 +199,14 @@ def _detect_degraded(
     ai_cleanup: AiCleanupState | None,
     expected_stop_services: frozenset[str] = frozenset(),
 ) -> list[DegradedService]:
-    """``expected_stop_services``: services GPU sharing stopped on purpose
-    (#748); the GPU-sharing banner explains the wait instead."""
-    degraded = []
-    for name, up in services:
-        if not up and name in _SERVICE_CONSEQUENCES and name not in expected_stop_services:
-            headline, detail = _SERVICE_CONSEQUENCES[name]
-            degraded.append(
-                DegradedService(
-                    name=name,
-                    consequence=headline,
-                    detail=detail,
-                )
-            )
+    """The Runs page banners: at most one for the model services (#893), plus
+    one for AI clean-up when it is on but cannot run."""
+    degraded: list[DegradedService] = []
+    outage = model_service_outage(
+        down_model_services(services, expected_stop_services=expected_stop_services)
+    )
+    if outage is not None:
+        degraded.append(outage)
     # AI clean-up switched off is the operator's choice: the page shows a muted
     # note for it, not a banner. Only "on, but nothing to run it on" warns.
     if ai_cleanup is AiCleanupState.NO_MODEL:

@@ -107,7 +107,12 @@ def test_restart_template_reports_marks_on_deleting_stages(
     parsed = Options()
     parsed.feed(response.text)
     assert parsed.options[""]["data-word-marks"] == "2"
+    # #893: restarting from Acquire is the full restart, so the menu offers it
+    # once, as the "" option checked above, never as its own option.
+    assert Stage.ACQUIRE.value not in parsed.options
     for stage in STAGE_ORDER:
+        if stage is Stage.ACQUIRE:
+            continue
         expected = "2" if stage in (Stage.ACQUIRE, Stage.PREPARE, Stage.TRANSCRIBE) else "0"
         assert parsed.options[stage.value]["data-word-marks"] == expected
 

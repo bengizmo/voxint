@@ -129,6 +129,11 @@ class ServiceController(Protocol):
     def terminal_hint(self, service_key: str, action: str = "restart") -> str | None: ...
 
 
+# The Status page's hint when service controls are off and the install type is
+# unknown, so no terminal command can be named honestly (#893).
+MANUAL_RESTART_HINT = "Restart this service the same way you started it."
+
+
 # ---------------------------------------------------------------------------
 # Noop controller (unsupported deployment modes)
 # ---------------------------------------------------------------------------
@@ -164,6 +169,11 @@ class NoopController:
     def terminal_hint(self, service_key: str, action: str = "restart") -> str | None:
         svc = SERVICES.get(service_key)
         if svc is None:
+            return None
+        if self._install_kind not in ("docker", "native"):
+            # #893: an unknown install (from source, or no VOXINT_INSTALL_KIND
+            # marker) gets no command; guessing Docker misleads a non-Docker host.
+            # The Status page shows MANUAL_RESTART_HINT instead.
             return None
         if self._install_kind == "native":
             if action == "start":

@@ -21,7 +21,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
-from tests.integration.conftest import seed_onboarded
+from tests.integration.conftest import ModelServices, seed_onboarded
 from voxint.api.app import create_app
 from voxint.config import Settings
 from voxint.db.models import (
@@ -177,7 +177,7 @@ def test_home_renders_attention_cards_and_stats(
     # Default window is the day: the 3-day-old run is outside it.
     assert _stat_value(body, "RUNS") == 3
     assert _stat_value(body, "MEDIA ADDED") == 3
-    assert _stat_value(body, "SPEAKERS IDENTIFIED") == 2
+    assert _stat_value(body, "SPEAKERS ADDED") == 2
 
 
 def test_home_attention_counts_match_their_queues(
@@ -264,7 +264,7 @@ def test_home_matches_metrics_snapshot(
     assert _stat_value(home, "RUNS") == 3
     assert "voxint_runs_created_24h 3" in metrics
     assert "voxint_roster_speakers 2" in metrics
-    assert _stat_value(home, "SPEAKERS IDENTIFIED") == 2
+    assert _stat_value(home, "SPEAKERS ADDED") == 2
     # The raw awaiting_adjudication status gauge (2) is deliberately NOT the
     # review backlog: the backlog is the /review queue's eligibility count —
     # COMPLETED runs with unresolved labels (issue #117), one here.
@@ -577,3 +577,28 @@ def test_home_feed_pickup_frozen_path_survives_folder_deletion(
 
     body = client.get("/").text
     assert "1 file picked up from watched folder ephemeral" in body
+
+
+# ---- model services down (#893) ---------------------------------------------------
+
+
+def test_home_warns_when_transcription_cannot_run(
+    client: TestClient, model_services: ModelServices
+) -> None:
+    """Home said "nothing broke" while no run could be transcribed."""
+    model_services.down = {"transcription", "diarization", "speaker embedding"}
+    body = client.get("/").text
+    assert body.count("data-degraded=") == 1
+    assert "<strong>Transcription is paused.</strong>" in body
+    assert "The transcription, voice separation and speaker matching services" in body
+    assert 'href="/settings/status">View system status</a>' in body
+    assert "nothing broke" not in body
+    assert "none yet, but see the warning above" in body
+    # The banner sits before the counts it qualifies.
+    assert body.index("data-degraded=") < body.index("failed runs")
+
+
+def test_home_shows_no_warning_while_the_services_are_up(client: TestClient) -> None:
+    body = client.get("/").text
+    assert "data-degraded" not in body
+    assert "nothing broke" in body

@@ -387,7 +387,7 @@ tokenizer). Sidecar terms get that budget first. The rest of the effective
 vocabulary fills what remains, in its resolved order, so with a long vocabulary
 the terms at the end of the list are the ones left out. Whole terms that do not
 fit are skipped. Sidecar terms are placed last in the hint. The run's
-**Glossary applied** block shows the hint as the service submitted it to the
+**Vocabulary applied** block shows the hint as the service submitted it to the
 transcriber, which can hold fewer terms than the vocabulary. An absent or empty
 sidecar vocabulary leaves the frozen configuration unchanged.
 

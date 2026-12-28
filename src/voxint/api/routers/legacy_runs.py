@@ -839,13 +839,11 @@ def _degraded_with_gpu_sharing(
     and fresh and the service did not answer at all; anything else keeps its
     "is down" reason. One primary-key read; no lane counts.
     """
+    from voxint.api.routers.jobs import expected_stop_services
+
     state = read_gpu_sharing_state(session, settings)
     reason = state.stage_reason if state is not None else None
-    expected = (
-        frozenset(s.name for s in snapshot.services if not s.up and s.not_running)
-        if reason is not None
-        else frozenset()
-    )
+    expected = expected_stop_services(snapshot, state)
     degraded = degraded_stages(
         ((service.name, service.up) for service in snapshot.services),
         expected_stop_reason=reason,

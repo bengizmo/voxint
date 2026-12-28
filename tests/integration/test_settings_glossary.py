@@ -74,6 +74,11 @@ def test_section_renders_with_form(
     assert "/settings/ai" in body
     # Fresh deployment: no terms yet, and the count reads honestly.
     assert "0 terms." in body
+    # #893: one name for the list the setup wizard calls "Custom vocabulary".
+    assert '<h2 id="glossary-heading">Custom vocabulary</h2>' in body
+    assert "Glossary" not in body
+    # A folder's own domain pack replaces this list for that folder; say so.
+    assert "uses that pack's words instead of this list" in body
 
 
 def test_section_prefills_stored_terms(

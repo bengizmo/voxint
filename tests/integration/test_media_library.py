@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
-from tests.integration.conftest import seed_onboarded
+from tests.integration.conftest import ModelServices, seed_onboarded
 from voxint.api.app import create_app
 from voxint.api.media_query import media_library
 from voxint.config import Settings
@@ -486,6 +486,32 @@ def test_table_view_renders_a_table(
     assert "grid-table" in resp.text
 
 
+def test_table_hides_the_items_column_without_folder_rows(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    """#893: ITEMS counts a folder's recordings. With no folder rows it was a
+    column of dashes, so it is left out, header and cells alike."""
+    with session_factory() as session:
+        _add_media(session, source_path="incoming/g.wav", title="No folder")
+        session.commit()
+    body = client.get("/media?view=table").text
+    assert "<span>ITEMS</span>" not in body
+    assert "grid-template-columns: 2.2rem 1fr auto auto auto auto;" in body
+    grid = body[body.index('aria-label="Media library"') :]
+    assert 'class="num gt-narrow-hide"' not in grid
+
+
+def test_table_items_column_counts_folders_and_leaves_files_empty(
+    client: TestClient, _seeded_folders: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    body = client.get("/media?view=table").text
+    assert "<span>ITEMS</span>" in body
+    assert "grid-template-columns: 2.2rem 1fr auto auto auto auto auto;" in body
+    assert '<span class="num" data-label="Items">3</span>' in body
+    assert '<span class="num gt-narrow-hide">—</span>' not in body
+    assert '<span class="num gt-narrow-hide"></span>' in body
+
+
 def test_unknown_view_degrades_to_table(
     client: TestClient, session_factory: sessionmaker[Session]
 ) -> None:
@@ -762,8 +788,9 @@ def test_upload_panel_copy_is_plain(client: TestClient) -> None:
     assert "'Sent for transcription'" in page.text
     assert "Queued for transcription" not in page.text
     # A deferred upload is not counted as sent (review L3): the summary
-    # reports it as waiting for the worker, as its row does.
-    assert "' waiting for the worker'" in page.text
+    # reports it as saved to start later, as its row does (#893).
+    assert "' saved to start later'" in page.text
+    assert "waiting for the worker" not in page.text
     # One added file is "it", not "them"; the deferred row ends with a period.
     assert "' The library below now lists it.'" in page.text
     assert "so transcription will start on its own later.'" in page.text
@@ -878,3 +905,19 @@ def test_folder_options_name_the_project_without_an_em_dash(
 
     assert re.search(r"<option value=\"[^\"]+\">day1, Oral history</option>", page)
     assert "day1 \u2014 Oral history" not in page
+
+
+def test_upload_panel_warns_before_a_file_is_sent_when_transcription_is_down(
+    client: TestClient, model_services: ModelServices
+) -> None:
+    """#893: the upload panel said nothing while the transcriber was down."""
+    model_services.down = {"transcription"}
+    page = client.get("/media?add=upload").text
+    panel = page.split('id="upload-panel"', 1)[1].split("</div>\n\n", 1)[0]
+    assert 'data-degraded="transcription"' in panel
+    assert "<strong>Transcription is paused.</strong>" in panel
+    assert "The transcription service is not ready." in panel
+    assert panel.index("data-degraded") < panel.index('action="/media/submit"')
+
+    model_services.down = set()
+    assert "data-degraded" not in client.get("/media?add=upload").text

@@ -23,8 +23,9 @@
         {#- #880: in the setup wizard the domain-pack picker sits behind a
             disclosure; a new operator rarely needs it on day one. #}
         {% if folders_wizard %}<details class="setup-advanced"><summary>Advanced details</summary>
-        <p class="muted">A domain pack is a set of names, terms and correction rules for
-           one subject. Default suits most recordings.</p>{% endif %}
+        <p class="muted">A domain pack is a ready-made bundle of words, correction rules and
+           AI instructions for one subject, set up by whoever installed Voxint. It is
+           not your custom vocabulary. Default suits most recordings.</p>{% endif %}
         <form method="post" action="{{ folders_mutate_action }}"
               hx-post="{{ folders_mutate_action }}" hx-target="#folder-panel"
               hx-swap="outerHTML" hx-trigger="change, submit" class="pack-picker">

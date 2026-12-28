@@ -28,9 +28,9 @@
 
   <p class="run-progress-now">
     {%- if p.phase == "waiting_to_start" -%}
-      Waiting for the worker to start <a href="{{ run_href }}">the run</a>.
+      Waiting for <a href="{{ run_href }}">the run</a> to start.
     {%- elif p.phase == "waiting_for_worker" -%}
-      Waiting for the worker to start the next step: {{ p.current_label }}.
+      Waiting to start the next step: {{ p.current_label }}.
     {%- elif p.phase == "running" -%}
       Now: <strong>{{ p.current_label }}</strong>
       {%- if p.stage_seconds is not none %}, running for {{ format_elapsed(p.stage_seconds) }}{% endif %}.
@@ -63,6 +63,12 @@
     {%- endif -%}
   </p>
 
+  {% if progress_outage %}
+  {#- #893: a down model service this run still needs. No live role: the card
+      re-polls every few seconds and would announce it each time. -#}
+  {% with outage=progress_outage, outage_role="" %}{% include "fragments/_service_outage.html" %}{% endwith %}
+  {% endif %}
+
   {% if p.phase != "completed" %}
   <ol class="run-steps" aria-label="Steps">
     {% for step in p.steps %}
@@ -91,8 +97,10 @@
     {%- if p.total_seconds is not none %}Time so far: {{ format_elapsed(p.total_seconds) }}. {% endif -%}
     This page updates by itself and opens the transcript when the run finishes.
   </p>
+  {% if not progress_outage %}
   <p class="oc-muted text-sm">The first run after start-up can take a few minutes while models load.</p>
-  {% if p.waiting_long %}
+  {% endif %}
+  {% if p.waiting_long and not progress_outage %}
   {% if progress_is_admin %}
   <p class="oc-muted text-sm">If it does not start, check that Voxint's services are running on the
     <a href="/settings/status">Status</a> page.</p>

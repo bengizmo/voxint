@@ -9,22 +9,28 @@
 <p><a href="/media/{{ run.media_item_id }}/editor?run={{ run.id }}">← Back to the editor</a>
    <span class="muted">·</span> <a href="/runs/{{ run.id }}">Run details</a></p>
 {% if recording_title %}<h1>{{ recording_title }}</h1>{% else %}<h1>Transcript <code>{{ run.id.hex[:8] }}</code></h1>{% endif %}
-<p class="muted"><code>{{ run.media_item.source_path }}</code></p>
+{#- #893: the file's name only, never the folder path under the media root;
+    skipped when the heading already is that name. -#}
+{% set file_name = run.media_item.source_path.rsplit("/", 1)[-1] %}
+{% if file_name != recording_title %}<p class="muted"><code>{{ file_name }}</code></p>{% endif %}
+{#- #893: the version tabs in plain words. "enhanced" is the automatic
+    corrections, so the tab says what sets it apart from the other two. -#}
+{% set variant_names = {"corrected": "With your edits", "enhanced": "Before your edits", "raw": "As transcribed"} %}
 
 <nav class="top tab-strip" aria-label="Transcript version">
   {% for v in variants %}
   {#- #833: no enhanced tab when the run has no enhanced text (kept if open). #}
   {%- if v.value != "enhanced" or text == v or menu_facts is not defined or menu_facts.has_enhanced %}
   <a href="/runs/{{ run.id }}/transcript?text={{ v.value }}{% if read %}&read=1&timestamps={{ 'true' if read_timestamps else 'false' }}{% if drop_fillers %}&fillers=drop{% endif %}{% if drop_repeats %}&repeats=drop{% endif %}{% endif %}"
-     {% if text == v %}aria-current="page"{% endif %}>{{ v.value }}</a>
+     {% if text == v %}aria-current="page"{% endif %}>{{ variant_names.get(v.value, v.value) }}</a>
   {%- endif %}
   {% endfor %}
 </nav>
 {#- #880: say what the version tabs mean, in the words the tabs use. #}
-<p class="muted text-sm">corrected: the automatic corrections plus your edits.
+<p class="muted text-sm">With your edits: Voxint's automatic corrections plus your edits.
   {%- if text.value == "enhanced" or menu_facts is not defined or menu_facts.has_enhanced %}
-  enhanced: the text after Voxint's automatic corrections, before your edits.{% endif %}
-  raw: the words exactly as first transcribed.</p>
+  Before your edits: Voxint's automatic corrections only.{% endif %}
+  As transcribed: the words exactly as the transcriber first wrote them, with no corrections.</p>
 
 {# Read mode (issue #65): plain-anchor toggles, no JS. Each link preserves the
    current text variant so switching views never loses the reading position. The

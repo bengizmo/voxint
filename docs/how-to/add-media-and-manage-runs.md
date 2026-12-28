@@ -273,9 +273,16 @@ A run moves through **six stages**, in order:
 5. **enhance & match**: tidy the transcript and match voices to known speakers.
 6. **finalize**: assemble the finished result.
 
-Open the collapsed **Technical details** section on the run page to find the
-**stage ledger**. It lists each attempt at each stage: when it started, when it
+Open the collapsed **Technical details** section on the run page to find
+**Processing steps**. It lists each attempt at each stage: when it started, when it
 finished, and any error. You rarely need it unless something went wrong.
+
+To process a recording again, use **Restart** under **Manage** on the run page.
+Each choice says where the restart begins, and it redoes that stage and every
+one after it: **From the start (redo everything)**, **From preparing audio**,
+**From transcribing**, **From separating voices**, **From the clean-up and
+speaker matching**, or **From the last step only**. A choice that would undo
+your review work says so and asks you to confirm first.
 
 ![A run's detail page with a summary card showing status, current stage, and the primary action. Manage controls (restart, archive, delete derived audio) and a collapsed Technical details section follow. Content sections (notes, enrichments, speaker timeline, translation) live on the editor page.](../images/run-detail.png)
 
@@ -300,8 +307,14 @@ finished, its page shows the same six stages in plain words: **Getting the
 recording**, **Preparing audio**, **Transcribing**, **Separating voices**,
 **Identifying voices** and **Finishing**. Each one is marked **Done**,
 **Working** or **Waiting**. The card says which stage is running, how long that
-stage has taken, and how long the whole run has taken so far. If no worker has
-picked the run up yet, it says the run is waiting for the worker.
+stage has taken, and how long the whole run has taken so far. If the run has
+not started yet, it says it is waiting to start.
+
+If a model service that the run still needs is not ready, the card says so in a
+warning, and so do the **Home** page and the upload panel on the **Media**
+page. A run that reaches that step retries for a few minutes and then stops.
+Start the service again (the warning links to the **Status** page), then try
+the run again from its run page.
 
 The page checks again every few seconds. When the run finishes, it opens the
 transcript by itself. If the run fails or is cancelled, the card says so and
@@ -309,9 +322,9 @@ links to the run page, where you can see the error and try again. If a failed
 run is tried again, the page goes back to showing its progress. A paused run
 stays paused until you click **Resume run** on its run page.
 
-If a run waits in the queue for more than a few minutes, the card suggests
-checking that Voxint's services are running on the **Status** page in
-**Settings**.
+If a run waits in the queue for more than a few minutes and no service warning
+is showing, the card suggests checking that Voxint's services are running on the
+**Status** page in **Settings**.
 
 The first run after Voxint starts can take a few minutes while the models load
 into memory.

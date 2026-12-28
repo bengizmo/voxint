@@ -66,6 +66,7 @@ from voxint.api.routers.deps import (
     require_onboarded,
     templates,
 )
+from voxint.api.routers.jobs import current_service_outage
 from voxint.app_settings import get_app_settings, resolve_effective_ytdlp_enabled
 from voxint.config import Settings
 from voxint.db.models import (
@@ -508,6 +509,11 @@ def _library_context(
         "statuses": STATUS_LABELS,
         "is_filtered": bool(clean_search or selected_status),
         "open_panel": open_panel if open_panel in _ADD_PANELS else "",
+        # #893: the upload panel warns before a file is sent when a model
+        # service is down (the same banner as Runs).
+        "service_outage": (
+            current_service_outage(session, settings) if not (archived or trashed) else None
+        ),
     }
     if open_folder and selected_view == "cards":
         for g in folder_groups:

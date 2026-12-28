@@ -40,7 +40,7 @@ class TutorialStep(StrEnum):
 
 
 # The five numbered walkthrough steps, in order ("step N of 5"). DONE is terminal
-# (a completion celebration on the Settings page), not a numbered walkthrough step,
+# (a completion message on the Home page), not a numbered walkthrough step,
 # so it is deliberately excluded from the count. CHECK_WORDS (issue #117 Phase B)
 # sits between attributing the voices and export, so the guided tour teaches the
 # two-step review sequence — who is speaking, then check the words — end to end.
@@ -77,7 +77,7 @@ class TutorialPage(StrEnum):
 
     RUN_DETAIL = "run_detail"
     EDITOR = "editor"
-    SETTINGS = "settings"
+    HOME = "home"
 
 
 # Which page each step is allowed to render on. The media editor (#158) absorbs
@@ -85,18 +85,19 @@ class TutorialPage(StrEnum):
 # disambiguated by the ``?tutorial=`` query param. The banner resolver renders the
 # step matching the param; the other three are invisible.
 #
-# DONE binds to SETTINGS, but the Settings page renders its terminal completion
-# celebration INLINE (it needs a "submit your own media" link the walkthrough
-# banner has no place for), NOT through ``_tutorial_banner``. DONE's entry here is
-# still load-bearing: it makes ``?tutorial=done`` on a run/editor page a
-# clean page-mismatch (no banner) instead of a ``KeyError`` on this dict.
+# DONE binds to HOME (#893: finishing lands on Home, not Settings), but Home
+# renders its terminal completion message INLINE (it needs a "submit your own
+# media" link the walkthrough banner has no place for), NOT through
+# ``_tutorial_banner``. DONE's entry here is still load-bearing: it makes
+# ``?tutorial=done`` on a run/editor page a clean page-mismatch (no banner)
+# instead of a ``KeyError`` on this dict.
 STEP_PAGE: dict[TutorialStep, TutorialPage] = {
     TutorialStep.RUN: TutorialPage.RUN_DETAIL,
     TutorialStep.REVIEW: TutorialPage.EDITOR,
     TutorialStep.ADJUDICATE: TutorialPage.EDITOR,
     TutorialStep.CHECK_WORDS: TutorialPage.EDITOR,
     TutorialStep.EXPORT: TutorialPage.EDITOR,
-    TutorialStep.DONE: TutorialPage.SETTINGS,
+    TutorialStep.DONE: TutorialPage.HOME,
 }
 
 
@@ -110,7 +111,7 @@ STEP_PAGE: dict[TutorialStep, TutorialPage] = {
 PAGE_ROUTE_NAME: dict[TutorialPage, str] = {
     TutorialPage.RUN_DETAIL: "run_detail",
     TutorialPage.EDITOR: "media_detail",
-    TutorialPage.SETTINGS: "settings_page",
+    TutorialPage.HOME: "home",
 }
 
 
@@ -133,9 +134,7 @@ STEP_COPY: dict[TutorialStep, StepCopy] = {
         body=(
             "This is the editor, where you review a recording. The sample is about "
             "a minute long with three speakers, and Voxint has already written out "
-            "what they say and split it by voice. Claim it first: claiming saves "
-            "your changes and stops anyone else changing the recording while you "
-            "work."
+            "what they say and split it by voice. Next you will name the voices."
         ),
     ),
     TutorialStep.ADJUDICATE: StepCopy(
@@ -183,13 +182,25 @@ STEP_COPY: dict[TutorialStep, StepCopy] = {
         ),
     ),
     TutorialStep.DONE: StepCopy(
-        title="You finished the tutorial \U0001f389",
+        title="You finished the tour.",
         body=(
-            "You have seen each step of a review. When you are ready, submit your "
-            "own audio or video and do the same with real speakers."
+            "You have seen each step of a review: naming the voices, checking the "
+            "words, and exporting. When you are ready, submit your own audio or "
+            "video and do the same with real speakers."
         ),
     ),
 }
+
+
+# The REVIEW step's extra sentence when the console has several users (#893).
+# There the editor does not claim the run by itself, so the banner offers a
+# claim, and other people really can change the recording. A single operator's
+# editor claims the run on load, so this sentence and the claim button would be
+# untrue for them.
+REVIEW_CLAIM_NOTE_MULTI_USER = (
+    "Claim the recording first: claiming saves your changes and stops other people "
+    "changing the recording while you work."
+)
 
 
 # The RUN step's body for a non-admin (a reviewer who reached the tour by claiming

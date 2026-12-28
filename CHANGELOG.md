@@ -60,6 +60,31 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   search with no letters or digits Voxint can use in a file name keeps the
   old name. The `suspect` column said `True` and `False`. Column names are
   unchanged.
+
+- **Plainer words for speakers, the tour, restarts and transcript versions**
+  (#893). Home's **Speakers identified** tile is now **Speakers added**: it
+  counts people and voices added to Speakers, including ones saved
+  automatically, never only confirmed ones. On Speakers, a person with no lines
+  yet reads **Not heard yet** instead of **Unknown**, and someone Voxint gave
+  lines by voice match alone reads **Matched automatically**, the editor's
+  word, instead of **Needs review**, which stays for voices Voxint saved by
+  itself. The tour's first step no longer asks a single operator to claim the
+  run the editor has already claimed, or mentions anyone else; with several
+  users it still offers the claim. Finishing the tour lands on Home with
+  **You finished the tour.**, and Settings says when you finished the tour or
+  hid its card. The run page's Restart menu names each choice by what it
+  redoes (**From the start (redo everything)**, **From separating voices**,
+  **From the clean-up and speaker matching** and so on), lists the start once,
+  and the **Stage ledger** card is now **Processing steps**. The reading view's
+  tabs read **With your edits**, **Before your edits** and **As transcribed**,
+  and it shows the file's name without its folder. Settings > AI's
+  **Glossary** is now **Custom vocabulary**, the setup wizard's name for the
+  same list, and the run page's card is **Vocabulary applied**; Settings >
+  Media says what a domain pack is, and that a folder given its own pack uses
+  the pack's words instead of your custom vocabulary. The Media table's
+  **Items** column shows only when folder rows do, and recordings leave it
+  empty. The keyboard shortcuts dialog has no emdashes.
+
 - **A voice Voxint saved automatically keeps this recording's number** (#880).
   Auto-saved voices are numbered across all your recordings, so a voice that is
   Voice 6 in a recording could be saved as "Voice 1", and its lines, the merge
@@ -144,6 +169,27 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   line, the downloads print it whole and the note goes away.
 
 ### Fixed
+
+- **A down model service is now reported beyond the Runs page** (#893). With
+  the transcription, voice separation or speaker matching service not ready,
+  only Runs said so: Home still read "nothing broke", the upload panel said
+  nothing, and a recording's progress card said it was waiting for "the
+  worker" and that models were loading. Home, the upload panel on Media and
+  the progress card now show the same warning as Runs. The card shows it only
+  for a service the run still needs. The warning now says what actually
+  happens: runs retry for a few minutes and then stop, so try them again once
+  the service is back. The old text said new recordings would queue until the
+  service returned, which was not true. The progress card no longer mentions
+  "the worker".
+- **Runs gives one warning, not four, when model services are down** (#893).
+  Each down service had its own banner, and the idle progress strip listed
+  them again. One banner now names every service that is down, and the idle
+  strip no longer repeats it.
+- **Status no longer suggests `docker compose` on an install it cannot place**
+  (#893). When the install type is unknown (from source, or no
+  `VOXINT_INSTALL_KIND`), each model service now says "Restart this service the
+  same way you started it." instead of a `docker compose restart` command.
+  Docker and native installs keep their commands.
 - **Voices are saved automatically again after a restart from transcription**
   (#881). Restarting a recording from transcription (or earlier) clears its
   speaker rulings and works out the voices again under the same names
