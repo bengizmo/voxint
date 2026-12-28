@@ -430,10 +430,12 @@ def test_single_word_miss_is_not_retried_as_a_phrase(
 # ---------------------------------------------------------------------------
 
 
-def _in_project(session: Session, source_path: str) -> None:
+def _in_project(session: Session, source_path: str, *, archived: bool = False) -> None:
     from voxint.db.models import MediaFolder, Project
 
-    project = Project(name=f"Project {uuid.uuid4()}")
+    project = Project(
+        name=f"Project {uuid.uuid4()}", archived_at=datetime.now(UTC) if archived else None
+    )
     session.add(project)
     session.flush()
     folder = MediaFolder(path=f"folder-{uuid.uuid4()}", project_id=project.id)
@@ -479,6 +481,80 @@ def test_explore_offers_saving_only_where_a_quote_board_exists(
     else:
         assert _savable(props) == {"inside.wav": False, "outside.wav": False}
         assert props["csrfQuoteSave"] is None
+
+
+def test_explore_offers_no_save_for_an_archived_projects_recording(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """save_quote refuses an archived project's recording, so Explore offers
+    no save there either: both read saved_quotes.savable_runs (#893)."""
+    client = _client(session_factory, tmp_path, projects=True)
+    with session_factory() as session:
+        _seed(session, ["budget archived"], source_path="e2e/archived.wav")
+        _in_project(session, "e2e/archived.wav", archived=True)
+        session.commit()
+    props = _explore_props(client, "budget")
+    assert _savable(props) == {"archived.wav": False}
+    assert props["csrfQuoteSave"] is None
+
+
+def test_the_token_explore_sends_saves_a_savable_hit(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """End to end: the island posts the row's fields with the page's token."""
+    client = _client(session_factory, tmp_path, projects=True)
+    with session_factory() as session:
+        # Words before the hit: the island posts left_context, and the form
+        # requires it.
+        _seed(session, ["the budget inside"], source_path="e2e/inside.wav")
+        _in_project(session, "e2e/inside.wav")
+        session.commit()
+    props = _explore_props(client, "budget")
+    rows = props["rows"]
+    assert isinstance(rows, list)
+    (row,) = rows
+    assert row["can_save_quote"] is True
+    form = {
+        key: row[key]
+        for key in (
+            "segment_id", "run_id", "left_context", "hit", "right_context",
+            "media_title", "start_seconds",
+        )
+    }
+    response = client.post(
+        "/quotes",
+        data={**form, "search_query": "budget", "csrf_token": props["csrfQuoteSave"]},
+    )
+    assert response.status_code == 201, response.text
+
+
+def test_explore_csv_neutralizes_a_tab_or_carriage_return_leader(
+    session_factory: sessionmaker[Session], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cell starting with a tab or a CR can run as a formula (#893 review L4).
+
+    Stored titles, names and line text are trimmed, so the row is handed to
+    the CSV writer directly to reach every text column."""
+    from voxint.api.routers import explore as explore_router
+
+    row = explore_query.KWICRow(
+        left_context="\tleft", hit="\rhit", right_context="\tright",
+        speaker_name="\rname", speaker_id=None, run_id=uuid.uuid4(),
+        media_title="\ttitle", segment_id=uuid.uuid4(), start_seconds=1.0,
+        confidence=None, suspect=False, speaker_list_name="\rlisted",
+    )
+    monkeypatch.setattr(
+        explore_router, "kwic_search", lambda *a, **k: KWICResult(rows=[row], total=1)
+    )
+    client = _client(session_factory, tmp_path)
+    (written,) = csv.DictReader(
+        io.StringIO(client.get("/explore/csv", params={"q": "x"}).text, newline="")
+    )
+    for column, value in {
+        "left_context": "\tleft", "hit": "\rhit", "right_context": "\tright",
+        "speaker_name": "\rname", "media_title": "\ttitle", "speaker_list_name": "\rlisted",
+    }.items():
+        assert written[column] == "'" + value, column
 
 
 def test_explore_sends_no_save_token_when_no_hit_is_in_a_project(

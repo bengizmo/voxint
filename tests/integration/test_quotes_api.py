@@ -10,7 +10,9 @@ segments exist, since ``transcript_segments.pipeline_run_id`` has no
 ondelete).
 """
 
+import csv
 import html
+import io
 import json
 import re
 import uuid
@@ -24,6 +26,7 @@ from tests.integration.conftest import seed_onboarded
 from tests.integration.test_runs_api import make_run
 from voxint.api.app import create_app
 from voxint.api.csrf import CSRF_QUOTE_MANAGE, CSRF_QUOTE_SAVE, mint_csrf_token
+from voxint.api.saved_quotes import QUOTE_BOARD_OFF
 from voxint.config import Settings
 from voxint.db.models import (
     MAX_QUOTE_NOTE_CHARS,
@@ -319,6 +322,41 @@ def test_csv_export_contains_the_quote(
     assert "waterfront rezoning" in lines[1]
     # Formula-injection guard: the note ships neutralized.
     assert "'=SUM(A1)" in lines[1]
+
+
+def test_csv_export_neutralizes_a_tab_or_carriage_return_leader(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    """A spreadsheet can read a cell starting with a tab or a CR as a formula
+    (#893 review L4), so both ship with the guard's quote in front."""
+    run_id, segment_id, project_id = _seed_project_run(session_factory)
+    # left_context and media_title are stored as posted (a note is trimmed).
+    form = _save_form(run_id, segment_id, client, left_context="\tleft", media_title="\rtitle")
+    assert client.post("/quotes", data=form).status_code == 201
+    body = client.get(f"/projects/{project_id}/quotes/csv").text
+    rows = list(csv.DictReader(io.StringIO(body, newline="")))
+    assert (rows[0]["left_context"], rows[0]["media_title"]) == ("'\tleft", "'\rtitle")
+
+
+def test_save_with_projects_off_is_an_honest_422(
+    session_factory: sessionmaker[Session], tmp_path: object
+) -> None:
+    """Explore never offers saving with projects off (#893); a direct post is
+    refused with the reason, not filed under a board no one can open."""
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        voxint_user=CREDS[0],
+        voxint_password=CREDS[1],
+        media_root=tmp_path,  # type: ignore[arg-type]
+    )
+    off = TestClient(create_app(settings=settings, session_factory=session_factory))
+    off.auth = CREDS
+    seed_onboarded(session_factory)
+    run_id, segment_id, _ = _seed_project_run(session_factory)
+    resp = off.post("/quotes", data=_save_form(run_id, segment_id, off))
+    assert resp.status_code == 422
+    assert resp.json()["error"] == QUOTE_BOARD_OFF
+    assert _quotes(session_factory) == []
 
 
 def test_csv_export_unknown_project_is_404(client: TestClient) -> None:

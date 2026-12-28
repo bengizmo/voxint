@@ -36,9 +36,10 @@ from voxint.api.routers.deps import (
     require_onboarded,
     templates,
 )
+from voxint.api.saved_quotes import csv_safe, savable_runs
 from voxint.api.semantic_layout import semantic_layout
 from voxint.api.similar_query import similar_passages
-from voxint.db.models import MediaFolder, MediaItem, PipelineRun, Project, Speaker
+from voxint.db.models import Project, Speaker
 
 explore_router = APIRouter(dependencies=[Depends(require_onboarded)])
 router = explore_router
@@ -81,7 +82,7 @@ def _filters(
     )
 
 
-def _row_to_dict(row: KWICRow, savable_runs: frozenset[uuid.UUID]) -> dict[str, Any]:
+def _row_to_dict(row: KWICRow, savable: frozenset[uuid.UUID]) -> dict[str, Any]:
     return {
         "left_context": row.left_context,
         "hit": row.hit,
@@ -95,33 +96,10 @@ def _row_to_dict(row: KWICRow, savable_runs: frozenset[uuid.UUID]) -> dict[str, 
         "start_seconds": row.start_seconds,
         "confidence": row.confidence,
         "suspect": row.suspect,
-        # Saving a quote files it under the recording's project, so only a
-        # hit from a recording in a project offers it (#893).
-        "can_save_quote": row.run_id in savable_runs,
+        # saved_quotes.savable_runs: projects on, recording in a project
+        # that is not archived (#893).
+        "can_save_quote": row.run_id in savable,
     }
-
-
-def _runs_in_a_project(
-    request: Request, session: Session, rows: list[KWICRow]
-) -> frozenset[uuid.UUID]:
-    """The runs among ``rows`` whose recording belongs to a project, or none
-    while projects are off.
-
-    Projects ship dark (``console_projects_enabled``): with the flag off no
-    one can reach a quote board, so Explore offers no save at all. Same chain
-    as :func:`~voxint.api.saved_quotes.resolve_project_id`, batched for the
-    page.
-    """
-    if not request.app.state.settings.console_projects_enabled or not rows:
-        return frozenset()
-    run_ids = {row.run_id for row in rows}
-    found = session.execute(
-        select(PipelineRun.id)
-        .join(MediaItem, PipelineRun.media_item_id == MediaItem.id)
-        .join(MediaFolder, MediaItem.media_folder_id == MediaFolder.id)
-        .where(PipelineRun.id.in_(run_ids), MediaFolder.project_id.isnot(None))
-    ).scalars()
-    return frozenset(found)
 
 
 def _filter_projects(session: Session) -> list[dict[str, Any]]:
@@ -192,9 +170,15 @@ def explore(
     )
     stats = corpus_stats(session, project_id)
     ts = term_stats(session, project_id)
-    savable_runs = _runs_in_a_project(request, session, results.rows)
+    # Saving files a quote under its recording's project, so only hits that
+    # saved_quotes.savable_runs allows offer it (#893).
+    savable = savable_runs(
+        session,
+        (r.run_id for r in results.rows),
+        projects_enabled=request.app.state.settings.console_projects_enabled,
+    )
     explore_props = {
-        "rows": [_row_to_dict(r, savable_runs) for r in results.rows],
+        "rows": [_row_to_dict(r, savable) for r in results.rows],
         "total": results.total,
         "query": results.query,
         "page": page,
@@ -213,7 +197,7 @@ def explore(
         # Minted only when some hit on the page can be saved (#893).
         "csrfQuoteSave": (
             mint_csrf_token(request.app.state.csrf_secret, CSRF_QUOTE_SAVE)
-            if savable_runs
+            if savable
             else None
         ),
     }
@@ -264,11 +248,6 @@ def explore_csv(
         confidence=confidence,
         suspect=suspect,
     )
-    def _csv_safe(value: str) -> str:
-        if value and value[0] in ("=", "+", "-", "@"):
-            return "'" + value
-        return value
-
     results = kwic_search(session, filters, limit=500, offset=0)
     output = io.StringIO(newline="")
     writer = csv.writer(output)
@@ -289,16 +268,16 @@ def explore_csv(
     for row in results.rows:
         writer.writerow(
             (
-                _csv_safe(row.left_context),
-                _csv_safe(row.hit),
-                _csv_safe(row.right_context),
-                _csv_safe(row.speaker_name or ""),
+                csv_safe(row.left_context),
+                csv_safe(row.hit),
+                csv_safe(row.right_context),
+                csv_safe(row.speaker_name or ""),
                 row.run_id,
-                _csv_safe(row.media_title),
+                csv_safe(row.media_title),
                 row.start_seconds,
                 "" if row.confidence is None else f"{row.confidence:.3f}",
                 "true" if row.suspect else "false",
-                _csv_safe(row.speaker_list_name or ""),
+                csv_safe(row.speaker_list_name or ""),
             )
         )
     headers = {"Content-Disposition": f'attachment; filename="{_csv_filename(q)}"'}

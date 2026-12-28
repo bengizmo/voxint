@@ -6,6 +6,7 @@ import csv
 import io
 import re
 import uuid
+from collections.abc import Iterable
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -30,6 +31,36 @@ class QuoteDuplicateError(Exception):
 
 class QuoteSegmentMismatchError(Exception):
     """Raised when segment_id does not belong to run_id."""
+
+
+class QuoteBoardOffError(Exception):
+    """Raised when projects are switched off, so no quote board exists."""
+
+
+QUOTE_BOARD_OFF = "Projects are switched off, so there is no quote board to save to."
+
+
+def savable_runs(
+    session: Session, run_ids: Iterable[uuid.UUID], *, projects_enabled: bool
+) -> frozenset[uuid.UUID]:
+    """The runs among ``run_ids`` whose hits can be saved as quotes.
+
+    The one rule Explore's save button and :func:`save_quote` share (#893):
+    projects are switched on (``console_projects_enabled``), the recording's
+    folder belongs to a project, and that project is not archived. Follows
+    the same chain as :func:`resolve_project_id`.
+    """
+    ids = set(run_ids)
+    if not projects_enabled or not ids:
+        return frozenset()
+    found = session.execute(
+        select(PipelineRun.id)
+        .join(MediaItem, PipelineRun.media_item_id == MediaItem.id)
+        .join(MediaFolder, MediaItem.media_folder_id == MediaFolder.id)
+        .join(Project, MediaFolder.project_id == Project.id)
+        .where(PipelineRun.id.in_(ids), Project.archived_at.is_(None))
+    ).scalars()
+    return frozenset(found)
 
 
 def resolve_project_id(session: Session, run_id: uuid.UUID) -> uuid.UUID | None:
@@ -79,18 +110,24 @@ def save_quote(
     media_title: str,
     start_seconds: float,
     operator: str,
+    projects_enabled: bool,
     note: str | None = None,
 ) -> SavedQuote:
-    """Save a KWIC concordance row as project-scoped evidence."""
+    """Save a KWIC concordance row as project-scoped evidence.
+
+    Refuses exactly the runs :func:`savable_runs` leaves out, each with the
+    reason: projects off, no project, or an archived one.
+    """
+    if not projects_enabled:
+        raise QuoteBoardOffError(QUOTE_BOARD_OFF)
     project_id = resolve_project_id(session, run_id)
-    if project_id is None:
+    if run_id not in savable_runs(session, (run_id,), projects_enabled=projects_enabled):
+        if project_id is not None:
+            raise ProjectArchivedError(
+                "This recording's project is archived. Restore it to save quotes."
+            )
         msg = "This recording is not assigned to a project."
         raise ValueError(msg)
-    project = session.get(Project, project_id)
-    if project is not None and project.archived_at is not None:
-        raise ProjectArchivedError(
-            "This recording's project is archived. Restore it to save quotes."
-        )
     _verify_segment_belongs_to_run(session, segment_id, run_id)
     normalized_note = note.strip() or None if note else None
     query_trimmed = search_query.strip()
@@ -188,11 +225,21 @@ def update_quote_note(
     return quote
 
 
-def _csv_safe(value: str) -> str:
+_FORMULA_LEADERS = ("=", "+", "-", "@")
+# A spreadsheet can also read a cell that starts with a tab or a carriage
+# return as a formula (OWASP CSV injection), so those lead one too.
+_CONTROL_LEADERS = ("\t", "\r")
+
+
+def csv_safe(value: str) -> str:
+    """A CSV cell a spreadsheet will not run as a formula: one that starts
+    with a formula leader, a tab or a carriage return (or a leader after
+    leading whitespace) gets a ``'`` in front. Both CSV exports use it."""
     stripped = value.lstrip("\t\r\n ")
-    if stripped and stripped[0] in ("=", "+", "-", "@"):
+    if value.startswith(_CONTROL_LEADERS) or (stripped and stripped[0] in _FORMULA_LEADERS):
         return "'" + value
     return value
+
 
 
 def export_quotes_csv(
@@ -229,16 +276,16 @@ def export_quotes_csv(
         if q.id not in names:
             continue  # its line was deleted while this export ran
         writer.writerow((
-            _csv_safe(q.search_query),
-            _csv_safe(q.left_context),
-            _csv_safe(q.hit),
-            _csv_safe(q.right_context),
-            _csv_safe(names[q.id].name),
-            _csv_safe(q.media_title),
+            csv_safe(q.search_query),
+            csv_safe(q.left_context),
+            csv_safe(q.hit),
+            csv_safe(q.right_context),
+            csv_safe(names[q.id].name),
+            csv_safe(q.media_title),
             q.start_seconds,
-            _csv_safe(q.note or ""),
+            csv_safe(q.note or ""),
             q.created_at.isoformat() if q.created_at else "",
-            _csv_safe(names[q.id].list_name or ""),
+            csv_safe(names[q.id].list_name or ""),
         ))
     if total > cap:
         writer.writerow((f"# {total - cap} additional quotes not exported (cap: {cap})",))

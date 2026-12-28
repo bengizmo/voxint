@@ -17,6 +17,7 @@ from voxint.api.routers.deps import (
     require_onboarded,
 )
 from voxint.api.saved_quotes import (
+    QuoteBoardOffError,
     QuoteDuplicateError,
     QuoteSegmentMismatchError,
     delete_quote,
@@ -68,8 +69,11 @@ def save_quote_endpoint(
             media_title=media_title,
             start_seconds=start_seconds,
             operator=operator,
+            projects_enabled=request.app.state.settings.console_projects_enabled,
             note=note,
         )
+    except QuoteBoardOffError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=422)
     except ProjectArchivedError as exc:
         return JSONResponse(
             {"ok": False, "error": str(exc)},
