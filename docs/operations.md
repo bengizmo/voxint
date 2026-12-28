@@ -955,8 +955,9 @@ its stored name as `savedAsName`, the naming plan carries the shown name as
 `shownName`, and once a person renames it, it shows its name. A placeholder
 that only a per-line override names keeps its stored name and the rule below.
 Readers that list lines from many runs (Explore, the quote board, both CSV
-files) call `line_names`, which resolves each distinct run once, and carry the
-stored name as `speaker_saved_as`. A saved quote's `speaker_name` column keeps
+files) call `line_names`, which loads every input for all of a page's runs at
+once (a fixed number of queries however many recordings the page hits), and
+carry the stored name as `speaker_saved_as`. A saved quote's `speaker_name` column keeps
 what the result showed when it was saved; the board and its CSV show the line's
 current name instead, so renames show there. The CSV columns are unchanged.
 

@@ -15,6 +15,7 @@ import io
 import json
 import re
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -28,12 +29,14 @@ from tests.integration.test_shared_naming import name
 from tests.integration.test_speakers_name_cli import cli_db, rule  # noqa: F401
 from voxint.adjudication.ledger import record_decision
 from voxint.adjudication.naming import plan_naming
-from voxint.adjudication.voice_names import line_names
+from voxint.adjudication.resolver import label_states, label_states_for_runs, segment_states
+from voxint.adjudication.voice_names import LineName, line_names, run_voice_names
 from voxint.api.app import create_app
 from voxint.api.csrf import CSRF_QUOTE_SAVE, mint_csrf_token
 from voxint.api.explore_query import KWICFilters, kwic_search
 from voxint.config import Settings
 from voxint.db.models import (
+    AdjudicationDecision,
     Decision,
     DiarizationTurn,
     MediaFolder,
@@ -223,40 +226,152 @@ def test_each_recording_names_its_own_hits(session_factory: sessionmaker[Session
         assert shown[(run_b, "speaker_01")] == ("Voice 2", None)
 
 
-def test_naming_costs_per_recording_not_per_hit(session_factory: sessionmaker[Session]) -> None:
-    """Names resolve once per distinct recording: tripling the hits in the
-    same two recordings issues the same number of queries."""
+def _queries(s: Session, pairs: list[tuple[uuid.UUID, uuid.UUID]]) -> int:
+    seen = 0
+
+    def tick(*_args: Any, **_kwargs: Any) -> None:
+        nonlocal seen
+        seen += 1
+
+    bind = s.get_bind()
+    event.listen(bind, "before_cursor_execute", tick)
+    try:
+        assert len(line_names(s, pairs)) == len(pairs)
+    finally:
+        event.remove(bind, "before_cursor_execute", tick)
+    return seen
+
+
+def _lines(s: Session, runs: list[uuid.UUID]) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    return [
+        (seg.pipeline_run_id, seg.id)
+        for seg in s.query(TranscriptSegment).filter(TranscriptSegment.pipeline_run_id.in_(runs))
+    ]
+
+
+def _busy_run(s: Session, lines_per_label: int = 1) -> uuid.UUID:
+    """A run with every naming input present: an auto-saved voice two labels
+    share (so the auto-enroll ledger lookup runs), and a per-line override."""
+    run = _run(s, lines_per_label=lines_per_label)
+    saved = _auto_saved(s, run, stored=f"Voice {uuid.uuid4().int % 10_000 + 100}")
+    rule(s, run, saved, Decision.ASSIGN, label="SPEAKER_02")
+    record_decision(
+        s,
+        pipeline_run_id=run,
+        diarization_label="SPEAKER_00",
+        decision=Decision.ASSIGN,
+        operator="seed",
+        idempotency_key=str(uuid.uuid4()),
+        speaker_id=saved.id,
+        transcript_segment_id=_segment(s, run, "SPEAKER_00").id,
+    )
+    s.commit()
+    return run
+
+
+def test_naming_costs_the_same_queries_for_1_and_10_recordings(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Every naming input loads once for all a page's recordings, so neither
+    the number of recordings nor the number of hits changes the query count."""
     with session_factory() as s:
-        few = [_run(s, lines_per_label=1) for _ in range(2)]
-        many = [_run(s, lines_per_label=3) for _ in range(2)]
+        one = [_busy_run(s)]
+        ten = [_busy_run(s) for _ in range(10)]
+        ten_long = [_busy_run(s, lines_per_label=3) for _ in range(10)]
+        assert len(_lines(s, ten_long)) == 3 * len(_lines(s, ten))
+        counts = {
+            "1 recording": _queries(s, _lines(s, one)),
+            "10 recordings": _queries(s, _lines(s, ten)),
+            "10 recordings, 3x hits": _queries(s, _lines(s, ten_long)),
+        }
+        assert len(set(counts.values())) == 1, counts
+
+
+def _reference_names(
+    s: Session, pairs: list[tuple[uuid.UUID, uuid.UUID]]
+) -> dict[uuid.UUID, LineName]:
+    """The per-recording path line_names shipped with first (aeb2c7f1):
+    label_states, segment_states and run_voice_names, one run at a time."""
+    out: dict[uuid.UUID, LineName] = {}
+    for run_id, segment_id in pairs:
+        seg = s.get(TranscriptSegment, segment_id)
+        assert seg is not None
+        states = {st.label: st for st in label_states(s, run_id)}
+        overrides = segment_states(s, run_id)
+        names = run_voice_names(s, run_id, states=states, overrides=overrides)
+        override = overrides.get(segment_id)
+        if override is not None:
+            out[segment_id] = LineName(
+                names.override(override, seg), names.override_saved_as(override)
+            )
+        else:
+            state = states.get(seg.diarization_label or "")
+            out[segment_id] = LineName(
+                names.label(state, seg.diarization_label), names.saved_as(state)
+            )
+    return out
+
+
+def test_the_batched_path_matches_the_per_recording_path(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Many naming cases in one page: each line's name, and each run's label
+    states, equal what the per-recording readers give."""
+    with session_factory() as s:
+        runs = []
+        # An auto-saved voice two labels share, and a line override to it.
+        runs.append(_busy_run(s))
+        # A person whose name reads like this recording's unnamed "Voice 3".
+        run = _run(s)
+        person = Speaker(display_name="Voice 3")
+        s.add(person)
+        s.flush()
+        rule(s, run, person, Decision.ASSIGN, label="SPEAKER_01")
+        runs.append(run)
+        # A revoked auto-save, then the voice given to two labels by hand.
+        run = _run(s)
+        saved = _auto_saved(s, run, stored="Voice 40")
+        enrolled = (
+            s.query(AdjudicationDecision)
+            .filter_by(pipeline_run_id=run, decision=Decision.AUTO_ENROLL.value)
+            .one()
+        )
+        record_decision(
+            s, pipeline_run_id=run, diarization_label="SPEAKER_01",
+            decision=Decision.REVOKE, operator="seed", idempotency_key=str(uuid.uuid4()),
+            voids_decision_id=enrolled.id,
+        )
+        rule(s, run, saved, Decision.ASSIGN, label="SPEAKER_02")
+        rule(s, run, saved, Decision.ASSIGN, label="SPEAKER_01")
+        runs.append(run)
+        # An excluded label and an unknown one, and a renamed saved voice.
+        run = _run(s)
+        _auto_saved(s, run, stored="Voice 41")
+        _rename_saved(s, run, "Priya Shah")
+        for label, decision in (("SPEAKER_00", Decision.EXCLUDE), ("SPEAKER_02", Decision.UNKNOWN)):
+            record_decision(
+                s, pipeline_run_id=run, diarization_label=label, decision=decision,
+                operator="seed", idempotency_key=str(uuid.uuid4()),
+            )
+        runs.append(run)
+        # A merged-away speaker still names its lines by its merge target.
+        run = _run(s)
+        old, target = Speaker(display_name="Bo"), Speaker(display_name="Bo Target")
+        s.add_all([old, target])
+        s.flush()
+        rule(s, run, old, Decision.ASSIGN, label="SPEAKER_02")
+        old.merged_into_id = target.id
+        old.merged_at = datetime.now(tz=UTC)
+        runs.append(run)
         s.commit()
 
-        def lines(runs: list[uuid.UUID]) -> list[tuple[uuid.UUID, uuid.UUID]]:
-            return [
-                (seg.pipeline_run_id, seg.id)
-                for seg in s.query(TranscriptSegment).filter(
-                    TranscriptSegment.pipeline_run_id.in_(runs)
-                )
-            ]
-
-        def count(pairs: list[tuple[uuid.UUID, uuid.UUID]]) -> int:
-            seen = 0
-
-            def tick(*_args: Any, **_kwargs: Any) -> None:
-                nonlocal seen
-                seen += 1
-
-            bind = s.get_bind()
-            event.listen(bind, "before_cursor_execute", tick)
-            try:
-                assert len(line_names(s, pairs)) == len(pairs)
-            finally:
-                event.remove(bind, "before_cursor_execute", tick)
-            return seen
-
-        few_pairs, many_pairs = lines(few), lines(many)
-        assert len(many_pairs) == 3 * len(few_pairs)
-        assert count(few_pairs) == count(many_pairs)
+        pairs = _lines(s, runs)
+        batched = line_names(s, pairs)
+        assert batched == _reference_names(s, pairs)
+        shown = {name.name for name in batched.values()}
+        assert {"Voice 3 (saved voice)", "Priya Shah", "Bo Target"} <= shown
+        by_run = label_states_for_runs(s, runs)
+        assert all(by_run[r] == label_states(s, r) for r in runs)
 
 
 # ---- Explore page and CSV -------------------------------------------------------
