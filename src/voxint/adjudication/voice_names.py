@@ -534,6 +534,11 @@ class LineName:
     # recording, or None when the line has no speaker (unnamed, excluded,
     # unknown). The CSV files carry it so a sheet can key on one voice.
     list_name: str | None = None
+    # The resolved (canonical) speaker, or None when the line has no speaker
+    # or names several pieces' voices at once.
+    speaker_id: uuid.UUID | None = None
+    # For a split line whose hit cannot be placed: every piece's speaker.
+    piece_speakers: frozenset[uuid.UUID] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -589,7 +594,13 @@ def _combined(parts: list[LineName]) -> LineName:
         return distinct[0]
     names = list(dict.fromkeys(part.name for part in distinct))
     listed = list(dict.fromkeys(part.list_name for part in distinct if part.list_name))
-    return LineName(" / ".join(names), None, " / ".join(listed) or None)
+    return LineName(
+        " / ".join(names),
+        None,
+        " / ".join(listed) or None,
+        None,
+        frozenset(part.speaker_id for part in distinct if part.speaker_id is not None),
+    )
 
 
 def _shown(
@@ -604,13 +615,16 @@ def _shown(
             names.override(override, seg),
             names.override_saved_as(override),
             override.speaker_name,
+            override.speaker_id,
         )
     label = seg.diarization_label
     state = states.get(label or "")
+    speaker_id = _named_speaker(state)
     return LineName(
         names.label(state, label),
         names.saved_as(state),
-        state.speaker_name if state is not None and _named_speaker(state) else None,
+        state.speaker_name if state is not None and speaker_id is not None else None,
+        speaker_id,
     )
 
 

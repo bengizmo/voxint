@@ -965,7 +965,13 @@ in every recording, empty when the line has no speaker. `speaker_name` is the
 on-screen name, which two voices from different recordings can share. On a split line, a hit or quote takes the name of the piece that holds it,
 as the transcript shows that piece; when the hit cannot be placed (the text was
 corrected after the split) and the pieces' voices differ, it lists each one,
-such as `Ada / Priya`.
+such as `Ada / Priya`. Each hit's `speaker_id` is the resolved (canonical) speaker, and the
+Explore speaker filter follows the same resolution in SQL: the line's
+whole-line ruling, else the label's effective ruling with undone rulings
+skipped, else a grounded voice match, with merged speakers included. A split
+line also matches when one of its pieces is ruled to the speaker; the page then
+keeps only hits in that speaker's piece, so the match count can include such a
+line once more than the page shows.
 
 | Voices that read the same | Shown |
 |---|---|

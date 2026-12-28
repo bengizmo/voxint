@@ -66,7 +66,9 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   name yet now shows its "Voice N" in results instead of no name. Saved quotes
   now show the voice's current name, so a rename made after you saved a quote
   shows on the board and in its CSV. Your speakers list and the Speakers page
-  keep the stored names.
+  keep the stored names. Filtering Explore by a speaker now finds the same lines that show
+  that speaker's name, including lines matched by voice, lines whose later
+  ruling was undone, and lines of a speaker merged into this one.
 - **New last column in the Explore and quote CSV files: `speaker_list_name`**
   (#880). `speaker_name` now matches the screen, so two different voices can
   both read Voice 2 there when each recording calls its own voice Voice 2.

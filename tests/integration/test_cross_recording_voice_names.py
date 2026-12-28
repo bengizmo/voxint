@@ -40,7 +40,7 @@ from voxint.adjudication.voice_names import (
 )
 from voxint.api.app import create_app
 from voxint.api.csrf import CSRF_QUOTE_SAVE, mint_csrf_token
-from voxint.api.explore_query import KWICFilters, kwic_offset, kwic_search
+from voxint.api.explore_query import KWICFilters, KWICRow, kwic_offset, kwic_search
 from voxint.config import Settings
 from voxint.db.models import (
     AdjudicationDecision,
@@ -54,6 +54,7 @@ from voxint.db.models import (
     SegmentReviewState,
     SegmentSplitBoundary,
     Speaker,
+    SpeakerAssignment,
     TranscriptSegment,
 )
 
@@ -313,6 +314,7 @@ def _reference_names(s: Session, pairs: list[LineRef]) -> dict[LineRef, LineName
                 names.override(override, seg),
                 names.override_saved_as(override),
                 override.speaker_name,
+                override.speaker_id,
             )
         else:
             state = states.get(seg.diarization_label or "")
@@ -321,6 +323,7 @@ def _reference_names(s: Session, pairs: list[LineRef]) -> dict[LineRef, LineName
                 names.label(state, seg.diarization_label),
                 names.saved_as(state),
                 state.speaker_name if named and state is not None else None,
+                state.speaker_id if named and state is not None else None,
             )
     return out
 
@@ -692,3 +695,73 @@ def test_a_quote_on_a_split_line_takes_its_pieces_speaker(
         "Priya Shah",
         "Priya Shah",
     )
+
+
+# ---- Explore speaker id and filter ------------------------------------------------
+
+
+def _filtered(s: Session, query: str, speaker: Speaker) -> list[KWICRow]:
+    return kwic_search(s, KWICFilters(query=query, speaker_id=speaker.id), limit=200).rows
+
+
+def test_the_speaker_filter_and_id_follow_the_resolved_voice(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """A revoked later ruling, a grounded voice match and a merge: each hit's
+    id and the speaker filter agree with the name the hit shows."""
+    with session_factory() as s:
+        run = _run(s)
+        ada = s.query(Speaker).filter_by(display_name="Ada Roster").one()
+        bo, cleo = Speaker(display_name="Bo Later"), Speaker(display_name="Cleo Match")
+        old, target = Speaker(display_name="Dee Old"), Speaker(display_name="Dee Target")
+        s.add_all([bo, cleo, old, target])
+        s.flush()
+        # SPEAKER_00: Ada, then Bo, and the Bo ruling undone.
+        later = record_decision(
+            s, pipeline_run_id=run, diarization_label="SPEAKER_00", decision=Decision.ASSIGN,
+            operator="seed", idempotency_key=str(uuid.uuid4()), speaker_id=bo.id,
+        )
+        record_decision(
+            s, pipeline_run_id=run, diarization_label="SPEAKER_00", decision=Decision.REVOKE,
+            operator="seed", idempotency_key=str(uuid.uuid4()), voids_decision_id=later.id,
+        )
+        # SPEAKER_01: ruled to a speaker since merged into Dee Target.
+        rule(s, run, old, Decision.ASSIGN, label="SPEAKER_01")
+        old.merged_into_id = target.id
+        old.merged_at = datetime.now(tz=UTC)
+        # SPEAKER_02: no ruling, a grounded voice match to Cleo.
+        s.add(
+            SpeakerAssignment(
+                pipeline_run_id=run, diarization_label="SPEAKER_02", speaker_id=cleo.id,
+                method="cosine", confidence=0.9, grounded=True,
+            )
+        )
+        s.commit()
+
+        found = kwic_search(s, KWICFilters("waterfront")).rows
+        rows = {r.right_context.split()[-1]: r for r in found}
+        assert {tail: (r.speaker_name, r.speaker_id) for tail, r in rows.items()} == {
+            "speaker_00": ("Ada Roster", ada.id),
+            "speaker_01": ("Dee Target", target.id),
+            "speaker_02": ("Cleo Match", cleo.id),
+        }
+        for speaker, tail in ((ada, "speaker_00"), (target, "speaker_01"), (old, "speaker_01"),
+                              (cleo, "speaker_02")):
+            hits = _filtered(s, "waterfront", speaker)
+            assert [r.right_context.split()[-1] for r in hits] == [tail], speaker.display_name
+        assert _filtered(s, "waterfront", bo) == []
+
+
+def test_the_speaker_filter_keeps_only_hits_in_that_speakers_piece(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as s:
+        run, line = _split_run(s)
+        priya = Speaker(display_name="Priya Shah")
+        s.add(priya)
+        s.flush()
+        _assign(s, run, line, priya, (3, 6))
+        s.commit()
+        (hit,) = _filtered(s, "harbour", priya)
+        assert (hit.segment_id, hit.speaker_name, hit.speaker_id) == (line, "Priya Shah", priya.id)
+        assert [r.segment_id for r in _filtered(s, "plan", priya)] == []

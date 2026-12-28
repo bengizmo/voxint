@@ -14,6 +14,7 @@ from sqlalchemy import Date as SQLDate
 from sqlalchemy import and_, case, cast, delete, func, or_, select, true
 from sqlalchemy.orm import Session, aliased
 
+from voxint.adjudication.resolver import active_label_ruling, newest_in_scope
 from voxint.adjudication.voice_names import LineRef, line_names
 from voxint.api.presentation import friendly_media_label, title_from_snapshot
 from voxint.api.term_stats import TermStat, compute_tfidf, source_hash
@@ -22,19 +23,22 @@ from voxint.db.models import (
     AdjudicationDecision,
     AnnotationTag,
     AnnotationTagLink,
+    AssignmentMethod,
     CorpusAnalysisArtifact,
     CorpusAnalysisArtifactKind,
     Decision,
+    DiarizationTurn,
     MediaFolder,
     MediaItem,
     MediaSourceMetadata,
     PipelineRun,
     RunStatus,
     SegmentReviewState,
-    Speaker,
+    SpeakerAssignment,
     TranscriptAnnotation,
     TranscriptSegment,
 )
+from voxint.speakers.roster import alias_ids, canonicalize, merge_map
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +91,8 @@ class KWICRow:
     # The resolved speaker's speakers-list name, the same in every recording,
     # or None when the line has no speaker (the CSV's speaker_list_name).
     speaker_list_name: str | None = None
+    # Every piece's speaker, for a split line whose hit cannot be placed.
+    piece_speakers: frozenset[uuid.UUID] = frozenset()
 
 
 @dataclass
@@ -261,9 +267,24 @@ def kwic_search(
     Each hit's voice is named as its recording names it (#880), resolved once
     per distinct recording on the page.
     """
-    result = _search(session, filters, limit=limit, offset=offset)
+    aliases = (
+        frozenset(alias_ids(session, filters.speaker_id))
+        if filters.speaker_id is not None
+        else frozenset()
+    )
+    result = _search(session, filters, limit=limit, offset=offset, aliases=aliases)
     _name_voices(session, result.rows)
+    if filters.speaker_id is not None:
+        # Only a split line can match in SQL yet name another voice here (its
+        # hit falls in a piece ruled to someone else); the count above still
+        # includes such a line.
+        wanted = canonicalize(filters.speaker_id, merge_map(session))
+        result.rows = [row for row in result.rows if _speaks(row, wanted)]
     return result
+
+
+def _speaks(row: KWICRow, speaker_id: uuid.UUID) -> bool:
+    return row.speaker_id == speaker_id or speaker_id in row.piece_speakers
 
 
 def kwic_offset(text: str, parts: tuple[str, str, str]) -> int | None:
@@ -296,6 +317,8 @@ def _name_voices(session: Session, rows: list[KWICRow]) -> None:
         row.speaker_name = shown.name
         row.speaker_saved_as = shown.saved_as
         row.speaker_list_name = shown.list_name
+        row.speaker_id = shown.speaker_id
+        row.piece_speakers = shown.piece_speakers
 
 
 def _search(
@@ -304,6 +327,7 @@ def _search(
     *,
     limit: int,
     offset: int,
+    aliases: frozenset[uuid.UUID],
 ) -> KWICResult:
     query_text = filters.query.strip()
     if not query_text:
@@ -314,7 +338,9 @@ def _search(
     nodes, ignored = _query_shape(session, query_text, words or [])
 
     if words is not None and nodes == 0:
-        return _phrase_search(session, filters, words, limit=limit, offset=offset)
+        return _phrase_search(
+            session, filters, words, limit=limit, offset=offset, aliases=aliases
+        )
     if nodes == 0:
         return KWICResult(query=filters.query, filters=filters)
 
@@ -327,11 +353,14 @@ def _search(
         require_phrase=require_phrase,
         limit=limit,
         offset=offset,
+        aliases=aliases,
     )
     # A single word that word search indexes and misses is a real miss (or a
     # typo); retrying it as a phrase would only scan the corpus for nothing.
     if result.total == 0 and words is not None and len(words) > 1:
-        return _phrase_search(session, filters, words, limit=limit, offset=offset)
+        return _phrase_search(
+            session, filters, words, limit=limit, offset=offset, aliases=aliases
+        )
     return result
 
 
@@ -352,11 +381,19 @@ def _effective_text() -> Any:
     )
 
 
-def _scoped_rows(filters: KWICFilters, *columns: Any) -> Any:
+def _scoped_rows(
+    filters: KWICFilters, *columns: Any, aliases: frozenset[uuid.UUID] = frozenset()
+) -> Any:
     """The concordance row select over lines in scope, before any match.
 
-    The ledger is append-only. Resolve the newest whole-segment ruling first;
-    an explicit inherit falls back to the newest label-level ruling.
+    The speaker filter follows the resolver (#880), through its SQL mirrors:
+    the newest whole-segment ruling first (an assign wins, an inherit falls
+    through); else the label's effective ruling, skipping REVOKEs and the
+    rulings they void (:func:`active_label_ruling`); else, with no ruling, a
+    grounded voice match. A label with no diarization turn has no state and
+    so no speaker. ``aliases`` is the filter speaker with every id merged into
+    it. A split line also matches when one of its pieces is ruled to the
+    speaker; :func:`kwic_search` then keeps only hits whose piece is.
     """
     segment_decision = (
         select(
@@ -384,7 +421,7 @@ def _scoped_rows(filters: KWICFilters, *columns: Any) -> Any:
         .where(
             AdjudicationDecision.pipeline_run_id == TranscriptSegment.pipeline_run_id,
             AdjudicationDecision.diarization_label == TranscriptSegment.diarization_label,
-            AdjudicationDecision.transcript_segment_id.is_(None),
+            active_label_ruling(AdjudicationDecision),
         )
         .order_by(
             AdjudicationDecision.created_at.desc(),
@@ -394,16 +431,42 @@ def _scoped_rows(filters: KWICFilters, *columns: Any) -> Any:
         .correlate(TranscriptSegment)
         .lateral("label_decision")
     )
-    effective_speaker_id = case(
+    grounded_match = (
+        select(SpeakerAssignment.speaker_id)
+        .where(
+            SpeakerAssignment.pipeline_run_id == TranscriptSegment.pipeline_run_id,
+            SpeakerAssignment.diarization_label == TranscriptSegment.diarization_label,
+            SpeakerAssignment.method == AssignmentMethod.COSINE.value,
+            SpeakerAssignment.grounded.is_(True),
+        )
+        .correlate(TranscriptSegment)
+        .limit(1)
+        .scalar_subquery()
+    )
+    has_turn = (
+        select(1)
+        .where(
+            DiarizationTurn.pipeline_run_id == TranscriptSegment.pipeline_run_id,
+            DiarizationTurn.label == TranscriptSegment.diarization_label,
+        )
+        .correlate(TranscriptSegment)
+        .exists()
+    )
+    label_speaker_id = case(
+        (~has_turn, None),
         (
-            segment_decision.c.decision == "assign",
-            segment_decision.c.speaker_id,
-        ),
-        (
-            segment_decision.c.decision == "inherit",
+            label_decision.c.decision.in_([Decision.ASSIGN.value, Decision.AUTO_ENROLL.value]),
             label_decision.c.speaker_id,
         ),
-        else_=label_decision.c.speaker_id,
+        (label_decision.c.decision.is_not(None), None),
+        else_=grounded_match,
+    )
+    effective_speaker_id = case(
+        (
+            segment_decision.c.decision == Decision.ASSIGN.value,
+            segment_decision.c.speaker_id,
+        ),
+        else_=label_speaker_id,
     )
     effective_date = func.coalesce(
         MediaSourceMetadata.upload_date,
@@ -414,8 +477,6 @@ def _scoped_rows(filters: KWICFilters, *columns: Any) -> Any:
         select(
             *columns,
             _effective_text().label("text"),
-            Speaker.display_name.label("speaker_name"),
-            Speaker.id.label("speaker_id"),
             PipelineRun.id.label("run_id"),
             PipelineRun.sidecar.label("sidecar"),
             MediaSourceMetadata.title.label("source_title"),
@@ -438,7 +499,6 @@ def _scoped_rows(filters: KWICFilters, *columns: Any) -> Any:
         )
         .outerjoin(segment_decision, true())
         .outerjoin(label_decision, true())
-        .outerjoin(Speaker, Speaker.id == effective_speaker_id)
         .where(
             PipelineRun.status == RunStatus.COMPLETED.value,
             PipelineRun.archived_at.is_(None),
@@ -451,7 +511,21 @@ def _scoped_rows(filters: KWICFilters, *columns: Any) -> Any:
             MediaFolder.id == MediaItem.media_folder_id,
         ).where(MediaFolder.project_id == filters.project_id)
     if filters.speaker_id is not None:
-        stmt = stmt.where(effective_speaker_id == filters.speaker_id)
+        ranged = aliased(AdjudicationDecision)
+        piece_ruled = (
+            select(1)
+            .where(
+                ranged.pipeline_run_id == TranscriptSegment.pipeline_run_id,
+                ranged.transcript_segment_id == TranscriptSegment.id,
+                ranged.start_word_index.is_not(None),
+                ranged.decision == Decision.ASSIGN.value,
+                ranged.speaker_id.in_(list(aliases)),
+                newest_in_scope(ranged),
+            )
+            .correlate(TranscriptSegment)
+            .exists()
+        )
+        stmt = stmt.where(or_(effective_speaker_id.in_(list(aliases)), piece_ruled))
     if filters.date_from is not None:
         stmt = stmt.where(effective_date >= filters.date_from)
     if filters.date_to is not None:
@@ -473,8 +547,9 @@ def _to_row(row: Any, phrase: re.Pattern[str] | None) -> KWICRow:
         left_context=left,
         hit=hit,
         right_context=right,
-        speaker_name=row.speaker_name,
-        speaker_id=row.speaker_id,
+        # Named, with the resolved speaker, by _name_voices.
+        speaker_name=None,
+        speaker_id=None,
         run_id=row.run_id,
         media_title=friendly_media_label(title, row.source_path),
         segment_id=row.segment_id,
@@ -493,6 +568,7 @@ def _word_search(
     require_phrase: bool,
     limit: int,
     offset: int,
+    aliases: frozenset[uuid.UUID],
 ) -> KWICResult:
     corrected_vector = search.ts_vector(SegmentReviewState.corrected_text)
     enhanced_vector = search.ts_vector(TranscriptSegment.enhanced_text)
@@ -522,6 +598,7 @@ def _word_search(
         filters,
         search.ts_headline(_effective_text(), tsquery, _HEADLINE_OPTIONS).label("headline"),
         relevance.label("relevance"),
+        aliases=aliases,
     ).where(matches)
     if require_phrase and words is not None:
         stmt = stmt.where(_effective_text().regexp_match(_pg_phrase_pattern(words), "i"))
@@ -548,10 +625,11 @@ def _phrase_search(
     *,
     limit: int,
     offset: int,
+    aliases: frozenset[uuid.UUID],
 ) -> KWICResult:
     """Lines containing the words in order, newest recording first, capped."""
     cap = PHRASE_SCAN_CAP
-    stmt = _scoped_rows(filters).where(
+    stmt = _scoped_rows(filters, aliases=aliases).where(
         _effective_text().regexp_match(_pg_phrase_pattern(words), "i")
     )
     counted = int(
