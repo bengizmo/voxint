@@ -1071,13 +1071,26 @@ export function MediaEditor({
   // screen-reader user (#872). Once the write settles, put focus back on the
   // cursor's line (the next one after an advance), unless the operator has
   // focused something else meanwhile.
-  const refocusIfLost = useCallback(() => {
-    requestAnimationFrame(() => {
+  //
+  // The check runs after React commits the write's result, not in a frame
+  // queued from the reply: that frame can run before the commit, while the
+  // control that was used (a clicked cut word, #893 browser lane) is still on
+  // the page, and focus then falls to <body> when the commit removes it. A
+  // detached element counts as lost too. The frame after the commit checks
+  // again, for a browser that moves focus off a removed control late.
+  const [refocusRequest, setRefocusRequest] = useState(0);
+  const refocusIfLost = useCallback(() => setRefocusRequest((n) => n + 1), []);
+  useEffect(() => {
+    if (refocusRequest === 0) return;
+    const refocus = () => {
       const active = document.activeElement;
-      if (active && active !== document.body) return;
+      if (active && active !== document.body && active.isConnected) return;
       playerRef.current?.focusCursorRow();
-    });
-  }, []);
+    };
+    refocus();
+    const frameId = requestAnimationFrame(refocus);
+    return () => cancelAnimationFrame(frameId);
+  }, [refocusRequest]);
 
   const postJson = useCallback(
     (

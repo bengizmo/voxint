@@ -738,3 +738,38 @@ it("drops the split note once the marks leave one voice in the downloads (#872)"
   await screen.findByRole("button", { name: "hello." });
   await waitFor(() => expect(notes().length).toBeGreaterThan(0));
 });
+
+// #893 browser lane: a mouse cut sometimes left focus on <body>. The frame
+// queued from the split's reply can run before React commits the pieces,
+// while the clicked cut word is still on the page, so the check saw a
+// focused button and gave up; the commit then removed it. Running that frame
+// at once models the race deterministically.
+it("puts focus on the line after a mouse cut, even when the frame beats the commit", async () => {
+  const pieces: Segment[] = [
+    { ...segments[0], text: "😀", wordStart: 0, wordEnd: 1, splitRevision: "rev-1" },
+    { ...segments[0], start: 0.3, text: "um hello.", reviewTarget: false, wordStart: 1, wordEnd: 3, splitRevision: "rev-1" },
+    segments[1],
+  ];
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (url, init) => url.endsWith("/split")
+    ? response({ segments: pieces, progress: { verified: 0, total: 2 } })
+    : base(url, init));
+  setup();
+  fireEvent.click(await screen.findByRole("button", { name: /^Split/ }));
+  const cut = await screen.findByRole("button", { name: "um" });
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    callback(performance.now());
+    return 0;
+  });
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+  fireEvent.pointerDown(cut);
+  cut.focus();
+  fireEvent.click(cut);
+  await waitFor(() => expect(writes().some(([url]) => String(url).endsWith("/split"))).toBe(true));
+  await waitFor(() => expect(cut.isConnected).toBe(false));
+  await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+  const line = document.activeElement as HTMLElement;
+  expect(line.getAttribute("data-seg-index")).toBe("0");
+  expect(line.textContent).toContain("😀");
+});
