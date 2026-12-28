@@ -743,7 +743,7 @@
         var hasPending = queue.some(function (e) { return e.status === 'pending' || e.status === 'failed'; });
         if (!hasPending) window.removeEventListener('beforeunload', beforeUnload);
         summaryBase = (queued - waiting) + ' of ' + batch.length + ' sent for transcription' +
-          (waiting ? ', ' + waiting + ' waiting for the worker' : '') +
+          (waiting ? ', ' + waiting + ' saved to start later' : '') +
           (failed ? ' (' + failed + ' failed)' : '') +
           (forbidden ? '. Uploads stopped: authorization failed. Reload before retrying.' :
             stopping ? '. Stopped; remaining files are pending.' : '.');
