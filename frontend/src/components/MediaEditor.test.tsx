@@ -1939,6 +1939,37 @@ describe("split lines (#833)", () => {
     expect(screen.getByRole("button", { name: "Join back into one line" })).toBeTruthy();
   });
 
+  it("keeps the cursor on its line and says the line was split again (#880 L5)", async () => {
+    const bobPiece = { ...pieces[1], speaker: "Bob", wordRangeSpeakerId: "bob" };
+    renderSplit([pieces[0], bobPiece, segments[1]]);
+    const expiresAt = new Date(Date.now() + 300_000).toISOString();
+    respond({
+      segments: joined, progress: { verified: 0, total: 2 }, labels: defaultLabelStates,
+      joined: true,
+      undo: {
+        kind: "join", segmentId: "seg-0", joinKey: "join:rev-1", revision: "jrev-1",
+        restoreVerified: false, expiresAt,
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Join back into one line" }));
+    await screen.findByText(/Joined the line/);
+    // The cursor sits on the line after the joined one.
+    await waitFor(() => expect(editBox().value).toBe("Hello there big world"));
+    act(() => { player.onSegmentSelect?.(1); });
+    await waitFor(() => expect(player.cursorIndex).toBe(1));
+    respond({
+      segments: [pieces[0], bobPiece, segments[1]], progress: { verified: 0, total: 2 },
+      labels: defaultLabelStates,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+    // Still on that line, now one further down past the restored pieces.
+    await waitFor(() => expect(player.cursorIndex).toBe(2));
+    const status = () => Array.from(document.querySelectorAll(".visually-hidden[role=status]"))
+      .map((el) => el.textContent).join("");
+    await waitFor(() => expect(status()).toBe("Split again."));
+  });
+
   it("offers no undo of the join that undid a split", async () => {
     renderSplit(segments);
     const expiresAt = new Date(Date.now() + 300_000).toISOString();

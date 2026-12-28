@@ -2841,6 +2841,30 @@ export function MediaEditor({
           onClaimLost={onAnnotationClaimLost}
           onUndone={(data) => {
             setUndoInfo(null);
+            if (undoInfo.kind === "join") {
+              // The line is split again (#880): keep the cursor on the line it
+              // was on. The joined line itself maps to its first piece, and a
+              // line after it moves down past the restored pieces.
+              const cur = current;
+              const index = cur == null
+                ? -1
+                : cur.sourceSegmentId === undoInfo.segmentId
+                  ? lineIndex(data.segments, undoInfo.segmentId)
+                  : data.segments.findIndex(
+                    (seg) => seg.sourceSegmentId === cur.sourceSegmentId
+                      && seg.wordStart === cur.wordStart,
+                  );
+              const status = "Split again.";
+              setAssignStatus(null);
+              const after = index >= 0 ? data.segments[index] : undefined;
+              const lineChanges = after !== undefined && after.text !== cur?.text;
+              // Same hand-over as joinLine: the line-change reset consumes it.
+              if (lineChanges) lineStatusRef.current = status;
+              onLabelsChanged(data);
+              if (index >= 0) setCursor(index);
+              if (!lineChanges) setAssignStatus(status);
+              return;
+            }
             if (undoInfo.kind !== "split") {
               // A rename's undo says what it did to summaries and topic lists.
               // A merge's notice already carries that note: say it once.
