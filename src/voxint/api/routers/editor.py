@@ -108,6 +108,7 @@ from voxint.speakers.voice_sample import (
     voice_sample_availability,
     voice_sample_candidates,
 )
+from voxint.tutorial.seed import TUTORIAL_SOURCE_PATH
 from voxint.tutorial.steps import TutorialPage
 
 router = APIRouter(dependencies=[Depends(require_onboarded)])
@@ -206,6 +207,9 @@ def media_detail_page(
                 "request": request,
                 "media_label": media_label,
                 "gone": gone,
+                # The bundled tour's recording says what restoring it gives back.
+                "tutorial_media": media_row is not None
+                and media_row.source_path == TUTORIAL_SOURCE_PATH,
                 "active_nav": "media",
             },
             status_code=410 if gone == "purged" else 200,

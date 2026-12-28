@@ -25,6 +25,7 @@ from voxint.db.models import (
     AdjudicationDecision,
     CorpusAnalysisArtifact,
     CorpusAnalysisArtifactKind,
+    MediaItem,
     PipelineRun,
     SegmentReviewState,
     Speaker,
@@ -45,8 +46,12 @@ def _advisory_lock_key() -> int:
 def _canonical_runs(session: Session) -> list[tuple[uuid.UUID, uuid.UUID, datetime]]:
     """The runs behind the profile numbers: every live recording's current run
     (:func:`voxint.speakers.aggregate.canonical_runs`), so insights and the
-    profile's file count never read different recordings."""
-    return canonical_runs(session)
+    profile's file count never read different recordings. A recording in the
+    trash is left out (#901): its text never shows, even as distinctive terms."""
+    trashed = set(
+        session.scalars(select(MediaItem.id).where(MediaItem.trashed_at.is_not(None)))
+    )
+    return [run for run in canonical_runs(session) if run[1] not in trashed]
 
 
 def _insights_fingerprint(

@@ -15,12 +15,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from voxint.adjudication.resolver import LabelState
+from voxint.adjudication.review_scope import media_shown
 from voxint.adjudication.voice_names import (
     auto_created_decisions,
     placeholder_name,
     unnamed_placeholder_ids,
 )
-from voxint.db.models import AdjudicationDecision, PipelineRun
+from voxint.db.models import AdjudicationDecision, MediaItem, PipelineRun
 from voxint.export.service import recording_name
 
 
@@ -45,7 +46,19 @@ def unnamed_suggestion_sources(
     created = session.execute(
         auto_created_decisions()
         .add_columns(AdjudicationDecision.pipeline_run_id)
-        .where(AdjudicationDecision.speaker_id.in_(list(unnamed)))
+        .where(
+            AdjudicationDecision.speaker_id.in_(list(unnamed)),
+            # Never name a recording in the trash or permanently deleted
+            # (#901): the next creating run that is shown names it instead.
+            select(1)
+            .select_from(PipelineRun)
+            .join(MediaItem, MediaItem.id == PipelineRun.media_item_id)
+            .where(
+                PipelineRun.id == AdjudicationDecision.pipeline_run_id,
+                media_shown(MediaItem),
+            )
+            .exists(),
+        )
         .order_by(AdjudicationDecision.created_at, AdjudicationDecision.id)
     ).all()
     first_run: dict[uuid.UUID, uuid.UUID] = {}

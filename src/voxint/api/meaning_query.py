@@ -44,7 +44,7 @@ from markupsafe import Markup, escape
 from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from voxint.adjudication.review_scope import media_shown
+from voxint.adjudication.review_scope import media_shown, newer_completed_run_exists
 from voxint.api.presentation import title_from_snapshot
 from voxint.app_settings import (
     get_app_settings,
@@ -299,6 +299,8 @@ def with_run_joins(stmt: Select[Any]) -> Select[Any]:
             SegmentEmbedding.embedding_space == EMBEDDING_SPACE,
             PipelineRun.archived_at.is_(None),
             media_shown(MediaItem),
+            # Each recording's current run only, as in word search (#901).
+            ~newer_completed_run_exists(PipelineRun),
         )
     )
 

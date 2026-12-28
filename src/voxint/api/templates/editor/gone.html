@@ -8,8 +8,13 @@
 <section class="card" id="media-gone" data-gone="{{ gone }}">
 {% if gone == "trash" %}
   <h1>This recording is in the trash</h1>
+  {% if tutorial_media %}
+  <p>This is the guided tour's recording. The tour cannot run while it is in
+  the trash. Restore it from the trash to take the tour.</p>
+  {% else %}
   <p>Its transcript and runs are hidden while it is in the trash. Restore it
   from the trash to see and edit them again.</p>
+  {% endif %}
   <p><a href="/media?trashed=1">Go to the trash</a></p>
 {% else %}
   <h1>This recording was permanently deleted</h1>

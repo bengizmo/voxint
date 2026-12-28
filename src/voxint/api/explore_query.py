@@ -15,7 +15,12 @@ from sqlalchemy import and_, case, cast, delete, func, or_, select, true
 from sqlalchemy.orm import Session, aliased
 
 from voxint.adjudication.resolver import active_label_ruling, newest_in_scope
-from voxint.adjudication.review_scope import is_current_run, media_shown, run_media_shown
+from voxint.adjudication.review_scope import (
+    is_current_run,
+    media_shown,
+    newer_completed_run_exists,
+    run_media_shown,
+)
 from voxint.adjudication.voice_names import LineRef, line_names
 from voxint.api.presentation import friendly_media_label, title_from_snapshot
 from voxint.api.term_stats import TermStat, compute_tfidf, source_hash
@@ -797,6 +802,9 @@ def tag_stats(session: Session, project_id: uuid.UUID | None = None) -> list[Tag
             TranscriptAnnotation.deleted_at.is_(None),
             PipelineRun.archived_at.is_(None),
             run_media_shown(PipelineRun),
+            # A recording's older runs are not counted (#901 item 5); a run
+            # still under review counts until a newer one completes.
+            ~newer_completed_run_exists(PipelineRun),
         )
         .group_by(AnnotationTag.id, AnnotationTag.name, AnnotationTag.color)
         .order_by(func.count(AnnotationTagLink.annotation_id).desc(), AnnotationTag.name.asc())
