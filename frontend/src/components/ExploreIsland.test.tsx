@@ -103,3 +103,28 @@ it("uses the singular for one in a stat tile (#880)", () => {
   expect(screen.getByText("speaker")).toBeTruthy();
   expect(screen.queryByText("recordings")).toBeNull();
 });
+
+it("names an auto-saved voice as its recording does, with the saved name as secondary text (#880)", () => {
+  const row = {
+    ...props.rows[0], speaker_name: "Voice 6", speaker_saved_as: "Voice 1",
+  };
+  render(<ExploreIsland {...props} rows={[row]} />);
+  const chip = screen.getByTestId("kwic-speaker");
+  expect(chip.textContent).toBe("Voice 6");
+  expect(chip.getAttribute("title")).toBe(
+    "Saved in your speakers list as \u201cVoice 1\u201d",
+  );
+  const note = screen.getByTestId("kwic-speaker-saved-as");
+  expect(note.textContent).toBe("saved as \u201cVoice 1\u201d");
+  // A tooltip on a wide screen, visible text on a phone card.
+  expect(note.className).toContain("sr-only");
+  expect(note.className).toContain("max-[600px]:not-sr-only");
+});
+
+it("shows a named voice with no saved-as note (#880)", () => {
+  render(<ExploreIsland {...props} rows={[{ ...props.rows[0], speaker_saved_as: null }]} />);
+  const chip = screen.getByTestId("kwic-speaker");
+  expect(chip.textContent).toBe("Ada");
+  expect(chip.hasAttribute("title")).toBe(false);
+  expect(screen.queryByTestId("kwic-speaker-saved-as")).toBeNull();
+});

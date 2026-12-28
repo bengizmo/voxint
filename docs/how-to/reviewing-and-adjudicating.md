@@ -348,8 +348,19 @@ recording was linked to the voice, Voxint says so and shows the new list
 instead of renaming. Check it and confirm again.
 
 The new name shows in the linked transcripts and in exports made from now on.
-Activity notes and saved quotes keep the old name, because they record what was
-shown at the time.
+Explore search results, saved quotes and their CSV files show it too, because
+they name each voice the way its recording does now. Activity notes keep the
+old name, because they record what was shown at the time.
+
+In Explore and on the quote board, an auto-saved voice reads the way its
+recording numbers it, such as **Voice 6**. Its speakers-list name follows as
+**saved as "Voice 1"**: in Explore it shows when you hover the name, and as
+text on a phone. In the CSV files, `speaker_name` is the name on screen
+and the last column, `speaker_list_name`, is the name in your speakers list
+("Voice 1"). One saved voice has the same name there in every recording, so
+sorting or filtering on `speaker_list_name` usually groups a voice across
+recordings. Check names that two people share, and lines that read two
+voices, such as "Ada / Priya", where a search hit falls across a split line.
 
 Renaming someone who already has a real name, from a line's speaker menu, needs
 no check: it is an ordinary rename, with the same undo.

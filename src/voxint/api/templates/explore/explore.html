@@ -223,7 +223,7 @@
             <td class="kwic-hit"><mark>{{ row.hit }}</mark></td>
             <td class="kwic-right">{{ row.right_context }}</td>
             <td class="kwic-meta">
-              {% if row.speaker_name %}<span class="speaker-chip">{{ row.speaker_name }}</span>{% endif %}
+              {% if row.speaker_name %}<span class="speaker-chip"{% if row.speaker_saved_as %} title="Saved in your speakers list as &ldquo;{{ row.speaker_saved_as }}&rdquo;"{% endif %}>{{ row.speaker_name }}</span>{% endif %}
               <a href="/runs/{{ row.run_id }}/transcript?t={{ row.start_seconds }}">{{ row.media_title }} · {{ format_duration(row.start_seconds) }}</a>
               {% if row.suspect %}<span class="chip chip-warn">Suspect</span>{% endif %}
               {% if row.confidence is not none and row.confidence < 0.7 %}<span class="chip chip-neutral">Low confidence</span>{% endif %}

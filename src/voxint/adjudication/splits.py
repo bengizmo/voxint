@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import math
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any
@@ -278,6 +279,28 @@ def boundaries_for_run(
             SegmentSplitBoundary.word_index,
         )
         .where(SegmentSplitBoundary.pipeline_run_id == run_id, ACTIVE_CUT)
+        .order_by(SegmentSplitBoundary.parent_segment_id, SegmentSplitBoundary.word_index)
+    ).all()
+    grouped: dict[uuid.UUID, list[int]] = {}
+    for parent_id, word_index in rows:
+        grouped.setdefault(parent_id, []).append(word_index)
+    return grouped
+
+
+def boundaries_for_runs(
+    session: Session, run_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, list[int]]:
+    """:func:`boundaries_for_run` for many runs in one query. Keyed by parent
+    segment id, which is unique across runs."""
+    ids = list(run_ids)
+    if not ids:
+        return {}
+    rows = session.execute(
+        select(
+            SegmentSplitBoundary.parent_segment_id,
+            SegmentSplitBoundary.word_index,
+        )
+        .where(SegmentSplitBoundary.pipeline_run_id.in_(ids), ACTIVE_CUT)
         .order_by(SegmentSplitBoundary.parent_segment_id, SegmentSplitBoundary.word_index)
     ).all()
     grouped: dict[uuid.UUID, list[int]] = {}

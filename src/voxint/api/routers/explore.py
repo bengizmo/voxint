@@ -71,6 +71,7 @@ def _row_to_dict(row: KWICRow) -> dict[str, Any]:
         "hit": row.hit,
         "right_context": row.right_context,
         "speaker_name": row.speaker_name,
+        "speaker_saved_as": row.speaker_saved_as,
         "speaker_id": str(row.speaker_id) if row.speaker_id else None,
         "run_id": str(row.run_id),
         "media_title": row.media_title,
@@ -236,6 +237,7 @@ def explore_csv(
             "start_seconds",
             "confidence",
             "suspect",
+            "speaker_list_name",
         )
     )
     for row in results.rows:
@@ -250,6 +252,7 @@ def explore_csv(
                 row.start_seconds,
                 "" if row.confidence is None else f"{row.confidence:.3f}",
                 row.suspect,
+                _csv_safe(row.speaker_list_name or ""),
             )
         )
     headers = {"Content-Disposition": 'attachment; filename="voxint-explore.csv"'}

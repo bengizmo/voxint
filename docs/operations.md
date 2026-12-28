@@ -943,8 +943,9 @@ piped export are byte-identical.
 
 **Voice names that clash (#846).** Every reader of a run's speaker names (the
 transcript, the editor and its JSON, every export format except `rttm`, the run
-assets' source and hash, the search index, `/api/v1` and `voxint speakers
-name`) goes through one function, `voxint.adjudication.voice_names`. When two
+assets' source and hash, the search index, `/api/v1`, `voxint speakers
+name`, Explore search results and their CSV, and saved quotes and their CSV)
+goes through one function, `voxint.adjudication.voice_names`. When two
 voices in one run would read the same, compared with `str.casefold`, it adds a
 qualifier to the roster side. Before that, an unnamed auto-saved placeholder
 that a label of the run resolves to shows that recording's own `Voice N`, not
@@ -953,6 +954,32 @@ auto-enroll ruling is on, else the lowest-numbered one. The label payloads carry
 its stored name as `savedAsName`, the naming plan carries the shown name as
 `shownName`, and once a person renames it, it shows its name. A placeholder
 that only a per-line override names keeps its stored name and the rule below.
+Readers that list lines from many runs (Explore, the quote board, both CSV
+files) call `line_names`, which loads every input for all of a page's runs at
+once (a fixed number of queries however many recordings the page hits), and
+carry the stored name as `speaker_saved_as`. A saved quote's `speaker_name` column keeps
+what the result showed when it was saved; the board and its CSV show the line's
+current name instead, so renames show there. Both CSV files end with a
+`speaker_list_name` column: the resolved speaker's speakers-list name
+(`Speaker.display_name`), empty when the line has no speaker. One saved voice
+has the same value in every recording, but it is not a key: display names are
+not unique, and a split-line hit that covers several voices joins their names
+(`Ada / Priya`). `speaker_name` is the on-screen name, which two voices from
+different recordings can share. On a split line, a hit or quote takes the name
+of the piece that holds it, as the transcript shows that piece. A hit that
+crosses pieces with different voices lists each one, such as `Ada / Priya`, and
+so does a hit that cannot be placed (the text was corrected after the split)
+on a line whose pieces' voices differ. Each hit's `speaker_id` is the resolved (canonical) speaker, and the
+Explore speaker filter follows the same resolution in SQL: the line's
+whole-line ruling, else the label's effective ruling with undone rulings
+skipped, else a grounded voice match, with merged speakers included. A split
+line also matches when one of its pieces is ruled to the speaker; the page then
+keeps only hits in that speaker's piece. The same happens for a line whose
+newest piece ruling is left over from a split that was since joined: the SQL
+still matches it, but the line now reads as one voice, so the hit is dropped.
+Either way the post-filter runs after the page's limit and offset, so the
+match count and the pager can include such lines, and a filtered page can
+hold fewer hits than the page size, or none.
 
 | Voices that read the same | Shown |
 |---|---|

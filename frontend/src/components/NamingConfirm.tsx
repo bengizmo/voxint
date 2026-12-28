@@ -90,7 +90,7 @@ export function NamingConfirm({
           </p>
         ))}
         <p className="text-sm muted">
-          Activity notes and saved quotes keep the old name: they record what was shown at the time.
+          Activity notes keep the old name: they record what was shown at the time. Saved quotes show the new name.
         </p>
         <div className="card-actions">
           <button ref={confirmRef} type="button" onClick={() => onAnswer(true)}>
