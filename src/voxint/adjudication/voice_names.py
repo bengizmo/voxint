@@ -10,8 +10,9 @@ from its label number while another label resolves to a roster speaker a person
 named "Voice 7", or a per-line override names an auto-saved "Voice 7" from a
 different recording. :class:`VoiceNames` holds the run's qualifiers and the
 placeholders it shows by their own labels (below), and every reader (the transcript, the editor and
-its islands, every export, the run assets, the search index, the API and
-``voxint speakers list``) names voices through it, so they all show the same
+its islands, every export, the run assets, the search index, the API,
+``voxint speakers list``, Explore results and saved quotes) names voices
+through it, so they all show the same
 string.
 
 The rule, comparing names with ``str.casefold`` as the CLI does:
@@ -184,6 +185,14 @@ class VoiceNames:
             return humanize_label(self.placeholder_labels[override.speaker_id])
         qualifier = self.qualifiers.get(override.speaker_id) if override.speaker_name else None
         return _qualified(segment_speaker(override, seg), qualifier)
+
+    def override_saved_as(self, override: SegmentOverride) -> str | None:
+        """The speakers-list name of the unnamed placeholder a per-line
+        override shows by this recording's "Voice N", or None when it shows
+        that name itself."""
+        if override.speaker_name and override.speaker_id in self.placeholder_labels:
+            return override.speaker_name
+        return None
 
 
 def build_voice_names(
@@ -421,13 +430,15 @@ def run_voice_names(
     run_id: uuid.UUID,
     *,
     states: Iterable[LabelState] | Mapping[str, LabelState] | None = None,
+    overrides: Mapping[uuid.UUID, SegmentOverride] | None = None,
 ) -> VoiceNames:
     """A recording's qualifiers, for a reader that does not walk the transcript.
 
     ``states`` reuses the caller's label resolution, so a card's name matches
-    the card's own ruling. The walk (:func:`walk_attributions`) builds the same
-    object from what it already loaded; this loads the overrides, the split
-    lines and the lines' labels in four bulk queries.
+    the card's own ruling, and ``overrides`` the caller's
+    :func:`segment_states`. The walk (:func:`walk_attributions`) builds the
+    same object from what it already loaded; this loads the overrides, the
+    split lines and the lines' labels in four bulk queries.
     """
     if states is None:
         rows: Iterable[LabelState] = label_states(session, run_id)
@@ -435,7 +446,8 @@ def run_voice_names(
         rows = states.values()
     else:
         rows = states
-    overrides = segment_states(session, run_id)
+    if overrides is None:
+        overrides = segment_states(session, run_id)
     range_overrides = word_range_states(session, run_id)
     boundaries = boundaries_for_run(session, run_id)
     split_lines = (
@@ -458,6 +470,61 @@ def run_voice_names(
         labels,
         run_id=run_id,
     )
+
+
+@dataclass(frozen=True)
+class LineName:
+    """The name one line's voice shows in its recording, and, for an unnamed
+    auto-saved voice shown by this recording's "Voice N", its speakers-list
+    name (#880)."""
+
+    name: str
+    saved_as: str | None = None
+
+
+def line_names(
+    session: Session, lines: Iterable[tuple[uuid.UUID, uuid.UUID]]
+) -> dict[uuid.UUID, LineName]:
+    """Each line's shown name, for readers that list lines from many
+    recordings (Explore results, saved quotes, their CSV files).
+
+    ``lines`` are ``(run_id, segment_id)`` pairs; the result is keyed by
+    segment id. A line reads as its recording names it (a per-line override
+    first, else its label), through the same :class:`VoiceNames` the
+    recording's own pages use. The work is per recording, not per line: one
+    query loads the lines' labels, then each distinct run resolves its labels,
+    overrides and names once. A word-range override is not consulted: these
+    readers list whole lines, as the search that found them does.
+    """
+    by_run: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for run_id, segment_id in lines:
+        by_run.setdefault(run_id, set()).add(segment_id)
+    if not by_run:
+        return {}
+    wanted = {segment_id for ids in by_run.values() for segment_id in ids}
+    segments = session.scalars(
+        select(TranscriptSegment).where(TranscriptSegment.id.in_(list(wanted)))
+    ).all()
+    by_id = {seg.id: seg for seg in segments}
+    out: dict[uuid.UUID, LineName] = {}
+    for run_id, segment_ids in by_run.items():
+        states = {state.label: state for state in label_states(session, run_id)}
+        overrides = segment_states(session, run_id)
+        names = run_voice_names(session, run_id, states=states, overrides=overrides)
+        for segment_id in segment_ids:
+            seg = by_id.get(segment_id)
+            if seg is None or seg.pipeline_run_id != run_id:
+                continue
+            override = overrides.get(segment_id)
+            if override is not None:
+                out[segment_id] = LineName(
+                    names.override(override, seg), names.override_saved_as(override)
+                )
+                continue
+            label = seg.diarization_label
+            state = states.get(label or "")
+            out[segment_id] = LineName(names.label(state, label), names.saved_as(state))
+    return out
 
 
 # ---- Placeholders --------------------------------------------------------------

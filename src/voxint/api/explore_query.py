@@ -14,6 +14,7 @@ from sqlalchemy import Date as SQLDate
 from sqlalchemy import and_, case, cast, delete, func, or_, select, true
 from sqlalchemy.orm import Session, aliased
 
+from voxint.adjudication.voice_names import line_names
 from voxint.api.presentation import friendly_media_label, title_from_snapshot
 from voxint.api.term_stats import TermStat, compute_tfidf, source_hash
 from voxint.db import search
@@ -69,6 +70,9 @@ class KWICRow:
     left_context: str
     hit: str
     right_context: str
+    # The voice's name as its recording shows it (#880): the transcript's
+    # rule, through VoiceNames, so an auto-saved voice reads "Voice 6" here
+    # as it does in the recording, not its speakers-list "Voice 1".
     speaker_name: str | None
     speaker_id: uuid.UUID | None
     run_id: uuid.UUID
@@ -77,6 +81,9 @@ class KWICRow:
     start_seconds: float
     confidence: float | None
     suspect: bool
+    # The speakers-list name of an unnamed auto-saved voice shown by its
+    # recording's own number, else None.
+    speaker_saved_as: str | None = None
 
 
 @dataclass
@@ -247,7 +254,31 @@ def kwic_search(
 
     The exact-phrase-only path scans the lines in scope with a regular
     expression (no index serves it), so it stops at :data:`PHRASE_SCAN_CAP`.
+
+    Each hit's voice is named as its recording names it (#880), resolved once
+    per distinct recording on the page.
     """
+    result = _search(session, filters, limit=limit, offset=offset)
+    _name_voices(session, result.rows)
+    return result
+
+
+def _name_voices(session: Session, rows: list[KWICRow]) -> None:
+    """Replace each row's speaker name with its recording's shown name."""
+    names = line_names(session, ((row.run_id, row.segment_id) for row in rows))
+    for row in rows:
+        shown = names[row.segment_id]
+        row.speaker_name = shown.name
+        row.speaker_saved_as = shown.saved_as
+
+
+def _search(
+    session: Session,
+    filters: KWICFilters,
+    *,
+    limit: int,
+    offset: int,
+) -> KWICResult:
     query_text = filters.query.strip()
     if not query_text:
         return KWICResult(query=filters.query, filters=filters)

@@ -943,8 +943,9 @@ piped export are byte-identical.
 
 **Voice names that clash (#846).** Every reader of a run's speaker names (the
 transcript, the editor and its JSON, every export format except `rttm`, the run
-assets' source and hash, the search index, `/api/v1` and `voxint speakers
-name`) goes through one function, `voxint.adjudication.voice_names`. When two
+assets' source and hash, the search index, `/api/v1`, `voxint speakers
+name`, Explore search results and their CSV, and saved quotes and their CSV)
+goes through one function, `voxint.adjudication.voice_names`. When two
 voices in one run would read the same, compared with `str.casefold`, it adds a
 qualifier to the roster side. Before that, an unnamed auto-saved placeholder
 that a label of the run resolves to shows that recording's own `Voice N`, not
@@ -953,6 +954,11 @@ auto-enroll ruling is on, else the lowest-numbered one. The label payloads carry
 its stored name as `savedAsName`, the naming plan carries the shown name as
 `shownName`, and once a person renames it, it shows its name. A placeholder
 that only a per-line override names keeps its stored name and the rule below.
+Readers that list lines from many runs (Explore, the quote board, both CSV
+files) call `line_names`, which resolves each distinct run once, and carry the
+stored name as `speaker_saved_as`. A saved quote's `speaker_name` column keeps
+what the result showed when it was saved; the board and its CSV show the line's
+current name instead, so renames show there. The CSV columns are unchanged.
 
 | Voices that read the same | Shown |
 |---|---|

@@ -57,7 +57,7 @@ from voxint.api.routers.deps import (
     templates,
 )
 from voxint.api.routers.quotes import quote_to_dict
-from voxint.api.saved_quotes import list_quotes
+from voxint.api.saved_quotes import list_quotes, quote_voice_names
 from voxint.api.setup_wizard import SetupValidationError, normalize_vocabulary
 from voxint.api.temporal_trends import get_temporal_trends
 from voxint.db.models import LearnedCorrection, MediaFolder, Project
@@ -251,8 +251,9 @@ def _quote_board_props(
     detail: Any,
 ) -> dict[str, Any]:
     quotes, total = list_quotes(session, detail.id, limit=200)
+    names = quote_voice_names(session, quotes)
     return {
-        "quotes": [quote_to_dict(q) for q in quotes],
+        "quotes": [quote_to_dict(q, names[q.segment_id]) for q in quotes],
         "total": total,
         "projectId": str(detail.id),
         "projectName": detail.name,

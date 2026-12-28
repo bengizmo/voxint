@@ -57,6 +57,16 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   out of date until you make them again. Search results keep the old name
   until the search index is rebuilt: run `voxint embed backfill`, which
   re-indexes only the recordings whose text changed.
+- **Search results and saved quotes name a voice the way its recording does**
+  (#880). An Explore result, a saved quote and both of their CSV files used to
+  show an auto-saved voice by its speakers-list name, so a result could say
+  Voice 1 while the recording it opened called the same voice Voice 6. They now
+  say Voice 6, and add that it is saved as "Voice 1": in Explore when you hover
+  the name (as text on a phone), on the quote board beside it. A voice with no
+  name yet now shows its "Voice N" in results instead of no name. Saved quotes
+  now show the voice's current name, so a rename made after you saved a quote
+  shows on the board and in its CSV. The CSV columns are unchanged. Your
+  speakers list and the Speakers page keep the stored names.
 - **Subtitle files now come out in shorter captions** (#872). `.srt` and
   `.vtt` used to give each transcript line one caption, which could run 17
   seconds and 230 characters on a single line. Each line is now cut at the

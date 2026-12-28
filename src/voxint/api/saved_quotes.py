@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from voxint.adjudication.voice_names import LineName, line_names
 from voxint.db.models import (
     MediaFolder,
     MediaItem,
@@ -139,6 +140,22 @@ def list_quotes(
     return rows, total
 
 
+def quote_voice_names(
+    session: Session, quotes: list[SavedQuote]
+) -> dict[uuid.UUID, LineName]:
+    """Each quote's voice as its recording names it now, keyed by segment id.
+
+    ``SavedQuote.speaker_name`` is the name the search result showed when the
+    quote was saved. The quote board and its CSV do not show it: they name the
+    quoted line's voice the way the recording does today, so a rename, a
+    reassignment or an auto-saved voice's own number (#880) reads the same as
+    the transcript the quote opens. The line always exists (a quote is deleted
+    with its segment), so there is always a current name. Batched: one pass
+    per distinct recording, not per quote.
+    """
+    return line_names(session, ((q.run_id, q.segment_id) for q in quotes))
+
+
 def delete_quote(session: Session, quote_id: uuid.UUID) -> bool:
     """Hard-delete a saved quote. Returns True if the row existed."""
     quote = session.get(SavedQuote, quote_id)
@@ -178,10 +195,12 @@ def export_quotes_csv(
     """Export saved quotes for a project as CSV.
 
     Returns (csv_content, filename). Capped at 10,000 rows with a
-    truncation notice when the project has more.
+    truncation notice when the project has more. ``speaker_name`` is the name
+    the quote board shows (:func:`quote_voice_names`).
     """
     cap = 10_000
     quotes, total = list_quotes(session, project_id, limit=cap)
+    names = quote_voice_names(session, quotes)
     output = io.StringIO(newline="")
     writer = csv.writer(output)
     writer.writerow((
@@ -201,7 +220,7 @@ def export_quotes_csv(
             _csv_safe(q.left_context),
             _csv_safe(q.hit),
             _csv_safe(q.right_context),
-            _csv_safe(q.speaker_name or ""),
+            _csv_safe(names[q.segment_id].name),
             _csv_safe(q.media_title),
             q.start_seconds,
             _csv_safe(q.note or ""),
