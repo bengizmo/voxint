@@ -886,6 +886,14 @@
     true
   ],
   [
+    "/review/{run_id}/undo/join",
+    [
+      "POST"
+    ],
+    "onboarding",
+    true
+  ],
+  [
     "/review/{run_id}/undo/merge",
     [
       "POST"

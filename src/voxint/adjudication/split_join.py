@@ -27,29 +27,61 @@ Verification: joining keeps the line's verified mark when every piece followed
 the line's speaker (the joined line then reads and sounds exactly as verified).
 When a reset changed any word's speaker, the mark is cleared, so "verified"
 never sits on a speaker it was not given for.
+
+Undoing a join (issue #880) works within the ordinary undo window, counted from
+the join's ``joined_at``. The tombstone is write-once, so the undo writes a NEW
+cut at each joined word (keyed ``unjoin:<join_key>:<word>``, which is also its
+replay key), and for every reset the join appended it appends the undo of that
+reset: an ``assign`` back to the speaker the range had (key
+``undo:<reset id>``, the key :func:`voxint.adjudication.undo.undo_segment_decision`
+would use, so a reset is undone at most once). Newest-wins then shows exactly
+the pieces and speakers the line had before the join. The caller sends the
+:func:`join_revision` the join returned; any speaker ruling on the line since
+changes it and the undo is refused, as are a new cut, an edit to the line's
+text, and a clean-up mark across a joined word. The undo payload carries
+whether the line was verified before the join (bound into the revision, so a
+wrong value is refused), and the undo sets the mark back to that.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from voxint.adjudication.ledger import ConflictingReplayError, record_decision
+from voxint.adjudication.ledger import ConflictingReplayError, WordRangeError, record_decision
 from voxint.adjudication.resolver import word_range_states
 from voxint.adjudication.review_state import set_verified
-from voxint.adjudication.splits import ACTIVE_CUT
+from voxint.adjudication.splits import (
+    ACTIVE_CUT,
+    UnsplittableError,
+    active_cut_indices,
+    record_split,
+    word_count,
+)
+from voxint.adjudication.undo import (
+    UndoArchivedSpeakerError,
+    UndoDriftError,
+    UndoError,
+    _check_grace,
+    undo_key,
+)
+from voxint.adjudication.word_marks import effective_marks
 from voxint.db.models import (
     AdjudicationDecision,
     Decision,
     SegmentReviewState,
     SegmentSplitBoundary,
+    Speaker,
     TranscriptSegment,
 )
+from voxint.speakers.roster import canonicalize, is_active, merge_map
 
 
 class SplitDriftError(ValueError):
@@ -59,11 +91,22 @@ class SplitDriftError(ValueError):
 
 @dataclass(frozen=True)
 class JoinResult:
-    """What a join wrote: ``replay`` when the key adopted an earlier join, and
-    the number of word-range resets it appended."""
+    """What a join wrote: ``replay`` when the key adopted an earlier join, the
+    number of word-range resets it appended, and whether the line was verified
+    before the join (its undo puts the mark back exactly as it was)."""
 
     replay: bool
     resets: int
+    was_verified: bool = False
+
+
+@dataclass(frozen=True)
+class UnjoinResult:
+    """What a join's undo wrote: ``replay`` when its keys adopted an earlier
+    undo, and the number of piece speakers it restored."""
+
+    replay: bool
+    restored: int
 
 
 def split_revisions(
@@ -192,12 +235,271 @@ def join_split(
         cut.joined_at = now
         cut.joined_by = operator
         cut.join_key = join_key
-    if resets:
-        row = session.get(SegmentReviewState, segment.id)
-        if row is not None and row.verified_at is not None:
-            set_verified(session, segment=segment, verified=False)
+    row = session.get(SegmentReviewState, segment.id)
+    was_verified = row is not None and row.verified_at is not None
+    if resets and was_verified:
+        set_verified(session, segment=segment, verified=False)
     session.flush()
-    return JoinResult(replay=False, resets=resets)
+    return JoinResult(replay=False, resets=resets, was_verified=was_verified)
+
+
+def join_revision(
+    session: Session, segment: TranscriptSegment, join_key: str, *, was_verified: bool
+) -> str:
+    """A short token for a joined line's state: the join key, the count and
+    newest id of every segment-scope ruling on the line, and every cut the line
+    ever had, active or joined (all append-only). Any ruling, split or join on
+    the line after this join yields a different token. Label-scope rulings are
+    left out, as in :func:`split_revisions`. ``was_verified`` (the line's mark
+    before the join) is bound in too, so the undo can't be told a different
+    one."""
+    scoped = (
+        AdjudicationDecision.pipeline_run_id == segment.pipeline_run_id,
+        AdjudicationDecision.transcript_segment_id == segment.id,
+    )
+    count = session.execute(
+        select(func.count()).select_from(AdjudicationDecision).where(*scoped)
+    ).scalar_one()
+    newest = session.execute(
+        select(AdjudicationDecision.id)
+        .where(*scoped)
+        .order_by(AdjudicationDecision.created_at.desc(), AdjudicationDecision.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    cut_ids = sorted(
+        str(cut_id)
+        for cut_id in session.execute(
+            select(SegmentSplitBoundary.id).where(
+                SegmentSplitBoundary.parent_segment_id == segment.id
+            )
+        ).scalars()
+    )
+    material = "|".join(
+        [
+            "joined", join_key, str(count), str(newest), str(was_verified),
+            _text_fingerprint(session, segment), *cut_ids,
+        ]
+    )
+    return hashlib.sha256(material.encode()).hexdigest()[:32]
+
+
+def _text_fingerprint(session: Session, segment: TranscriptSegment) -> str:
+    """A digest of everything the line's word indexes and shown text depend on:
+    its words, raw and enhanced text, pack-correction trace, and the operator's
+    correction. A change to any of them after a join refuses the join's undo,
+    which would otherwise reuse word indexes into different words."""
+    review = session.get(SegmentReviewState, segment.id)
+    material = json.dumps(
+        [
+            segment.words,
+            segment.raw_text,
+            segment.enhanced_text,
+            segment.correction_trace,
+            review.corrected_text if review is not None else None,
+        ],
+        sort_keys=True,
+        default=str,
+    )
+    return hashlib.sha256(material.encode()).hexdigest()
+
+
+def join_undoable(session: Session, segment: TranscriptSegment) -> bool:
+    """Whether a just-joined line could be split again by its undo: it has
+    splittable words and no operator correction (a corrected line can't be
+    split). A join of any other line offers no undo, since it could only be
+    refused."""
+    review = session.get(SegmentReviewState, segment.id)
+    if review is not None and review.corrected_text is not None:
+        return False
+    return word_count(segment) is not None
+
+
+# Key spaces only a join and its undo write: a client split or join nonce in
+# one could pass for those writes (review L3), so the routes refuse them.
+RESERVED_KEY_PREFIXES = ("unjoin:", "split-join:")
+
+
+def _unjoin_cut_key(join_key: str, word_index: int) -> str:
+    return f"unjoin:{join_key}:{word_index}"
+
+
+def _reset_key_prefix(join_key: str) -> str:
+    return f"split-join:{join_key}:"
+
+
+def undo_join(
+    session: Session,
+    *,
+    segment: TranscriptSegment,
+    join_key: str,
+    expected_revision: str,
+    operator: str,
+    grace_seconds: float,
+    restore_verified: bool = False,
+    user_id: uuid.UUID | None = None,
+) -> UnjoinResult:
+    """Split ``segment`` again exactly as the join ``join_key`` found it: the
+    same cuts and the same piece speakers. The caller holds the run's claim lock
+    and commits.
+
+    Raises :class:`UndoError` when ``join_key`` joined no line of this segment,
+    :class:`UndoExpiredError` past the window, :class:`UndoArchivedSpeakerError`
+    when a piece's speaker was archived since, and :class:`UndoDriftError` when
+    the line changed since the join. A replay (the undo already ran) returns
+    ``replay=True`` without checking the window, like every undo.
+    """
+    joined = list(
+        session.execute(
+            select(SegmentSplitBoundary)
+            .where(SegmentSplitBoundary.join_key == join_key)
+            .order_by(SegmentSplitBoundary.word_index)
+        ).scalars()
+    )
+    if not joined or {cut.parent_segment_id for cut in joined} != {segment.id}:
+        raise UndoError("this join is not on this line")
+    cut_keys = [_unjoin_cut_key(join_key, cut.word_index) for cut in joined]
+    if session.execute(
+        select(SegmentSplitBoundary.id).where(
+            SegmentSplitBoundary.idempotency_key.in_(cut_keys)
+        )
+    ).first() is not None:
+        return UnjoinResult(replay=True, restored=0)
+    joined_at = min(cut.joined_at for cut in joined if cut.joined_at is not None)
+    _check_grace(joined_at, grace_seconds, "the undo grace window has passed")
+    if active_cut_indices(session, segment.id):
+        raise UndoDriftError("This line was split again since, so the join can't be undone.")
+    review = session.get(SegmentReviewState, segment.id)
+    if review is not None and review.corrected_text is not None:
+        # A join of a corrected line offers no undo, so this text is newer.
+        raise UndoDriftError("This line's text was edited since the join, so it can't be undone.")
+    if (
+        join_revision(session, segment, join_key, was_verified=restore_verified)
+        != expected_revision
+    ):
+        raise UndoDriftError(
+            "This line was changed since the join (its speaker, words, or a split),"
+            " so the join can't be undone."
+        )
+    marks = effective_marks(session, segment.pipeline_run_id)
+    if any(
+        seg_id == segment.id and start < cut.word_index < end
+        for seg_id, start, end in marks
+        for cut in joined
+    ):
+        raise UndoDriftError(
+            "A word at the join has a clean-up mark now. Clear it first, then undo."
+        )
+
+    reset_key = re.compile(rf"{re.escape(_reset_key_prefix(join_key))}\d+-\d+")
+    resets = [
+        row
+        for row in session.execute(
+            select(AdjudicationDecision).where(
+                AdjudicationDecision.pipeline_run_id == segment.pipeline_run_id,
+                AdjudicationDecision.transcript_segment_id == segment.id,
+                AdjudicationDecision.idempotency_key.startswith(
+                    _reset_key_prefix(join_key), autoescape=True
+                ),
+            )
+        ).scalars()
+        # Exactly this join's resets, never another key that shares the prefix.
+        if row.idempotency_key is not None and reset_key.fullmatch(row.idempotency_key)
+    ]
+    tombstones = merge_map(session)
+    restores: list[tuple[AdjudicationDecision, AdjudicationDecision]] = []
+    for reset in sorted(resets, key=lambda row: (row.start_word_index, row.end_word_index)):
+        prior = _ruling_before(session, reset)
+        if prior is None or prior.decision != Decision.ASSIGN.value or prior.speaker_id is None:
+            # The join resets only a range whose newest ruling was an assign.
+            raise RuntimeError(f"join reset {reset.id} has no assign before it")
+        speaker = session.get(Speaker, canonicalize(prior.speaker_id, tombstones))
+        if speaker is None:
+            raise UndoDriftError("A speaker this line's pieces had no longer exists.")
+        if not is_active(speaker):
+            raise UndoArchivedSpeakerError(
+                f"{speaker.display_name} is archived. Restore them on the Speakers"
+                " page, then undo again."
+            )
+        restores.append((reset, prior))
+
+    for cut, key in zip(joined, cut_keys, strict=True):
+        try:
+            record_split(
+                session,
+                parent=segment,
+                word_index=cut.word_index,
+                operator=operator,
+                idempotency_key=key,
+            )
+        except UnsplittableError as exc:
+            raise UndoDriftError(
+                "This line can't be split at that word any more, so the join can't be undone."
+            ) from exc
+    for reset, prior in restores:
+        try:
+            _restore(session, segment, reset, prior, operator, user_id)
+        except WordRangeError as exc:
+            raise UndoDriftError(
+                "This line's words changed since the join, so it can't be undone."
+            ) from exc
+    # The mark as it was before the join ("as if never decided"): a mark the
+    # join cleared comes back, and one set on the joined line goes again.
+    review = session.get(SegmentReviewState, segment.id)
+    verified_now = review is not None and review.verified_at is not None
+    if verified_now != restore_verified:
+        set_verified(session, segment=segment, verified=restore_verified)
+    session.flush()
+    return UnjoinResult(replay=False, restored=len(restores))
+
+
+def _restore(
+    session: Session,
+    segment: TranscriptSegment,
+    reset: AdjudicationDecision,
+    prior: AdjudicationDecision,
+    operator: str,
+    user_id: uuid.UUID | None,
+) -> None:
+    """Append the undo of one join reset: the range's earlier speaker again."""
+    record_decision(
+        session,
+        pipeline_run_id=segment.pipeline_run_id,
+        diarization_label=reset.diarization_label,
+        decision=Decision.ASSIGN,
+        operator=operator,
+        idempotency_key=undo_key(reset.id),
+        speaker_id=prior.speaker_id,
+        transcript_segment_id=segment.id,
+        start_word_index=reset.start_word_index,
+        end_word_index=reset.end_word_index,
+        user_id=user_id,
+        is_undo=True,
+    )
+
+
+def _ruling_before(
+    session: Session, ruling: AdjudicationDecision
+) -> AdjudicationDecision | None:
+    """The ruling just before ``ruling`` in its exact scope (the same order as
+    :func:`voxint.adjudication.resolver.word_range_states`)."""
+    return session.execute(
+        select(AdjudicationDecision)
+        .where(
+            AdjudicationDecision.pipeline_run_id == ruling.pipeline_run_id,
+            AdjudicationDecision.transcript_segment_id == ruling.transcript_segment_id,
+            AdjudicationDecision.start_word_index == ruling.start_word_index,
+            AdjudicationDecision.end_word_index == ruling.end_word_index,
+            or_(
+                AdjudicationDecision.created_at < ruling.created_at,
+                and_(
+                    AdjudicationDecision.created_at == ruling.created_at,
+                    AdjudicationDecision.id < ruling.id,
+                ),
+            ),
+        )
+        .order_by(AdjudicationDecision.created_at.desc(), AdjudicationDecision.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
 
 
 def _label(segment: TranscriptSegment) -> str:
