@@ -16,9 +16,17 @@ import { useNamingFlow } from "./NamingConfirm";
 import { countNoun, formatTime } from "../lib/format";
 import type { SilentVoice } from "../lib/silent-voices";
 import { heardNameBlockedText, heardNameKey, type HeardNameView } from "../lib/heard-name";
-import { humanizeLabel, nameableVoice, type SpeakerGroup } from "../lib/speaker-groups";
+import {
+  humanizeLabel,
+  nameableVoice,
+  pickedName,
+  rowNameKey,
+  SPEAKERS_LIST_HINT,
+  type SpeakerGroup,
+} from "../lib/speaker-groups";
 import { canSaveAsNewPerson, noSampleNote, sampleProblemOf } from "../lib/sample-problems";
 import { makeNonce } from "../lib/nonce";
+import { mergeTargetName } from "../lib/merge-candidates";
 import { SpeakerCombobox } from "./SpeakerCombobox";
 import {
   coverage,
@@ -225,6 +233,7 @@ function RulingRow({
             placeholder={placeholder}
             hint={canCreate ? "Pick someone or type a new name" : "Pick someone already named"}
             disabled={busy}
+            excludeId={state.speakerId}
             onSelect={(id) => onDecide(state.label, "assign", id)}
             onCreate={canCreate ? (name) => onEnroll(state.label, name) : undefined}
           />
@@ -352,7 +361,7 @@ function HeardNameNote({
             disabled={busy}
             title={
               heard.placeholder
-                ? `Renames ${state.speakerName ?? voice} to ${heard.name} in every recording it is saved in, after you confirm. You can undo it.`
+                ? `Renames ${state.savedAsName ? `the saved voice \u201c${state.savedAsName}\u201d` : (state.speakerName ?? voice)} to ${heard.name} in every recording it is saved in, after you confirm. You can undo it.`
                 : `Names this voice ${heard.name}, the same as typing the name and choosing Create. You can undo it.`
             }
             onClick={() => void onEnroll(state.label, heard.name)}
@@ -578,8 +587,27 @@ function Qualifier({ state, namesVoice }: { state: LabelStateShape; namesVoice: 
   ) : null;
 }
 
+/** Whether a voice's speaker is a speakers-list name that another voice
+ *  here also reads as, with no "(saved voice)" mark to tell them apart, so
+ *  its row adds "in your speakers list" (#880). */
+export function readsLikeAnotherVoice(
+  labelStates: readonly LabelStateShape[],
+  state: LabelStateShape,
+): boolean {
+  const name = state.speakerName;
+  if (name == null || state.displayQualifier || state.savedAsName) return false;
+  const key = rowNameKey(name);
+  return labelStates.some(
+    (other) =>
+      other.label !== state.label
+      && other.speakerId !== state.speakerId
+      && rowNameKey(other.displayName) === key,
+  );
+}
+
 function ResolvedRow({
   state,
+  listedHint = false,
   reviewToken,
   writable,
   speakers,
@@ -595,6 +623,7 @@ function ResolvedRow({
   onChooseTaken,
 }: {
   state: LabelStateShape;
+  listedHint?: boolean;
   reviewToken: string | null;
   writable: boolean;
   speakers: Speaker[];
@@ -637,6 +666,9 @@ function ResolvedRow({
           copy.title
         )}
         <Qualifier state={state} namesVoice={copy.namesVoice === true} />
+        {listedHint && copy.namesVoice === true && (
+          <span className="muted">, {SPEAKERS_LIST_HINT}</span>
+        )}
       </span>
       <span className="muted text-sm">
         {copy.detail}{" "}
@@ -803,7 +835,20 @@ function MergePanel({
         },
         body: body.toString(),
       });
-      const data = (await res.json()) as LabelsResult;
+      const merged = (await res.json()) as LabelsResult;
+      // The toast names the target as the preview did (#880).
+      const data =
+        merged.undo?.kind === "merge" && preview.speakerId
+          ? {
+              ...merged,
+              undo: {
+                ...merged.undo,
+                speakerName: mergeTargetName(
+                  labelStates, preview.speakerId, merged.undo.speakerName ?? preview.speakerName,
+                ),
+              },
+            }
+          : merged;
       setPreview(null);
       setSelected(new Set());
       setTarget("");
@@ -921,7 +966,7 @@ function MergePanel({
           <div className="my-1" aria-live="polite">
             <p className="text-sm">
               Merge {preview.labels.map((label) => nameOf(label)).join(", ")} →{" "}
-              {preview.speakerName} (
+              {mergeTargetName(labelStates, preview.speakerId, preview.speakerName)} (
               {preview.linesMoved === 0
                 ? "no line changes speaker"
                 : `${countNoun(preview.linesMoved, "line")} ${preview.linesMoved === 1 ? "changes" : "change"} speaker`}
@@ -1096,6 +1141,7 @@ export function SpeakerRail({
         );
         const data = withDecisionSummary(
           (await res.json()) as LabelsResult, label, action, humanizeLabel(label),
+          speakerId ? pickedName(speakerGroups, speakers, speakerId) : null,
         );
         markRefocus(label);
         adoptResult(data);
@@ -1114,7 +1160,10 @@ export function SpeakerRail({
         writeGuard?.setBusy(false);
       }
     },
-    [reviewToken, runId, onClaimLost, adoptResult, onAssignment, busyRef, writeGuard, refuse, markRefocus],
+    [
+      reviewToken, runId, onClaimLost, adoptResult, onAssignment, busyRef, writeGuard, refuse,
+      markRefocus, speakerGroups, speakers,
+    ],
   );
 
   // Naming goes through the shared path: an auto-saved "Voice N" is renamed
@@ -1396,6 +1445,7 @@ export function SpeakerRail({
             <ResolvedRow
               key={state.label}
               state={state}
+              listedHint={readsLikeAnotherVoice(labelStates, state)}
               reviewToken={reviewToken}
               writable={writable}
               speakers={speakers}
@@ -1423,6 +1473,7 @@ export function SpeakerRail({
             <ResolvedRow
               key={state.label}
               state={state}
+              listedHint={readsLikeAnotherVoice(labelStates, state)}
               reviewToken={reviewToken}
               writable={writable}
               speakers={speakers}

@@ -1,12 +1,15 @@
 """Two voices in one recording that would read the same (#846), against Postgres.
 
 An unnamed label shows "Voice N" from its own label number, while a roster
-speaker keeps the name it was saved under, so one recording can show "Voice 2"
-twice. The shared rule (``voxint.adjudication.voice_names``) adds "(saved
-voice)" to the roster side, and every reader shows it: ``list_voices``, the
-transcript, every export format, the run assets, the editor's island props and
-the label JSON. Without a clash nothing changes, which the characterization
-test at the bottom pins byte for byte.
+speaker a person named keeps that name, so one recording can show "Voice 2"
+twice. (An unnamed auto-saved placeholder shows the recording's own label
+number instead, #880, ``test_autosaved_voice_label.py``, so it only clashes
+where a per-line override alone names it.) The shared rule
+(``voxint.adjudication.voice_names``) adds "(saved voice)" to the roster
+side, and every reader shows it: ``list_voices``, the transcript, every export
+format, the run assets, the editor's island props and the label JSON. Without
+a clash nothing changes, which the characterization test at the bottom pins
+byte for byte.
 """
 
 import dataclasses
@@ -28,7 +31,6 @@ from tests.integration.test_shared_naming import _seed_completed_run, placeholde
 from tests.integration.test_speakers_name_cli import cli_db, rule, snapshot  # noqa: F401
 from voxint.adjudication.ledger import record_decision
 from voxint.adjudication.naming import list_voices
-from voxint.adjudication.resolver import label_states
 from voxint.adjudication.splits import record_split
 from voxint.adjudication.transcript import TranscriptText, attributed_transcript
 from voxint.adjudication.turns import attributed_turns
@@ -90,10 +92,16 @@ def _voices(s: Session, run: uuid.UUID) -> dict[str, str]:
 
 
 def _clash(s: Session) -> uuid.UUID:
-    """Run A's SPEAKER_00 auto-created "Voice 2"; run B's SPEAKER_00 links to
-    it, and run B's own unnamed SPEAKER_01 humanizes to "Voice 2" too."""
-    _run_a, _placeholder, others = placeholder_in(s, name="Voice 2", linked_runs=1)
-    return others[0]
+    """SPEAKER_00 is a saved speaker a person called "Voice 2", and the
+    recording's own unnamed SPEAKER_01 humanizes to "Voice 2" too.
+
+    Since #880 an unnamed auto-saved placeholder shows its own label's
+    "Voice N" in a recording, so only a name somebody chose can meet an
+    unnamed voice's number (``test_autosaved_voice_label.py``).
+    """
+    run = _seed_completed_run(s)
+    _saved_voice_2(s, run)
+    return run
 
 
 # ---- the clash, everywhere ---------------------------------------------------
@@ -282,7 +290,10 @@ def _case_clash(s: Session) -> tuple[uuid.UUID, Speaker]:
     """SPEAKER_00 the auto-saved "Voice 9", SPEAKER_01 a person "voice 9",
     SPEAKER_02 unnamed ("Voice 3")."""
     run = _three_voice_run(s)
-    saved = _saved_voice_2(s, run, name="Voice 9")
+    _run_a, placeholder_id, _ = placeholder_in(s, name="Voice 9", linked_runs=0)
+    saved = s.get(Speaker, placeholder_id)
+    assert saved is not None
+    rule(s, run, saved, Decision.AUTO_ENROLL, label="SPEAKER_00", evidence="linked")
     person = Speaker(display_name="voice 9")
     s.add(person)
     s.flush()
@@ -294,35 +305,39 @@ def _case_clash(s: Session) -> tuple[uuid.UUID, Speaker]:
 def test_a_letter_case_namesake_is_still_refused(
     session_factory: sessionmaker[Session], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """"voice 9" matches the saved "Voice 9" in all but letter case, as #868
-    refused, even though the saved voice now lists with its qualifier."""
+    """"Voice 9" matches the person "voice 9" in all but letter case, as #868
+    refused. The auto-saved "Voice 9" shows its own label here (#880), so it
+    is not the voice that reads alike."""
     with session_factory() as s:
         run, _saved = _case_clash(s)
-        assert _voices(s, run)["SPEAKER_00"] == "Voice 9 (saved voice)"
+        assert _voices(s, run) == {
+            "SPEAKER_00": "Voice 1",
+            "SPEAKER_01": "voice 9",
+            "SPEAKER_02": "Voice 3",
+        }
         before = snapshot(s)
-    assert main(["speakers", "name", str(run), "SPEAKER_02", "voice 9"]) == 2
+    assert main(["speakers", "name", str(run), "SPEAKER_02", "Voice 9"]) == 2
     assert (
-        'SPEAKER_00 shows "Voice 9"; to name this voice the same person, '
+        'SPEAKER_01 shows "voice 9"; to name this voice the same person, '
         "type the name exactly as shown"
     ) in capsys.readouterr().out
     with session_factory() as s:
         assert snapshot(s) == before
 
 
-def test_the_saved_voice_is_joined_by_its_qualified_name(
-    session_factory: sessionmaker[Session],
+def test_no_voice_is_listed_with_the_qualifier_once_the_saved_one_shows_its_label(
+    session_factory: sessionmaker[Session], capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Before #880 the auto-saved voice listed as "Voice 9 (saved voice)" and
+    typing that joined it. It now lists as "Voice 1", so the qualified text
+    names no voice and is refused, with nothing written."""
     with session_factory() as s:
-        run, saved = _case_clash(s)
-    assert main(["speakers", "name", str(run), "SPEAKER_02", "Voice 9 (saved voice)"]) == 0
+        run, _saved = _case_clash(s)
+        before = snapshot(s)
+    assert main(["speakers", "name", str(run), "SPEAKER_02", "Voice 9 (saved voice)"]) == 2
+    assert "which Voxint adds on screen to tell two voices" in capsys.readouterr().out
     with session_factory() as s:
-        states = {st.label: st for st in label_states(s, run)}
-        assert states["SPEAKER_02"].speaker_id == saved.id
-        assert _voices(s, run) == {
-            "SPEAKER_00": "Voice 9 (saved voice)",
-            "SPEAKER_01": "voice 9",
-            "SPEAKER_02": "Voice 9 (saved voice)",
-        }
+        assert snapshot(s) == before
 
 
 def test_the_qualifier_goes_when_the_clash_does(
@@ -357,11 +372,12 @@ def test_a_person_named_voice_n_next_to_an_unnamed_voice(
         assert _speakers(s, run) == {"SPEAKER_00": SAVED, "SPEAKER_01": "Voice 2"}
 
 
-def test_two_roster_speakers_qualify_the_placeholder_not_the_person(
+def test_a_placeholder_on_a_label_never_meets_its_case_namesake(
     session_factory: sessionmaker[Session],
 ) -> None:
-    """Stored names are unique, so two roster speakers clash only by case. The
-    unnamed placeholder is marked, whichever label holds which."""
+    """Stored names are unique, so two roster speakers clash only by case. An
+    unnamed placeholder a label resolves to shows that label's "Voice N"
+    (#880), so it never reads like the person, whichever label holds which."""
     orders = (("SPEAKER_01", "SPEAKER_00"), ("SPEAKER_00", "SPEAKER_01"))
     for person_label, placeholder_label in orders:
         with session_factory() as s:
@@ -373,10 +389,44 @@ def test_two_roster_speakers_qualify_the_placeholder_not_the_person(
             rule(s, run, placeholder, Decision.AUTO_ENROLL, label=placeholder_label)
             rule(s, run, person, Decision.ASSIGN, label=person_label)
             s.commit()
-            assert _voices(s, run) == {
-                placeholder_label: f"{placeholder.display_name} ({SAVED_VOICE_QUALIFIER})",
-                person_label: person.display_name,
-            }
+            own = "Voice 1" if placeholder_label == "SPEAKER_00" else "Voice 2"
+            assert _voices(s, run) == {placeholder_label: own, person_label: person.display_name}
+            assert run_voice_names(s, run).qualifiers == {}
+
+
+def test_a_placeholder_only_a_line_names_is_qualified_against_its_case_namesake(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """A placeholder that only a per-line override names has no label here, so
+    it keeps its stored name; next to a person whose name differs only in
+    case, the placeholder is the one marked."""
+    with session_factory() as s:
+        _run_a, placeholder_id, _ = placeholder_in(s, name="Voice 4321", linked_runs=0)
+        run = _seed_completed_run(s)
+        person = Speaker(display_name="voice 4321")
+        s.add(person)
+        s.flush()
+        rule(s, run, person, Decision.ASSIGN, label="SPEAKER_01")
+        line_one = (
+            s.query(TranscriptSegment)
+            .filter_by(pipeline_run_id=run, diarization_label="SPEAKER_00")
+            .one()
+        )
+        record_decision(
+            s,
+            pipeline_run_id=run,
+            diarization_label="SPEAKER_00",
+            decision=Decision.ASSIGN,
+            operator="seed",
+            idempotency_key=str(uuid.uuid4()),
+            speaker_id=placeholder_id,
+            transcript_segment_id=line_one.id,
+        )
+        s.commit()
+        assert _speakers(s, run) == {
+            "SPEAKER_00": f"Voice 4321 ({SAVED_VOICE_QUALIFIER})",
+            "SPEAKER_01": "voice 4321",
+        }
 
 
 def test_two_people_whose_names_differ_only_in_case_are_left_alone(
@@ -467,11 +517,12 @@ def test_a_per_line_override_to_a_clashing_speaker_is_qualified(
 def _saved_voice_2(
     s: Session, run: uuid.UUID, label: str = "SPEAKER_00", name: str = "Voice 2"
 ) -> Speaker:
-    """An auto-saved "Voice 2" created by another recording, linked to ``label``."""
-    _run_a, placeholder_id, _ = placeholder_in(s, name=name, linked_runs=0)
-    speaker = s.get(Speaker, placeholder_id)
-    assert speaker is not None
-    rule(s, run, speaker, Decision.AUTO_ENROLL, label=label, evidence="linked")
+    """A saved speaker a person called "Voice 2", given to ``label``: not an
+    auto-saved placeholder, so it keeps its name in every recording (#880)."""
+    speaker = Speaker(display_name=name)
+    s.add(speaker)
+    s.flush()
+    rule(s, run, speaker, Decision.ASSIGN, label=label)
     s.commit()
     return speaker
 
@@ -544,13 +595,15 @@ def test_a_literal_name_next_to_only_the_saved_voice_is_marked_too(
     session_factory: sessionmaker[Session],
 ) -> None:
     """No unnamed "Voice 2" here: the saved voice and the person still read
-    alike once the person's qualifier-looking tail is set aside."""
+    alike once the person's qualifier-looking tail is set aside, so the
+    person's name is marked and can never read as the other's qualified
+    form."""
     with session_factory() as s:
         run = _seed_completed_run(s)
         _saved_voice_2(s, run)
         _literal_person(s, run, "SPEAKER_01")
         assert _speakers(s, run) == {
-            "SPEAKER_00": SAVED,
+            "SPEAKER_00": "Voice 2",
             "SPEAKER_01": f"{SAVED} ({SAVED_VOICE_QUALIFIER})",
         }
 
@@ -582,8 +635,9 @@ def test_a_literal_name_with_no_namesake_shows_as_stored(
 
 
 def _split_words_run(s: Session, *, split: bool) -> tuple[uuid.UUID, TranscriptSegment]:
-    """SPEAKER_00's line has two words, optionally split between them; SPEAKER_01
-    holds the auto-saved "Voice 9"."""
+    """SPEAKER_00's line has two words, optionally split between them, and a
+    word-range override gives the second word to a person called "Voice 2",
+    which is also what the unnamed SPEAKER_01 reads."""
     run = _seed_completed_run(s)
     line = s.query(TranscriptSegment).filter_by(pipeline_run_id=run, segment_index=0).one()
     line.raw_text = "hello there"
@@ -594,11 +648,7 @@ def _split_words_run(s: Session, *, split: bool) -> tuple[uuid.UUID, TranscriptS
     s.flush()
     if split:
         record_split(s, parent=line, word_index=1, operator="seed")
-    saved = Speaker(display_name="Voice 9")
-    s.add(saved)
-    s.flush()
-    rule(s, run, saved, Decision.AUTO_ENROLL, label="SPEAKER_01")
-    person = Speaker(display_name="voice 9")
+    person = Speaker(display_name="Voice 2")
     s.add(person)
     s.flush()
     record_decision(
@@ -621,14 +671,14 @@ def test_a_stale_word_range_override_is_not_a_voice(
     session_factory: sessionmaker[Session],
 ) -> None:
     """The override's range matches no current piece of the line, so nobody
-    sees "voice 9" and the saved "Voice 9" needs no qualifier, in the walk and
+    sees the person "Voice 2" and nothing needs a qualifier, in the walk and
     in the readers that do not walk."""
     with session_factory() as s:
         run, _line = _split_words_run(s, split=False)
         lines = attributed_transcript(s, run, text=TranscriptText.CORRECTED)
-        assert [line.speaker for line in lines] == ["Voice 1", "Voice 9"]
+        assert [line.speaker for line in lines] == ["Voice 1", "Voice 2"]
         assert run_voice_names(s, run).qualifiers == {}
-        assert _voices(s, run) == {"SPEAKER_00": "Voice 1", "SPEAKER_01": "Voice 9"}
+        assert _voices(s, run) == {"SPEAKER_00": "Voice 1", "SPEAKER_01": "Voice 2"}
 
 
 def test_a_current_word_range_override_is_a_voice(
@@ -637,9 +687,8 @@ def test_a_current_word_range_override_is_a_voice(
     with session_factory() as s:
         run, _line = _split_words_run(s, split=True)
         lines = attributed_transcript(s, run, text=TranscriptText.CORRECTED)
-        marked = f"Voice 9 ({SAVED_VOICE_QUALIFIER})"
-        assert [line.speaker for line in lines] == ["Voice 1", "voice 9", marked]
-        assert _voices(s, run) == {"SPEAKER_00": "Voice 1", "SPEAKER_01": marked}
+        assert [line.speaker for line in lines] == ["Voice 1", SAVED, "Voice 2"]
+        assert _voices(s, run) == {"SPEAKER_00": "Voice 1", "SPEAKER_01": "Voice 2"}
 
 
 def test_a_merged_speaker_counts_as_its_survivor(
@@ -784,8 +833,12 @@ def test_the_public_api_exports_the_qualified_name(
 # moved the .srt and .vtt speaker name onto the caption's first row
 # ("Priya Raman: Good morning, everyone."); the digest was re-recorded for
 # that alone, after checking every other layout is byte-identical to main.
-MAIN_EXPORT_DIGEST = "60a8d8a73d577d5ae2dd2dc68183d4448252924f2a224314771ac244b1a9844f"
-MAIN_ASSET_HASH = "bffb2b1a640117240c578c6ba73944b94dbe8b357a6da5e22a9c506e82bfb203"
+# #880 shows an unnamed auto-saved voice by its own label's "Voice N": both
+# values were re-recorded after diffing every layout against main, where the
+# only change is the placeholder's lines reading "Voice 2" (SPEAKER_01), not
+# its speakers-list name "Voice 9".
+MAIN_EXPORT_DIGEST = "424dcc428fbd61b09b230462ecbb34774e8398de587dfa437638aea5a6ab5706"
+MAIN_ASSET_HASH = "5b03e13adf988858ae9c7126d15047e576eb064431e74817d410919ae45353f6"
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
@@ -858,7 +911,7 @@ def test_a_recording_without_a_clash_renders_exactly_as_before(
         exports = _exports(s, run)
         lines = attributed_transcript(s, run, text=TranscriptText.CORRECTED)
         assert [line.speaker for line in lines] == [
-            "Priya Raman", "Voice 9", "Voice 3", "Sam Lee",
+            "Priya Raman", "Voice 2", "Voice 3", "Sam Lee",
         ]
         blob = "\n\x00".join(f"{k}\n{_UUID.sub('<id>', v)}" for k, v in sorted(exports.items()))
         digest = hashlib.sha256(blob.encode()).hexdigest()

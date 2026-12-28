@@ -22,6 +22,9 @@ export interface NamingPlan {
   action: "noop" | "assign" | "rename" | "enroll";
   speakerId: string | null;
   oldName: string | null;
+  // What the voice reads as in this recording when that is not oldName: an
+  // unnamed auto-saved voice shows its own "Voice N" here (#880).
+  shownName?: string | null;
   placeholder: boolean;
   needsConfirmation: boolean;
   otherRecordings: OtherRecording[];
@@ -37,6 +40,8 @@ export interface NameUndo {
   expiresAt: string;
   speakerName?: string | null;
   oldName?: string | null;
+  // What the renamed voice read as in this recording, when not oldName (#880).
+  shownName?: string | null;
   otherRecordings: number;
 }
 
@@ -49,6 +54,7 @@ export interface MergeUndo {
   expiresAt: string;
   speakerName?: string | null;
   oldName?: string | null;
+  shownName?: string | null;
   otherRecordings?: number;
 }
 
@@ -77,18 +83,30 @@ function undoWindow(minutes: number): string {
     : `${minutes} minutes`;
 }
 
+/** How the copy names the voice: as this recording shows it, plus its
+ *  speakers-list name when that differs (#880). */
+function savedVoice(plan: NamingPlan): { shown: string; saved: string; savedAs: string | null } {
+  const old = plan.oldName ?? "This voice";
+  if (plan.shownName && plan.oldName && plan.shownName !== plan.oldName) {
+    const savedAs = `${plan.shownName} is a voice Voxint saved automatically, as \u201c${plan.oldName}\u201d in your speakers list.`;
+    return { shown: plan.shownName, saved: savedAs, savedAs };
+  }
+  return { shown: old, saved: `${old} is a voice Voxint saved automatically.`, savedAs: null };
+}
+
 /** The confirm step for a placeholder rename, in plain words. */
 export function confirmCopy(plan: NamingPlan, undoMinutes: number): ConfirmCopy {
-  const old = plan.oldName ?? "This voice";
+  const { shown: old, saved, savedAs } = savedVoice(plan);
   const others = plan.otherRecordings;
   const lines: string[] = [];
   if (others.length > 0) {
+    if (savedAs) lines.push(savedAs);
     lines.push(
       `Naming it ${plan.name} changes the name in their transcripts and future exports too.`,
     );
   } else {
     lines.push(
-      `${old} is a voice Voxint saved automatically. No other recording uses it now; recordings that match this voice later will use the new name.`,
+      `${saved} No other recording uses it now; recordings that match this voice later will use the new name.`,
     );
   }
   if (plan.assetRecordings > 0) {
@@ -125,16 +143,17 @@ export interface MergeRenameCopy {
  * auto-saved voice instead of adding a second person (#856).
  */
 export function mergeRenameCopy(plan: NamingPlan): MergeRenameCopy {
-  const old = plan.oldName ?? "This voice";
+  const { shown: old, saved, savedAs } = savedVoice(plan);
   const others = plan.otherRecordings;
   const lines: string[] = [];
   if (others.length > 0) {
+    if (savedAs) lines.push(savedAs);
     lines.push(
       `Merging renames ${old} to ${plan.name} there too, in their transcripts and future exports.`,
     );
   } else {
     lines.push(
-      `${old} is a voice Voxint saved automatically. Merging renames it to ${plan.name}, so there is one ${plan.name}, not two.`,
+      `${saved} Merging renames it to ${plan.name}, so there is one ${plan.name}, not two.`,
     );
   }
   if (plan.assetRecordings > 0) {
@@ -161,13 +180,15 @@ export function mergeUndoText(undo: MergeUndo): string {
   const name = undo.speakerName ?? "one speaker";
   const others = undo.otherRecordings ?? 0;
   const where = others > 0 ? ` here and in ${recordings(others)}` : "";
-  return `Merged into ${name}. Renamed ${undo.oldName} to ${name}${where}.`;
+  // The voice as this recording showed it, not its speakers-list name (#880).
+  return `Merged into ${name}. Renamed ${undo.shownName ?? undo.oldName} to ${name}${where}.`;
 }
 
 /** The undo toast's line after a rename. */
 export function nameUndoText(undo: NameUndo): string {
   const name = undo.speakerName ?? "this voice";
-  const named = undo.oldName ? `Renamed ${undo.oldName} to ${name}` : `Renamed to ${name}`;
+  const old = undo.shownName ?? undo.oldName;
+  const named = old ? `Renamed ${old} to ${name}` : `Renamed to ${name}`;
   return undo.otherRecordings > 0
     ? `${named} here and in ${recordings(undo.otherRecordings)}.`
     : `${named}.`;

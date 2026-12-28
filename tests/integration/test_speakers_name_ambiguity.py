@@ -14,7 +14,7 @@ from tests.integration.test_shared_naming import placeholder_in as shared_placeh
 from tests.integration.test_speakers_name_cli import cli_db, rule  # noqa: F401
 from voxint.adjudication.resolver import label_states
 from voxint.cli import main
-from voxint.db.models import Decision, Speaker
+from voxint.db.models import Decision, DiarizationTurn, Speaker, TranscriptSegment
 
 pytestmark = pytest.mark.usefixtures("cli_db")
 
@@ -215,21 +215,34 @@ def test_846_a_name_that_is_another_voices_label_is_refused(
 def test_846_a_rename_that_would_clash_in_another_recording_is_refused(
     session_factory: sessionmaker[Session], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # Run B links the placeholder from SPEAKER_01, and its unnamed SPEAKER_00
-    # shows "Voice 1": renaming the placeholder "Voice 1" everywhere would
-    # make run B read "Voice 1" twice.
+    # Run B links the placeholder from SPEAKER_01, and its unnamed SPEAKER_02
+    # shows "Voice 3": renaming the placeholder "Voice 3" everywhere would
+    # make run B read "Voice 3" twice. (Run A has no "Voice 3", so only run
+    # B's check sees it.)
     with session_factory() as s:
         run_a, placeholder, _ = shared_placeholder_in(s, name="Voice 9", linked_runs=0)
         run_b = shared_seed_completed_run(s)
+        s.add(
+            TranscriptSegment(
+                pipeline_run_id=run_b, segment_index=2, start_seconds=2.0, end_seconds=3.0,
+                raw_text="hey", diarization_label="SPEAKER_02",
+            )
+        )
+        s.add(
+            DiarizationTurn(
+                pipeline_run_id=run_b, turn_index=2, start_seconds=2.0, end_seconds=3.0,
+                label="SPEAKER_02", skip_reason="too_short",
+            )
+        )
         speaker = s.get(Speaker, placeholder)
         assert speaker is not None
         rule(s, run_b, speaker, Decision.AUTO_ENROLL, label="SPEAKER_01", evidence="linked")
         s.commit()
         before_a, before_b = _states(s, run_a), _states(s, run_b)
-    code = main(["speakers", "name", str(run_a), "SPEAKER_00", "Voice 1", "--everywhere"])
+    code = main(["speakers", "name", str(run_a), "SPEAKER_00", "Voice 3", "--everywhere"])
     out = capsys.readouterr().out
     assert code == 2
-    assert 'renaming it "Voice 1" would make two voices read "Voice 1" in' in out
+    assert 'renaming it "Voice 3" would make two voices read "Voice 3" in' in out
     assert str(run_b) in out
     with session_factory() as s:
         assert (_states(s, run_a), _states(s, run_b)) == (before_a, before_b)

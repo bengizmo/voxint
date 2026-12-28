@@ -625,6 +625,26 @@ it("offers Rename on a line that shows its voice's qualified name (#846)", () =>
   expect((screen.getByLabelText("Rename “Alice”") as HTMLInputElement).value).toBe("Alice");
 });
 
+it("offers to rename an auto-saved voice by the name its line shows (#880 review M2)", () => {
+  render(<MediaEditor
+    mediaId="media" runId="run" mediaUrl="/audio"
+    segments={segments.map((seg) => ({ ...seg, speaker: "Voice 6" }))}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 2 }}
+    lowConfidenceThreshold={0.5}
+    reviewToken="claim"
+    initialProgress={{ verified: 0, total: 2 }}
+    speakers={[{ id: "alice", displayName: "Voice 1", placeholder: true }, { id: "bob", displayName: "Bob" }]}
+    labelStates={[{
+      ...defaultLabelStates[0], displayName: "Voice 6", speakerName: "Voice 1",
+      resolution: "auto_enroll", savedAsName: "Voice 1",
+    }]}
+    claimCsrf="claim-csrf"
+  />);
+  fireEvent.click(screen.getByRole("button", { name: "Speaker 1: Voice 6" }));
+  fireEvent.click(screen.getByRole("button", { name: "✎ Rename “Voice 6”…" }));
+  expect((screen.getByLabelText("Rename “Voice 6”") as HTMLInputElement).value).toBe("Voice 6");
+});
+
 describe("a person stored as \"Voice 2 (saved voice)\" (#846)", () => {
   const literal = "Voice 2 (saved voice)";
   const roster = [
@@ -2110,7 +2130,8 @@ describe("one count of the voices that need you (#872)", () => {
   });
 
   it("names the voice as its card does, saved-voice mark included (review L3)", () => {
-    const marked = { ...shortVoice, displayQualifier: "saved voice" };
+    // The server sends displayName with its qualifier already on it.
+    const marked = { ...shortVoice, displayName: "Voice 2 (saved voice)", displayQualifier: "saved voice" };
     render(<MediaEditor
       mediaId="media" runId="run" mediaUrl="/audio"
       segments={[

@@ -144,7 +144,8 @@ describe("two voices that read the same (#846)", () => {
       ],
     );
     expect(groups[0]).toEqual({ heading: "In this recording", speakers: [
-      { id: "v2", displayName: "Voice 2", placeholder: true }, person,
+      // Listed as the recording shows it, mark included (review High 1).
+      { id: "v2", displayName: "Voice 2 (saved voice)", placeholder: true }, person,
     ] });
   });
 
@@ -162,7 +163,7 @@ describe("two voices that read the same (#846)", () => {
       ],
     );
     expect(groups[0]).toEqual({ heading: "In this recording", speakers: [
-      { id: "v2", displayName: "Voice 2", placeholder: true },
+      { id: "v2", displayName: "Voice 2 (saved voice)", placeholder: true },
     ] });
   });
 });
@@ -331,3 +332,130 @@ describe("lineMenuGroups (#880 review H1)", () => {
     });
   });
 });
+
+describe("an auto-saved voice in the line menu (#880)", () => {
+  const roster = [{ id: "ada", displayName: "Ada" }, { id: "v1", displayName: "Voice 1", placeholder: true }];
+  const saved = {
+    resolution: "auto_enroll",
+    speakerId: "v1",
+    speakerName: "Voice 1",
+    savedAsName: "Voice 1",
+  };
+  const lines = [
+    { label: "SPEAKER_05", speaker: "Voice 6", wordRangeSpeakerId: null, segmentSpeakerId: null },
+    { label: "SPEAKER_02", speaker: "Voice 6", wordRangeSpeakerId: null, segmentSpeakerId: null },
+  ];
+
+  it("lists the voice by this recording's number, not its speakers-list one", () => {
+    const voices = [state({ label: "SPEAKER_05", displayName: "Voice 6", ...saved })];
+    const rows = lineMenuGroups(roster, voices, lines).flatMap((g) => g.speakers);
+    expect(rows.find((s) => s.id === "v1")?.displayName).toBe("Voice 6");
+  });
+
+  it("says a voice given to it was given to Voice 6", () => {
+    const voices = [
+      state({ label: "SPEAKER_05", displayName: "Voice 6", ...saved }),
+      state({ label: "SPEAKER_02", displayName: "Voice 6", ...saved, resolution: "human_assign" }),
+    ];
+    const rows = lineMenu(null, roster, voices, lines).groups.flatMap((g) => g.speakers);
+    expect(rows.map((s) => s.displayName)).toContain("Voice 6");
+    expect(rows.map((s) => s.displayName).join("|")).not.toContain("Voice 1");
+  });
+});
+
+describe("an auto-saved voice in the merge picker (#880)", () => {
+  it("lists it under this recording by its own number", () => {
+    const voices = [
+      state({
+        label: "SPEAKER_05", displayName: "Voice 6", resolution: "auto_enroll",
+        speakerId: "v2", speakerName: "Voice 2", savedAsName: "Voice 2",
+      }),
+    ];
+    const groups = groupSpeakers(roster, voices, [line("Voice 6", "SPEAKER_05")]);
+    expect(groups[0]).toEqual({
+      heading: "In this recording",
+      speakers: [
+        {
+          id: "v2", displayName: "Voice 6", placeholder: true,
+          hint: "saved as \u201cVoice 2\u201d", alias: "Voice 2",
+        },
+      ],
+    });
+  });
+});
+
+describe("a person really called Voice 6 beside a voice shown as Voice 6 (round-2 review L4)", () => {
+  const roster = [
+    { id: "x", displayName: "Voice 6" },
+    { id: "v1", displayName: "Voice 1", placeholder: true },
+    { id: "ada", displayName: "Ada" },
+  ];
+  const voices = [
+    state({
+      label: "SPEAKER_05", displayName: "Voice 6", resolution: "auto_enroll",
+      speakerId: "v1", speakerName: "Voice 1", savedAsName: "Voice 1",
+    }),
+  ];
+  const lines = [
+    { label: "SPEAKER_05", speaker: "Voice 6", wordRangeSpeakerId: null, segmentSpeakerId: null },
+  ];
+  const shown = (rows: readonly { displayName: string; hint?: string }[]) =>
+    rows.map((r) => (r.hint ? `${r.displayName} · ${r.hint}` : r.displayName));
+
+  it("marks the speakers-list row and says where the voice here is saved, in the merge picker", () => {
+    const groups = groupSpeakers(roster, voices, lines);
+    expect(groups.map((g) => [g.heading, shown(g.speakers)])).toEqual([
+      ["In this recording", ["Voice 6 · saved as \u201cVoice 1\u201d"]],
+      ["Named people", ["Voice 6 · in your speakers list", "Ada"]],
+    ]);
+  });
+
+  it("does the same in the line menu", () => {
+    const groups = lineMenuGroups(roster, voices, lines);
+    expect(groups.map((g) => [g.heading, shown(g.speakers)])).toEqual([
+      ["In this recording", ["Voice 6 · saved as \u201cVoice 1\u201d"]],
+      ["Named people", ["Voice 6 · in your speakers list", "Ada"]],
+    ]);
+  });
+
+  it("changes the groups key when a hint does", () => {
+    const plain = speakerGroupsKey([{ heading: "Named people", speakers: [{ id: "x", displayName: "Voice 6" }] }]);
+    const marked = speakerGroupsKey([
+      { heading: "Named people", speakers: [{ id: "x", displayName: "Voice 6", hint: "in your speakers list" }] },
+    ]);
+    expect(marked).not.toBe(plain);
+  });
+});
+
+describe("a person really named Voice 2 beside an auto-saved voice shown as Voice 2 (review High 1)", () => {
+  const roster = [
+    { id: "person", displayName: "Voice 2" },
+    { id: "v9", displayName: "Voice 9", placeholder: true },
+  ];
+  const voices = [
+    state({
+      label: "SPEAKER_00", displayName: "Voice 2 (saved voice)", resolution: "human_assign",
+      speakerId: "person", speakerName: "Voice 2", displayQualifier: "saved voice",
+    }),
+    state({
+      label: "SPEAKER_01", displayName: "Voice 2", resolution: "auto_enroll",
+      speakerId: "v9", speakerName: "Voice 9", savedAsName: "Voice 9",
+    }),
+  ];
+  const lines = [
+    { label: "SPEAKER_00", speaker: "Voice 2 (saved voice)", wordRangeSpeakerId: null, segmentSpeakerId: null },
+    { label: "SPEAKER_01", speaker: "Voice 2", wordRangeSpeakerId: null, segmentSpeakerId: null },
+  ];
+  const names = (rows: readonly { displayName: string }[]) => rows.map((r) => r.displayName);
+
+  it("lists two different names in the merge picker", () => {
+    const groups = groupSpeakers(roster, voices, lines);
+    expect(names(groups[0].speakers)).toEqual(["Voice 2 (saved voice)", "Voice 2"]);
+  });
+
+  it("lists two different names in the line menu", () => {
+    const rows = lineMenuGroups(roster, voices, lines).flatMap((g) => g.speakers);
+    expect(names(rows)).toEqual(["Voice 2 (saved voice)", "Voice 2"]);
+  });
+});
+

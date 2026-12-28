@@ -123,3 +123,43 @@ describe("reading the server's refusals", () => {
     expect(nameTakenFrom(new ApiError(400, "x"))).toBeNull();
   });
 });
+
+describe("an auto-saved voice this recording shows by its own number (#880)", () => {
+  const shown = plan({ label: "SPEAKER_05", oldName: "Voice 1", shownName: "Voice 6" });
+
+  it("asks to name Voice 6 and says where Voice 1 comes from", () => {
+    const copy = confirmCopy(shown, 5);
+    expect(copy.title).toBe("Name Voice 6 Priya?");
+    expect(copy.lines[0]).toBe(
+      "Voice 6 is a voice Voxint saved automatically, as \u201cVoice 1\u201d in your speakers list. No other recording uses it now; recordings that match this voice later will use the new name.",
+    );
+  });
+
+  it("says the same in the merge preview", () => {
+    expect(mergeRenameCopy(shown).lines[0]).toBe(
+      "Voice 6 is a voice Voxint saved automatically, as \u201cVoice 1\u201d in your speakers list. Merging renames it to Priya, so there is one Priya, not two.",
+    );
+  });
+
+  it("keeps the saved-as line when the voice is in other recordings too (review Low)", () => {
+    const reaching = { ...shown, otherRecordings: [recording(1)] };
+    const line =
+      "Voice 6 is a voice Voxint saved automatically, as \u201cVoice 1\u201d in your speakers list.";
+    expect(confirmCopy(reaching, 60).lines[0]).toBe(line);
+    expect(confirmCopy(reaching, 60).title).toBe("Voice 6 is also in 1 other recording:");
+    expect(mergeRenameCopy(reaching).lines[0]).toBe(line);
+  });
+
+  it("names the voice as this recording showed it in the undo toasts (review M3)", () => {
+    const base = { eventId: "e", expiresAt: "2099-01-01T00:00:00Z" };
+    expect(nameUndoText({
+      ...base, kind: "name", speakerName: "Maria", oldName: "Voice 1", shownName: "Voice 6",
+      otherRecordings: 0,
+    })).toBe("Renamed Voice 6 to Maria.");
+    expect(mergeUndoText({
+      kind: "merge", mergeNonce: "n", expiresAt: base.expiresAt, speakerName: "Maria",
+      oldName: "Voice 1", shownName: "Voice 6", otherRecordings: 0,
+    })).toBe("Merged into Maria. Renamed Voice 6 to Maria.");
+  });
+});
+

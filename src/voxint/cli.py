@@ -1780,7 +1780,17 @@ def _speakers_name(args: argparse.Namespace) -> int:
                 print(_json.dumps([r.__dict__ for r in rows], indent=2))
                 return 0
             table = [("Label", "Name", "Resolution", "Talk time")]
-            table.extend((r.label, r.name, r.resolution, r.talk_time) for r in rows)
+            # An auto-saved voice lists by this recording's "Voice N" and says
+            # where it is saved (#880).
+            table.extend(
+                (
+                    r.label,
+                    f'{r.name}, saved as "{r.saved_as}"' if r.saved_as else r.name,
+                    r.resolution,
+                    r.talk_time,
+                )
+                for r in rows
+            )
             widths = [max(len(row[i]) for row in table) for i in range(4)]
             for row in table:
                 print("  ".join(
@@ -1810,9 +1820,17 @@ def _speakers_name(args: argparse.Namespace) -> int:
                     print(_json.dumps({"applied": False, "plan": plan.to_json()}, indent=2))
                 else:
                     count = len(plan.others)
+                    # An unnamed auto-saved voice is listed by its own label
+                    # here (#880), so say where its stored name comes from.
+                    saved_as = (
+                        f' (saved as "{plan.old_name}" in the speakers list)'
+                        if plan.shown_name
+                        else ""
+                    )
                     print(
-                        f'"{plan.old_name}" is an auto-saved voice. Naming it renames it'
-                        f" here and in {count} other recording{'s' if count != 1 else ''}"
+                        f'"{plan.shown_name or plan.old_name}" is an auto-saved voice{saved_as}.'
+                        f" Naming it renames it here and in {count} other"
+                        f" recording{'s' if count != 1 else ''}"
                         " (in their transcripts and future exports):"
                     )
                     for other in plan.others:

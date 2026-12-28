@@ -296,9 +296,11 @@ describe("unfinishedVoices", () => {
 describe("shownName", () => {
   it("keeps the saved-voice mark the card shows (#846)", () => {
     expect(shownName(make({ displayName: "Voice 3" }))).toBe("Voice 3");
-    expect(shownName(make({ displayName: "Voice 3", displayQualifier: "saved voice" }))).toBe(
-      "Voice 3 (saved voice)",
-    );
+    // The server sends displayName already qualified; the mark is not
+    // added twice (review L3).
+    expect(
+      shownName(make({ displayName: "Voice 3 (saved voice)", displayQualifier: "saved voice" })),
+    ).toBe("Voice 3 (saved voice)");
   });
 });
 
@@ -744,5 +746,54 @@ describe("the saved voice's mark on a suggestion card (#846)", () => {
     );
     expect(copy.title).toBe("Possibly Ada");
     expect(copy.detail).toBe("Saved as Voice 2 (saved voice) for now. Confirm if this is Ada.");
+  });
+});
+
+describe("an auto-saved voice shown by this recording's own number (#880)", () => {
+  const saved = {
+    label: "SPEAKER_05",
+    displayName: "Voice 6",
+    speakerId: "spk-auto",
+    speakerName: "Voice 1",
+    savedAsName: "Voice 1",
+  };
+
+  it("says where a confirmable voice is saved, without reading as Voice 1 here", () => {
+    const copy = headline(
+      make({
+        ...saved,
+        resolution: "auto_enroll",
+        candidatePromptAllowed: true,
+        candidateSpeakerId: "known-1",
+        candidateSpeakerName: "Blair Roster",
+      }),
+    );
+    expect(copy.title).toBe("Possibly Blair Roster");
+    expect(copy.detail).toBe(
+      "Shown as Voice 6 here, saved automatically as \u201cVoice 1\u201d in your speakers list. Confirm if this is Blair Roster.",
+    );
+  });
+
+  it("headlines Voice 6 and names the speakers list second, for every ruling", () => {
+    const auto = headline(make({ ...saved, resolution: "auto_enroll" }));
+    expect(auto.title).toBe("Shown as Voice 6");
+    expect(auto.detail).toBe(
+      "Saved automatically as \u201cVoice 1\u201d in your speakers list so Voxint can recognise this voice later. To name them, choose Change and type their name.",
+    );
+    const matched = headline(make({ ...saved, resolution: "grounded_cosine" }));
+    expect(matched.title).toBe("Shown as Voice 6");
+    expect(matched.detail).toMatch(/^Matched by voice to \u201cVoice 1\u201d in your speakers list/);
+    const ruled = headline(make({ ...saved, resolution: "human_assign" }));
+    expect(ruled.title).toBe("Voice 6");
+    expect(ruled.detail).toBe(
+      "Your ruling: the voice saved as \u201cVoice 1\u201d in your speakers list, which has no name yet.",
+    );
+    expect(ruled.linkSpeakerId).toBe("spk-auto");
+  });
+
+  it("keeps the old copy once the voice has a real name", () => {
+    expect(
+      headline(make({ resolution: "human_assign", speakerId: "spk-auto", speakerName: "Blair" })).title,
+    ).toBe("Blair");
   });
 });

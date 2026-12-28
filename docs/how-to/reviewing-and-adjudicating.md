@@ -166,9 +166,11 @@ automatically**. Its headline and reason explain what Voxint found:
   check. The reason reads **Not strong enough to confirm without your check.**
   Press **Confirm Jordan** if the match is right. Confirming assigns the existing
   speaker to this recording. It does not add another voice sample.
-- A possible match can also say **Saved as Voice 4 for now. Confirm if this is
-  Jordan.** Voxint already saved the voice under a temporary name, but the
-  possible match still needs your ruling.
+- A possible match can also say **Shown as Voice 6 here, saved automatically
+  as "Voice 1" in your speakers list. Confirm if this is Jordan.** Voxint
+  already saved the voice under a temporary name, but the possible match still
+  needs your ruling. Its lines use this recording's own number, **Voice 6**
+  (see [Name a saved voice](#name-a-saved-voice)).
 - **Possibly an unnamed voice from interview.wav** means the closest match is a
   voice Voxint saved from another recording that nobody has named yet. Its
   button reads **Confirm this match**. **Why no match?** names it the same way.
@@ -303,14 +305,34 @@ A voice match has a **voice match** pill and reads **Shown as Jordan**, with the
 reason **Matched by voice.** An automatically saved voice has a **saved
 automatically** pill and reads **Saved as Voice 4**. Its reason is **Saved
 automatically so Voxint can recognise this voice later. To name them, choose
-Change and type their name.** The **Speakers page** link takes you to the
+Change and type their name.** When the speakers list numbers that voice
+differently, the card reads **Shown as Voice 6** and the reason starts **Saved
+automatically as "Voice 1" in your speakers list**. A voice matched to a saved
+voice nobody has named yet reads the same way, with **Matched by voice to
+"Voice 1" in your speakers list**. The **Speakers page** link takes you to the
 roster.
 
 ### Name a saved voice
 
 A voice Voxint saved automatically keeps its placeholder name, such as
-**Voice 4**, until you name it. The saved voice can already be linked to other
-recordings, so naming it here renames it in all of them. Before anything
+**Voice 4**, in your speakers list until you name it. Those numbers count across
+all your recordings, so inside a recording the voice keeps that recording's own
+number instead: a voice that is **Voice 6** here and was saved as **Voice 1**
+reads **Voice 6** on its card, on its lines, in the merge list and in every
+download. Its card says **"Voice 1" in your speakers list**, and the download
+menu counts it among the voices with no name yet. In the speaker pickers its
+row reads **Voice 6 · saved as "Voice 1"**. If another row reads Voice 6 too,
+such as a voice from another recording saved as "Voice 6", that row adds
+**in your speakers list**, and so do the picker, the merge preview and the
+message after you choose it. Typing **Voice 1** also finds the voice saved as
+"Voice 1". A voice's own card does not offer the voice itself. When
+what you type matches two such rows, Enter picks neither and the picker says
+**Two voices are called Voice 6. Choose one.** Click the one you mean, or move
+to it with the arrow keys and press Enter. Once you name it, the name shows
+everywhere.
+
+The saved voice can already be linked to other recordings, so naming it here
+renames it in all of them. Before anything
 changes, Voxint asks you to check:
 
 - The question lists the other recordings that use this voice (the first five,
@@ -336,8 +358,9 @@ If you type a name that someone on your list already has, Voxint does not
 create a second person with that name. It offers a **Choose Priya** button
 instead, which assigns the voice to that person.
 
-When a saved voice and another voice in the same recording would both read
-**Voice 2**, the saved one reads **Voice 2 (saved voice)**: on its card, on its
+When a person on your list is called something like **Voice 2** and another
+voice in the same recording also reads **Voice 2**, the person reads
+**Voice 2 (saved voice)**: on its card, on its
 lines in the transcript, and in every download. The voice that keeps the plain
 **Voice 2** is the one this recording numbered itself. The mark only appears
 while the two names match. Name either voice and it goes away. Your saved names

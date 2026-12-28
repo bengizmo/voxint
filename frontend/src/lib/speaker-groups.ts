@@ -19,7 +19,17 @@ export interface PickerSpeaker {
   // out or given to someone, delta D2): the row can't be chosen, and this is
   // the short note its 1-9 key shows instead.
   unavailable?: string;
+  // Secondary text after the name, so two rows that read alike never look
+  // the same (#880): where an auto-saved voice is saved, or that a row is a
+  // speakers-list name and not this recording's voice.
+  hint?: string;
+  // Another name the row answers to when typed: an auto-saved voice's
+  // speakers-list name, which its hint shows (#880).
+  alias?: string;
 }
+
+// The hint a speakers-list row carries when a voice here reads the same.
+export const SPEAKERS_LIST_HINT = "in your speakers list";
 
 export interface SpeakerGroup<S extends PickerSpeaker = PickerSpeaker> {
   heading: string;
@@ -86,6 +96,63 @@ export function overrideSpeakerId(line: LineSpeakerIds): string | null | undefin
   return line.segmentSpeakerId;
 }
 
+/** Whether a voice's name here differs from its speaker's stored name: an
+ *  unnamed auto-saved voice shows its own "Voice N" (#880), and a clashing
+ *  name carries "(saved voice)" (#846). */
+function renamedHere(state: LabelStateShape): boolean {
+  return Boolean(state.savedAsName || state.displayQualifier);
+}
+
+/**
+ * The voice here that shows each speaker under another name than their
+ * stored one (see renamedHere), by id. A picker row for that speaker shows
+ * the name this recording uses, so two rows never read the same for
+ * different people.
+ */
+function shownStatesHere(labelStates: readonly LabelStateShape[]): Map<string, LabelStateShape> {
+  const shown = new Map<string, LabelStateShape>();
+  for (const state of labelStates) {
+    if (
+      state.speakerId && state.speakerName != null && NAMED_RESOLUTIONS.has(state.resolution)
+      && renamedHere(state) && !shown.has(state.speakerId)
+    ) {
+      shown.set(state.speakerId, state);
+    }
+  }
+  return shown;
+}
+
+/** A speaker as a voice here shows them: an unnamed auto-saved voice by its
+ *  own "Voice N" with where it is saved (#880), a clashing name with its
+ *  "(saved voice)" mark (#846). */
+function asShownHere<S extends PickerSpeaker>(person: S, state: LabelStateShape): S {
+  if (!renamedHere(state)) return person;
+  return {
+    ...person,
+    displayName: state.displayName,
+    ...(state.savedAsName
+      ? { hint: `saved as \u201c${state.savedAsName}\u201d`, alias: state.savedAsName }
+      : {}),
+  };
+}
+
+/** The name a row reads as, without an unnamed voice's "(no name yet)". */
+export function rowNameKey(displayName: string): string {
+  return displayName.replace(/ \(no name yet\)$/, "").toLowerCase();
+}
+
+/** Mark a speakers-list row that reads like a row in this recording (worker
+ *  L4): a person really called "Voice 6" next to a voice here shown as
+ *  "Voice 6". */
+function markListedClashes<S extends PickerSpeaker>(here: readonly PickerSpeaker[], named: S[]): S[] {
+  const shown = new Set(here.map((row) => rowNameKey(row.displayName)));
+  return named.map((row) =>
+    shown.has(rowNameKey(row.displayName)) && !row.unavailable
+      ? { ...row, hint: SPEAKERS_LIST_HINT }
+      : row,
+  );
+}
+
 export function groupSpeakers<S extends PickerSpeaker>(
   speakers: readonly S[],
   labelStates: readonly LabelStateShape[],
@@ -127,8 +194,17 @@ export function groupSpeakers<S extends PickerSpeaker>(
       if (id) present.add(id);
     }
   }
-  const inRecording = speakers.filter((speaker) => present.has(speaker.id));
-  const named = speakers.filter((speaker) => !present.has(speaker.id) && !speaker.placeholder);
+  const shownBy = shownStatesHere(labelStates);
+  const inRecording = speakers
+    .filter((speaker) => present.has(speaker.id))
+    .map((speaker) => {
+      const state = shownBy.get(speaker.id);
+      return state === undefined ? speaker : asShownHere(speaker, state);
+    });
+  const named = markListedClashes(
+    inRecording,
+    speakers.filter((speaker) => !present.has(speaker.id) && !speaker.placeholder),
+  );
   return [
     { heading: "In this recording", speakers: inRecording },
     { heading: "Named people", speakers: named },
@@ -149,6 +225,8 @@ export function speakerGroupsKey(groups: readonly SpeakerGroup[]): string {
         speaker.displayName,
         Boolean(speaker.placeholder),
         speaker.unavailable ?? null,
+        speaker.hint ?? null,
+        speaker.alias ?? null,
       ]),
     ]),
   );
@@ -324,11 +402,14 @@ export function lineMenu<S extends PickerSpeaker>(
       : undefined;
     if (person && !shown.has(person.id) && !personSlots.has(person.id)) {
       shown.add(person.id);
-      here.push(person);
+      // The person reads as this recording shows them: an unnamed auto-saved
+      // voice by its own "Voice N" (#880), a clashing name with its
+      // "(saved voice)" mark (#846).
+      here.push(asShownHere(person, state));
       continue;
     }
     const givenTo = state.speakerId != null && NAMED_RESOLUTIONS.has(state.resolution)
-      ? (person?.displayName ?? state.speakerName)
+      ? (renamedHere(state) ? state.displayName : (person?.displayName ?? state.speakerName))
       : null;
     here.push(heldVoiceRow(id, slot.voice, state, givenTo));
   }
@@ -358,7 +439,7 @@ export function lineMenu<S extends PickerSpeaker>(
     slots,
     groups: [
       { heading: "In this recording", speakers: here },
-      { heading: "Named people", speakers: named },
+      { heading: "Named people", speakers: markListedClashes(here, named) },
     ].filter((group) => group.speakers.length > 0),
   };
 }
@@ -404,4 +485,30 @@ export function numberedChoices<S extends PickerSpeaker>(
   groups: readonly SpeakerGroup<S>[],
 ): readonly S[] {
   return groups.flatMap((group) => group.speakers);
+}
+
+/**
+ * How a picked speaker reads in a toast or a confirm, the way its picker row
+ * read (#880): the row's name, "(saved voice)" mark included, and ", in your
+ * speakers list" when it is a speakers-list name that reads like a voice
+ * here. A speaker no row lists (another recording's voice) gets the same
+ * mark when a row here reads like it.
+ */
+export function pickedName(
+  groups: readonly SpeakerGroup<PickerSpeaker>[] | undefined,
+  speakers: readonly PickerSpeaker[],
+  id: string,
+  separator = ", ",
+): string | null {
+  const rows = groups?.flatMap((group) => group.speakers) ?? [];
+  const row = rows.find((s) => s.id === id);
+  if (row) {
+    return row.hint === SPEAKERS_LIST_HINT ? `${row.displayName}${separator}${SPEAKERS_LIST_HINT}` : row.displayName;
+  }
+  const stored = speakers.find((s) => s.id === id)?.displayName;
+  if (stored === undefined) return null;
+  const key = rowNameKey(stored);
+  return rows.some((s) => rowNameKey(s.displayName) === key)
+    ? `${stored}${separator}${SPEAKERS_LIST_HINT}`
+    : stored;
 }
