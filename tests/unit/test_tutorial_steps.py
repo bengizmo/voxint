@@ -10,6 +10,7 @@ import pytest
 
 from voxint.tutorial.steps import (
     FIRST_STEP,
+    REVIEW_CLAIM_NOTE_MULTI_USER,
     STEP_COPY,
     STEP_PAGE,
     WALKTHROUGH_STEPS,
@@ -59,7 +60,8 @@ def test_review_adjudicate_check_words_export_all_editor() -> None:
 
 def test_run_and_done_pages() -> None:
     assert STEP_PAGE[TutorialStep.RUN] is TutorialPage.RUN_DETAIL
-    assert STEP_PAGE[TutorialStep.DONE] is TutorialPage.SETTINGS
+    # #893: finishing the tour lands on Home, not Settings.
+    assert STEP_PAGE[TutorialStep.DONE] is TutorialPage.HOME
 
 
 def test_walkthrough_numbering() -> None:
@@ -118,3 +120,18 @@ def test_attribute_step_names_the_buttons_on_screen() -> None:
 
 def test_done_copy_never_claims_a_full_run() -> None:
     assert "completed one full run" not in STEP_COPY[TutorialStep.DONE].body
+
+
+def test_done_title_is_the_home_finish_line() -> None:
+    """#893: the finish message on Home reads "You finished the tour.", no emoji."""
+    assert STEP_COPY[TutorialStep.DONE].title == "You finished the tour."
+
+
+def test_review_step_never_asks_a_solo_user_to_claim() -> None:
+    """#893: a single operator's editor has already claimed the run, and there is
+    nobody else, so step 1's shared copy mentions neither. The multi-user claim
+    sentence is separate and talks about other people, who exist there."""
+    body = STEP_COPY[TutorialStep.REVIEW].body
+    assert "laim" not in body
+    assert "anyone else" not in body
+    assert "other people" in REVIEW_CLAIM_NOTE_MULTI_USER

@@ -141,6 +141,15 @@ def _decide(client: TestClient, run_id: uuid.UUID, label: str, token: str, actio
     assert resp.status_code in (200, 303), resp.text
 
 
+def _finish_post(client: TestClient) -> None:
+    resp = client.post(
+        "/settings/tutorial/complete",
+        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_TUTORIAL)},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+
+
 # ---------------------------------------------------------------- banner gating
 
 
@@ -209,9 +218,49 @@ def test_tour_first_step_is_the_editor(
     assert BANNER in resp.text
     assert "step 1 of 5" in resp.text
     assert "Start in the editor" in resp.text
-    # Step 1 is the review loop's entry: claim the run in the editor.
+    # #893: a single operator's editor claims the run by itself on load, so
+    # step 1 offers no claim and does not talk about other people. It links
+    # straight on to naming the voices (the next page claims again).
     media_id = _media_id(session_factory, tutorial_run_id)
-    assert f'action="/media/{media_id}/editor/claim"' in resp.text
+    assert f'action="/media/{media_id}/editor/claim"' not in resp.text
+    assert "Claim the tutorial run" not in resp.text
+    assert "anyone else" not in resp.text
+    assert "Claim it first" not in resp.text
+    assert "Claim the recording first" not in resp.text
+    nxt = f"/media/{media_id}/editor?run={tutorial_run_id}&amp;tutorial=adjudicate"
+    assert f'href="{nxt}"' in resp.text
+    assert "Continue to naming the voices" in resp.text
+
+
+def test_single_user_later_editor_steps_continue_without_a_token(
+    client: TestClient,
+    tutorial_run_id: uuid.UUID,
+    session_factory: sessionmaker[Session],
+) -> None:
+    # #893: the steps a single operator reaches from step 1's link carry no
+    # token; each still links on instead of asking for a claim.
+    media_id = _media_id(session_factory, tutorial_run_id)
+    base = f"/media/{media_id}/editor?run={tutorial_run_id}"
+    for step, nxt in (("adjudicate", "check_words"), ("check_words", "export")):
+        resp = client.get(f"{base}&tutorial={step}")
+        assert resp.status_code == 200
+        assert f'href="{base.replace("&", "&amp;")}&amp;tutorial={nxt}"' in resp.text
+        assert f'action="/media/{media_id}/editor/claim"' not in resp.text
+
+
+def test_single_user_step_link_keeps_a_live_token(
+    client: TestClient,
+    tutorial_run_id: uuid.UUID,
+    session_factory: sessionmaker[Session],
+) -> None:
+    token = _token(_claim(client, tutorial_run_id))
+    media_id = _media_id(session_factory, tutorial_run_id)
+    resp = client.get(
+        f"/media/{media_id}/editor?run={tutorial_run_id}&token={token}&tutorial=review"
+    )
+    assert (
+        f"?run={tutorial_run_id}&amp;token={token}&amp;tutorial=adjudicate" in resp.text
+    )
 
 
 def test_export_step_continues_to_run_page(
@@ -270,7 +319,7 @@ def test_unknown_param_is_ignored_not_422(
 def test_done_step_on_run_page_renders_no_banner(
     client: TestClient, tutorial_run_id: uuid.UUID
 ) -> None:
-    # DONE binds to the Settings page; on a run page it is a clean page-mismatch
+    # DONE binds to the Home page; on a run page it is a clean page-mismatch
     # (no banner), never a KeyError on the step→page map.
     resp = client.get(f"/runs/{tutorial_run_id}?tutorial=done")
     assert resp.status_code == 200
@@ -366,24 +415,39 @@ def test_settings_completed_offers_replay(
     assert "Replay tutorial" in page.text
 
 
-def test_settings_done_spoof_hidden_when_incomplete(
+FINISHED = "You finished the tour."
+
+
+def test_home_done_spoof_hidden_when_incomplete(
     client: TestClient, tutorial_run_id: uuid.UUID
 ) -> None:
-    # A bookmarked/spoofed ?tutorial=done must NOT show the completion celebration
-    # while the tutorial is seeded-but-incomplete — otherwise the page would
-    # simultaneously claim completion and offer "Start the guided tutorial".
-    resp = client.get("/settings?tutorial=done")
+    # A bookmarked/spoofed ?tutorial=done must NOT show the finish message
+    # while the tutorial is seeded-but-incomplete: Home would then claim a
+    # finish and offer the tour card at once.
+    resp = client.get("/?tutorial=done")
     assert resp.status_code == 200
-    assert "You finished the tutorial" not in resp.text
-    assert "Start the guided tutorial" in resp.text
+    assert FINISHED not in resp.text
+    assert TOUR_CARD in resp.text
 
 
-def test_settings_done_spoof_hidden_when_unseeded(client: TestClient) -> None:
+def test_home_done_spoof_hidden_when_unseeded(client: TestClient) -> None:
+    resp = client.get("/?tutorial=done")
+    assert resp.status_code == 200
+    assert FINISHED not in resp.text
+
+
+def test_settings_never_shows_the_finish_message(
+    client: TestClient, tutorial_run_id: uuid.UUID
+) -> None:
+    # #893: the finish message moved to Home. A Settings bookmark from before
+    # shows the plain Settings page, with the tour's state and Replay.
+    _finish_post(client)
     resp = client.get("/settings?tutorial=done")
     assert resp.status_code == 200
+    assert FINISHED not in resp.text
     assert "You finished the tutorial" not in resp.text
-    # #75: unseeded now shows the seed button, not a CLI instruction.
-    assert 'action="/settings/tutorial/seed"' in resp.text
+    assert "You finished the tour, or hid its card on Home, on" in resp.text
+    assert "Finished or closed" not in resp.text
 
 
 # --------------------------------------------------------- completion + replay
@@ -400,13 +464,19 @@ def test_complete_sets_timestamp_and_redirects_to_done(
         follow_redirects=False,
     )
     assert resp.status_code == 303
-    assert resp.headers["location"] == "/settings?tutorial=done"
+    assert resp.headers["location"] == "/?tutorial=done"
     with session_scope(session_factory) as session:
         row = get_app_settings(session)
         assert row is not None
         assert row.tutorial_completed_at is not None
-    # The done celebration renders on the redirect target.
-    assert "You finished the tutorial" in client.get("/settings?tutorial=done").text
+    # #893: the finish message renders on the redirect target, Home, and the
+    # tour card is gone there.
+    home = client.get("/?tutorial=done").text
+    assert FINISHED in home
+    assert 'id="tour-done"' in home
+    assert TOUR_CARD not in home
+    # Plain Home (no param) does not repeat it.
+    assert FINISHED not in client.get("/").text
 
 
 def test_complete_is_idempotent(
@@ -567,7 +637,7 @@ def test_full_walkthrough_resolves_and_leaves_queue(
         follow_redirects=False,
     )
     assert finish.status_code == 303
-    assert finish.headers["location"] == "/settings?tutorial=done"
+    assert finish.headers["location"] == "/?tutorial=done"
 
 
 # ------------------------------------------------------------- Home tour card
@@ -614,7 +684,7 @@ def test_home_card_hidden_after_dismissal_and_stays_hidden(
     # Settings keeps the entry point, worded honestly for a closed (not finished)
     # tour, and replaying brings the card back.
     settings_page = client.get("/settings").text
-    assert "Finished or closed" in settings_page
+    assert "You finished the tour, or hid its card on Home, on" in settings_page
     assert "Replay tutorial" in settings_page
     client.post(
         "/settings/tutorial/replay",
@@ -887,14 +957,27 @@ def test_admin_last_step_has_finish_and_hides_manage(
     assert MANAGE not in resp.text
 
 
+def test_multi_user_step_one_offers_the_claim(
+    multi_user: dict[str, TestClient], session_factory: sessionmaker[Session]
+) -> None:
+    # With several users the editor waits for a claim, so step 1 offers it and
+    # says why: other people really can change the recording (#893).
+    run_id = _tutorial_run(session_factory)
+    media_id = _media_id(session_factory, run_id)
+    resp = multi_user["admin"].get(f"/media/{media_id}/editor?run={run_id}&tutorial=review")
+    assert resp.status_code == 200
+    assert f'action="/media/{media_id}/editor/claim"' in resp.text
+    assert "Claim the tutorial run" in resp.text
+    assert "Claim the recording first: claiming saves your changes" in resp.text
+    assert "stops other people changing the recording" in resp.text
+    assert "anyone else" not in resp.text
+    # No continue link until the claim: the next steps need it.
+    assert "Continue to naming the voices" not in resp.text
+
+
 def _finish(client: TestClient) -> str:
-    resp = client.post(
-        "/settings/tutorial/complete",
-        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_TUTORIAL)},
-        follow_redirects=False,
-    )
-    assert resp.status_code == 303
-    return client.get("/settings?tutorial=done").text
+    _finish_post(client)
+    return client.get("/?tutorial=done").text
 
 
 def test_finish_message_says_what_was_done_when_nothing_was(
@@ -902,7 +985,7 @@ def test_finish_message_says_what_was_done_when_nothing_was(
 ) -> None:
     # #880: clicking straight through the tour must not read as a full run.
     page = _finish(client)
-    assert "You finished the tutorial" in page
+    assert FINISHED in page
     assert "You have completed one full run" not in page
     assert "You have not decided on any of the 3 voices yet." in page
     assert "Voxint matched 1 by itself." in page
@@ -918,4 +1001,4 @@ def test_finish_message_counts_the_voices_decided(
     assert "You decided on 1 of the 3 voices." in page
     assert "1 still needs you" in page
     _decide(client, tutorial_run_id, HEARD_LABEL, token, "exclude")
-    assert "Every voice in the sample is settled." in client.get("/settings?tutorial=done").text
+    assert "Every voice in the sample is settled." in client.get("/?tutorial=done").text

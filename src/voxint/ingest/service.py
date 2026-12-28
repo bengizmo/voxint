@@ -1436,6 +1436,23 @@ def _review_work_segment_count(
     return len(ids)
 
 
+# The run page's Restart choices in plain words (#893), each naming what a
+# restart from that stage redoes: that stage and every one after it. The words
+# follow the progress card's (``voxint.api.run_progress.STAGE_STEP_LABELS``)
+# where they say enough; Enhance + match also names the clean-up, which is what
+# a retry of it is usually for. Acquire
+# gets the recording again (a no-op for an uploaded or local file), Finalize only
+# marks the run finished.
+RESTART_POINT_LABELS: dict[Stage, str] = {
+    Stage.ACQUIRE: "From getting the recording",
+    Stage.PREPARE: "From preparing audio",
+    Stage.TRANSCRIBE: "From transcribing",
+    Stage.DIARIZE_EMBED: "From separating voices",
+    Stage.ENHANCE_MATCH: "From the clean-up and speaker matching",
+    Stage.FINALIZE: "From the last step only",
+}
+
+
 def restart_stage_profiles(
     full_impact: RestartImpact,
     *,
@@ -1449,14 +1466,7 @@ def restart_stage_profiles(
     counts in *full_impact* and *review_lines* (:func:`review_work_line_count`),
     which lands on the Diarize + embed and Enhance + match rows (#830).
     """
-    _LABELS = {
-        Stage.ACQUIRE: "Acquire",
-        Stage.PREPARE: "Prepare audio",
-        Stage.TRANSCRIBE: "Transcribe",
-        Stage.DIARIZE_EMBED: "Diarize + embed",
-        Stage.ENHANCE_MATCH: "Enhance + match",
-        Stage.FINALIZE: "Finalize",
-    }
+    _LABELS = RESTART_POINT_LABELS
     enhance_idx = STAGE_ORDER.index(Stage.ENHANCE_MATCH)
     diarize_idx = STAGE_ORDER.index(Stage.DIARIZE_EMBED)
     profiles: list[dict[str, object]] = []

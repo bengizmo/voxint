@@ -15,9 +15,11 @@
     <button type="submit">Set up &amp; start the guided tutorial →</button>
   </form>
 {% elif tutorial_completed_at %}
-  {# The stamp is set by finishing the tour or by closing its Home card, so the
-     copy names both rather than claiming a completion that may not have happened. #}
-  <p>Finished or closed <strong>{{ tutorial_completed_at.strftime("%Y-%m-%d %H:%M") }}</strong>.</p>
+  {# The stamp is set by finishing the tour or by hiding its Home card, so the
+     copy names both rather than claiming a completion that may not have happened.
+     #893: a sentence, in the Home card's own words. #}
+  <p>You finished the tour, or hid its card on Home, on
+     <strong>{{ tutorial_completed_at.strftime("%Y-%m-%d %H:%M") }}</strong>.</p>
   <p class="muted">Replaying walks you through the sample again. Your previous speaker
      rulings on the tutorial run are kept: replaying doesn't reset them.</p>
   <form method="post" action="/settings/tutorial/replay" class="inline">

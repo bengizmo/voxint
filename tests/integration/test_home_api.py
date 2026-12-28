@@ -177,7 +177,7 @@ def test_home_renders_attention_cards_and_stats(
     # Default window is the day: the 3-day-old run is outside it.
     assert _stat_value(body, "RUNS") == 3
     assert _stat_value(body, "MEDIA ADDED") == 3
-    assert _stat_value(body, "SPEAKERS IDENTIFIED") == 2
+    assert _stat_value(body, "SPEAKERS ADDED") == 2
 
 
 def test_home_attention_counts_match_their_queues(
@@ -264,7 +264,7 @@ def test_home_matches_metrics_snapshot(
     assert _stat_value(home, "RUNS") == 3
     assert "voxint_runs_created_24h 3" in metrics
     assert "voxint_roster_speakers 2" in metrics
-    assert _stat_value(home, "SPEAKERS IDENTIFIED") == 2
+    assert _stat_value(home, "SPEAKERS ADDED") == 2
     # The raw awaiting_adjudication status gauge (2) is deliberately NOT the
     # review backlog: the backlog is the /review queue's eligibility count —
     # COMPLETED runs with unresolved labels (issue #117), one here.

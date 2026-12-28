@@ -39,10 +39,11 @@ forever), and its failure semantics follow from that:
   processing cycle, or the previous cycle's when a restart began after
   Enhance + match (Finalize leaves the text alone). When that attempt
   completed with segments left over, the run page shows a notice saying how
-  many and why, preselects Enhance + match in the Restart control, and labels
+  many and why, preselects Enhance + match in the Restart control (labelled
+  "From the clean-up and speaker matching" there), and labels
   that ledger row "LLM clean-up partial"; the editor shows one line above the
   transcript with a link to the run page. A running or failed retry hides an
-  older attempt's notice. The retry is Restart from **Enhance + match**, which
+  older attempt's notice. The retry is a restart from Enhance + match, which
   keeps the transcription, text corrections and speaker decisions and redoes
   the clean-up and the speaker suggestions. Every segment can get new clean-up
   text, so when lines carry review work (verified, split, marked or

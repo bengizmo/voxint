@@ -141,7 +141,7 @@ Until you take the tour or close the offer, **Home** shows a **"New here? Take
 the 5-minute tour"** card with a **Start the tour** button. **Hide this** closes
 the card for good (the choice is saved on the server, so it stays closed in every
 browser). You can always start the tour later from Settings, which shows
-**Replay tutorial** once you have finished or closed it.
+**Replay tutorial** once you have finished the tour or hidden its card.
 
 The tutorial is a set of **server-rendered banners** injected above existing
 console pages via a `?tutorial=<step>` query parameter, not client-side
@@ -152,8 +152,10 @@ page. Five numbered steps ("step N of 5") start in the editor and walk the
 two-step review sequence, who is speaking then check the words, end to end:
 
 1. **Start in the editor** (`/media/{id}/editor?run={run}&tutorial=review`): the
-   sample, already transcribed and split by voice. Claim it so your changes are
-   saved and no one else can change it while you work.
+   sample, already transcribed and split by voice. With one operator the editor
+   claims the run by itself, so the step just links on to naming the voices.
+   With several users (`VOXINT_MULTI_USER`) the step offers **Claim the tutorial
+   run** instead, so other people cannot change the recording while you work.
 2. **Attribute the three voices** (`tutorial=adjudicate`), step 1 of the review
    sequence. One voice has a grounded machine match to accept; one shows a
    *heard* name that is only a guess (you decide); one has no name at all.
@@ -173,7 +175,8 @@ two-step review sequence, who is speaking then check the words, end to end:
    claiming the sample keeps the Manage card and is told that an admin can
    finish the tour.
 
-A completion note then appears on the Settings page. Once the tour is finished
+Finishing lands on **Home**, which says **You finished the tour.** and how many
+of the sample's voices you decided. Once the tour is finished
 or its Home card is hidden, no tour banners show (and the Manage card is back)
 until you replay it. An old `/runs/{run}?tutorial=run` link, the tour's first
 step before this layout, now opens the tour's start in the editor.
@@ -188,7 +191,7 @@ is the durable entry point for configuration. Settings are organized into tabs:
 - **Media** (`/settings/media`): media folders, automatic ingest, and sources
   and research.
 - **AI** (`/settings/ai`): LLM enhancement (endpoint, model, and API key),
-  translation, corrections, glossary, and semantic search.
+  translation, corrections, custom vocabulary, and semantic search.
 
 Additional read-only tabs (Status, Hardware, Database, Plugins) show system
 health and configuration. When multi-user mode is on, the tab strip also has a

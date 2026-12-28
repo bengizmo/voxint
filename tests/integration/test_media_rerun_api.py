@@ -264,7 +264,7 @@ def test_confirm_mints_run_with_folder_precedence_and_parity(
     assert snapshot["vocabulary"] == PROJECT_VOCAB
     assert snapshot["config_resolution_version"] == 2
     # Parity: what the preview advertised is exactly what was frozen.
-    assert f"{len(snapshot['vocabulary'])} glossary term" in preview.text
+    assert f"{len(snapshot['vocabulary'])} vocabulary term" in preview.text
 
 
 @pytest.mark.parametrize("projects_enabled", [False, True])

@@ -580,7 +580,7 @@ correct: the chip is a nudge to check, and Voxint never puts a percentage on it.
 
 ### Parts where speech may be missing
 
-When a recording is transcribed with a vocabulary (your glossary or a domain
+When a recording is transcribed with a vocabulary (your custom vocabulary or a domain
 pack's words), the transcription model sometimes skips speech: it can return
 only the end of a sentence, or almost nothing, for a stretch of the recording.
 Voxint checks each part of the recording it transcribed and compares how much
@@ -642,8 +642,8 @@ what changed and the rule that did it.](../images/correction-provenance.png)
 
 - **Compare against the original.** Open the **Download transcript** menu, then
   **Read on screen**. The reading view has a tab for each version of the text:
-  **raw** is the exact words the model first heard, and **corrected** is the
-  automatic corrections plus your edits.
+  **As transcribed** is the exact words the model first heard, and **With your
+  edits** is the automatic corrections plus your edits.
 - **Your edit wins.** The moment you save your own wording for a line, the
   "auto-corrected" marker goes away; from then on the line shows *your*
   text, not the pack's automatic edit.

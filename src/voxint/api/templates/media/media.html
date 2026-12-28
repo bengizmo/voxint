@@ -314,12 +314,15 @@
   <label class="gt-phone-only lib-select-all">
     <input type="checkbox" data-select-all-box aria-label="Select all"> Select all
   </label>
+  {#- #893: ITEMS counts a folder's recordings, so the column shows only when
+      folder rows do (never on a paginated list, which has none). -#}
+  {% set items_column = folder_groups|length > 0 %}
   <div class="grid-table gt-stack media-grid" role="region" aria-label="Media library" tabindex="0"
-       style="grid-template-columns: 2.2rem 1fr auto auto auto auto auto;">
+       style="grid-template-columns: 2.2rem 1fr{% if items_column %} auto{% endif %} auto auto auto auto;">
     <div class="gt-header">
       <span><input type="checkbox" data-select-all-box aria-label="Select all"></span>
       <span>NAME</span>
-      <span>{% if not paginated %}ITEMS{% endif %}</span>
+      {% if items_column %}<span>ITEMS</span>{% endif %}
       <span>LENGTH</span>
       <span>REVIEW</span>
       <span>{% if trashed %}TRASHED{% endif %}</span>

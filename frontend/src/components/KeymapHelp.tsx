@@ -161,9 +161,9 @@ export function KeymapHelp({
           </button>
         </div>
         <p className="muted text-sm">
-          Shortcuts work while reviewing and never fire while you are typing in a
-          text box or menu — apart from saving an edit, listed last. Every action
-          also has a clickable equivalent on the page.
+          Shortcuts work while reviewing and never fire while you are typing in
+          a text box or menu, apart from saving an edit, listed last. Every
+          action also has a clickable equivalent on the page.
         </p>
         <dl
           style={{
@@ -186,7 +186,7 @@ export function KeymapHelp({
           <Row keys={SAVE_EDIT_LABEL} desc={SAVE_EDIT_DESC} />
         </dl>
         <p className="muted text-sm" style={{ marginBottom: 0 }}>
-          Space plays or pauses and the arrow keys scroll — these stay with the
+          Space plays or pauses and the arrow keys scroll. These stay with the
           audio player.
         </p>
       </div>
