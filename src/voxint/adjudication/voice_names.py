@@ -658,8 +658,9 @@ def line_names(
     piece's own range override, else the line's override, else its label);
     ``locate`` finds the hit from the ref's KWIC cut. A hit that crosses
     pieces whose voices differ lists their names, and so does one that cannot
-    be placed (no cut, or text corrected after the split), over all pieces. Every input is loaded for all the runs
-    at once, so the query count does not grow with the number of recordings.
+    be placed (no cut, or text corrected after the split), over all pieces.
+    Every input is loaded for all the runs at once, so the query count does
+    not grow with the number of recordings.
     A ref whose line no longer exists (deleted while the request ran) has no
     entry.
     """

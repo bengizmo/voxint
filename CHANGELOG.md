@@ -75,9 +75,12 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 - **New last column in the Explore and quote CSV files: `speaker_list_name`**
   (#880). `speaker_name` now matches the screen, so two different voices can
   both read Voice 2 there when each recording calls its own voice Voice 2.
-  `speaker_list_name` holds the name in your speakers list, which is the same
-  in every recording, so a spreadsheet can sort or filter by voice. It is
-  empty when the line has no speaker. The other columns keep their places.
+  `speaker_list_name` holds the name in your speakers list. One saved voice
+  has the same name there in every recording, so it is usually the better
+  column to sort or filter by. It is not a unique key: two people in your
+  speakers list can share a name, and a hit that falls across two voices on a
+  split line reads both, such as "Ada / Priya". It is empty when the line has
+  no speaker. The other columns keep their places.
 - **Subtitle files now come out in shorter captions** (#872). `.srt` and
   `.vtt` used to give each transcript line one caption, which could run 17
   seconds and 230 characters on a single line. Each line is now cut at the

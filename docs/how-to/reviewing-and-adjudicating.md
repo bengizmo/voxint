@@ -357,8 +357,10 @@ recording numbers it, such as **Voice 6**. Its speakers-list name follows as
 **saved as "Voice 1"**: in Explore it shows when you hover the name, and as
 text on a phone. In the CSV files, `speaker_name` is the name on screen
 and the last column, `speaker_list_name`, is the name in your speakers list
-("Voice 1"), which stays the same in every recording. Sort or filter on
-`speaker_list_name` to group one voice across recordings.
+("Voice 1"). One saved voice has the same name there in every recording, so
+sorting or filtering on `speaker_list_name` usually groups a voice across
+recordings. Check names that two people share, and lines that read two
+voices, such as "Ada / Priya", where a search hit falls across a split line.
 
 Renaming someone who already has a real name, from a line's speaker menu, needs
 no check: it is an ordinary rename, with the same undo.

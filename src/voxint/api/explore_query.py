@@ -276,8 +276,10 @@ def kwic_search(
     result.rows = _name_voices(session, result.rows)
     if filters.speaker_id is not None:
         # Only a split line can match in SQL yet name another voice here (its
-        # hit falls in a piece ruled to someone else); the count above still
-        # includes such a line.
+        # hit falls in a piece ruled to someone else), or a line whose newest
+        # piece ruling outlived a joined split (newest_in_scope keeps it; the
+        # line reads as one voice now). This runs after LIMIT/OFFSET, so the
+        # count above still includes such lines and a page can come up short.
         wanted = canonicalize(filters.speaker_id, merge_map(session))
         result.rows = [row for row in result.rows if _speaks(row, wanted)]
     return result

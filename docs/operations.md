@@ -960,18 +960,26 @@ once (a fixed number of queries however many recordings the page hits), and
 carry the stored name as `speaker_saved_as`. A saved quote's `speaker_name` column keeps
 what the result showed when it was saved; the board and its CSV show the line's
 current name instead, so renames show there. Both CSV files end with a
-`speaker_list_name` column: the resolved speaker's speakers-list name, the same
-in every recording, empty when the line has no speaker. `speaker_name` is the
-on-screen name, which two voices from different recordings can share. On a split line, a hit or quote takes the name of the piece that holds it,
-as the transcript shows that piece; when the hit cannot be placed (the text was
-corrected after the split) and the pieces' voices differ, it lists each one,
-such as `Ada / Priya`. Each hit's `speaker_id` is the resolved (canonical) speaker, and the
+`speaker_list_name` column: the resolved speaker's speakers-list name
+(`Speaker.display_name`), empty when the line has no speaker. One saved voice
+has the same value in every recording, but it is not a key: display names are
+not unique, and a split-line hit that covers several voices joins their names
+(`Ada / Priya`). `speaker_name` is the on-screen name, which two voices from
+different recordings can share. On a split line, a hit or quote takes the name
+of the piece that holds it, as the transcript shows that piece. A hit that
+crosses pieces with different voices lists each one, such as `Ada / Priya`, and
+so does a hit that cannot be placed (the text was corrected after the split)
+on a line whose pieces' voices differ. Each hit's `speaker_id` is the resolved (canonical) speaker, and the
 Explore speaker filter follows the same resolution in SQL: the line's
 whole-line ruling, else the label's effective ruling with undone rulings
 skipped, else a grounded voice match, with merged speakers included. A split
 line also matches when one of its pieces is ruled to the speaker; the page then
-keeps only hits in that speaker's piece, so the match count can include such a
-line once more than the page shows.
+keeps only hits in that speaker's piece. The same happens for a line whose
+newest piece ruling is left over from a split that was since joined: the SQL
+still matches it, but the line now reads as one voice, so the hit is dropped.
+Either way the post-filter runs after the page's limit and offset, so the
+match count and the pager can include such lines, and a filtered page can
+hold fewer hits than the page size, or none.
 
 | Voices that read the same | Shown |
 |---|---|
