@@ -43,6 +43,7 @@ import numpy as np
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from voxint.adjudication.review_scope import run_media_shown
 from voxint.api.meaning_query import jump_url
 from voxint.api.presentation import title_from_snapshot
 from voxint.app_settings import (
@@ -165,6 +166,8 @@ def _layout_fingerprint(session: Session, project_id: uuid.UUID | None) -> str:
         .where(
             SegmentEmbedding.embedding_space == EMBEDDING_SPACE,
             PipelineRun.archived_at.is_(None),
+            # Nothing from a recording in the trash or permanently deleted (#901).
+            run_media_shown(PipelineRun),
         )
         .group_by(SegmentEmbedding.pipeline_run_id, SegmentEmbedding.generation)
         .order_by(SegmentEmbedding.pipeline_run_id)
@@ -267,6 +270,8 @@ def _load_points(
         .where(
             SegmentEmbedding.embedding_space == EMBEDDING_SPACE,
             PipelineRun.archived_at.is_(None),
+            # Nothing from a recording in the trash or permanently deleted (#901).
+            run_media_shown(PipelineRun),
         )
     )
     if project_id is not None:

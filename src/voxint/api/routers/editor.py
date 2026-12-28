@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.resolver import label_states
+from voxint.adjudication.review_scope import media_gone, media_gone_text
 from voxint.adjudication.review_state import verified_progress
 from voxint.adjudication.slots import (
     ClaimMismatchError,
@@ -192,6 +193,23 @@ def media_detail_page(
 
     settings: Settings = request.app.state.settings
     media_label = friendly_media_label(None, detail.media.source_path)
+
+    # A recording in the trash or permanently deleted shows no transcript,
+    # claim or downloads (#901): a plain page says where it went instead.
+    media_row = session.get(MediaItem, media_id)
+    gone = media_gone(media_row) if media_row is not None else None
+    if gone is not None:
+        return templates.TemplateResponse(
+            request,
+            "editor/gone.html",
+            {
+                "request": request,
+                "media_label": media_label,
+                "gone": gone,
+                "active_nav": "media",
+            },
+            status_code=410 if gone == "purged" else 200,
+        )
 
     island_props: dict[str, object] | None = None
     verified_n = 0
@@ -510,6 +528,9 @@ def editor_claim(
     if run is None or run.media_item_id != media_id:
         raise HTTPException(status_code=404, detail="not found")
     _reject_if_archived(run)
+    gone = media_gone(run.media_item)
+    if gone is not None:
+        raise HTTPException(status_code=409, detail=media_gone_text(gone))
     settings: Settings = request.app.state.settings
     try:
         token = claim_run(

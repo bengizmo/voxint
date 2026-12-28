@@ -13,6 +13,7 @@ from sqlalchemy import Integer, any_, bindparam, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 
+from voxint.adjudication.review_scope import run_media_shown
 from voxint.api.api_app import ApiKeyDep, ApiSessionDep, ApiWriteDep
 from voxint.db.models import PipelineRun, TranscriptSegment
 from voxint.ingest.service import (
@@ -222,7 +223,10 @@ def list_runs(
     limit = max(1, min(limit, _MAX_PAGE_SIZE))
     stmt = (
         select(PipelineRun)
-        .where(PipelineRun.archived_at.is_(None))
+        # Archived runs and runs of a recording in the trash or permanently
+        # deleted are left out, as on /runs (#901). GET /runs/{id} still
+        # answers for any run by id.
+        .where(PipelineRun.archived_at.is_(None), run_media_shown(PipelineRun))
         .order_by(PipelineRun.created_at.desc(), PipelineRun.id.desc())
     )
     if status:

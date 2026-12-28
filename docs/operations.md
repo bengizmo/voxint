@@ -1859,6 +1859,16 @@ The active library view hides trashed and purged items. The trash view
 appears on any library row whose `current_path` does not resolve to a regular file
 on disk.
 
+A trashed or purged recording's runs and transcripts are hidden everywhere else
+too: Explore (word and meaning search, "more like this", the map, term and tag
+counts), the quote board and its CSV, the Runs list and `GET /api/v1/runs`, and
+Home's activity feed. Opening its editor shows a short page saying the recording
+is in the trash (with a link to the trash view) or was permanently deleted, and
+Restart is refused. Emptying the trash deletes the audio files but keeps the
+runs, transcripts and rulings in the database, hidden; restoring a trashed item
+brings everything back. `GET /api/v1/runs/{id}` and the export routes still
+answer for a run addressed by id.
+
 Beyond these, the console stays **append-only** for evidence: archive hides but
 never deletes rows, media-delete only removes re-derivable audio files (never the
 ledger), and there is no speaker-roster editing from these pages (roster changes

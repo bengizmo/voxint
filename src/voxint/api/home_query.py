@@ -23,7 +23,7 @@ from sqlalchemy import select as sa_select
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.resolver import review_needed_label_count
-from voxint.adjudication.review_scope import counts_toward_review
+from voxint.adjudication.review_scope import counts_toward_review, media_shown
 from voxint.adjudication.voice_names import auto_created_speaker_ids
 from voxint.api.presentation import title_from_snapshot
 from voxint.db.models import (
@@ -133,7 +133,8 @@ def _run_rows(
             MediaSourceMetadata,
             MediaSourceMetadata.media_item_id == MediaItem.id,
         )
-        .where(PipelineRun.archived_at.is_(None))
+        # A recording in the trash or permanently deleted leaves the feed (#901).
+        .where(PipelineRun.archived_at.is_(None), media_shown(MediaItem))
         .order_by(at.desc(), PipelineRun.created_at.desc(), PipelineRun.id.desc())
         .limit(limit)
     )

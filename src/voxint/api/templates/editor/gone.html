@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Voxint | {{ media_label }}{% endblock %}
+
+{% block cb_breadcrumb %}media / <strong class="cb-name">{{ media_label }}</strong>{% endblock %}
+{% block cb_summary %}{% if gone == "trash" %}in the trash{% else %}deleted{% endif %}{% endblock %}
+
+{% block body %}
+<section class="card" id="media-gone" data-gone="{{ gone }}">
+{% if gone == "trash" %}
+  <h1>This recording is in the trash</h1>
+  <p>Its transcript and runs are hidden while it is in the trash. Restore it
+  from the trash to see and edit them again.</p>
+  <p><a href="/media?trashed=1">Go to the trash</a></p>
+{% else %}
+  <h1>This recording was permanently deleted</h1>
+  <p>Its audio files were deleted when the trash was emptied. Its transcript
+  is hidden and is not shown anywhere.</p>
+  <p><a href="/media">Go to Media</a></p>
+{% endif %}
+</section>
+{% endblock %}

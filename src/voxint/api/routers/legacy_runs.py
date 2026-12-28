@@ -30,6 +30,7 @@ from sqlalchemy import exists, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from voxint.adjudication.review_scope import media_gone, media_gone_text
 from voxint.adjudication.transcript import (
     TranscriptText,
     attributed_transcript,
@@ -200,6 +201,7 @@ from voxint.ingest import (
     RestartImpact,
     RestartPrerequisiteError,
     RunArchivedError,
+    RunMediaGoneError,
     RunMediaNotDeletableError,
     RunNotArchivableError,
     RunNotCancellableError,
@@ -1235,9 +1237,12 @@ def build_run_detail_context(
         RunStatus.FAILED.value,
         RunStatus.CANCELLED.value,
     )
+    # A trashed or purged recording's run cannot be restarted (#901): the
+    # page says why and leaves the Restart form out.
+    media_gone_state = media_gone(run.media_item)
     ri: RestartImpact | None = None
     review_lines = 0
-    if run_terminal and not run_archived:
+    if run_terminal and not run_archived and media_gone_state is None:
         # One word-mark load serves the full-restart count and the #830
         # reviewed-lines count shared by the Diarize + embed and Enhance +
         # match rows (both clear and rewrite the clean-up text).
@@ -1293,6 +1298,10 @@ def build_run_detail_context(
         # archive once the run carries a stamp.
         "run_archived": run_archived,
         "run_terminal": run_terminal,
+        "media_gone": media_gone_state,
+        "media_gone_text": (
+            media_gone_text(media_gone_state) if media_gone_state is not None else None
+        ),
         "restart_impact": ri,
         "restart_stages": (restart_stage_profiles(ri, review_lines=review_lines) if ri else None),
         "review_lines_text": review_lines_rewritten_text,
@@ -1968,6 +1977,7 @@ def restart_run_route(
     except RunNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (
+        RunMediaGoneError,
         RunRestartBlockedError,
         RunRestartEditorialLossError,
         RunRestartLabelRiskError,

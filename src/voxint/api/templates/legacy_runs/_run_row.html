@@ -24,8 +24,6 @@
     <span>
       {% if it.status == "completed" %}
         {% if it.not_counted == "older" %}<span class="oc-muted" data-run-older title="A newer run of this recording replaced this one. Its voices are not counted as waiting for review.">Older run</span>
-        {% elif it.not_counted == "removed" %}<span class="oc-muted" title="This recording was permanently removed, so its voices are not counted as waiting for review.">Removed</span>
-        {% elif it.not_counted == "trash" %}<span class="oc-muted" title="This recording is in the trash, so its voices are not counted as waiting for review.">In the trash</span>
         {% elif it.not_counted == "benchmark" %}<span class="oc-muted" title="Benchmark recordings are not counted as waiting for review.">Benchmark</span>
         {% elif it.label_count == 0 %}{{ chip("no speakers") }}
         {% elif it.unresolved_count > 0 %}{{ needs_review_chip(it.unresolved_count) }}

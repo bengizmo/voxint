@@ -6,6 +6,25 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Fixed
+
+- A recording in the trash, or one whose trash was emptied, no longer shows
+  anywhere (#901). Explore's word and meaning search, "more like this", the
+  map, the term and tag counts, the quote board and its CSV, the Runs list,
+  `GET /api/v1/runs` and Home's activity feed all leave it out. Its editor
+  says it is in the trash (with a link to the trash) or was permanently
+  deleted, instead of offering the transcript and downloads, and Restart is
+  refused with the same plain reason. Restoring a trashed recording brings
+  everything back.
+- Explore no longer repeats a line once for every older run of a recording
+  (#901). It reads each recording's current run, the rule Media and Runs use
+  (#848), and its counts match.
+
+### Changed
+
+- Emptying the trash now says what it does: the audio files are deleted, and
+  the transcripts stay hidden and are not shown anywhere (#901).
+
 ## [0.55.0] - 2026-12-28
 
 ### Added

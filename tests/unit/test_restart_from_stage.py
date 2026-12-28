@@ -364,6 +364,9 @@ class TestRestartRunFromStage:
         run.revision = revision
         run.processing_cycle = cycle
         run.archived_at = datetime.now(UTC) if archived else None
+        # A recording in the library: neither trashed nor purged (#901).
+        run.media_item.trashed_at = None
+        run.media_item.purged_at = None
         return run
 
     @patch("voxint.ingest.service._eager_invalidate_downstream")
