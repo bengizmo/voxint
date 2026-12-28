@@ -254,8 +254,9 @@ def test_unnamed_voices_are_placeholders_and_unresolved_labels(
     session_factory: sessionmaker[Session],
 ) -> None:
     """Unresolved SPEAKER_00 prints "Voice 1"; an auto-created "Voice 9" is a
-    placeholder; a named person and a person someone chose to call "Voice 3"
-    are not; an annotated ruling is a deliberate choice, not a missing name."""
+    placeholder, printed as its own label's "Voice 2" (#880); a named person
+    and a person someone chose to call "Voice 3" are not; an annotated ruling
+    is a deliberate choice, not a missing name."""
     with session_factory() as session:
         _media, run_id = _seed(
             session, labels=("SPEAKER_00", "SPEAKER_01", "SPEAKER_02", "SPEAKER_03", "SPEAKER_04"),
@@ -272,9 +273,9 @@ def test_unnamed_voices_are_placeholders_and_unresolved_labels(
         session.commit()
         identities = _identities(session, run_id)
         assert {name for _key, name in identities} == {
-            "Voice 1", "Voice 9", "Priya", "Voice 3", "Unknown (Voice 5)",
+            "Voice 1", "Voice 2", "Priya", "Voice 3", "Unknown (Voice 5)",
         }
-        assert unnamed_voice_names(session, identities) == ("Voice 1", "Voice 9")
+        assert unnamed_voice_names(session, identities) == ("Voice 1", "Voice 2")
 
 
 def test_a_voice_heard_only_inside_another_line_is_counted(

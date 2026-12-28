@@ -444,6 +444,8 @@ def _label_state_shape(
 
     ``displayName`` is the name the transcript shows, qualifier included;
     ``displayQualifier`` repeats the qualifier alone so a card can style it.
+    ``savedAsName`` is the speakers-list name of an unnamed auto-saved voice
+    that ``displayName`` shows by this recording's own "Voice N" (#880).
     ``suggestion_from`` names the recording an unnamed suggested match was
     saved from (#872, :func:`unnamed_suggestion_sources`). ``sample_problem``
     is why the voice has no voice sample to save as a new person, or None
@@ -476,6 +478,7 @@ def _label_state_shape(
         "matchEligibleSeconds": s.match_eligible_seconds,
         "heardName": heard_name,
         "displayQualifier": names.label_qualifier(s),
+        "savedAsName": names.saved_as(s),
         "sampleProblem": sample_problem,
     }
 
@@ -990,6 +993,8 @@ def merge_apply(
             "expiresAt": expires_at.isoformat(),
             "speakerName": result.survivor_name,
             "oldName": result.renamed_from,
+            # The renamed voice as this recording showed it (#880).
+            "shownName": result.renamed_shown,
             "otherRecordings": result.other_recordings,
         }
     return _labels_response(
@@ -1726,6 +1731,7 @@ def _name_undo_payload(outcome: NamingOutcome) -> dict[str, Any] | None:
         "expiresAt": outcome.undo_expires_at.isoformat(),
         "speakerName": outcome.speaker_name,
         "oldName": outcome.plan.old_name,
+        "shownName": outcome.plan.shown_name,
         "otherRecordings": len(outcome.plan.others),
     }
 

@@ -38,6 +38,10 @@ export interface LabelStateShape {
   // recording's own Voice 3. Null for a named person or a voice saved from
   // this recording.
   candidateFromRecording?: string | null;
+  // The speakers-list name of the unnamed auto-saved voice this one resolves
+  // to, when this recording shows it by its own "Voice N" instead (#880):
+  // "Voice 6" here may be saved as "Voice 1". Null otherwise.
+  savedAsName?: string | null;
   // Why the voice can't be saved as a new person (no voice sample), as a
   // code, or null when it can (#880). See lib/sample-problems.ts.
   sampleProblem?: string | null;
@@ -234,6 +238,12 @@ function shownVoiceName(state: LabelStateShape): string {
   return state.displayQualifier ? `${name} (${state.displayQualifier})` : name;
 }
 
+/** Where an unnamed auto-saved voice sits in the speakers list, quoted so
+ *  it does not read as this recording's own voice of that number (#880). */
+function savedAs(name: string): string {
+  return `\u201c${name}\u201d in your speakers list`;
+}
+
 export function headline(state: LabelStateShape): Headline {
   if (isConfirmable(state) && state.resolution === "unresolved") {
     return {
@@ -245,7 +255,9 @@ export function headline(state: LabelStateShape): Headline {
   if (isConfirmable(state) && state.resolution === "auto_enroll") {
     return {
       title: `Possibly ${suggestionName(state)}`,
-      detail: `Saved as ${shownVoiceName(state)} for now. Confirm if this is ${suggestionName(state)}.`,
+      detail: state.savedAsName
+        ? `Shown as ${state.displayName} here, saved automatically as ${savedAs(state.savedAsName)}. Confirm if this is ${suggestionName(state)}.`
+        : `Saved as ${shownVoiceName(state)} for now. Confirm if this is ${suggestionName(state)}.`,
       linkSpeakerId: state.candidateSpeakerId,
     };
   }
@@ -256,6 +268,15 @@ export function headline(state: LabelStateShape): Headline {
       linkSpeakerId: null,
     };
   }
+  // An unnamed auto-saved voice: the headline is this recording's name for
+  // it, and where it is saved comes second (#880).
+  if (state.resolution === "grounded_cosine" && state.savedAsName) {
+    return {
+      title: `Shown as ${state.displayName}`,
+      detail: `Matched by voice to ${savedAs(state.savedAsName)}, which has no name yet. To name them, choose Change and type their name.`,
+      linkSpeakerId: state.speakerId,
+    };
+  }
   if (state.resolution === "grounded_cosine") {
     return {
       title: `Shown as ${voiceName(state.speakerName)}`,
@@ -264,11 +285,25 @@ export function headline(state: LabelStateShape): Headline {
       linkSpeakerId: state.speakerId,
     };
   }
+  if (state.resolution === "auto_enroll" && state.savedAsName) {
+    return {
+      title: `Shown as ${state.displayName}`,
+      detail: `Saved automatically as ${savedAs(state.savedAsName)} so Voxint can recognise this voice later. To name them, choose Change and type their name.`,
+      linkSpeakerId: state.speakerId,
+    };
+  }
   if (state.resolution === "auto_enroll") {
     return {
       title: `Saved as ${voiceName(state.speakerName)}`,
       namesVoice: true,
       detail: "Saved automatically so Voxint can recognise this voice later. To name them, choose Change and type their name.",
+      linkSpeakerId: state.speakerId,
+    };
+  }
+  if (state.resolution === "human_assign" && state.savedAsName) {
+    return {
+      title: state.displayName,
+      detail: `Your ruling: the voice saved as ${savedAs(state.savedAsName)}, which has no name yet.`,
       linkSpeakerId: state.speakerId,
     };
   }
@@ -348,9 +383,8 @@ export function allLinesChecked(
 /** A voice's name as its card and lines show it, "(saved voice)" mark
  *  included when two voices in the recording read the same (#846). */
 export function shownName(state: LabelStateShape): string {
-  return state.displayQualifier
-    ? `${state.displayName} (${state.displayQualifier})`
-    : state.displayName;
+  // The server's displayName already carries the qualifier.
+  return state.displayName;
 }
 
 // Voices in "Too little speech to identify": none owns a line, so they are

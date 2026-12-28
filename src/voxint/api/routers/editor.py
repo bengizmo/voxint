@@ -273,6 +273,9 @@ def media_detail_page(
                     "matchEligibleSeconds": s.match_eligible_seconds,
                     "heardName": heard.get(s.label),
                     "displayQualifier": names.label_qualifier(s),
+                    # The speakers-list name of an unnamed auto-saved voice
+                    # shown by this recording's own "Voice N" (#880).
+                    "savedAsName": names.saved_as(s),
                     # Why the voice can't be saved as a new person, or None
                     # (#880): the card says so before a name is typed.
                     "sampleProblem": sample_problems.get(s.label),

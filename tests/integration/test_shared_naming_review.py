@@ -27,6 +27,7 @@ from tests.integration.test_shared_naming import (
     client,  # noqa: F401
     confirmed,
     name,
+    person_called_voice_2,
     placeholder_in,
     undo,
 )
@@ -425,7 +426,7 @@ def test_cli_json_errors_are_json(
     session_factory: sessionmaker[Session], capsys: pytest.CaptureFixture[str]
 ) -> None:
     with session_factory() as s:
-        run, _placeholder, _ = placeholder_in(s, name="Voice 2", linked_runs=0)
+        run = person_called_voice_2(s)
     assert main(["speakers", "name", str(run), "Voice 2", "Priya", "--json"]) == 2
     body = json.loads(capsys.readouterr().out)
     assert body["applied"] is False and "ambiguous" in body["error"]

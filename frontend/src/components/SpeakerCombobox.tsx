@@ -9,11 +9,18 @@ import {
 } from "react";
 
 import { moveActive, rankItems } from "../lib/combobox";
-import type { SpeakerGroup } from "../lib/speaker-groups";
+import { pickedName, rowNameKey, SPEAKERS_LIST_HINT, type SpeakerGroup } from "../lib/speaker-groups";
 
 // `unavailable`: a row listed only to hold its number (delta D2); it can't be
-// chosen, and the text says why.
-export type Speaker = { id: string; displayName: string; placeholder?: boolean; unavailable?: string };
+// chosen, and the text says why. `hint`: secondary text after the name.
+export type Speaker = {
+  id: string;
+  displayName: string;
+  placeholder?: boolean;
+  unavailable?: string;
+  hint?: string;
+  alias?: string;
+};
 
 type CreateAction = "create";
 type InheritAction = "inherit";
@@ -46,6 +53,25 @@ interface SpeakerComboboxProps {
   // moves everything below it, so the mouseup lands elsewhere and the click
   // the operator aimed at a control under the list is lost.
   dismissOnOutsidePress?: boolean;
+  // A speaker the list leaves out: a voice's own speaker on its card, since
+  // giving a voice to itself changes nothing. Its name still counts as taken.
+  excludeId?: string | null;
+}
+
+const COUNT_WORDS = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
+
+/** The name a row the typed text matches exactly reads as, by its shown
+ *  name or else its speakers-list one. */
+function typedName(rows: readonly Speaker[], typed: string): string | undefined {
+  for (const row of rows) {
+    if (rowNameKey(row.displayName) === typed) return row.displayName.replace(/ \(no name yet\)$/, "");
+  }
+  return rows.find((row) => row.alias?.toLowerCase() === typed)?.alias;
+}
+
+/** The note Enter shows when the typed name fits more than one speaker. */
+export function ambiguityText(count: number, name: string): string {
+  return `${COUNT_WORDS[count] ?? String(count)} voices are called ${name}. Choose one.`;
 }
 
 export function SpeakerCombobox({
@@ -64,6 +90,7 @@ export function SpeakerCombobox({
   digitPrefixes = false,
   autoFocus = false,
   dismissOnOutsidePress = true,
+  excludeId = null,
 }: SpeakerComboboxProps) {
   const uid = useId();
   const listboxId = `${uid}-listbox`;
@@ -73,6 +100,10 @@ export function SpeakerCombobox({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [creating, setCreating] = useState(false);
+  // Whether the arrow keys moved the highlight since the query last changed,
+  // and the note an ambiguous Enter shows (#880, maintainer decision).
+  const [navigated, setNavigated] = useState(false);
+  const [ambiguityNote, setAmbiguityNote] = useState<string | null>(null);
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -86,31 +117,52 @@ export function SpeakerCombobox({
   }, [autoFocus]);
 
   const trimmed = query.trim();
-  // Grouped pickers leave out other recordings' placeholder voices. Typing one's
-  // exact name still finds it (it exists, so the picker offers no Create row).
-  const listedIds = groups
-    ? new Set(groups.flatMap((group) => group.speakers.map((s) => s.id)))
+  const typed = trimmed.toLowerCase();
+  // What each listed row reads as in this recording (#880): an auto-saved voice
+  // is listed by its own "Voice N", not its speakers-list name, and a clashing
+  // name carries its "(saved voice)" mark.
+  const listedName = groups
+    ? new Map(groups.flatMap((group) => group.speakers.map((s) => [s.id, s.displayName] as const)))
     : null;
-  const hiddenExact = listedIds && trimmed
-    ? speakers.filter(
-        (s) => !listedIds.has(s.id) && s.displayName.toLowerCase() === trimmed.toLowerCase(),
-      )
+  const shownHere = new Set([...(listedName?.values() ?? [])].map(rowNameKey));
+
+  // Grouped pickers leave out other recordings' placeholder voices. Typing one's
+  // exact name still finds it, under "Other recordings". When a row listed here
+  // reads the same (#880: this recording's "Voice 3" can be a voice saved as
+  // "Voice 1"), both stay, and the hints tell them apart: this one is the
+  // speakers-list name.
+  const hiddenExact = listedName && trimmed
+    ? speakers
+        .filter(
+          (s) =>
+            !listedName.has(s.id) && s.displayName.toLowerCase() === typed,
+        )
+        .map((s) => (shownHere.has(typed) ? { ...s, hint: SPEAKERS_LIST_HINT } : s))
     : [];
   const sections = [
     ...(groups ?? [{ heading: "", speakers: [...speakers] }]),
     ...(hiddenExact.length > 0 ? [{ heading: "Other recordings", speakers: hiddenExact }] : []),
   ]
-    .map((group) => ({
-      heading: group.heading,
-      speakers: rankItems(group.speakers, query, (s) => s.displayName),
-    }))
+    .map((group) => {
+      const choices = group.speakers.filter((s) => s.id !== excludeId);
+      const byName = rankItems(choices, query, (s) => s.displayName);
+      // A row also answers to its speakers-list name (#880): typing "Voice 1"
+      // finds the voice shown here as Voice 6, saved as "Voice 1".
+      const byAlias = rankItems(
+        choices.filter((s) => s.alias && !byName.includes(s)),
+        query,
+        (s) => s.alias ?? "",
+      );
+      return { heading: group.heading, speakers: [...byName, ...byAlias] };
+    })
     .filter((group) => group.speakers.length > 0);
   const filtered = sections.flatMap((group) => group.speakers);
 
+  // No Create row when the name is taken: by a speaker on the list, or by a
+  // row that reads that way here (the server refuses a new person named like a
+  // voice this recording shows).
   const exactMatch = trimmed
-    ? speakers.some(
-        (s) => s.displayName.toLowerCase() === trimmed.toLowerCase(),
-      )
+    ? shownHere.has(typed) || speakers.some((s) => s.displayName.toLowerCase() === typed)
     : true;
   const showCreate = onCreate != null && trimmed.length > 0 && !exactMatch;
 
@@ -121,10 +173,22 @@ export function SpeakerCombobox({
   ];
   const count = rows.length;
 
+  // Rows that read exactly as typed but stand for different speakers: Enter
+  // then picks none of them until the arrow keys choose one, since the first
+  // row is only a guess at which one was meant.
+  const sameNameIds = new Set(
+    trimmed
+      ? filtered
+          .filter((s) => rowNameKey(s.displayName) === typed || s.alias?.toLowerCase() === typed)
+          .map((s) => s.id)
+      : [],
+  );
+  const ambiguous = sameNameIds.size > 1;
+
+  // The closed box names the pick as it is listed. A speakers-list pick that
+  // reads like a voice here keeps its hint, so the two never look the same.
   const selectedLabel =
-    mode === "controlled" && value
-      ? speakers.find((s) => s.id === value)?.displayName
-      : undefined;
+    mode === "controlled" && value ? pickedName(groups, speakers, value, " · ") ?? undefined : undefined;
 
   // [H1] Restore focus to trigger on keyboard-initiated close.
   const close = useCallback(
@@ -132,6 +196,8 @@ export function SpeakerCombobox({
       setOpen(false);
       setQuery("");
       setActiveIndex(0);
+      setNavigated(false);
+      setAmbiguityNote(null);
       if (restoreFocus) returnFocusRef.current = true;
     },
     [],
@@ -206,6 +272,8 @@ export function SpeakerCombobox({
 
   useEffect(() => {
     setActiveIndex(0);
+    setNavigated(false);
+    setAmbiguityNote(null);
   }, [query, count]);
 
   useEffect(() => {
@@ -234,15 +302,28 @@ export function SpeakerCombobox({
       case "ArrowDown":
       case "ArrowUp":
         e.preventDefault();
+        setNavigated(true);
+        setAmbiguityNote(null);
         setActiveIndex((prev) => moveActive(prev, e.key, count));
         return;
       case "Home":
       case "End":
         e.preventDefault();
+        setNavigated(true);
+        setAmbiguityNote(null);
         setActiveIndex((prev) => moveActive(prev, e.key, count));
         return;
       case "Enter":
         e.preventDefault();
+        if (ambiguous && !navigated) {
+          setAmbiguityNote(
+            ambiguityText(
+              sameNameIds.size,
+              typedName(filtered, typed) ?? trimmed,
+            ),
+          );
+          return;
+        }
         if (activeIndex >= 0 && activeIndex < count) {
           void commitRow(rows[activeIndex]);
         }
@@ -365,6 +446,9 @@ export function SpeakerCombobox({
                     onClick={() => void commitRow(row)}
                   >
                     {rowLabel(row)}
+                    {isSpeaker && row.hint && (
+                      <span className="muted"> · {row.hint}</span>
+                    )}
                   </div>
                 );
               };
@@ -395,6 +479,11 @@ export function SpeakerCombobox({
                 </>
               );
             })()}
+            {ambiguityNote && (
+              <div className="speaker-combobox-empty" role="status" aria-live="polite">
+                {ambiguityNote}
+              </div>
+            )}
             {count === 0 && (
               <div className="speaker-combobox-empty" role="status">
                 {trimmed || onCreate == null || disabled || creating

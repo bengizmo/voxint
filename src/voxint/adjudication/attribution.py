@@ -124,6 +124,7 @@ def walk_attributions(
         states.values(),
         visible_overrides(overrides, range_overrides, pieces),
         {seg.diarization_label for seg in segments},
+        run_id=run_id,
     )
     for seg in segments:
         label_state = states.get(seg.diarization_label or "")
