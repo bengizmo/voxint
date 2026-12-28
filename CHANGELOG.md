@@ -6,6 +6,19 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Fixed
+- **A voice with too little speech to identify no longer keeps a recording in
+  review** (#901). The editor lists such a voice under "Too little speech to
+  identify" and does not ask for it, but Media, Runs, Home and the trash still
+  counted it, so a recording the editor called done never left the queue.
+  Every count now uses the editor's rule: a voice the matcher had too little
+  speech to compare, with no match to confirm and no line of its own, is not
+  review work. A voice that a line still shows counts, as before. Its card
+  says "optional" instead of "needs you".
+- **Explore's links open the editor at the match** (#901). A link with
+  `?t=SECONDS` now selects the line at that time and scrolls to it, as the
+  read-only transcript does. It opened at the first line before.
+
 ## [0.55.0] - 2026-12-28
 
 ### Added

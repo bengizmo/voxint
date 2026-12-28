@@ -7,6 +7,7 @@ import {
   type AnnotationTagShape,
 } from "../lib/annotations";
 import { isStackedEditor } from "../lib/stacked-layout";
+import { parseJumpParam, resolveJumpIndex } from "../lib/jump";
 import { createVoiceSamplePlayer, type VoiceSamplePlayer } from "../lib/voice-sample";
 import { ApiError, apiFetch } from "../lib/api-client";
 import {
@@ -624,6 +625,20 @@ export function MediaEditor({
       handleSpeakerClick(pendingPopoverIndex, btn.getBoundingClientRect());
     }
   }, [cursor, pendingPopoverIndex, handleSpeakerClick]);
+
+  // Explore's deep link (?t=SECONDS, #901): open at the line that time lands
+  // on, selected and on screen, as the read-only transcript does (#121). Read
+  // once on mount; no audio seek, a jump is a reading act.
+  useEffect(() => {
+    const seconds = parseJumpParam(window.location.search);
+    if (seconds == null) return;
+    const index = resolveJumpIndex(initialSegments, seconds);
+    if (index < 0) return;
+    setCursor(index);
+    playerRef.current?.revealSegment(index);
+    // Mount-only: the deep link is consumed once on load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // A jump to a place in the recording (outline, annotation, the rail's hear
   // voice) plays it even when the cursor has to stay with an unsaved edit, as a
