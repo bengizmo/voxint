@@ -998,3 +998,24 @@ def test_the_filter_finds_an_unlabelled_line_only_through_its_own_ruling(
         s.commit()
         hits = _filtered(s, "waterfront", bo)
         assert [(h.segment_id, h.speaker_name) for h in hits] == [(lines[0].id, "Bo Line")]
+
+
+def test_a_phrase_across_a_split_names_both_pieces(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """ "plan for" ends Ada's piece and starts Priya's: the hit names both,
+    and either speaker's filter keeps it."""
+    with session_factory() as s:
+        run, line = _split_run(s)
+        priya = Speaker(display_name="Priya Shah")
+        s.add(priya)
+        s.flush()
+        _assign(s, run, line, priya, (3, 6))
+        s.commit()
+        ada = s.query(Speaker).filter_by(display_name="Ada Roster").one()
+        assert _hit_name(s, '"plan for"', line) == "Ada Roster / Priya Shah"
+        for speaker in (ada, priya):
+            hits = [h for h in _filtered(s, '"plan for"', speaker) if h.segment_id == line]
+            assert len(hits) == 1, speaker.display_name
+        # A phrase inside one piece still reads as that piece alone.
+        assert _hit_name(s, '"for the harbour"', line) == "Priya Shah"

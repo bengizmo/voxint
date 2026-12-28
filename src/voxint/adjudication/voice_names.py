@@ -546,7 +546,8 @@ class LineName:
     # The resolved (canonical) speaker, or None when the line has no speaker
     # or names several pieces' voices at once.
     speaker_id: uuid.UUID | None = None
-    # For a split line whose hit cannot be placed: every piece's speaker.
+    # For a split-line hit naming several voices (it crosses pieces, or
+    # cannot be placed): the speakers of the pieces it may cover.
     piece_speakers: frozenset[uuid.UUID] = frozenset()
 
 
@@ -594,10 +595,16 @@ def _piece_at(words: list[WordToken], text: str, offset: int) -> int | None:
     return None
 
 
+def _piece_of(pieces: list[DerivedChild], word: int) -> int:
+    """The index of the piece holding word ``word``."""
+    return next(i for i, p in enumerate(pieces) if p.word_start <= word < p.word_end)
+
+
 def _combined(parts: list[LineName]) -> LineName:
-    """One name for a split line whose hit cannot be placed in a piece: the
-    pieces' distinct names in order ("Ada / Priya"), so the result never
-    names one voice for words another voice speaks."""
+    """One name for the pieces a hit may cover (all of them when it cannot be
+    placed, else the ones it spans): one piece's name when they agree, else
+    their distinct names in order ("Ada / Priya"), so the result never names
+    one voice for words another voice speaks."""
     distinct = list(dict.fromkeys(parts))
     if len(distinct) == 1:
         return distinct[0]
@@ -649,9 +656,9 @@ def line_names(
     inputs :func:`run_voice_names` loads: a per-line override first, else its
     label. A split line shows the name of the piece that holds the hit (that
     piece's own range override, else the line's override, else its label);
-    ``locate`` finds the hit from the ref's KWIC cut. When the hit cannot be
-    placed (no cut, or text corrected after the split) and the pieces differ,
-    the name lists each piece's name. Every input is loaded for all the runs
+    ``locate`` finds the hit from the ref's KWIC cut. A hit that crosses
+    pieces whose voices differ lists their names, and so does one that cannot
+    be placed (no cut, or text corrected after the split), over all pieces. Every input is loaded for all the runs
     at once, so the query count does not grow with the number of recordings.
     A ref whose line no longer exists (deleted while the request ran) has no
     entry.
@@ -767,8 +774,10 @@ def line_names(
                 )
                 for p in pieces
             ]
-            hit_piece: int | None = None
-            if locate is not None and ref.kwic is not None:
+            # The pieces the hit spans, first to last; None when it cannot
+            # be placed.
+            span: tuple[int, int] | None = None
+            if locate is not None and ref.kwic is not None and ref.kwic[1]:
                 parent = split_by_id[ref.segment_id]
                 fixed = corrected.get(ref.segment_id)
                 text = (
@@ -780,16 +789,17 @@ def line_names(
                 )
                 offset = locate(text, ref.kwic)
                 words = splittable_words(parent)
-                word = (
-                    _piece_at(words, text, offset)
-                    if offset is not None and words is not None
-                    else None
-                )
-                if word is not None:
-                    hit_piece = next(
-                        i for i, p in enumerate(pieces) if p.word_start <= word < p.word_end
-                    )
-            out[ref] = per_piece[hit_piece] if hit_piece is not None else _combined(per_piece)
+                if offset is not None and words is not None:
+                    # The hit's first and last characters: a phrase can cross
+                    # a split.
+                    first = _piece_at(words, text, offset)
+                    last = _piece_at(words, text, offset + len(ref.kwic[1]) - 1)
+                    if first is not None and last is not None:
+                        span = (_piece_of(pieces, first), _piece_of(pieces, last))
+            if span is None:
+                out[ref] = _combined(per_piece)
+            else:
+                out[ref] = _combined(per_piece[span[0] : span[1] + 1])
     return out
 
 
