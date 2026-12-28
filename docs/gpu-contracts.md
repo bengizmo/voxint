@@ -1416,6 +1416,41 @@ That triggers the browser acceptance lane and not the pipeline lane.
   browser-verified at the landing commit `af60c45`, which is the release
   content minus version pins, changelog, docs, and screenshots.
 
+#### Verdict: v0.55.0, Gate E pipeline, LLM, and browser lanes run fresh (PASS), Gate M run fresh on the CI lane (PASS), Gates A, W, and R carry (2026-12-28)
+
+v0.55.0 changes:
+- review counts after an undo (#883);
+- Explore matching common words and phrases, and phone results as cards (#882);
+- line menus with stable keys, and refusals shown in the card (#886);
+- plain-words refusals, a truthful tour and a setup wizard without engineering words (#887);
+- voice cards first on a phone, trimmed to the first voice that needs you (#888, #896);
+- Omit marks and filler words behaving the same in every download (#889);
+- an auto-saved voice keeping its recording's label, also in Explore, saved quotes and both CSVs, with a new `speaker_list_name` column (#890, #894);
+- Join's Undo (#891);
+- auto-enroll after a restart from transcription (#892, fixing #881);
+- service-down warnings on Home, Media and the progress card (#895);
+- focus after rail actions, and toasts that say what happened (#896);
+- consistent speaker counts, tour, restart-menu and reading-view wording (#897);
+- Explore's Save shown only when it can work, and plain names for voices ruled Not a person or Can't tell (#898);
+- the assign status naming the speaker as the line reads (#899).
+
+No migrations.
+
+`git diff v0.54.0..main --stat -- services/` is empty. No Dockerfile, requirements file, service code, model asset or parity fixture moved.
+
+- **Gate A (CUDA): carries.** The CUDA service images build from unchanged inputs, so 0.53.0's measured result stands.
+- **Gate W (prompt window): carries.** The whisper code and `WHISPER_HF_REVISION` are unchanged.
+- **Gate R (ROCm): carries, with its reason.** No AMD hardware is available, and `Dockerfile.rocm` and `requirements.rocm.txt` are unchanged.
+- **Gate E (whole-pipeline E2E).** `src/voxint/pipeline/`, `src/voxint/enrichment/`, `src/voxint/db/`, `src/voxint/api/` and `frontend/` changed, so every lane ran again on the release content (`4364e538`; the browser lane's one finding was then fixed in #899 and rechecked on `269475ec`).
+  - **Pipeline lane: PASS** on `VOXINT_E2E_LANE=cuda`, RTX 3060 12 GB, serial, against a disposable database. It ran against the published 0.54.0 service images, whose inputs are unchanged. **2 passed** in 31.9 s, with zero restarts and `device: cuda` on every `/healthz`. The card, shared with another stack, peaked at 3653 MiB.
+  - **Real-LLM sub-lane: PASS** against the same 27B model on maintainer hardware as 0.54.0. The summary chain, the three malformed-reply cases and the clean-up chain all ran: **5 passed** in 22.5 s.
+  - **Browser review lane: PASS**, Chromium 159 headless, against a disposable database. **659 of 661** checks passed on `4364e538`:
+    - the six standard passes, 262 checks, every RECONCILE passing;
+    - 0.55.0's surfaces at 1280 and 390 px, 397 of 399: Join and its Undo, the phone rail fold, focus and toasts, Explore names and the CSV, download marks, the service-down banners, and the tour and wording.
+
+    The two failures were one copy bug, seen at both widths: assigning a line to an auto-saved voice said "Assigned to Voice 1." while the line read "S5". #899 fixed it. The recheck on `269475ec`: the auto-saved voice status pass ran 7 of 7 at both widths, reading "Assigned to S5.", and the default review loop ran 64 of 64 with RECONCILE passing, so the lane stands at **661 of 661**.
+- **Gate M (Metal): PASS**, run fresh on the release branch. `launcher-unit` and `metal-parity` were both green, and whisper 3 of 3, titanet 7 of 7 and pyannote 7 of 7 ran with none skipped: <https://github.com/bengizmo/voxint/actions/runs/52240541380>.
+
 #### Verdict: v0.54.0, Gate E pipeline, LLM, and browser lanes run fresh (PASS), Gate M run fresh on the CI lane (PASS), Gates A, W, and R carry (2026-12-26)
 
 v0.54.0 adds the run API's `enhancement` field (#865), the CLI's refusal of
