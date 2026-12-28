@@ -751,6 +751,32 @@ export const TranscriptPlayer = forwardRef<
     return () => audio.removeEventListener("play", onMainPlay);
   }, [onMainPlay]);
   const listRef = useRef<HTMLDivElement>(null);
+  // A voice card's "Split that line" opens split mode with a suggested cut
+  // (audit B3). The card's button is far from the line, so focus moves to
+  // the suggested word once it shows, once per suggestion (#893). The line
+  // is already scrolled into view by revealSegment.
+  const suggestedCutKey =
+    splitFocus?.suggestedIndex != null ? `${splitFocus.sourceSegmentId}:${splitFocus.suggestedIndex}` : null;
+  const focusedCutKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (suggestedCutKey === null) {
+      focusedCutKeyRef.current = null;
+      return;
+    }
+    if (focusedCutKeyRef.current === suggestedCutKey) return;
+    focusedCutKeyRef.current = suggestedCutKey;
+    const focusWord = () => {
+      const word = listRef.current?.querySelector<HTMLElement>("[data-suggested-cut]");
+      word?.focus({ preventScroll: true });
+      return word != null;
+    };
+    // A long list may still be drawing the line: try again next frame.
+    if (focusWord()) return;
+    const frame = requestAnimationFrame(() => {
+      focusWord();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [suggestedCutKey]);
   const [activeIndex, setActiveIndex] = useState<number>(-1);
   const suppressFollowOnceRef = useRef(false);
   const [rate, setRate] = useState<number>(() => getStoredRate());

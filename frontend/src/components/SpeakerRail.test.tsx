@@ -239,7 +239,28 @@ it("offers to name an unmatched voice, with a hint once the picker opens", () =>
   );
 });
 
-it("says 1 turn, not 1 turns", () => {
+it("counts a voice's lines, as the rest of the editor does (#893)", () => {
+  const writeGuard = { busy: false, busyRef: { current: false }, setBusy: vi.fn() };
+  render(
+    <SpeakerRail
+      runId="run" reviewToken="token" writable lineOwners={new Set<string>()}
+      labelStates={[{ ...labels[0], turnCount: 4, totalSeconds: 3 }, { ...labels[1], totalSeconds: 9 }]}
+      speakers={[]} onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} writeGuard={writeGuard}
+      lineCounts={new Map([["SPEAKER_00", 1], ["SPEAKER_01", 7]])}
+    />,
+  );
+  // Lines, never the diarization's turns.
+  expect(screen.getByText(/^1 line, 3s\./)).toBeTruthy();
+  expect(screen.getByText(/^7 lines, 9s\./)).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/\bturns?\b/);
+  fireEvent.click(screen.getByText("Are two of these voices the same person?"));
+  expect(screen.getByRole("checkbox", { name: /Voice 1\s*\(1 line\)/ })).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: /Voice 2\s*\(7 lines\)/ })).toBeTruthy();
+  // The picker's placeholder is a sentence, not a lowercase "choose".
+  expect(screen.getByRole("button", { name: "Who they are" }).textContent).toBe("Choose who they are…");
+});
+
+it("gives only the seconds of speech when no line count is passed (#893)", () => {
   const writeGuard = { busy: false, busyRef: { current: false }, setBusy: vi.fn() };
   render(
     <SpeakerRail
@@ -247,8 +268,8 @@ it("says 1 turn, not 1 turns", () => {
       speakers={[]} onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} writeGuard={writeGuard}
     />,
   );
-  expect(screen.getByText(/1 turn, 3s\./)).toBeTruthy();
-  expect(screen.queryByText(/1 turns/)).toBeNull();
+  expect(screen.getByText(/^3s of speech\./)).toBeTruthy();
+  expect(screen.queryByText(/turn/)).toBeNull();
 });
 
 it("keeps a short voice that owns a line under Needs you, with one count (#872)", () => {
@@ -297,7 +318,7 @@ it("names the created person on the enroll undo so the toast can say who", async
   await act(async () => {});
   expect(props.onLabelsChanged).toHaveBeenCalledOnce();
   const adopted = vi.mocked(props.onLabelsChanged).mock.calls[0][0];
-  expect(adopted.undo).toEqual({ ...undo, speakerName: "Bob" });
+  expect(adopted.undo).toEqual({ ...undo, speakerName: "Bob", label: "SPEAKER_00" });
 });
 
 describe("a voice with no line of its own (audit B3)", () => {
@@ -394,11 +415,12 @@ it("names voices in the merge tool by this recording's names, never raw labels",
       runId="run" reviewToken="token" writable lineOwners={new Set<string>()} labelStates={named}
       speakers={[{ id: "alice", displayName: "Alice" }]} onClaimLost={vi.fn()}
       onLabelsChanged={vi.fn()} writeGuard={writeGuard}
+      lineCounts={new Map([["SPEAKER_00", 2], ["SPEAKER_01", 2]])}
     />,
   );
   fireEvent.click(screen.getByText("Are two of these voices the same person?"));
-  expect(screen.getByRole("checkbox", { name: /Priya\s*\(Voice 1, 2 turns\)/ })).toBeTruthy();
-  expect(screen.getByRole("checkbox", { name: /Voice 2\s*\(2 turns\)/ })).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: /Priya\s*\(Voice 1, 2 lines\)/ })).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: /Voice 2\s*\(2 lines\)/ })).toBeTruthy();
   fireEvent.click(screen.getByRole("checkbox", { name: /Priya/ }));
   fireEvent.click(screen.getByRole("checkbox", { name: /Voice 2/ }));
   fireEvent.click(screen.getByRole("button", { name: "Who they are" }));
@@ -922,16 +944,20 @@ it("lays the merge voices out one per row, checkbox first (#880)", () => {
   }
 });
 
-it("leaves focus alone after a mouse decision (#880 review L5)", async () => {
-  const ruled = labels.map((s, i) => (i === 0 ? { ...s, resolution: "human_unknown" } : s));
+it("moves focus to the next voice after a mouse decision, without scrolling (#893, #880 review L5)", async () => {
+  const ruled = labels.map((s, i) => (i === 0 ? { ...s, resolution: "human_exclude" } : s));
   vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({ ...data, labels: ruled }));
+  const focus = vi.spyOn(HTMLElement.prototype, "focus");
   setup();
-  const cantTell = screen.getAllByRole("button", { name: "Can't tell" })[0];
-  fireEvent.pointerDown(cantTell);
-  fireEvent.click(cantTell);
-  await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
-  await act(async () => {});
-  expect(document.activeElement).toBe(document.body);
+  const notPerson = screen.getAllByRole("button", { name: "Not a person" })[0];
+  fireEvent.pointerDown(notPerson);
+  fireEvent.click(notPerson);
+  const next = () => document.getElementById("rail-voice-SPEAKER_01");
+  await waitFor(() => expect(document.activeElement).toBe(next()));
+  const call = focus.mock.calls[focus.mock.contexts.indexOf(next())];
+  expect(call?.[0]).toEqual({ preventScroll: true });
+  // Nothing scrolls under the pointer.
+  expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
 });
 
 describe("an auto-saved voice with no voice sample (browser lane bug 1)", () => {
@@ -1064,5 +1090,224 @@ describe("a speakers-list voice that reads like a voice here (#880 browser lane)
     const options = screen.getAllByRole("option").map((o) => o.textContent);
     expect(options).not.toContain("Alice");
     expect(options).toContain("Voice 6 · saved as \u201cVoice 1\u201d");
+  });
+});
+
+describe("focus after rail actions (#893)", () => {
+  const voiceCard = (label: string) => document.getElementById(`rail-voice-${label}`);
+  const heard = {
+    label: "SPEAKER_00", name: "Priya", quote: { before: "Hi, I'm ", name: "Priya", after: "." },
+    start: 4, segmentIndex: 0, blocked: null as HeardNameView["blocked"], placeholder: false,
+  };
+  const priya = labels.map((s) => (s.label === "SPEAKER_00"
+    ? { ...s, resolution: "human_assign", speakerId: "priya", speakerName: "Priya", displayName: "Priya" }
+    : s));
+
+  it("moves to the next voice after It's Priya", async () => {
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse({ ...enrollPlan, name: "Priya" }))
+      .mockResolvedValueOnce(jsonResponse({ ...data, labels: priya }));
+    render(<SpeakerRail
+      runId="run" reviewToken="token" writable labelStates={labels} lineOwners={new Set<string>()}
+      speakers={[]} onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} claimCsrf="csrf"
+      heardNames={new Map([["SPEAKER_00", heard]])}
+    />);
+    const its = screen.getByRole("button", { name: "It\u2019s Priya" });
+    fireEvent.pointerDown(its);
+    its.focus();
+    fireEvent.click(its);
+    await waitFor(() => expect(document.activeElement).toBe(voiceCard("SPEAKER_01")));
+  });
+
+  it("moves to the next voice after It's Priya renames a saved voice through the confirm", async () => {
+    const plan = {
+      ...enrollPlan, name: "Priya", action: "rename", speakerId: "v7", oldName: "Voice 7",
+      placeholder: true, needsConfirmation: true, fingerprint: "fp-1", undoSeconds: 300,
+    };
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse(plan))
+      .mockResolvedValueOnce(jsonResponse({ ...data, labels: priya }));
+    render(<SpeakerRail
+      runId="run" reviewToken="token" writable labelStates={labels} lineOwners={new Set<string>()}
+      speakers={[]} onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} claimCsrf="csrf"
+      heardNames={new Map([["SPEAKER_00", { ...heard, placeholder: true }]])}
+    />);
+    fireEvent.click(screen.getByRole("button", { name: "It\u2019s Priya" }));
+    const confirm = await screen.findByRole("button", { name: "Name it Priya" });
+    fireEvent.pointerDown(confirm);
+    confirm.focus();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(document.activeElement).toBe(voiceCard("SPEAKER_01")));
+  });
+
+  it("moves focus to the preview, then to the panel's heading after Confirm merge", async () => {
+    const { props } = setup();
+    const preview = screen.getByRole("button", { name: "Preview merge…" });
+    // previewMerge() clicks Preview; keep focus where a click puts it.
+    preview.focus();
+    const confirm = await previewMerge();
+    const shown = confirm.closest("[aria-live]");
+    await waitFor(() => expect(document.activeElement).toBe(shown));
+    expect(shown?.textContent).toContain("Merge Voice 1, Voice 2 → Alice");
+
+    const merged = labels.map((s) => ({
+      ...s, resolution: "human_assign", speakerId: "alice", speakerName: "Alice", displayName: "Alice",
+    }));
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({
+      ...data, labels: merged,
+      undo: { kind: "merge", mergeNonce: "m1", expiresAt: "2099-01-01T00:00:00Z", speakerName: "Alice", oldName: null },
+    }));
+    confirm.focus();
+    fireEvent.click(confirm);
+    const heading = screen.getByText("Are two of these voices the same person?").closest("summary");
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    // The toast names the voices it merged (#893 item 5).
+    const adopted = vi.mocked(props.onLabelsChanged).mock.calls[0][0];
+    expect(adopted.undo).toMatchObject({ kind: "merge", voices: ["Voice 1", "Voice 2"], speakerName: "Alice" });
+  });
+});
+
+it("leaves focus where the operator moved it while a merge preview loads (#893)", async () => {
+  setup();
+  fireEvent.click(screen.getByText("Are two of these voices the same person?"));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Voice 1/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Voice 2/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Who they are" }));
+  fireEvent.click(screen.getByRole("option", { name: "Alice" }));
+  let respond: (value: Response) => void = () => {};
+  vi.mocked(apiFetch).mockReturnValueOnce(new Promise<Response>((r) => { respond = r; }));
+  const previewButton = screen.getByRole("button", { name: "Preview merge…" });
+  previewButton.focus();
+  fireEvent.click(previewButton);
+  // Meanwhile the operator tabs back to a checkbox.
+  const box = screen.getByRole("checkbox", { name: /Voice 1/ });
+  act(() => box.focus());
+  await act(async () => {
+    respond(jsonResponse({
+      labels: labels.map((s) => s.label), speakerId: "alice", speakerName: "Alice",
+      turnsMoved: 2, linesMoved: 2, expected: { SPEAKER_00: null, SPEAKER_01: null },
+    }));
+  });
+  await screen.findByRole("button", { name: "Confirm merge" });
+  expect(document.activeElement).toBe(box);
+});
+
+describe("on a phone, the rail shows one voice card (#893)", () => {
+  const three = ["SPEAKER_00", "SPEAKER_01", "SPEAKER_02"].map((label, i) => ({
+    ...labels[0], label, displayName: `Voice ${i + 1}`,
+  }));
+  const matched = {
+    ...labels[0], label: "SPEAKER_03", displayName: "Alice", resolution: "grounded_cosine",
+    speakerId: "alice", speakerName: "Alice",
+  };
+  function stack(matches: boolean) {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: matches && query === "(max-width: 48rem)", media: query,
+      addEventListener: () => {}, removeEventListener: () => {},
+    }));
+  }
+  function renderRail(over: Partial<ComponentProps<typeof SpeakerRail>> = {}) {
+    const props: ComponentProps<typeof SpeakerRail> = {
+      runId: "run", reviewToken: "token", writable: true, labelStates: [...three, matched],
+      lineOwners: new Set(three.map((s) => s.label)), speakers: [{ id: "alice", displayName: "Alice" }],
+      onClaimLost: vi.fn(), onLabelsChanged: vi.fn(), claimCsrf: "csrf", onGoToLines: vi.fn(),
+      ...over,
+    };
+    return { ...render(<SpeakerRail {...props} />), props };
+  }
+  const shownCards = () => [...document.querySelectorAll("[id^='rail-voice-SPEAKER']")].map((el) => el.id);
+
+  it("folds the other cards and groups away behind one line and a button", () => {
+    stack(true);
+    renderRail();
+    expect(shownCards()).toEqual(["rail-voice-SPEAKER_00"]);
+    expect(screen.getByText("2 more voices need you.")).toBeTruthy();
+    expect(screen.queryByText(/Matched automatically/)).toBeNull();
+    expect(screen.queryByText("Are two of these voices the same person?")).toBeNull();
+    const toggle = screen.getByRole("button", { name: "Show all voices" });
+    fireEvent.click(toggle);
+    expect(shownCards()).toEqual(["rail-voice-SPEAKER_00", "rail-voice-SPEAKER_01", "rail-voice-SPEAKER_02"]);
+    expect(screen.getByText(/Matched automatically/)).toBeTruthy();
+    expect(screen.getByText("Are two of these voices the same person?")).toBeTruthy();
+    // The same button folds them again, and keeps focus.
+    expect(screen.getByRole("button", { name: "Show fewer voices" })).toBe(toggle);
+  });
+
+  it("jumps to the lines from the folded rail", () => {
+    stack(true);
+    const { props } = renderRail();
+    fireEvent.click(screen.getByRole("button", { name: "Go to the lines" }));
+    expect(props.onGoToLines).toHaveBeenCalledOnce();
+  });
+
+  it("lets the editor own whether every card shows", () => {
+    stack(true);
+    const onShowAllVoices = vi.fn();
+    renderRail({ showAllVoices: true, onShowAllVoices });
+    expect(shownCards()).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "Show fewer voices" }));
+    expect(onShowAllVoices).toHaveBeenCalledWith(false);
+  });
+
+  it("says no other voice needs you when one card is left", () => {
+    stack(true);
+    renderRail({ labelStates: [three[0], matched] });
+    expect(screen.getByText("No other voice needs you.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show all voices" })).toBeTruthy();
+  });
+
+  it.each([
+    ["several voices", 3],
+    ["one voice", 1],
+  ])("keeps a settled rail whole, with %s (it sits below the lines then)", (_name, count) => {
+    stack(true);
+    const settled = three.slice(0, count).map((s) => ({ ...s, resolution: "human_unknown" }));
+    renderRail({ labelStates: settled });
+    expect(screen.getByText("Every voice has a ruling.")).toBeTruthy();
+    // Every settled voice stays reachable, to change or undo its ruling.
+    expect(screen.getByText(/Voices you settled/)).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Change" })).toHaveLength(count);
+    expect(screen.queryByText(/more voices? needs? you/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Show (all|fewer) voices/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Go to the lines" })).toBeNull();
+  });
+
+  it("shows the voice under review, and focuses the next one after a ruling", async () => {
+    stack(true);
+    const ruled = [{ ...three[0], resolution: "human_exclude" }, three[1], three[2], matched];
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({ ...data, labels: ruled }));
+    renderRail();
+    fireEvent.click(screen.getByRole("button", { name: "Review voices" }));
+    await waitFor(() => expect(document.activeElement?.id).toBe("rail-voice-SPEAKER_00"));
+    expect(shownCards()).toEqual(["rail-voice-SPEAKER_00"]);
+    const notPerson = screen.getByRole("button", { name: "Not a person" });
+    notPerson.focus();
+    fireEvent.keyDown(notPerson, { key: "Enter" });
+    fireEvent.click(notPerson);
+    await waitFor(() => expect(document.activeElement?.id).toBe("rail-voice-SPEAKER_01"));
+    expect(shownCards()).toEqual(["rail-voice-SPEAKER_01"]);
+    expect(screen.getByText(/Reviewing · 2 remaining/)).toBeTruthy();
+  });
+
+  it("moves focus to the card shown next after Not a person", async () => {
+    stack(true);
+    const ruled = [{ ...three[0], resolution: "human_exclude" }, three[1], three[2], matched];
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({ ...data, labels: ruled }));
+    renderRail();
+    const notPerson = screen.getByRole("button", { name: "Not a person" });
+    notPerson.focus();
+    fireEvent.click(notPerson);
+    await waitFor(() => expect(document.activeElement?.id).toBe("rail-voice-SPEAKER_01"));
+    expect(shownCards()).toEqual(["rail-voice-SPEAKER_01"]);
+    expect(screen.getByText("1 more voice needs you.")).toBeTruthy();
+  });
+
+  it("changes nothing on a wide screen", () => {
+    stack(false);
+    renderRail();
+    expect(shownCards()).toHaveLength(3);
+    expect(screen.queryByRole("button", { name: "Show all voices" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Go to the lines" })).toBeNull();
+    expect(screen.queryByText(/more voices need you/)).toBeNull();
   });
 });

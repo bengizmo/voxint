@@ -101,6 +101,31 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   line, the downloads print it whole and the note goes away.
 
 ### Fixed
+- **The review editor on a phone, focus after rail actions, and clearer notes**
+  (#893).
+  - On a phone the rail no longer puts every voice card above the transcript.
+    It shows the first card that needs you, then a line such as "3 more voices
+    need you." with **Show all voices** (the other cards, groups and the merge
+    panel) and **Go to the lines**, which moves to the line you are on and
+    focuses it. A jump to a folded card opens the rail first. Wide screens
+    are unchanged.
+  - Keyboard focus no longer drops to the page after Not a person, It's
+    <name>, the undo note's **Undo**, **Preview merge** and **Confirm merge**,
+    or the cut after **Split that line**. It moves to the next voice card, the
+    line you are on, the merge preview or the merge panel's heading. After a
+    mouse or touch action it moves without scrolling. **Split that line**
+    now focuses the suggested cut word.
+  - The undo notes say what happened: "This piece now reads Ada Roster." for a
+    split piece, "S0 and S1 are now Ada Roster." for a merge, "Kept 'uh'." and
+    "Left out 'stay.'" for clean-up marks, and "Undone: S3 needs you again."
+    after undoing a ruling. Naming a voice for a piece no longer repeats the
+    note's words in the status line.
+  - The clean-up mode help now says what is true: Omit leaves a word out of
+    your reviewed downloads, and Keep only matters when you remove filler
+    words.
+  - Voice cards and the merge list count lines ("9 lines, 45s.",
+    "S0 (9 lines)"), as the rest of the editor does, instead of speaker turns.
+    The merge picker reads "Choose who they are…".
 - **Joining a split line can be undone, and says which speaker it keeps**
   (#880). **Join back into one line** now shows a note with **Undo** for five
   minutes, like a split does. Undo splits the line again at the same word and

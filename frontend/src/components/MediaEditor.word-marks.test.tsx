@@ -132,6 +132,8 @@ it("fetches mount detection, toggles c/f/o, updates styles directly and undoes",
   await screen.findByRole("button", { name: "um: kept" });
   expect(writes()[0][0]).toBe("/review/run/segments/seg-0/word-marks");
   expect(Object.fromEntries(new URLSearchParams(String(writes()[0][1]?.body)))).toMatchObject({ token: "claim", action: "keep", start: "1", end: "2" });
+  // The toast names the word and what happened to it (#893).
+  expect(screen.getByText("Kept 'um'.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   const restored = await screen.findByRole("button", { name: "um: filler word, kept in downloads unless you turn on Remove filler words" });
   await readyAction("Omit o");
@@ -140,6 +142,7 @@ it("fetches mount detection, toggles c/f/o, updates styles directly and undoes",
   key("o", document.activeElement as HTMLElement);
   const omitted = await screen.findByRole("button", { name: "hello.: omitted" });
   expect(omitted.className).toContain("wm-omit");
+  expect(await screen.findByText("Left out 'hello.'")).toBeTruthy();
   await readyAction("Omit o");
   key("o", omitted);
   await screen.findByRole("button", { name: "hello." });
@@ -352,7 +355,8 @@ it("offers mouse actions, refuses ordinary keep, and clears selected marks", asy
   await screen.findByRole("button", { name: "hello.: omitted" });
   fireEvent.click(await readyAction("Clear"));
   await screen.findByRole("button", { name: "hello." });
-  expect(screen.getByText("Clean-up mark saved.")).toBeTruthy();
+  // The toast names the word and what happened to it (#893).
+  expect(screen.getByText("Cleared the mark on 'hello.'")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Done Escape" }));
   expect(screen.queryByRole("region", { name: "Clean-up mode" })).toBeNull();
 });
@@ -568,8 +572,11 @@ it.each(["mark", "undo"].flatMap((action) => [false, true].flatMap((pending) =>
 it("says what Keep and Omit do, with keys for a keyboard (#872)", async () => {
   setup(); await enter();
   const help = screen.getByRole("region", { name: "Clean-up mode" }).querySelector("[data-cleanup-help]");
-  expect(help?.textContent).toMatch(/Keep keeps\s+an underlined filler word in, and Omit leaves the word out/);
-  expect(help?.textContent).toContain("the saved transcript does not change");
+  // #893: Omit applies to every reviewed download; Keep only with fillers removed.
+  expect(help?.textContent).toMatch(/Omit leaves a word out\s+of your reviewed downloads\./);
+  expect(help?.textContent).toMatch(/Keep keeps an underlined filler word in, which\s+only matters when you remove filler words\./);
+  expect(help?.textContent).not.toContain("reading copies made with filler words removed");
+  expect(help?.textContent).toContain("The saved transcript does not change.");
   expect(help?.textContent).toMatch(/Keys: f keep, o omit/);
 });
 

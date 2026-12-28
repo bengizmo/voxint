@@ -12,7 +12,10 @@ import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, apiFetch } from "../lib/api-client";
 import type { LabelsResult } from "./SpeakerRail";
-import { UndoToast, UndoneNotice, joinUndoText, undoneText, useUndoneNotice } from "./UndoToast";
+import type { LabelStateShape } from "../lib/speaker-bands";
+import {
+  UndoToast, UndoneNotice, joinUndoText, pieceUndoText, undoneText, useUndoneNotice, wordMarkUndoText,
+} from "./UndoToast";
 
 vi.mock("../lib/api-client", async (original) => ({
   ...(await original<typeof import("../lib/api-client")>()),
@@ -99,8 +102,23 @@ describe("UndoToast", () => {
       "Merged into Priya. Renamed Voice 7 to Priya here and in 1 other recording.",
     ],
     [
+      {
+        kind: "merge", mergeNonce: "merge-1", expiresAt: inMinutes(5),
+        speakerName: "Ada Roster", oldName: null, voices: ["S0", "S1"],
+      },
+      "S0 and S1 are now Ada Roster.",
+    ],
+    [
       { kind: "relabel", decisionId: "dec-1", expiresAt: inMinutes(5) },
       "Line speaker changed.",
+    ],
+    [
+      { kind: "relabel", decisionId: "dec-1", expiresAt: inMinutes(5), summary: "This piece now reads Ada Roster." },
+      "This piece now reads Ada Roster.",
+    ],
+    [
+      { kind: "word-mark", markId: "m-1", expiresAt: inMinutes(5), summary: "Kept 'uh'." },
+      "Kept 'uh'.",
     ],
     [
       { kind: "split", segmentId: "seg-1", revision: "rev-1", expiresAt: inMinutes(5) },
@@ -651,6 +669,36 @@ describe("after an undo (#880)", () => {
       "Merge undone. The voices are separate again. Summaries were restored.",
     );
     expect(undoneText({ kind: "decide", decisionId: "d", expiresAt: inMinutes(5) }, null)).toBeNull();
+  });
+
+  it("says what a ruling's undo brought back (#893)", () => {
+    const state = (over: Record<string, unknown>) => ({
+      label: "S3", displayName: "S3", resolution: "unresolved", speakerId: null, speakerName: null,
+      candidateSpeakerId: null, candidatePromptAllowed: false, matchDecision: null, matchReason: null,
+      ...over,
+    }) as unknown as LabelStateShape;
+    const decide = { kind: "decide" as const, decisionId: "d", expiresAt: inMinutes(5), label: "S3" };
+    expect(undoneText(decide, null, [state({})])).toBe("Undone: S3 needs you again.");
+    expect(undoneText({ ...decide, kind: "enroll" as const }, null, [state({})])).toBe("Undone: S3 needs you again.");
+    // Back to an earlier ruling or an automatic match: say whom.
+    expect(undoneText(decide, null, [state({
+      resolution: "grounded_cosine", speakerId: "ada", speakerName: "Ada", displayName: "Ada",
+    })])).toBe("Undone: S3 is Ada again.");
+    expect(undoneText(decide, null, [state({ resolution: "human_unknown" })])).toBe("Undone.");
+    expect(undoneText(decide, null, [])).toBe("Undone.");
+    // A voice with no line of its own and too little speech goes back to
+    // "Too little speech", not Needs you.
+    const short = state({ matchDecision: "ineligible", matchReason: "too_little_speech" });
+    expect(undoneText(decide, null, [short], new Set())).toBe("Undone.");
+    expect(undoneText(decide, null, [short], new Set(["S3"]))).toBe("Undone: S3 needs you again.");
+  });
+
+  it("words a piece's relabel and a clean-up mark by what changed (#893)", () => {
+    expect(pieceUndoText("Ada Roster")).toBe("This piece now reads Ada Roster.");
+    expect(wordMarkUndoText("keep", "uh")).toBe("Kept 'uh'.");
+    expect(wordMarkUndoText("omit", "stay.")).toBe("Left out 'stay.'");
+    expect(wordMarkUndoText("clear", "um,")).toBe("Cleared the mark on 'um,'.");
+    expect(wordMarkUndoText("omit", "")).toBeNull();
   });
 
   it("shows the confirmation, then dismisses itself", () => {

@@ -135,7 +135,10 @@ is reached through its card in the rail instead.
 On a phone or other narrow screen, the editor shows one column with the rail
 above the transcript, so the voice cards come before the lines. There,
 **Start reviewing** takes you to the first card that needs you instead of a
-line.
+line. To keep the lines close, the rail shows only that first card, then a
+line such as "3 more voices need you." with two buttons: **Show all voices**
+opens the other cards, the other groups and the merge panel, and **Go to the
+lines** moves to the line you are on.
 
 The rail puts voices into these groups:
 
@@ -181,7 +184,8 @@ automatically**. Its headline and reason explain what Voxint found:
   why in plain words, for example **Not enough clear speech to match.** or
   **No known speakers to compare against.**
 
-Below the reason, the card shows the number of turns and seconds of speech. If
+Below the reason, the card shows how many transcript lines the voice has and
+its seconds of speech, for example "9 lines, 45s." If
 the audio can be played from the timeline, **Hear this voice** jumps to the
 first transcript line for that voice and plays it. Listen before you rule.
 
@@ -465,7 +469,7 @@ Diarization sometimes splits **one** person into two voices: you'll see, say,
 **Voice 1** and **Voice 4** that are clearly the same person. Fix it right here
 with the **Are two of these voices the same person?** panel in the rail. It lists each voice
 by the name the transcript shows, with its voice number when it has a name, for
-example "Priya (Voice 1, 4 turns)":
+example "Priya (Voice 1, 4 lines)":
 
 1. **Tick** the voices that are the same person in this recording.
 2. Under **Who are they?**, pick an existing speaker, or type a new name and

@@ -11,7 +11,7 @@ export function withEnrolledName(
   if (data.undo?.kind !== "enroll") return data;
   const stored = data.labels.find((l) => l.label === label)?.speakerName;
   const speakerName = stored ?? typed.trim();
-  return speakerName ? { ...data, undo: { ...data.undo, speakerName } } : data;
+  return { ...data, undo: { ...data.undo, label, ...(speakerName ? { speakerName } : {}) } };
 }
 
 // Say what a voice decision did on its undo payload (#880), so the toast reads
@@ -36,5 +36,5 @@ export function withDecisionSummary(
   } else if (action === "unknown") {
     summary = `Noted that you can't tell who ${voice} is.`;
   }
-  return summary ? { ...data, undo: { ...data.undo, summary } } : data;
+  return { ...data, undo: { ...data.undo, label, ...(summary ? { summary } : {}) } };
 }

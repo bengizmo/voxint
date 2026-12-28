@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, apiFetch } from "../lib/api-client";
 import type { WriteGuard } from "../lib/editor-mutations";
 import { mergeUndoText, nameUndoText } from "../lib/naming";
+import { groupOf, type LabelStateShape } from "../lib/speaker-bands";
+import { humanizeLabel } from "../lib/speaker-groups";
 import type { WordMarksPayload } from "../lib/word-marks";
 import type { LabelsResult } from "./SpeakerRail";
 
@@ -65,10 +67,31 @@ const TOAST_STYLE: React.CSSProperties = {
 
 // What a successful undo says, for the undos whose result is not visible
 // where the operator is looking (#880): a merge's voices come back as
-// separate cards in the rail, which may be off screen. Null for the rest.
-export function undoneText(undo: UndoPayload, note: string | null | undefined): string | null {
-  if (undo.kind !== "merge") return null;
-  return note ? `Merge undone. The voices are separate again. ${note}` : "Merge undone. The voices are separate again.";
+// separate cards in the rail, which may be off screen, and a ruling's voice
+// goes back to how it was (#893). Null for the rest.
+export function undoneText(
+  undo: UndoPayload,
+  note: string | null | undefined,
+  labels: readonly LabelStateShape[] = [],
+  // The voices a line or piece shows; absent, every voice counts as one.
+  owners?: ReadonlySet<string>,
+): string | null {
+  if (undo.kind === "merge") {
+    return note ? `Merge undone. The voices are separate again. ${note}` : "Merge undone. The voices are separate again.";
+  }
+  if ((undo.kind === "decide" || undo.kind === "enroll") && undo.label) {
+    const voice = humanizeLabel(undo.label);
+    const state = labels.find((s) => s.label === undo.label);
+    if (!state) return "Undone.";
+    // As the rail files it: a voice a line shows is never "too short".
+    if (groupOf(state, owners?.has(undo.label) ?? true) === "needsYou") {
+      return `Undone: ${voice} needs you again.`;
+    }
+    return state.displayName && state.displayName !== voice
+      ? `Undone: ${voice} is ${state.displayName} again.`
+      : "Undone.";
+  }
+  return null;
 }
 
 /** The undone notice's text, cleared for good as soon as a newer undo toast
@@ -114,6 +137,21 @@ export function UndoneNotice({ text, onDismiss }: { text: string; onDismiss: () 
       </button>
     </div>
   );
+}
+
+/** A split piece's relabel toast (#893): only the piece changed, not the line. */
+export function pieceUndoText(speaker: string): string {
+  return `This piece now reads ${speaker}.`;
+}
+
+/** A clean-up mark's toast (#893): what happened to which word. */
+export function wordMarkUndoText(action: "keep" | "omit" | "clear", word: string): string | null {
+  if (!word) return null;
+  // "Left out 'stay.'", not "'stay.'.": the word's own stop ends the sentence.
+  const end = /[.!?]$/.test(word) ? "" : ".";
+  if (action === "keep") return `Kept '${word}'${end}`;
+  if (action === "omit") return `Left out '${word}'${end}`;
+  return `Cleared the mark on '${word}'${end}`;
 }
 
 // A join's idempotency key, derived from the line revision it joins.
@@ -323,7 +361,7 @@ export function UndoToast({
         ? mergeUndoText(undo)
         : undo.kind === "enroll" && undo.speakerName
         ? `Named ${undo.speakerName}.`
-        : (undo.kind === "decide" || undo.kind === "join") && undo.summary
+        : (undo.kind === "decide" || undo.kind === "join" || undo.kind === "relabel" || undo.kind === "word-mark") && undo.summary
         ? undo.summary
         : UNDO_COPY[undo.kind];
 

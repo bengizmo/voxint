@@ -104,8 +104,21 @@ describe("mergeUndoText", () => {
       .toBe("Merged into Alice. Renamed Voice 7 to Alice here and in 2 other recordings.");
     expect(mergeUndoText({ ...base, speakerName: "Alice", oldName: "Voice 7", otherRecordings: 0 }))
       .toBe("Merged into Alice. Renamed Voice 7 to Alice.");
-    expect(mergeUndoText({ ...base, speakerName: "Alice", oldName: null })).toBe("Voices merged.");
+    // No voice names to hand: still says whom, when the server named them.
+    expect(mergeUndoText({ ...base, speakerName: "Alice", oldName: null })).toBe("Merged into Alice.");
     expect(mergeUndoText(base)).toBe("Voices merged.");
+  });
+
+  it("names the merged voices (#893)", () => {
+    expect(mergeUndoText({ ...base, speakerName: "Ada Roster", oldName: null, voices: ["S0", "S1"] }))
+      .toBe("S0 and S1 are now Ada Roster.");
+    expect(mergeUndoText({ ...base, speakerName: "Ada", oldName: null, voices: ["S0", "S1", "S4"] }))
+      .toBe("S0, S1 and S4 are now Ada.");
+    expect(mergeUndoText({
+      ...base, speakerName: "Alice", oldName: "Voice 7", otherRecordings: 2, voices: ["S0", "S1"],
+    })).toBe("S0 and S1 are now Alice. Renamed Voice 7 to Alice here and in 2 other recordings.");
+    // Without the target's name there is nothing to say they became.
+    expect(mergeUndoText({ ...base, voices: ["S0", "S1"] })).toBe("Voices merged.");
   });
 });
 

@@ -1723,10 +1723,13 @@ describe("split lines (#833)", () => {
       expect(relabel.get("speaker_id")).toBe("bob");
       expect([relabel.get("start_word_index"), relabel.get("end_word_index")]).toEqual(["2", "4"]);
       expect(await screen.findByText(
-        "Bob now has this piece. Undo puts back the piece's earlier speaker; Voice 2 keeps the name Bob.",
+        "Undo puts back the piece's earlier speaker; Voice 2 keeps the name Bob.",
       )).toBeTruthy();
-      // The undo left showing is the piece's, not the naming's (review L4).
-      expect(screen.getByText("Line speaker changed.")).toBeTruthy();
+      // The undo left showing is the piece's, not the naming's (review L4),
+      // and it says only the piece changed (#893), once.
+      expect(screen.getByText("This piece now reads Bob.")).toBeTruthy();
+      expect(screen.queryByText("Line speaker changed.")).toBeNull();
+      expect(document.body.textContent?.match(/now reads Bob|now has this piece/g)).toHaveLength(1);
       expect(screen.queryByText("Named this voice.")).toBeNull();
     });
 
@@ -2787,5 +2790,95 @@ describe("the 1-9 keys keep their person across lines (#880 review H1)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Name and give these lines" }));
     expect(await screen.findByText(/this voice changed since/)).toBeTruthy();
     expect(screen.queryByText(/Assigned \d+ lines? to Cy/)).toBeNull();
+  });
+});
+
+describe("#893: focus, toasts and the folded rail", () => {
+  const voiceB = {
+    ...labelState("VOICE/B", "unresolved", null, null), displayName: "Voice 2",
+  };
+  const lines = [line(0, "VOICE/A", "Alice"), line(1, "VOICE/B", "Voice 2")];
+  function renderTwo() {
+    render(<MediaEditor
+      mediaId="media" runId="run" mediaUrl="/audio" segments={lines}
+      capability={{ seekEnabled: true, reasons: [], mediaDuration: 20 }}
+      lowConfidenceThreshold={0.5} reviewToken="claim"
+      initialProgress={{ verified: 0, total: 2 }}
+      speakers={roster} labelStates={[defaultLabelStates[0], voiceB]} claimCsrf="claim-csrf"
+    />);
+  }
+  function stack() {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 48rem)", media: query,
+      addEventListener: () => {}, removeEventListener: () => {},
+    }));
+  }
+  const frame = () => act(() => new Promise((r) => requestAnimationFrame(() => r(null))));
+
+  it("says what came back after undoing a ruling, and puts focus back on the line", async () => {
+    renderTwo();
+    const expiresAt = new Date(Date.now() + 300_000).toISOString();
+    const excluded = { ...voiceB, resolution: "human_exclude", displayName: "Voice 2" };
+    act(() => rail.onLabelsChanged?.({
+      labels: [defaultLabelStates[0], excluded], segments: lines, progress: { verified: 0, total: 2 },
+      undo: {
+        kind: "decide", decisionId: "d-1", expiresAt, label: "VOICE/B",
+        summary: "Marked Voice 2 as not a person.",
+      },
+    }));
+    expect(screen.getByText("Marked Voice 2 as not a person.")).toBeTruthy();
+    vi.mocked(apiFetch).mockResolvedValueOnce({
+      json: async () => ({ labels: [defaultLabelStates[0], voiceB], segments: lines, progress: { verified: 0, total: 2 } }),
+    } as unknown as Response);
+    const undo = screen.getByRole("button", { name: "Undo" });
+    undo.focus();
+    player.focusCursorRow.mockClear();
+    fireEvent.click(undo);
+    expect(await screen.findByText("Undone: VOICE/B needs you again.")).toBeTruthy();
+    // The Undo button left with the toast; focus goes back to the line.
+    await frame();
+    expect(document.activeElement).toBe(document.body);
+    expect(player.focusCursorRow).toHaveBeenCalled();
+  });
+
+  it("puts focus back on the line after the cut", async () => {
+    setup();
+    vi.mocked(apiFetch).mockResolvedValueOnce({
+      json: async () => ({
+        segments, progress: { verified: 0, total: 2 },
+        undo: { kind: "split", segmentId: "seg-0", revision: "rev-1", expiresAt: new Date(Date.now() + 60_000).toISOString() },
+      }),
+    } as unknown as Response);
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    player.focusCursorRow.mockClear();
+    await act(async () => { await player.onSplitAt?.("seg-0", 1); });
+    await frame();
+    expect(player.focusCursorRow).toHaveBeenCalled();
+  });
+
+  it("gives the rail each voice's line count", () => {
+    renderTwo();
+    expect([...(rail.props?.lineCounts ?? [])]).toEqual([["VOICE/A", 1], ["VOICE/B", 1]]);
+  });
+
+  it("goes to the cursor's line from the folded rail", async () => {
+    stack();
+    renderTwo();
+    player.focusCursorRow.mockClear();
+    act(() => rail.props?.onGoToLines?.());
+    expect(player.revealSegment).toHaveBeenCalledWith(player.cursorIndex);
+    await frame();
+    expect(player.focusCursorRow).toHaveBeenCalled();
+  });
+
+  it("opens the folded rail when a jump goes to a card it hides", () => {
+    stack();
+    renderTwo();
+    expect(rail.props?.showAllVoices).toBe(false);
+    // No card in the DOM (this file's rail is a mock): the jump opens the rail.
+    fireEvent.click(screen.getByRole("button", { name: "Start reviewing" }));
+    expect(rail.props?.showAllVoices).toBe(true);
+    act(() => rail.props?.onShowAllVoices?.(false));
+    expect(rail.props?.showAllVoices).toBe(false);
   });
 });
