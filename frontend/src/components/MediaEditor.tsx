@@ -1412,7 +1412,7 @@ export function MediaEditor({
         void refreshMarksRef.current();
         // Name the speaker as the line now reads: an auto-saved voice reads
         // as its recording's label ("S5"), not its speakers-list name (#893).
-        const shown = result.segments[lineIndex(result.segments, targetParentId)]?.speaker;
+        const shown = result.segments[lineIndex(result.segments, targetParentId)]?.speaker?.trim();
         const name = shown || speakers.find((s) => s.id === speakerId)?.displayName;
         setAssignStatus(
           speakerId === null
