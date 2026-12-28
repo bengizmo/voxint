@@ -49,6 +49,7 @@ from voxint.db.models import (
     TranscriptSegment,
 )
 from voxint.speakers.aggregate import canonical_runs, review_runs
+from voxint.speakers.auto_enroll import auto_enroll_key
 from voxint.speakers.matching import gates_from_settings
 
 CREDS = ("reviewer", "s3cret")
@@ -170,7 +171,7 @@ def _auto_created(
         speaker_id=speaker_id,
         decision=Decision.AUTO_ENROLL,
         operator="system:auto_enroll",
-        idempotency_key=f"auto_enroll:{run_id}:{label}",
+        idempotency_key=auto_enroll_key(run_id, label, 1),
     )
     session.add(
         AutoEnrollEvidence(
@@ -483,7 +484,7 @@ def test_home_feed_never_calls_a_new_speaker_row_verified(
             speaker_id=auto.id,
             decision=Decision.AUTO_ENROLL,
             operator="system:auto_enroll",
-            idempotency_key=f"auto_enroll:{run_id}:S0",
+            idempotency_key=auto_enroll_key(run_id, "S0", 1),
         )
         session.add(
             AutoEnrollEvidence(
