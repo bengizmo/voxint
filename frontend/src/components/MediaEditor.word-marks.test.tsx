@@ -132,6 +132,8 @@ it("fetches mount detection, toggles c/f/o, updates styles directly and undoes",
   await screen.findByRole("button", { name: "um: kept" });
   expect(writes()[0][0]).toBe("/review/run/segments/seg-0/word-marks");
   expect(Object.fromEntries(new URLSearchParams(String(writes()[0][1]?.body)))).toMatchObject({ token: "claim", action: "keep", start: "1", end: "2" });
+  // The toast names the word and what happened to it (#893).
+  expect(screen.getByText("Kept 'um'.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   const restored = await screen.findByRole("button", { name: "um: filler word, kept in downloads unless you turn on Remove filler words" });
   await readyAction("Omit o");
@@ -140,6 +142,7 @@ it("fetches mount detection, toggles c/f/o, updates styles directly and undoes",
   key("o", document.activeElement as HTMLElement);
   const omitted = await screen.findByRole("button", { name: "hello.: omitted" });
   expect(omitted.className).toContain("wm-omit");
+  expect(await screen.findByText("Left out 'hello.'")).toBeTruthy();
   await readyAction("Omit o");
   key("o", omitted);
   await screen.findByRole("button", { name: "hello." });
@@ -352,7 +355,8 @@ it("offers mouse actions, refuses ordinary keep, and clears selected marks", asy
   await screen.findByRole("button", { name: "hello.: omitted" });
   fireEvent.click(await readyAction("Clear"));
   await screen.findByRole("button", { name: "hello." });
-  expect(screen.getByText("Clean-up mark saved.")).toBeTruthy();
+  // The toast names the word and what happened to it (#893).
+  expect(screen.getByText("Cleared the mark on 'hello.'")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Done Escape" }));
   expect(screen.queryByRole("region", { name: "Clean-up mode" })).toBeNull();
 });
@@ -568,8 +572,11 @@ it.each(["mark", "undo"].flatMap((action) => [false, true].flatMap((pending) =>
 it("says what Keep and Omit do, with keys for a keyboard (#872)", async () => {
   setup(); await enter();
   const help = screen.getByRole("region", { name: "Clean-up mode" }).querySelector("[data-cleanup-help]");
-  expect(help?.textContent).toMatch(/Keep keeps\s+an underlined filler word in, and Omit leaves the word out/);
-  expect(help?.textContent).toContain("the saved transcript does not change");
+  // #893: Omit applies to every reviewed download; Keep only with fillers removed.
+  expect(help?.textContent).toMatch(/Omit leaves a word out\s+of your reviewed downloads\./);
+  expect(help?.textContent).toMatch(/Keep keeps an underlined filler word in, which\s+only matters when you remove filler words\./);
+  expect(help?.textContent).not.toContain("reading copies made with filler words removed");
+  expect(help?.textContent).toContain("The saved transcript does not change.");
   expect(help?.textContent).toMatch(/Keys: f keep, o omit/);
 });
 
@@ -730,4 +737,39 @@ it("drops the split note once the marks leave one voice in the downloads (#872)"
   key("o", omitted);
   await screen.findByRole("button", { name: "hello." });
   await waitFor(() => expect(notes().length).toBeGreaterThan(0));
+});
+
+// #893 browser lane: a mouse cut sometimes left focus on <body>. The frame
+// queued from the split's reply can run before React commits the pieces,
+// while the clicked cut word is still on the page, so the check saw a
+// focused button and gave up; the commit then removed it. Running that frame
+// at once models the race deterministically.
+it("puts focus on the line after a mouse cut, even when the frame beats the commit", async () => {
+  const pieces: Segment[] = [
+    { ...segments[0], text: "😀", wordStart: 0, wordEnd: 1, splitRevision: "rev-1" },
+    { ...segments[0], start: 0.3, text: "um hello.", reviewTarget: false, wordStart: 1, wordEnd: 3, splitRevision: "rev-1" },
+    segments[1],
+  ];
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (url, init) => url.endsWith("/split")
+    ? response({ segments: pieces, progress: { verified: 0, total: 2 } })
+    : base(url, init));
+  setup();
+  fireEvent.click(await screen.findByRole("button", { name: /^Split/ }));
+  const cut = await screen.findByRole("button", { name: "um" });
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    callback(performance.now());
+    return 0;
+  });
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+  fireEvent.pointerDown(cut);
+  cut.focus();
+  fireEvent.click(cut);
+  await waitFor(() => expect(writes().some(([url]) => String(url).endsWith("/split"))).toBe(true));
+  await waitFor(() => expect(cut.isConnected).toBe(false));
+  await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+  const line = document.activeElement as HTMLElement;
+  expect(line.getAttribute("data-seg-index")).toBe("0");
+  expect(line.textContent).toContain("😀");
 });

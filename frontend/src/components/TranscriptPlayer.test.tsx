@@ -431,3 +431,35 @@ it("lists a flagged part no line overlaps on its own, with a working jump", () =
   expect((container.querySelector("audio") as HTMLAudioElement).currentTime).toBe(8.5);
   play.mockRestore();
 });
+
+// #893: the voice card's "Split that line" is far from the line, so focus
+// moves to the suggested cut word once split mode shows it, and only once.
+it("focuses the suggested cut word when split mode opens with one", () => {
+  const words = [{ start: 0, end: 0.4, word: "Line" }, { start: 0.5, end: 1, word: " 0" }];
+  const props = {
+    runId: "run", mediaUrl: "/audio", segments: twoLines,
+    capability: { seekEnabled: true, reasons: [], mediaDuration: 2 },
+    lowConfidenceThreshold: 0.5, cursorIndex: 0, onSplitAt: vi.fn(),
+  };
+  const outside = document.createElement("button");
+  document.body.append(outside);
+  try {
+    outside.focus();
+    const { rerender } = render(<TranscriptPlayer {...props}
+      splitFocus={{ segmentIndex: 0, sourceSegmentId: "seg-0", words, suggestedIndex: null }} />);
+    // Split mode opened by the toolbar: no suggestion, focus stays put.
+    expect(document.activeElement).toBe(outside);
+    rerender(<TranscriptPlayer {...props}
+      splitFocus={{ segmentIndex: 0, sourceSegmentId: "seg-0", words, suggestedIndex: 1 }} />);
+    const suggested = document.querySelector("[data-suggested-cut]");
+    expect(suggested?.textContent).toBe(" 0");
+    expect(document.activeElement).toBe(suggested);
+    // A later render with the same suggestion leaves focus where it is.
+    outside.focus();
+    rerender(<TranscriptPlayer {...props}
+      splitFocus={{ segmentIndex: 0, sourceSegmentId: "seg-0", words, suggestedIndex: 1 }} />);
+    expect(document.activeElement).toBe(outside);
+  } finally {
+    outside.remove();
+  }
+});

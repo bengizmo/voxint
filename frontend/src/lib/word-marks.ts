@@ -31,6 +31,8 @@ export interface WordMarkUndo {
   kind: "word-mark";
   markId: string;
   expiresAt: string;
+  // Filled in client-side (#893): "Kept 'uh'." or "Left out 'stay.'".
+  summary?: string;
 }
 export interface WordMarksPayload {
   runId: string;
