@@ -278,12 +278,14 @@ with a short description, and each link downloads the reviewed text by default
 If you need the enhanced or raw wording instead, expand **Other text variants**
 at the bottom of the picker:
 
-- **Reviewed** is the text as you approved it, the everyday choice.
+- **Reviewed** is the text with your edits, as you approved it, the everyday
+  choice. The reading view calls it **With your edits**.
 - **Enhanced** is the cleaned-up wording from before you reviewed it. It is
   listed only when this recording has cleaned-up wording, from the language
   model or your corrections list. Otherwise the menu says there is no enhanced
-  version, and the reading view has no **enhanced** tab.
-- **Raw** is the exact words the transcriber produced.
+  version, and the reading view has no **Before your edits** tab.
+- **Raw** is the text as transcribed, word for word. The reading view calls it
+  **As transcribed**.
 
 Plain text and Markdown also offer a **reading copy** (no timestamps) alongside
 the **timed** version. The plain-text reading copy starts with the recording's

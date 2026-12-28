@@ -240,7 +240,7 @@ def test_menu_offers_enhanced_downloads_with_enhanced_text(
         f"{base}.vtt?text=enhanced",
         f"{base}.json?text=enhanced",
     ]
-    assert "<strong>Enhanced</strong> is the cleaned-up version before review." in menu
+    assert "<strong>Enhanced</strong> is the text before your edits, after Voxint's automatic clean-up." in menu
     assert "For enhanced or raw variants" in menu
     assert "There is no enhanced version" not in menu
     for link in enhanced:
