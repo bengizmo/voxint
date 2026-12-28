@@ -48,6 +48,8 @@ from voxint.ingest import RunMediaGoneError, restart_run
 from voxint.speakers.matching import MatchingGates
 
 CREDS = ("reviewer", "s3cret")
+API_KEY = "hidden-recordings-api-key"
+SECRET = "Zanzibarquill"
 _CSRF_KEY = "hidden-recordings-test-csrf-key"
 BASE = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 GATES = MatchingGates()
@@ -379,6 +381,7 @@ def client(session_factory: sessionmaker[Session], tmp_path: Path) -> TestClient
         voxint_password=CREDS[1],
         media_root=tmp_path,
         csrf_secret=_CSRF_KEY,
+        voxint_api_key=API_KEY,
     )
     test_client = TestClient(create_app(settings=settings, session_factory=session_factory))
     test_client.auth = CREDS
@@ -446,10 +449,9 @@ def test_restart_is_refused_for_a_hidden_recording(
     assert str(exc.value).startswith(copy)
 
     page = client.get(f"/runs/{run_id}")
-    assert page.status_code == 200
+    assert page.status_code == (410 if how == "purged" else 200)
     assert 'id="restart-form"' not in page.text
-    assert 'id="media-gone-notice"' in page.text
-    assert copy in page.text
+    assert 'id="media-gone"' in page.text
 
     response = client.post(
         f"/runs/{run_id}/restart",
@@ -471,3 +473,264 @@ def test_empty_trash_copy_says_the_transcripts_stay_hidden(client: TestClient) -
         r"The transcripts stay hidden and are not shown anywhere\.",
         page.text,
     )
+
+
+# ---------------------------------------------------------------------------
+# By-id access (#901 review): no content for a hidden recording's run
+# ---------------------------------------------------------------------------
+
+_BY_ID_READS = (
+    "/runs/{run}/export.json",
+    "/runs/{run}/transcript?read=1",
+    "/runs/{run}/assets",
+    "/runs/{run}/translation",
+    "/runs/{run}/cleanup",
+    "/runs/{run}/cleanup/status",
+    "/media/{run}",
+    "/media/{run}/peaks",
+    "/review/{run}/export.txt",
+    "/review/{run}/export.md",
+    "/review/{run}/export.srt",
+    "/review/{run}/export.vtt",
+    "/review/{run}/export.json",
+    "/review/{run}/export.rttm",
+    "/review/{run}/annotations",
+    "/review/{run}/annotations/export.md",
+    "/review/{run}/word-marks",
+    "/review/{run}/labels",
+)
+_RESTORED_READS = (
+    "/runs/{run}/export.json",
+    "/runs/{run}/transcript?read=1",
+    "/review/{run}/export.txt",
+    "/review/{run}/export.json",
+)
+_API_HEADERS = {"Authorization": f"Bearer {API_KEY}"}
+
+
+@pytest.mark.parametrize(("how", "status"), [("trashed", 404), ("purged", 410)])
+def test_by_id_reads_answer_without_content(
+    client: TestClient, session_factory: sessionmaker[Session], how: str, status: int
+) -> None:
+    media_id, run_id = _seed_one(session_factory, [f"The {SECRET} spoke."])
+    for path in _RESTORED_READS:
+        shown = client.get(path.format(run=run_id))
+        assert shown.status_code == 200, path
+        assert SECRET in shown.text, path
+    _hide(session_factory, media_id, how)
+
+    for path in _BY_ID_READS:
+        response = client.get(path.format(run=run_id))
+        assert response.status_code == status, path
+        assert SECRET not in response.text, path
+    api = TestClient(client.app, headers=_API_HEADERS)
+    api_reads = (f"/api/v1/runs/{run_id}", f"/api/v1/runs/{run_id}/transcript")
+    for path in api_reads:
+        response = api.get(path)
+        assert response.status_code == status, path
+        assert SECRET not in response.text, path
+    # The run page is the gone page, and the redirects still land there.
+    page = client.get(f"/runs/{run_id}")
+    assert 'id="media-gone"' in page.text and SECRET not in page.text
+    assert 'id="media-gone"' in client.get(f"/review/{run_id}").text
+    assert 'id="media-gone"' in client.get(f"/runs/{run_id}/transcript").text
+
+    _restore(session_factory, media_id)
+    for path in _RESTORED_READS:
+        response = client.get(path.format(run=run_id))
+        assert response.status_code == 200, path
+        assert SECRET in response.text, path
+    for path in api_reads:
+        assert api.get(path).status_code == 200, path
+
+
+@pytest.mark.parametrize("how", ["trashed", "purged"])
+def test_by_id_writes_are_refused_with_the_plain_reason(
+    client: TestClient, session_factory: sessionmaker[Session], how: str
+) -> None:
+    with session_factory() as session:
+        media = _media(session)
+        run_id = _add_run(session, media, [f"The {SECRET} spoke."], status=RunStatus.FAILED)
+        run = session.get_one(PipelineRun, run_id)
+        run.current_stage = "transcribe"
+        session.commit()
+        media_id = media.id
+    _hide(session_factory, media_id, how)
+
+    for path, data in (
+        (f"/runs/{run_id}/requeue", {"revision": "0"}),
+        (f"/runs/{run_id}/assets/generate", {"kind": "summary"}),
+        (f"/runs/{run_id}/translation/generate", {"target_language": "fr"}),
+        (f"/runs/{run_id}/cleanup/generate", {}),
+        (f"/review/{run_id}/claim", {}),
+    ):
+        response = client.post(path, data=data)
+        assert response.status_code == 409, path
+        assert "permanently deleted" in response.text or "in the trash" in response.text
+        assert SECRET not in response.text
+    # The service refuses Retry too (CLI and bulk retry call it directly).
+    from voxint.ingest import requeue_failed_run
+
+    with session_factory() as session, pytest.raises(RunMediaGoneError):
+        requeue_failed_run(session, run_id)
+
+    _restore(session_factory, media_id)
+    with session_factory() as session:
+        requeue_failed_run(session, run_id)
+        session.commit()
+        assert session.get_one(PipelineRun, run_id).status == RunStatus.QUEUED.value
+
+
+# ---------------------------------------------------------------------------
+# Project page, speaker profile, current-run rule for tags and meaning (#901
+# review), and the tutorial's gone page
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("how", ["trashed", "purged"])
+def test_project_insights_leave_out_a_hidden_recording(
+    session_factory: sessionmaker[Session], how: str
+) -> None:
+    from voxint.api.project_insights import _canonical_project_runs
+
+    with session_factory() as session:
+        project = Project(name=f"Project {uuid.uuid4()}")
+        session.add(project)
+        session.flush()
+        folder = MediaFolder(path=f"folder-{uuid.uuid4()}", project_id=project.id)
+        session.add(folder)
+        session.flush()
+        media = _media(session)
+        media.media_folder_id = folder.id
+        run_id = _add_run(session, media, ["The council debated."])
+        session.commit()
+        project_id, media_id = project.id, media.id
+
+    def runs() -> list[uuid.UUID]:
+        with session_factory() as session:
+            return [run for run, _, _ in _canonical_project_runs(session, project_id)]
+
+    assert runs() == [run_id]
+    _hide(session_factory, media_id, how)
+    assert runs() == []
+    _restore(session_factory, media_id)
+    assert runs() == [run_id]
+
+
+def test_speaker_profile_heard_in_leaves_out_a_trashed_recording(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    from tests.integration.test_review_counts_agree import _ground
+    from tests.integration.test_review_counts_agree import _run as _labelled_run
+    from voxint.db.models import Speaker
+
+    with session_factory() as session:
+        media = _media(session, "heardrecording")
+        run_id = _labelled_run(session, media.id, at=BASE, labels=("S0",))
+        speaker = Speaker(display_name="Audit Person")
+        session.add(speaker)
+        session.flush()
+        _ground(session, run_id, "S0", speaker.id)
+        session.commit()
+        media_id, speaker_id = media.id, speaker.id
+
+    def heard() -> bool:
+        page = client.get(f"/speakers/{speaker_id}")
+        assert page.status_code == 200
+        return f"editor?run={run_id}" in page.text
+
+    assert heard()
+    _hide(session_factory, media_id, "trashed")
+    assert not heard()
+    _restore(session_factory, media_id)
+    assert heard()
+
+
+def test_tag_counts_and_meaning_search_read_the_current_run_only(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        media = _media(session)
+        older = _add_run(session, media, ["Emerald at noon."], created_at=BASE)
+        current = _add_run(
+            session, media, ["Emerald at noon."], created_at=BASE + timedelta(days=1)
+        )
+        tag = _add_tag(session, "Key")
+        for run in (older, current):
+            seg = session.scalars(
+                select(TranscriptSegment.id).where(TranscriptSegment.pipeline_run_id == run)
+            ).one()
+            _add_annotation(session, run, seg, [tag])
+            _index(session, run, "Emerald at noon.")
+        session.commit()
+
+    with session_factory() as session:
+        assert sum(stat.count for stat in tag_stats(session)) == 1
+        found = {
+            row.pipeline_run_id
+            for row in session.execute(
+                with_run_joins(select(*base_columns(), SegmentEmbedding.pipeline_run_id))
+            )
+        }
+        assert found == {current}
+
+
+def test_a_trashed_tutorial_says_how_to_take_the_tour(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    from voxint.tutorial.seed import TUTORIAL_SOURCE_PATH
+
+    with session_factory() as session:
+        media = MediaItem(source_path=TUTORIAL_SOURCE_PATH)
+        session.add(media)
+        session.flush()
+        _add_run(session, media, ["Tour line."])
+        _trash(media)
+        session.commit()
+        media_id = media.id
+    page = client.get(f"/media/{media_id}/editor")
+    assert "guided tour's recording. The tour cannot run" in page.text
+    assert 'href="/media?trashed=1"' in page.text
+
+
+@pytest.mark.parametrize("how", ["trashed", "purged"])
+def test_voice_suggestions_never_name_a_hidden_recording(
+    session_factory: sessionmaker[Session], how: str
+) -> None:
+    from types import SimpleNamespace
+    from typing import cast
+
+    from tests.integration.test_review_counts_agree import _auto_created
+    from voxint.adjudication.resolver import LabelState
+    from voxint.api.voice_suggestions import unnamed_suggestion_sources
+    from voxint.db.models import Speaker
+
+    with session_factory() as session:
+        source = _media(session, "sourcerecording")
+        source_run = _add_run(session, source, ["Hello."])
+        here = _media(session, "thisrecording")
+        here_run = _add_run(session, here, ["Hi."])
+        voice = Speaker(display_name="Voice 3")
+        session.add(voice)
+        session.flush()
+        _auto_created(session, source_run, "S0", voice.id)
+        session.commit()
+        source_id, here_run_id, voice_id = source.id, here_run, voice.id
+
+    states = [
+        cast(
+            LabelState,
+            SimpleNamespace(candidate_speaker_id=voice_id, candidate_speaker_name="Voice 3"),
+        )
+    ]
+
+    def named() -> dict[uuid.UUID, str]:
+        with session_factory() as session:
+            run = session.get_one(PipelineRun, here_run_id)
+            return unnamed_suggestion_sources(session, run, states)
+
+    assert voice_id in named()
+    _hide(session_factory, source_id, how)
+    assert named() == {}
+    _restore(session_factory, source_id)
+    assert voice_id in named()

@@ -145,6 +145,13 @@ def _resolve_bearer(request: Request, session: ApiSessionDep) -> AuthContext:
 ApiKeyDep = Annotated[AuthContext, Depends(_resolve_bearer)]
 
 
+def _hidden_run_guard(request: Request, identity: ApiKeyDep, session: ApiSessionDep) -> None:
+    """Refuse a by-id run route whose recording is hidden (#901), after auth."""
+    from voxint.api.routers.deps import refuse_hidden_run
+
+    refuse_hidden_run(request, session, pages=False)
+
+
 def _require_api_admin(identity: ApiKeyDep) -> AuthContext:
     if identity.role != "admin":
         raise HTTPException(status_code=403, detail="admin role required")
@@ -205,5 +212,7 @@ def _register_api_routes(api: FastAPI) -> None:
     api.include_router(status_router)
     api.include_router(keys_router)
     api.include_router(media_router)
-    api.include_router(runs_router)
-    api.include_router(transcript_router)
+    # By-id run routes answer 404/410 (409 for writes) for a recording in the
+    # trash or permanently deleted, after the key check (#901).
+    api.include_router(runs_router, dependencies=[Depends(_hidden_run_guard)])
+    api.include_router(transcript_router, dependencies=[Depends(_hidden_run_guard)])

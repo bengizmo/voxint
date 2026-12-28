@@ -34,6 +34,12 @@ from fastapi.templating import Jinja2Templates
 from jinja2 import BaseLoader, ChoiceLoader, FileSystemLoader, PrefixLoader
 from sqlalchemy.orm import Session, sessionmaker
 
+from voxint.adjudication.review_scope import (
+    GONE_DETAIL,
+    GONE_STATUS,
+    media_gone_text,
+    run_media_gone,
+)
 from voxint.api.auth import (
     SESSION_COOKIE,
     AuthContext,
@@ -328,6 +334,48 @@ def require_onboarded(
     if request.headers.get("HX-Request"):
         raise HTTPException(status_code=204, headers={"HX-Redirect": "/setup"})
     raise HTTPException(status_code=303, headers={"Location": "/setup"})
+
+
+# GET routes keyed by a run id that only redirect, or (the run page) render
+# the gone page themselves, so the hidden-run guard lets them through.
+_HIDDEN_RUN_PASS_THROUGH = re.compile(
+    r"^/(?:runs/[0-9a-fA-F-]{36}|review/[0-9a-fA-F-]{36}|runs/[0-9a-fA-F-]{36}/transcript)$"
+)
+
+
+def refuse_hidden_run(request: Request, session: Session, *, pages: bool = True) -> None:
+    """Refuse a run-id route whose recording is trashed or purged (#901).
+
+    A read answers 404 (trash) or 410 (purged) with no content; a write
+    answers 409 with the plain reason. Restoring from the trash lifts it. The
+    run page and the pure redirects pass through (see
+    ``_HIDDEN_RUN_PASS_THROUGH``); ``/runs/{id}/transcript?read=1`` renders
+    text, so it is guarded. ``pages=False`` (the JSON API) passes nothing.
+    """
+    raw = request.path_params.get("run_id")
+    if raw is None:
+        return
+    try:
+        run_id = uuid.UUID(str(raw))
+    except ValueError:
+        return
+    gone = run_media_gone(session, run_id)
+    if gone is None:
+        return
+    if request.method == "GET":
+        if pages and _HIDDEN_RUN_PASS_THROUGH.match(request.url.path) and not (
+            request.url.path.endswith("/transcript") and request.query_params.get("read")
+        ):
+            return
+        raise HTTPException(status_code=GONE_STATUS[gone], detail=GONE_DETAIL[gone])
+    raise HTTPException(status_code=409, detail=media_gone_text(gone))
+
+
+def hidden_run_guard(
+    request: Request, identity: CurrentUserDep, session: SessionDep
+) -> None:
+    """Router dependency form of :func:`refuse_hidden_run`, after auth."""
+    refuse_hidden_run(request, session)
 
 
 def require_projects_enabled(request: Request) -> None:

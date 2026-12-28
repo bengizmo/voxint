@@ -1060,6 +1060,10 @@ def requeue_failed_run(
         raise RunNotFoundError(run_id)
     if run.archived_at is not None:
         raise RunArchivedError(run_id)
+    # Retry is a restart too: never for a hidden recording (#901).
+    gone = media_gone(run.media_item)
+    if gone is not None:
+        raise RunMediaGoneError(run_id, gone)
     held = snapshot(run)
     if held.status is not RunStatus.FAILED:
         raise RunNotFailedError(run_id, held.status)

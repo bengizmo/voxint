@@ -36,7 +36,7 @@ from datetime import datetime
 from typing import Final, Literal
 
 from sqlalchemy import ColumnElement, and_, select, tuple_
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import Session, aliased
 from sqlalchemy.orm.util import AliasedClass
 
 from voxint.db.models import MediaItem, PipelineRun, RunStatus
@@ -164,6 +164,31 @@ def media_gone(media: MediaItem) -> MediaGone | None:
     if media.trashed_at is not None:
         return "trash"
     return None
+
+
+def run_media_gone(session: Session, run_id: uuid.UUID) -> MediaGone | None:
+    """Why run ``run_id``'s recording is hidden, or ``None`` (also for no run)."""
+    row = session.execute(
+        select(MediaItem.trashed_at, MediaItem.purged_at)
+        .join(PipelineRun, PipelineRun.media_item_id == MediaItem.id)
+        .where(PipelineRun.id == run_id)
+    ).one_or_none()
+    if row is None:
+        return None
+    if row.purged_at is not None:
+        return "purged"
+    if row.trashed_at is not None:
+        return "trash"
+    return None
+
+
+# What a by-id read of a hidden recording's run answers: no content, only the
+# status (#901). A trashed run reads as missing until it is restored.
+GONE_STATUS: Final[dict[str, int]] = {"trash": 404, "purged": 410}
+GONE_DETAIL: Final[dict[str, str]] = {
+    "trash": "not found",
+    "purged": "This recording was permanently deleted.",
+}
 
 
 def media_gone_text(gone: MediaGone) -> str:

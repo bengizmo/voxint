@@ -88,6 +88,7 @@ from voxint.api.routers.deps import (
     _reject_if_archived,
     _require_csrf,
     _run_or_404,
+    hidden_run_guard,
     require_onboarded,
     templates,
 )
@@ -262,10 +263,12 @@ from voxint.tutorial.steps import TutorialPage
 logger = logging.getLogger(__name__)
 
 
-core_router = APIRouter(dependencies=[Depends(require_onboarded)])
-actions_router = APIRouter(dependencies=[Depends(require_onboarded)])
+core_router = APIRouter(dependencies=[Depends(require_onboarded), Depends(hidden_run_guard)])
+actions_router = APIRouter(
+    dependencies=[Depends(require_onboarded), Depends(hidden_run_guard)]
+)
 dashboards_router = APIRouter(dependencies=[Depends(require_onboarded)])
-tail_router = APIRouter(dependencies=[Depends(require_onboarded)])
+tail_router = APIRouter(dependencies=[Depends(require_onboarded), Depends(hidden_run_guard)])
 
 
 RUNS_LIVE_ROWS_MAX = 100
@@ -1368,6 +1371,22 @@ def run_detail(
     legacy = legacy_start_redirect(request, session, run_id)
     if legacy is not None:
         return RedirectResponse(legacy, status_code=303)
+    # A trashed or purged recording's run shows the editor's gone page and
+    # nothing of the run (#901).
+    run = _run_or_404(session, run_id)
+    gone = media_gone(run.media_item)
+    if gone is not None:
+        return templates.TemplateResponse(
+            request,
+            "editor/gone.html",
+            {
+                "request": request,
+                "media_label": friendly_media_label(None, run.media_item.source_path),
+                "gone": gone,
+                "active_nav": "runs",
+            },
+            status_code=410 if gone == "purged" else 200,
+        )
     return templates.TemplateResponse(
         request,
         "legacy_runs/run_detail.html",
@@ -1657,6 +1676,7 @@ def bulk_retry(
     _SKIP_REASONS: dict[type, str] = {
         RunNotFoundError: "run not found",
         RunArchivedError: "run is archived",
+        RunMediaGoneError: "the recording is in the trash or was permanently deleted",
         RunNotFailedError: "run is not in a failed state",
         MissingStageError: "run has no failed stage to retry",
         StaleRevisionError: "run changed since this page loaded",
@@ -1691,6 +1711,7 @@ def bulk_retry(
         except (
             RunNotFoundError,
             RunArchivedError,
+            RunMediaGoneError,
             RunNotFailedError,
             MissingStageError,
             StaleRevisionError,
@@ -1834,7 +1855,7 @@ def requeue_run(
         requeue_failed_run(session, run_id, expected_revision=revision)
     except RunNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except (RunArchivedError, RunNotFailedError, MissingStageError) as exc:
+    except (RunArchivedError, RunMediaGoneError, RunNotFailedError, MissingStageError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (StaleRevisionError, InvalidTransitionError) as exc:
         # StaleRevisionError: the tab's revision lost the CAS.

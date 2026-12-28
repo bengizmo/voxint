@@ -16,6 +16,13 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   deleted, instead of offering the transcript and downloads, and Restart is
   refused with the same plain reason. Restoring a trashed recording brings
   everything back.
+- A hidden recording's content is no longer reachable by a run id either
+  (#901 review). Its run page shows the same plain page; exports, assets,
+  translation, clean-up, audio and `GET /api/v1/runs/{id}` answer 404 (trash)
+  or 410 (purged) with no content; Retry, the generate actions and editor
+  saves are refused. The project page, a speaker's "Heard in" list and
+  insights, voice suggestions and the Runs jobs panel leave it out, and
+  Explore's tag counts and meaning search read each recording's current run.
 - Explore no longer repeats a line once for every older run of a recording
   (#901). It reads each recording's current run, the rule Media and Runs use
   (#848), and its counts match.
