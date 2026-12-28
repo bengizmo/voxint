@@ -16,12 +16,22 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from sqlalchemy import ColumnElement, ColumnExpressionArgument, func, select, text
+from sqlalchemy import (
+    ColumnElement,
+    ColumnExpressionArgument,
+    String,
+    cast,
+    func,
+    literal,
+    or_,
+    select,
+    text,
+)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
-from voxint.adjudication.ledger import record_decision
+from voxint.adjudication.ledger import RESTART_VOID_KEY_PREFIX, record_decision
 from voxint.adjudication.resolver import (
     Resolution,
     RunIdRef,
@@ -34,6 +44,7 @@ from voxint.db.models import (
     Decision,
     DiarizationTurn,
     PipelineRun,
+    RunStatus,
     Speaker,
     SpeakerEmbedding,
     SpeakerVoiceCounter,
@@ -79,6 +90,9 @@ class AutoEnrollResult:
     created: int
     matched: int
     skipped: int
+    # The pass stopped without writing: the run was restarted, or is no
+    # longer completed, while its labels were being read (issue #881).
+    stale: bool = False
 
 
 @dataclass(frozen=True)
@@ -220,9 +234,49 @@ def _cosine_match(
     )
 
 
-def _lock_run(session: Session, run_id: uuid.UUID) -> None:
-    """Acquire FOR UPDATE on the run row, serializing with operator rulings."""
-    session.execute(select(PipelineRun.id).where(PipelineRun.id == run_id).with_for_update())
+def auto_enroll_key(run_id: uuid.UUID, label: str, processing_cycle: int) -> str:
+    """The idempotency key of auto-enrollment's ruling on one label in one cycle.
+
+    Format: ``auto_enroll:{run_id}:{label}:c{processing_cycle}`` (issue #881).
+    The cycle is part of the key because a restart from transcription keeps the
+    run id, voids every ruling in place, bumps ``PipelineRun.processing_cycle``
+    and re-diarizes with the same label names. Without the cycle the new ruling
+    would collide with the voided one: a replay of it (same speaker) or a
+    ConflictingReplayError (another speaker). A retry of the same attempt keeps
+    the cycle, so it reproduces the key and replays. Rows written before #881
+    carry the legacy key, :func:`legacy_auto_enroll_key`, and stay as they are
+    (no migration). Labels are diarizer names such as ``SPEAKER_00``, with no
+    colon, so a legacy key never equals a cycled one. Nothing reads speakers
+    or outcomes out of this text; the
+    only readers compare whole keys (:func:`auto_enroll_tombstone_exists`).
+    Do not "clean up" the suffix away.
+    """
+    return f"{legacy_auto_enroll_key(run_id, label)}:c{processing_cycle}"
+
+
+def legacy_auto_enroll_key(run_id: uuid.UUID, label: str) -> str:
+    """The key auto-enrollment used before issue #881, with no cycle suffix."""
+    return f"auto_enroll:{run_id}:{label}"
+
+
+def _run_cycle(session: Session, run_id: uuid.UUID) -> int | None:
+    """The run's ``processing_cycle`` as of now, read without a lock."""
+    return session.execute(
+        select(PipelineRun.processing_cycle).where(PipelineRun.id == run_id)
+    ).scalar_one_or_none()
+
+
+def _lock_run(session: Session, run_id: uuid.UUID) -> tuple[int, str] | None:
+    """Acquire FOR UPDATE on the run row, serializing with operator rulings
+    and with a restart (which locks the same row first). Returns the run's
+    ``(processing_cycle, status)`` as committed when the lock was granted, or
+    None when the run is gone."""
+    row = session.execute(
+        select(PipelineRun.processing_cycle, PipelineRun.status)
+        .where(PipelineRun.id == run_id)
+        .with_for_update()
+    ).one_or_none()
+    return None if row is None else (int(row[0]), str(row[1]))
 
 
 def _lock_speaker(session: Session, speaker_id: uuid.UUID) -> Speaker | None:
@@ -239,56 +293,108 @@ def _lock_speaker(session: Session, speaker_id: uuid.UUID) -> Speaker | None:
     return speaker
 
 
-def voided_auto_enroll_exists(
-    run_id: RunIdRef, label: ColumnExpressionArgument[str]
+def auto_enroll_tombstone_exists(
+    run_id: RunIdRef,
+    label: ColumnExpressionArgument[str] | str,
+    processing_cycle: ColumnExpressionArgument[int] | int,
 ) -> ColumnElement[bool]:
-    """EXISTS a label-scope AUTO_ENROLL row for (run, label) that a REVOKE voids.
+    """EXISTS an undone auto-save of (run, label) that keeps it from being saved again.
 
-    Auto-enroll's idempotency key is ``auto_enroll:{run_id}:{label}``, so such a
-    label cannot be enrolled again: the key is taken by the voided row, and a
-    retry fails on it (ConflictingReplayError, or a replay of the voided row).
-    A restart from transcription voids every ruling in place on the same run
-    (``_void_run_decisions``), and re-diarization can reuse the label names.
-    Until the key is reworked (see issue #881), the
-    backfill and :func:`auto_enroll_run` leave these labels alone, as they
-    effectively did before #880, instead of failing on them on every pass.
+    Undo restores "as if never decided", and auto-enrollment must not redo an
+    auto-save the operator undid. A restart from transcription is not an undo:
+    it voids every ruling and re-diarizes, so the label may be saved again
+    (issue #881). The label is blocked when either holds:
+
+    (a) the current cycle's auto-enroll row (:func:`auto_enroll_key`) exists
+        and a REVOKE voids it. A restart bumps the cycle in the same
+        transaction that voids, so this is an undo in this cycle. It also means
+        a voided row is never replayed.
+    (b) a legacy row (:func:`legacy_auto_enroll_key`, written before #881)
+        exists and a REVOKE that is not a restart's void
+        (``RESTART_VOID_KEY_PREFIX``) voids it: an operator undid it before
+        the key carried a cycle. A legacy row voided by a restart does not
+        block.
+
+    A row from an older cycle, voided by a restart or by an undo in that
+    cycle, does not block. Live rulings are :func:`_label_has_decision`'s job.
+
+    This is defensive only: no undo path accepts an AUTO_ENROLL row today
+    (``undo_decision`` and ``undo_enrollment`` refuse it), so in practice only
+    restarts void these rows. It assumes a new cycle means a new diarization,
+    which a restart from Enhance + match breaks (it bumps the cycle and keeps
+    the turns and rulings). If an undo of an auto-save is ever added, an undo
+    followed by such a restart would let the label be saved again on the
+    same diarization; that undo path should then block on a non-restart
+    REVOKE of any cycle's row, as rule (b) does for legacy rows.
+    ``run_id``, ``label`` and ``processing_cycle`` are literals or outer
+    columns (``PipelineRun.id``, ``DiarizationTurn.label``,
+    ``PipelineRun.processing_cycle``) the predicate correlates to.
     """
+    run_text: ColumnElement[str] = (
+        literal(str(run_id), String)
+        if isinstance(run_id, uuid.UUID)
+        else cast(run_id, String)
+    )
+    label_text: ColumnElement[str] = (
+        literal(label, String) if isinstance(label, str) else cast(label, String)
+    )
+    cycle_text: ColumnElement[str] = (
+        literal(str(processing_cycle), String)
+        if isinstance(processing_cycle, int)
+        else cast(processing_cycle, String)
+    )
+    legacy_key = literal("auto_enroll:", String) + run_text + ":" + label_text
+    current_key = legacy_key + ":c" + cycle_text
+
     ae = aliased(AdjudicationDecision)
     revoke = aliased(AdjudicationDecision)
-    return (
-        select(1)
-        .select_from(ae)
-        .where(
-            ae.pipeline_run_id == run_id,
-            ae.diarization_label == label,
-            ae.decision == Decision.AUTO_ENROLL.value,
-            ae.transcript_segment_id.is_(None),
+
+    def _voided(*extra: ColumnElement[bool]) -> ColumnElement[bool]:
+        return (
             select(1)
             .where(
                 revoke.pipeline_run_id == ae.pipeline_run_id,
                 revoke.voids_decision_id == ae.id,
                 revoke.decision == Decision.REVOKE.value,
+                *extra,
             )
             .correlate(ae)
-            .exists(),
+            .exists()
         )
-        .correlate(PipelineRun, DiarizationTurn)
-        .exists()
-    )
 
-
-def _voided_auto_enroll_labels(session: Session, run_id: uuid.UUID) -> set[str]:
-    """The labels of ``run_id`` that :func:`voided_auto_enroll_exists` holds for."""
-    return set(
-        session.scalars(
-            select(DiarizationTurn.label)
+    def _row(key: ColumnElement[str], voided: ColumnElement[bool]) -> ColumnElement[bool]:
+        return (
+            select(1)
+            .select_from(ae)
             .where(
-                DiarizationTurn.pipeline_run_id == run_id,
-                voided_auto_enroll_exists(run_id, DiarizationTurn.label),
+                ae.idempotency_key == key,
+                ae.decision == Decision.AUTO_ENROLL.value,
+                voided,
             )
-            .distinct()
+            .correlate(PipelineRun, DiarizationTurn)
+            .exists()
         )
+
+    return or_(
+        _row(current_key, _voided()),
+        _row(
+            legacy_key,
+            _voided(~revoke.idempotency_key.startswith(RESTART_VOID_KEY_PREFIX)),
+        ),
     )
+
+
+def _tombstoned_labels(
+    session: Session, run_id: uuid.UUID, processing_cycle: int, labels: list[str]
+) -> set[str]:
+    """Which of ``labels`` :func:`auto_enroll_tombstone_exists` blocks."""
+    return {
+        label
+        for label in labels
+        if session.execute(
+            select(auto_enroll_tombstone_exists(run_id, label, processing_cycle))
+        ).scalar_one()
+    }
 
 
 def _label_has_decision(session: Session, run_id: uuid.UUID, label: str) -> bool:
@@ -362,14 +468,32 @@ def auto_enroll_run(
 
     Must be called inside a transaction the caller will commit. Acquires a
     pg advisory lock to serialize across concurrent workers.
+
+    Lock order (issue #881): the advisory lock, then the run row FOR UPDATE,
+    then speaker rows. A restart takes the run row FOR UPDATE first and never
+    the advisory lock, and everything here before the run lock only reads, so
+    a pass and a restart of the SAME run cannot deadlock: whichever holds the
+    run row finishes first. Across two runs they can: a pass on run T holding
+    FOR SHARE on speaker X while a restart of run R, having archived an
+    orphaned speaker Y, waits for X, and the pass then tries to lock Y.
+    Postgres aborts one side (an "exception" evidence row, or a restart error
+    the operator retries). That predates #881 and is left as it is. The
+    run's ``processing_cycle`` is read before the labels and centroids are
+    computed and again under the run lock; a restart committed in between
+    changes it, and this pass then stops without writing anything
+    (``AutoEnrollResult.stale``), as it does for a run that is no longer
+    completed. The restarted run auto-enrolls again when it completes.
     """
+    cycle = _run_cycle(session, run_id)
+    if cycle is None:
+        return AutoEnrollResult(created=0, matched=0, skipped=0)
     states = label_states(session, run_id)
     unresolved = [s for s in states if s.resolution is Resolution.UNRESOLVED]
     if unresolved:
-        # Not re-enrollable until the key follow-up lands; see
-        # voided_auto_enroll_exists. Left out silently, not counted as skipped.
-        voided = _voided_auto_enroll_labels(session, run_id)
-        unresolved = [s for s in unresolved if s.label not in voided]
+        # An undone auto-save stays undone: left out silently, not counted as
+        # skipped. Re-checked under the lock below.
+        tombstoned = _tombstoned_labels(session, run_id, cycle, [s.label for s in unresolved])
+        unresolved = [s for s in unresolved if s.label not in tombstoned]
     if not unresolved:
         return AutoEnrollResult(created=0, matched=0, skipped=0)
 
@@ -412,6 +536,42 @@ def auto_enroll_run(
         centroids_by_label[s.label] = (space, centroid, entries)
         candidate_labels.append(s.label)
 
+    session.execute(text(f"SELECT pg_advisory_xact_lock({LOCK_KEY})"))
+    run_lock = _lock_run(session, run_id)
+    if run_lock is None or run_lock[0] != cycle or run_lock[1] != RunStatus.COMPLETED.value:
+        # Everything above describes a diarization the run no longer has (a
+        # restart committed meanwhile), or one still being rebuilt. Write
+        # nothing: no ruling, no embedding, no evidence.
+        logger.info(
+            "auto-enroll run %s: run changed while enrolling (cycle %s, now %s); stopped",
+            run_id,
+            cycle,
+            "gone" if run_lock is None else f"cycle {run_lock[0]} {run_lock[1]}",
+        )
+        return AutoEnrollResult(created=0, matched=0, skipped=0, stale=True)
+
+    # Re-derive the open labels under the lock, before writing anything: a
+    # concurrent worker or an operator may have ruled on a label, or an undo
+    # may have landed, since the first label_states() read. Without this,
+    # stale "skipped" evidence (eligibility or existing_decision) would
+    # overwrite what that ruling's own pass recorded. A label dropped here
+    # still counts as skipped: it was open when this pass began. A label
+    # tombstoned before the pass began is not in ``unresolved`` at all.
+    looked_at = [s.label for s in unresolved]
+    still_unresolved = {
+        s.label
+        for s in label_states(session, run_id)
+        if s.resolution is Resolution.UNRESOLVED
+    }
+    undone = _tombstoned_labels(
+        session, run_id, cycle, [lbl for lbl in looked_at if lbl in still_unresolved]
+    )
+    open_now = {lbl for lbl in looked_at if lbl in still_unresolved and lbl not in undone}
+    eligibility_skips = {
+        lbl: skip for lbl, skip in eligibility_skips.items() if lbl in open_now
+    }
+    candidate_labels = [lbl for lbl in candidate_labels if lbl in open_now]
+
     for label, (
         reason,
         skipped_space,
@@ -419,17 +579,18 @@ def auto_enroll_run(
         eligible_seconds,
     ) in eligibility_skips.items():
         try:
-            _persist_evidence(
-                session,
-                run_id,
-                label,
-                AE_DECISION_SKIPPED,
-                reason,
-                skipped_space,
-                None,
-                eligible_turns,
-                eligible_seconds,
-            )
+            with session.begin_nested():
+                _persist_evidence(
+                    session,
+                    run_id,
+                    label,
+                    AE_DECISION_SKIPPED,
+                    reason,
+                    skipped_space,
+                    None,
+                    eligible_turns,
+                    eligible_seconds,
+                )
         except Exception:
             logger.exception(
                 "auto-enroll run %s label %s: failed to persist eligibility evidence",
@@ -437,26 +598,8 @@ def auto_enroll_run(
                 label,
             )
 
-    if not centroids_by_label:
-        return AutoEnrollResult(created=0, matched=0, skipped=len(unresolved))
-
-    session.execute(text(f"SELECT pg_advisory_xact_lock({LOCK_KEY})"))
-    _lock_run(session, run_id)
-
-    # Re-derive unresolved set under the lock: a concurrent worker may have
-    # enrolled these labels between our initial label_states() read and the
-    # lock acquisition. Without this, the per-label _label_has_decision check
-    # would overwrite good linked/created evidence with skipped/existing_decision.
-    still_unresolved = {
-        s.label
-        for s in label_states(session, run_id)
-        if s.resolution is Resolution.UNRESOLVED
-    }
-    candidate_labels = [lbl for lbl in candidate_labels if lbl in still_unresolved]
-
     created = 0
     matched = 0
-    skipped = len(unresolved) - len(candidate_labels)
 
     for label in candidate_labels:
         space, centroid, entries = centroids_by_label[label]
@@ -478,7 +621,6 @@ def auto_enroll_run(
                         eligible_turns,
                         eligible_seconds,
                     )
-                    skipped += 1
                     continue
 
                 roster = roster_centroids(session, space)
@@ -499,7 +641,6 @@ def auto_enroll_run(
                             eligible_turns,
                             eligible_seconds,
                         )
-                        skipped += 1
                         continue
                     decision = record_decision(
                         session,
@@ -507,7 +648,7 @@ def auto_enroll_run(
                         diarization_label=label,
                         decision=Decision.AUTO_ENROLL,
                         operator=OPERATOR,
-                        idempotency_key=f"auto_enroll:{run_id}:{label}",
+                        idempotency_key=auto_enroll_key(run_id, label, cycle),
                         speaker_id=match_speaker_id,
                     )
                     session.add(
@@ -569,7 +710,6 @@ def auto_enroll_run(
                             eligible_turns,
                             eligible_seconds,
                         )
-                        skipped += 1
                         continue
 
                     decision = record_decision(
@@ -578,7 +718,7 @@ def auto_enroll_run(
                         diarization_label=label,
                         decision=Decision.AUTO_ENROLL,
                         operator=OPERATOR,
-                        idempotency_key=f"auto_enroll:{run_id}:{label}",
+                        idempotency_key=auto_enroll_key(run_id, label, cycle),
                         speaker_id=speaker.id,
                     )
                     session.add(
@@ -617,7 +757,6 @@ def auto_enroll_run(
                 run_id,
                 label,
             )
-            skipped += 1
             try:
                 with session.begin_nested():
                     _persist_evidence(
@@ -638,6 +777,8 @@ def auto_enroll_run(
                     label,
                 )
 
+    # Every label open when the pass began and not enrolled by it.
+    skipped = len(unresolved) - created - matched
     logger.info(
         "auto-enroll run %s: %d created, %d matched, %d skipped",
         run_id,
