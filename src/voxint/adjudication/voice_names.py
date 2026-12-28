@@ -730,8 +730,11 @@ def line_names(
     )
     split_by_id = {seg.id: seg for seg in split_lines}
 
+    refs_by_run: dict[uuid.UUID, list[LineRef]] = {}
+    for ref in refs:
+        refs_by_run.setdefault(ref.run_id, []).append(ref)
     out: dict[LineRef, LineName] = {}
-    for run_id in run_ids:
+    for run_id, run_refs in refs_by_run.items():
         states = {state.label: state for state in states_by_run.get(run_id, [])}
         overrides = overrides_by_run.get(run_id, {})
         ranges = ranges_by_run.get(run_id, {})
@@ -744,9 +747,7 @@ def line_names(
             lookups=lookups,
         )
 
-        for ref in refs:
-            if ref.run_id != run_id:
-                continue
+        for ref in run_refs:
             found = by_id.get(ref.segment_id)
             if found is None or found[0] != run_id:
                 continue
