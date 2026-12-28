@@ -957,3 +957,44 @@ def test_the_batched_label_states_match_with_gates(
         s.commit()
         batched = label_states_for_runs(s, runs, GATES)
         assert all(batched[r] == label_states(s, r, GATES) for r in runs)
+
+
+def test_ruling_lookups_join_only_under_a_speaker_filter() -> None:
+    """An unfiltered search names its page in Python; its SQL reads no
+    per-line ruling (#880 review: those laterals ran on every hit)."""
+    from voxint.api.explore_query import _scoped_rows
+
+    plain = str(_scoped_rows(KWICFilters(query="plan")))
+    assert "segment_decision" not in plain and "label_decision" not in plain
+    filtered = str(
+        _scoped_rows(KWICFilters(query="plan", speaker_id=uuid.uuid4()), aliases=frozenset())
+    )
+    assert "segment_decision" in filtered and "label_decision" in filtered
+
+
+def test_the_filter_finds_an_unlabelled_line_only_through_its_own_ruling(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as s:
+        run = _run(s)
+        bo = Speaker(display_name="Bo Line")
+        s.add(bo)
+        s.flush()
+        lines = []
+        for index in (70, 71):
+            line = TranscriptSegment(
+                pipeline_run_id=run, segment_index=index, start_seconds=float(index),
+                end_seconds=index + 1.0, raw_text=f"the waterfront plan nolabel{index}",
+                diarization_label=None,
+            )
+            s.add(line)
+            lines.append(line)
+        s.flush()
+        record_decision(
+            s, pipeline_run_id=run, diarization_label="", decision=Decision.ASSIGN,
+            operator="seed", idempotency_key=str(uuid.uuid4()), speaker_id=bo.id,
+            transcript_segment_id=lines[0].id,
+        )
+        s.commit()
+        hits = _filtered(s, "waterfront", bo)
+        assert [(h.segment_id, h.speaker_name) for h in hits] == [(lines[0].id, "Bo Line")]

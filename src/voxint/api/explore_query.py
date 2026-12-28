@@ -388,20 +388,9 @@ def _effective_text() -> Any:
     )
 
 
-def _scoped_rows(
-    filters: KWICFilters, *columns: Any, aliases: frozenset[uuid.UUID] = frozenset()
-) -> Any:
-    """The concordance row select over lines in scope, before any match.
-
-    The speaker filter follows the resolver (#880), through its SQL mirrors:
-    the newest whole-segment ruling first (an assign wins, an inherit falls
-    through); else the label's effective ruling, skipping REVOKEs and the
-    rulings they void (:func:`active_label_ruling`); else, with no ruling, a
-    grounded voice match. A label with no diarization turn has no state and
-    so no speaker. ``aliases`` is the filter speaker with every id merged into
-    it. A split line also matches when one of its pieces is ruled to the
-    speaker; :func:`kwic_search` then keeps only hits whose piece is.
-    """
+def _line_speaker() -> tuple[Any, Any, Any]:
+    """The SQL mirror of a whole line's resolved speaker: the two laterals it
+    reads (to join) and the speaker id expression."""
     segment_decision = (
         select(
             AdjudicationDecision.decision.label("decision"),
@@ -460,6 +449,9 @@ def _scoped_rows(
         .exists()
     )
     label_speaker_id = case(
+        # Before the turn check: an unlabelled line has no label state, and
+        # turns are indexed by run only, so the check would scan the run's.
+        (TranscriptSegment.diarization_label.is_(None), None),
         (~has_turn, None),
         (
             label_decision.c.decision.in_([Decision.ASSIGN.value, Decision.AUTO_ENROLL.value]),
@@ -475,6 +467,23 @@ def _scoped_rows(
         ),
         else_=label_speaker_id,
     )
+    return segment_decision, label_decision, effective_speaker_id
+
+
+def _scoped_rows(
+    filters: KWICFilters, *columns: Any, aliases: frozenset[uuid.UUID] = frozenset()
+) -> Any:
+    """The concordance row select over lines in scope, before any match.
+
+    The speaker filter follows the resolver (#880), through its SQL mirrors:
+    the newest whole-segment ruling first (an assign wins, an inherit falls
+    through); else the label's effective ruling, skipping REVOKEs and the
+    rulings they void (:func:`active_label_ruling`); else, with no ruling, a
+    grounded voice match. A label with no diarization turn has no state and
+    so no speaker. ``aliases`` is the filter speaker with every id merged into
+    it. A split line also matches when one of its pieces is ruled to the
+    speaker; :func:`kwic_search` then keeps only hits whose piece is.
+    """
     effective_date = func.coalesce(
         MediaSourceMetadata.upload_date,
         cast(MediaItem.created_at, SQLDate),
@@ -504,8 +513,6 @@ def _scoped_rows(
             MediaSourceMetadata,
             MediaSourceMetadata.media_item_id == MediaItem.id,
         )
-        .outerjoin(segment_decision, true())
-        .outerjoin(label_decision, true())
         .where(
             PipelineRun.status == RunStatus.COMPLETED.value,
             PipelineRun.archived_at.is_(None),
@@ -518,6 +525,12 @@ def _scoped_rows(
             MediaFolder.id == MediaItem.media_folder_id,
         ).where(MediaFolder.project_id == filters.project_id)
     if filters.speaker_id is not None:
+        # The per-line ruling lookups run only under a speaker filter: an
+        # unfiltered search names its page's voices in Python (line_names).
+        segment_decision, label_decision, effective_speaker_id = _line_speaker()
+        stmt = stmt.join_from(
+            TranscriptSegment, segment_decision, true(), isouter=True
+        ).join_from(TranscriptSegment, label_decision, true(), isouter=True)
         ranged = aliased(AdjudicationDecision)
         piece_ruled = (
             select(1)
