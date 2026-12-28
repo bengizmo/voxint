@@ -42,6 +42,7 @@ from voxint.db.models import (
     SpeakerEmbedding,
     TranscriptSegment,
 )
+from voxint.speakers.auto_enroll import auto_enroll_key
 from voxint.speakers.matching import gates_from_settings
 
 CREDS = ("reviewer", "s3cret")
@@ -1067,7 +1068,7 @@ def _auto_enrolled_placeholder(session: Session, name: str) -> uuid.UUID:
         speaker_id=speaker.id,
         decision=Decision.AUTO_ENROLL,
         operator="system:auto_enroll",
-        idempotency_key=f"auto_enroll:{old_run.id}:S0",
+        idempotency_key=auto_enroll_key(old_run.id, "S0", 1),
     )
     session.add(
         AutoEnrollEvidence(

@@ -35,6 +35,7 @@ from voxint.db.models import (
     TranscriptSegment,
     UserRole,
 )
+from voxint.speakers.auto_enroll import auto_enroll_key
 from voxint.users import create_user
 
 CREDS = ("reviewer", "s3cret")
@@ -130,7 +131,7 @@ def _auto_enroll(
         speaker_id=speaker.id,
         decision=Decision.AUTO_ENROLL,
         operator="system:auto_enroll",
-        idempotency_key=f"auto_enroll:{run_id}:{label}",
+        idempotency_key=auto_enroll_key(run_id, label, 1),
     )
     session.add(
         AutoEnrollEvidence(
@@ -226,21 +227,25 @@ def test_placeholder_ids_follow_the_naming_rule(session_factory: sessionmaker[Se
         manual = Speaker(display_name="Voice 4")
         renamed = Speaker(display_name="Sam")
         linked = Speaker(display_name="Voice 5")
-        session.add_all([manual, renamed, linked])
+        session.add_all([manual, renamed])
         session.flush()
         # Auto-created then renamed: no longer a placeholder.
         _auto_enroll(session, run_id, "SPEAKER_00", renamed, "created")
+        # A linked speaker existed before the pass that matched it, so it is
+        # committed first (creation is proven by sharing the transaction, #881).
+        session.add(linked)
+        session.commit()
         # Linked, not created, by auto-enrollment: an existing identity.
         _auto_enroll(session, run_id, "SPEAKER_01", linked, "linked")
         # "created" evidence, but the decision is not the auto-enroll job's own
-        # (another idempotency key, or another operator): not a placeholder.
-        replayed = Speaker(display_name="Voice 8")
+        # (another operator): not a placeholder. The idempotency key is not
+        # part of the rule since its format gained a cycle (#881); only the
+        # auto-enroll stage writes the system operator's rows.
         other_operator = Speaker(display_name="Voice 9")
-        session.add_all([replayed, other_operator])
+        session.add_all([other_operator])
         session.flush()
         for speaker, label, operator, key in (
-            (replayed, "SPEAKER_02", "system:auto_enroll", "manual-replay"),
-            (other_operator, "SPEAKER_03", "seed", f"auto_enroll:{run_id}:SPEAKER_03"),
+            (other_operator, "SPEAKER_03", "seed", auto_enroll_key(run_id, "SPEAKER_03", 1)),
         ):
             record_decision(
                 session,

@@ -1532,7 +1532,7 @@ def _void_run_decisions(session: Session, run_id: uuid.UUID) -> int:
     Returns the count of newly voided decisions.  Idempotent: already-voided
     decisions (from prior undo or a retried restart) are skipped.
     """
-    from voxint.adjudication.ledger import record_decision
+    from voxint.adjudication.ledger import RESTART_VOID_KEY_PREFIX, record_decision
     from voxint.db.models import AdjudicationDecision, Decision
 
     voided_subq = select(AdjudicationDecision.voids_decision_id).where(
@@ -1556,7 +1556,7 @@ def _void_run_decisions(session: Session, run_id: uuid.UUID) -> int:
             diarization_label=target.diarization_label,
             decision=Decision.REVOKE,
             operator="system:restart-void",
-            idempotency_key=f"restart-void:{run_id}:{target.id}",
+            idempotency_key=f"{RESTART_VOID_KEY_PREFIX}{run_id}:{target.id}",
             voids_decision_id=target.id,
         )
     session.flush()

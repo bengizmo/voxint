@@ -53,7 +53,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from sqlalchemy import Select, String, and_, cast, select
+from sqlalchemy import Select, select
 from sqlalchemy.orm import Session, aliased
 
 from voxint.adjudication.resolver import (
@@ -68,8 +68,8 @@ from voxint.adjudication.resolver import (
 from voxint.adjudication.splits import DerivedChild, boundaries_for_run, derive_children
 from voxint.db.models import (
     AdjudicationDecision,
-    AutoEnrollEvidence,
     Decision,
+    Speaker,
     SpeakerNameEvent,
     SpeakerNameEventKind,
     TranscriptSegment,
@@ -465,29 +465,32 @@ def run_voice_names(
 
 def auto_created_decisions() -> Select[uuid.UUID | None]:
     """The ledger rows that prove auto-enrollment CREATED a speaker (not just
-    matched it): the system's own auto_enroll decision, keyed the way the
-    auto-enroll stage keys it, with "created" evidence for the same label."""
-    return (
-        select(AdjudicationDecision.speaker_id)
-        .join(
-            AutoEnrollEvidence,
-            and_(
-                AutoEnrollEvidence.pipeline_run_id == AdjudicationDecision.pipeline_run_id,
-                AutoEnrollEvidence.diarization_label == AdjudicationDecision.diarization_label,
-                AutoEnrollEvidence.decision == "created",
-            ),
-        )
+    matched it): the system's own label-scope auto_enroll decision whose
+    speaker was created in the same transaction.
+
+    Both ``created_at`` columns default to the database's ``now()``, the
+    transaction's start, and only ``auto_enroll_run`` writes
+    ``system:auto_enroll`` rows, one transaction per run. So a speaker that
+    shares the row's ``created_at`` was created by that pass; a matched
+    speaker existed before the pass began. The proof is fixed when the row is
+    written. It does not read ``auto_enroll_evidence``, which each pass over a
+    (run, label) rewrites (a restarted run can hold several auto-enroll rows
+    for one label, issue #881), and it does not read the idempotency key,
+    whose format changed in #881."""
+    created_together = (
+        select(1)
         .where(
-            AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
-            AdjudicationDecision.operator == "system:auto_enroll",
-            AdjudicationDecision.idempotency_key
-            == (
-                "auto_enroll:"
-                + cast(AdjudicationDecision.pipeline_run_id, String)
-                + ":"
-                + AdjudicationDecision.diarization_label
-            ),
+            Speaker.id == AdjudicationDecision.speaker_id,
+            Speaker.created_at == AdjudicationDecision.created_at,
         )
+        .correlate(AdjudicationDecision)
+        .exists()
+    )
+    return select(AdjudicationDecision.speaker_id).where(
+        AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
+        AdjudicationDecision.operator == "system:auto_enroll",
+        AdjudicationDecision.transcript_segment_id.is_(None),
+        created_together,
     )
 
 
