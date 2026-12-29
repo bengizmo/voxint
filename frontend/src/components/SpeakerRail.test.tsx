@@ -7,6 +7,7 @@ import { SpeakerRail, type LabelsResult } from "./SpeakerRail";
 import type { SilentVoice } from "../lib/silent-voices";
 import type { HeardNameView } from "../lib/heard-name";
 import type { LabelStateShape } from "../lib/speaker-bands";
+import { groupSpeakers } from "../lib/speaker-groups";
 
 vi.mock("../lib/api-client", async (original) => ({
   ...await original<typeof import("../lib/api-client")>(),
@@ -1313,5 +1314,78 @@ describe("on a phone, the rail shows one voice card (#893)", () => {
     expect(screen.queryByRole("button", { name: "Show all voices" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Go to the lines" })).toBeNull();
     expect(screen.queryByText(/more voices need you/)).toBeNull();
+  });
+});
+
+describe("the merge preview and an unnamed voice (#901)", () => {
+  it("counts passages inside a line beside the lines", async () => {
+    setup();
+    fireEvent.click(screen.getByText("Are two of these voices the same person?"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 1/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 2/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Who they are" }));
+    fireEvent.click(screen.getByRole("option", { name: "Alice" }));
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({
+      labels: labels.map((s) => s.label), speakerId: "alice", speakerName: "Alice",
+      turnsMoved: 4, linesMoved: 0, passagesMoved: 1,
+      expected: { SPEAKER_00: null, SPEAKER_01: null },
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge…" }));
+    expect(
+      await screen.findByText(/\(\s*1 passage inside a line changes speaker\s*\)/),
+    ).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/no line changes speaker/);
+  });
+
+  it("says an unnamed voice can't be kept when none of the ticked voices was saved", () => {
+    setup();
+    fireEvent.click(screen.getByText("Are two of these voices the same person?"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 1/ }));
+    expect(screen.queryByText(/can't be kept as it is yet/)).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 2/ }));
+    expect(screen.getByText(/An unnamed voice can't be kept as it is yet/)).toBeTruthy();
+    // Picking someone answers it, so the note goes (review M2).
+    fireEvent.click(screen.getByRole("button", { name: "Who they are" }));
+    fireEvent.click(screen.getByRole("option", { name: "Alice" }));
+    expect(screen.queryByText(/can't be kept as it is yet/)).toBeNull();
+  });
+
+  it("offers an unnamed saved voice as Keep as Voice N", async () => {
+    const saved = labels.map((s) =>
+      s.label === "SPEAKER_00"
+        ? { ...s, resolution: "auto_enroll", speakerId: "v1", speakerName: "Voice 1" }
+        : s);
+    const speakers = [
+      { id: "v1", displayName: "Voice 1", placeholder: true },
+      { id: "alice", displayName: "Alice" },
+    ];
+    render(
+      <SpeakerRail
+        runId="run" reviewToken="token" writable lineOwners={new Set<string>()} labelStates={saved}
+        speakers={speakers} speakerGroups={groupSpeakers(speakers, saved, [])}
+        onClaimLost={vi.fn()} onLabelsChanged={vi.fn()}
+        writeGuard={{ busy: false, busyRef: { current: false }, setBusy: vi.fn() }}
+      />,
+    );
+    fireEvent.click(screen.getByText("Are two of these voices the same person?"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 1/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 2/ }));
+    expect(screen.queryByText(/can't be kept as it is yet/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Who they are" }));
+    fireEvent.click(screen.getByRole("option", { name: /^Voice 1\s*· keeps this voice unnamed$/ }));
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({
+      labels: saved.map((s) => s.label), speakerId: "v1", speakerName: "Voice 1",
+      turnsMoved: 4, linesMoved: 2, passagesMoved: 0,
+      expected: { SPEAKER_00: "auto", SPEAKER_01: null },
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge…" }));
+    const keep = await screen.findByRole("button", { name: "Keep as Voice 1" });
+    expect(screen.getByText(/→ Voice 1 \(\s*2 lines change speaker\s*\)/)).toBeTruthy();
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({ ...data, labels: saved }));
+    fireEvent.click(keep);
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+    const body = new URLSearchParams(vi.mocked(apiFetch).mock.calls[1][1]?.body as string);
+    expect(body.get("speaker_id")).toBe("v1");
+    expect(body.get("display_name")).toBeNull();
   });
 });

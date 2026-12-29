@@ -28,6 +28,9 @@ export interface PickerSpeaker {
   alias?: string;
 }
 
+// The heading for the people this transcript already shows.
+export const IN_THIS_RECORDING = "In this recording";
+
 // The hint a speakers-list row carries when a voice here reads the same.
 export const SPEAKERS_LIST_HINT = "in your speakers list";
 
@@ -206,7 +209,7 @@ export function groupSpeakers<S extends PickerSpeaker>(
     speakers.filter((speaker) => !present.has(speaker.id) && !speaker.placeholder),
   );
   return [
-    { heading: "In this recording", speakers: inRecording },
+    { heading: IN_THIS_RECORDING, speakers: inRecording },
     { heading: "Named people", speakers: named },
   ].filter((group) => group.speakers.length > 0);
 }

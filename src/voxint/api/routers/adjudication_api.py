@@ -71,7 +71,7 @@ from voxint.adjudication.merge import (
     MergeNamingChanged,
     apply_merge,
     check_new_person_sample,
-    lines_moved,
+    merge_moves,
     plan_merge_naming,
     preview_merge,
     undo_inline_merge,
@@ -870,6 +870,14 @@ def merge_preview(
             for impact in preview.labels
         }
     )
+    moves = merge_moves(
+        session,
+        run_id,
+        [impact.label for impact in preview.labels],
+        target_speaker.id
+        if target_speaker is not None
+        else (naming.speaker_id if naming is not None else None),
+    )
     return JSONResponse(
         {
             "labels": [impact.label for impact in preview.labels],
@@ -877,15 +885,10 @@ def merge_preview(
             "speakerName": target_speaker.display_name if target_speaker else display_name,
             "turnsMoved": preview.total_turns,
             # The editor lines whose speaker the merge changes (#872), counted
-            # per line and split piece: see merge.lines_moved.
-            "linesMoved": lines_moved(
-                session,
-                run_id,
-                [impact.label for impact in preview.labels],
-                target_speaker.id
-                if target_speaker is not None
-                else (naming.speaker_id if naming is not None else None),
-            ),
+            # per line and split piece, and the runs of words inside other
+            # lines that change speaker (#901): see merge.merge_moves.
+            "linesMoved": moves.lines,
+            "passagesMoved": moves.passages,
             "expected": json.loads(expected),
             "naming": _plan_json(naming, settings) if naming is not None else None,
         }

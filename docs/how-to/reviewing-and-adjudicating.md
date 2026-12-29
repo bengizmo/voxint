@@ -487,14 +487,24 @@ example "Priya (Voice 1, 4 lines)":
 
 1. **Tick** the voices that are the same person in this recording.
 2. Under **Who are they?**, pick an existing speaker, or type a new name and
-   choose **Create "[name]"**.
-3. Press **Preview merge…** to see the **exact change** Voxint will make (how
-   many lines change speaker, for example "1 line changes speaker") before
-   anything happens. A line that already shows that person is not counted.
-   A new name needs a voice sample from at least one of the ticked voices.
-   If none has one, the preview says so in the panel; choose someone already
-   named instead.
-4. Press **Confirm merge**.
+   choose **Create "[name]"**. To keep them as an unnamed voice, pick the
+   **Voice N** Voxint saved automatically, listed under **In this
+   recording** with "keeps this voice unnamed".
+3. Press **Preview merge…** to see the **exact change** Voxint will make
+   before anything happens: how many lines change speaker, and how many
+   passages inside other lines do, for example "2 lines and 1 passage inside
+   a line change speaker". A passage is a stretch of a ticked voice's words
+   inside someone else's line; the downloads print those words under the new
+   speaker. A line that already shows that person is not counted, and neither
+   is a line or piece you gave its own speaker. A new name needs a voice
+   sample from at least one of the ticked voices. If none has one, the
+   preview says so in the panel; choose someone already named instead.
+4. Press **Confirm merge**, or **Keep as Voice N** when you picked a saved
+   unnamed voice.
+
+A voice Voxint did not save can't be kept unnamed yet. When the recording
+has no saved unnamed voice to offer, the panel says so until you pick
+someone: type a name for the person, or choose someone already named.
 
 When you type a new name and one of the ticked voices is a **Voice N** that
 Voxint saved automatically, the merge renames that voice instead of adding a

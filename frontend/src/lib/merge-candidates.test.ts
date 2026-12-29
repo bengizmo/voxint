@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import type { LabelStateShape } from "./speaker-bands";
-import { findMergeCandidates, mergeTargetName } from "./merge-candidates";
+import {
+  cannotKeepUnnamed,
+  findMergeCandidates,
+  KEEP_UNNAMED_HINT,
+  keepsUnnamed,
+  mergeMovesCopy,
+  mergeTargetName,
+  withKeepUnnamed,
+} from "./merge-candidates";
 
 function make(overrides: Partial<LabelStateShape> = {}): LabelStateShape {
   return {
@@ -160,5 +168,67 @@ describe("merge names beside a person really called Voice 2 (review High 2)", ()
     expect(mergeTargetName(labels, "another-recordings-voice-2", "Voice 2")).toBe(
       "Voice 2, in your speakers list",
     );
+  });
+});
+
+describe("mergeMovesCopy (#901)", () => {
+  it.each([
+    [0, 0, "no line changes speaker"],
+    [1, 0, "1 line changes speaker"],
+    [2, 0, "2 lines change speaker"],
+    [0, 1, "1 passage inside a line changes speaker"],
+    [0, 3, "3 passages inside lines change speaker"],
+    [2, 1, "2 lines and 1 passage inside a line change speaker"],
+    [1, 2, "1 line and 2 passages inside lines change speaker"],
+  ])("%i lines, %i passages", (lines, passages, text) => {
+    expect(mergeMovesCopy(lines, passages)).toBe(text);
+  });
+});
+
+describe("keeping an unnamed voice in a merge (#901)", () => {
+  const groups = [
+    {
+      heading: "In this recording",
+      speakers: [
+        { id: "v4", displayName: "Voice 4", placeholder: true },
+        { id: "v9", displayName: "Voice 2", placeholder: true, hint: "saved as \u201cVoice 9\u201d" },
+        { id: "ada", displayName: "Ada" },
+      ],
+    },
+    { heading: "Named people", speakers: [{ id: "bo", displayName: "Bo" }] },
+  ];
+
+  it("marks only this recording's unnamed saved voices", () => {
+    const [here, named] = withKeepUnnamed(groups);
+    expect(here.speakers.map((s) => s.hint)).toEqual([
+      KEEP_UNNAMED_HINT, `saved as \u201cVoice 9\u201d; ${KEEP_UNNAMED_HINT}`, undefined,
+    ]);
+    expect(named).toBe(groups[1]);
+  });
+
+  it("knows a target that keeps the voice unnamed", () => {
+    expect(keepsUnnamed(groups, "v4")).toBe(true);
+    expect(keepsUnnamed(groups, "ada")).toBe(false);
+    expect(keepsUnnamed(groups, null)).toBe(false);
+    expect(keepsUnnamed(undefined, "v4")).toBe(false);
+  });
+
+  it("says an unnamed voice can't be kept only when no keep-as target is offered", () => {
+    const unnamed = [make({ label: "A" }), make({ label: "B", displayName: "Voice 2" })];
+    const both = new Set(["A", "B"]);
+    const named = [{ heading: "Named people", speakers: [{ id: "bo", displayName: "Bo" }] }];
+    expect(cannotKeepUnnamed(unnamed, both, named, "")).toBe(true);
+    expect(cannotKeepUnnamed(unnamed, both, undefined, "")).toBe(true);
+    expect(cannotKeepUnnamed(unnamed, new Set(["A"]), named, "")).toBe(false);
+    // Review M2: a saved unnamed voice the picker offers, ticked or not.
+    expect(cannotKeepUnnamed(unnamed, both, groups, "")).toBe(false);
+    // Hidden once a target is picked: a person, or a new name.
+    expect(cannotKeepUnnamed(unnamed, both, named, "bo")).toBe(false);
+    expect(cannotKeepUnnamed(unnamed, both, named, "new")).toBe(false);
+    const people = [
+      make({ label: "A", resolution: "human_assign", speakerId: "ada", speakerName: "Ada" }),
+      make({ label: "B", resolution: "human_assign", speakerId: "bo", speakerName: "Bo" }),
+    ];
+    expect(cannotKeepUnnamed(people, both, named, "")).toBe(false);
   });
 });
