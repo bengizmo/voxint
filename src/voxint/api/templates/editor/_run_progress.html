@@ -97,8 +97,8 @@
     {%- if p.total_seconds is not none %}Time so far: {{ format_elapsed(p.total_seconds) }}. {% endif -%}
     This page updates by itself and opens the transcript when the run finishes.
   </p>
-  {% if not progress_outage %}
-  <p class="oc-muted text-sm">The first run after start-up can take a few minutes while models load.</p>
+  {% if p.slow and not progress_outage %}
+  <p class="oc-muted text-sm">If this is the first run since Voxint started, it can take a few minutes longer while models load.</p>
   {% endif %}
   {% if p.waiting_long and not progress_outage %}
   {% if progress_is_admin %}
