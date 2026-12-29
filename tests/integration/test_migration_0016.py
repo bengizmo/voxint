@@ -152,5 +152,6 @@ def test_single_alembic_head() -> None:
     # filler add/keep lists, issue #753; 0072 = segment_word_marks, issue #757.
     # 0073 = cleanup_jobs + run_cleanups (LLM clean-up variant), issue #758.
     # 0074 = split join tombstone on segment_split_boundaries, issue #833.
-    # 0075 = speaker_name_events + speaker_voice_counter (shared naming path).
-    assert list(heads) == ["0075"]
+    # 0075 = speaker_name_events + speaker_voice_counter (shared naming path);
+    # 0076 = purge-scoped delete guards, #901.
+    assert list(heads) == ["0076"]

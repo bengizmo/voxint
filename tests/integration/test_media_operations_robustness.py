@@ -241,7 +241,8 @@ def test_purge_crash_after_partial_child_completion(
         assert operation_row.state == OperationState.COMPLETED.value
         assert media_row is not None and media_row.purged_at is not None
         assert media_row.current_path is None
-        assert {child.status for child in operation_row.files} == {OperationFileStatus.DONE.value}
+        # Converged, then the journal's file rows went with the recording (#901).
+        assert operation_row.files == []
 
 
 def test_duplicate_claim_attempt_has_exactly_one_winner(

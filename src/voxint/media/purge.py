@@ -3,8 +3,9 @@
 Purge is designed separately from move/trash/restore because a single
 origin-destination pair cannot track multi-file deletion.  The executor
 builds a durable per-file manifest, unlinks each target (committing
-per-child for crash safety), and only after convergence deletes the
-artifact database rows and sets ``purged_at``.
+per-child for crash safety), and only after convergence deletes every database
+row of the recording (:mod:`voxint.media.purge_data`, #901) and sets
+``purged_at``, in one transaction.
 """
 
 from __future__ import annotations
@@ -14,13 +15,13 @@ import uuid
 from datetime import timedelta
 from pathlib import Path
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from voxint.db.models import (
     AudioArtifact,
     AudioChunk,
-    MediaItem,
     MediaOperation,
     MediaOperationFile,
     OperationFileStatus,
@@ -35,6 +36,13 @@ from voxint.media.operations import (
     has_active_operation,
     has_active_run,
     lock_media_row,
+)
+from voxint.media.purge_data import (
+    PurgeBlocked,
+    cancel_queued_jobs,
+    delete_recording_data,
+    purge_blockers,
+    stop_running_jobs,
 )
 
 logger = logging.getLogger(__name__)
@@ -67,6 +75,14 @@ def plan_purge(
         raise OperationRefused("media item is not trashed")
     if media.current_path is None:
         raise OperationRefused("media item has no current path")
+    # Stop its running jobs first, so a dead worker's job cannot block forever.
+    stop_running_jobs(session, media_id)
+    blockers = purge_blockers(session, media_id)
+    if blockers:
+        # Commit the stop requests even so: the next try finds them done.
+        session.commit()
+        raise OperationRefused("; ".join(blockers))
+    cancel_queued_jobs(session, media_id)
 
     operation = MediaOperation(
         id=uuid.uuid4(),
@@ -254,23 +270,25 @@ def _check_convergence(session: Session, operation_id: uuid.UUID) -> bool:
     return unresolved == 0
 
 
-def _delete_artifact_rows(session: Session, media_id: uuid.UUID) -> None:
-    """Delete AudioArtifact and AudioChunk rows for all runs of this item."""
-    run_ids = list(
-        session.execute(
-            select(PipelineRun.id).where(
-                PipelineRun.media_item_id == media_id
-            )
-        ).scalars()
-    )
-    if not run_ids:
-        return
-    session.execute(
-        delete(AudioChunk).where(AudioChunk.pipeline_run_id.in_(run_ids))
-    )
-    session.execute(
-        delete(AudioArtifact).where(AudioArtifact.pipeline_run_id.in_(run_ids))
-    )
+def _wait_for_retry(
+    session: Session, operation: MediaOperation, claim_token: str, error_code: str
+) -> None:
+    attempts = operation.attempt_count or 0
+    delay = min(300 * (2**attempts), 3600)
+    if cas_transition(
+        session,
+        operation.id,
+        OperationState.FS_APPLIED,
+        OperationState.AWAITING_RETRY,
+        claim_token,
+        error_code=error_code,
+        attempt_count=attempts + 1,
+        last_attempt_at=func.now(),
+        next_attempt_at=func.now() + timedelta(seconds=delay),
+    ):
+        session.commit()
+    else:
+        session.rollback()
 
 
 def execute_purge(
@@ -327,12 +345,25 @@ def execute_purge(
         from_state = OperationState.FS_APPLIED.value
 
     if from_state == OperationState.FS_APPLIED.value:
-        _delete_artifact_rows(session, operation.media_id)
-        session.execute(
-            update(MediaItem)
-            .where(MediaItem.id == operation.media_id)
-            .values(purged_at=func.now(), current_path=None)
-        )
+        try:
+            delete_recording_data(session, operation.media_id)
+        except (PurgeBlocked, SQLAlchemyError) as exc:
+            # Nothing was deleted (the transaction rolls back whole). The files
+            # are gone, so the operation waits in awaiting_retry with a backoff
+            # and the reconciler finishes it once the recording is free.
+            session.rollback()
+            blocked = isinstance(exc, PurgeBlocked)
+            if blocked:
+                logger.warning("purge of %s waits: %s", operation.media_id, exc)
+            else:
+                logger.exception("purge of %s failed in the database", operation.media_id)
+            _wait_for_retry(
+                session,
+                operation,
+                claim_token,
+                "purge_blocked" if blocked else "purge_db_error",
+            )
+            return
         if not cas_transition(
             session,
             operation.id,

@@ -288,6 +288,7 @@ def _success_notice(
     empty_trash_done: str | None = None,
     skipped: str | None = None,
     live_skipped: str | None = None,
+    purge_waiting: str | None = None,
 ) -> dict[str, str] | None:
     """Build the post-redirect success banner from the PRG query params.
 
@@ -357,12 +358,21 @@ def _success_notice(
     purged_n = _nonneg(empty_trash_done)
     if purged_n is not None:
         text = (
-            f"Permanently deleted {_files(purged_n)}. The audio files are deleted. "
-            "The transcripts stay hidden and are not shown anywhere."
+            f"Permanently deleted {_files(purged_n)}, with "
+            f"{'its' if purged_n == 1 else 'their'} transcripts, rulings and quotes."
         )
         skip = _nonneg(skipped) or 0
         if skip > 0:
-            text += f" {_files(skip)} skipped."
+            text += (
+                f" {_files(skip)} left in the trash: still processing, open in the"
+                " editor, or running a job. Try again once that is done."
+            )
+        waiting = _nonneg(purge_waiting) or 0
+        if waiting > 0:
+            text += (
+                f" {_files(waiting)} not finished yet. Voxint keeps deleting them by"
+                " itself, and they leave the trash once done."
+            )
         return {"kind": "success", "text": text}
     return None
 
@@ -547,6 +557,7 @@ def media_library_page(
     empty_trash_done: str | None = None,
     skipped: str | None = None,
     live_skipped: str | None = None,
+    purge_waiting: str | None = None,
     open_folder: Annotated[str | None, Query(alias="open")] = None,
     q: str | None = None,
     status: str | None = None,
@@ -573,6 +584,7 @@ def media_library_page(
         empty_trash_done=empty_trash_done,
         skipped=skipped,
         live_skipped=live_skipped,
+        purge_waiting=purge_waiting,
     )
     context = _library_context(
         request,
@@ -1713,6 +1725,9 @@ def media_empty_trash(
 
     done = 0
     skipped = 0
+    # Planned, so its files are being deleted, but its rows wait for the
+    # reconciler: a job started or a database step failed in between.
+    waiting = 0
     for media_uuid in media_ids:
         claim_token = uuid.uuid4().hex
         try:
@@ -1725,7 +1740,7 @@ def media_empty_trash(
             if operation.state == OperationState.COMPLETED.value:
                 done += 1
             else:
-                skipped += 1
+                waiting += 1
         except OperationRefused:
             session.rollback()
             skipped += 1
@@ -1746,4 +1761,6 @@ def media_empty_trash(
         params["status"] = filter_status
     if skipped:
         params["skipped"] = skipped
+    if waiting:
+        params["purge_waiting"] = waiting
     return RedirectResponse(f"/media?{urlencode(params)}", status_code=303)
