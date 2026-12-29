@@ -17,6 +17,7 @@ from voxint.adjudication.transcript import (
 )
 from voxint.adjudication.turns import (
     EffectiveMarks,
+    LineKey,
     SegmentTurnSlice,
     SpeakerTurn,
     WordMarkKey,
@@ -24,6 +25,7 @@ from voxint.adjudication.turns import (
     emission_anchors,
     export_walk,
     filter_export_line,
+    line_key,
     translated_turns,
     word_unit_times,
 )
@@ -258,7 +260,8 @@ def _line_without_omits(
     (:func:`~voxint.export.fillers.delete_spans`). When the line's first or
     last words go, its times narrow to the kept words'
     (:func:`word_unit_times`), as the turns exports time a turn by its pieces;
-    a split piece or an overridden line keeps its interval there and here.
+    a line or split piece under an operator ruling keeps its interval there
+    and here.
     """
     anchors = emission_anchors(emission, text=text).anchors
     keys = [(a.segment_id, a.token_start, a.token_end) for a in anchors]
@@ -286,15 +289,19 @@ def marked_export_turns(
     emissions: Sequence[Emission],
     lines: Sequence[TranscriptLine],
     omits: Mapping[WordMarkKey, Literal["omit"]],
-) -> dict[uuid.UUID, tuple[SegmentTurnSlice, ...]]:
-    """Where the editor's downloads split a whole segment between voices (#872).
+) -> dict[LineKey, tuple[SegmentTurnSlice, ...]]:
+    """Where the editor's downloads give a line to other voices (#872, #901),
+    keyed by segment and split child (:data:`~voxint.adjudication.turns.LineKey`).
 
     The editor's links ask for the reviewed text with ``marks=apply``, so its
     note follows the lines those downloads print: ``lines`` from the same walk
     (:func:`~voxint.adjudication.turns.walk_lines`, reviewed text) with the
-    Omit marks removed by :func:`_line_without_omits`. A segment appears only
-    while its line still has two or more voice parts; once the marks leave one
-    voice, the download prints it whole and there is no split to name. Each
+    Omit marks removed by :func:`_line_without_omits`. A whole segment appears
+    only while its line still has two or more voice parts; once the marks leave
+    one voice, the download prints it whole and there is no split to name. A
+    split piece appears while the downloads still give some of its words to a
+    voice other than its line's: as two or more voice parts, or, when one other
+    voice holds all of them, as that voice alone (its line's ``voiced_by``). Each
     slice starts where its part does in the files. ``omits`` are the run's
     effective Omit marks; any the reviewed text cannot place are skipped, as
     the downloads skip them.
@@ -302,17 +309,23 @@ def marked_export_turns(
     text = TranscriptText.CORRECTED
     placed = placed_keys(emissions, text) if omits else set()
     placeable = {key: action for key, action in omits.items() if key in placed}
-    out: dict[uuid.UUID, tuple[SegmentTurnSlice, ...]] = {}
+    out: dict[LineKey, tuple[SegmentTurnSlice, ...]] = {}
     for emission, line in zip(emissions, lines, strict=True):
-        if emission.child is not None or not line.voice_parts:
+        if not line.voice_parts and line.voiced_by is None:
             continue
         shown = _line_without_omits(emission, line, placeable, text) if placeable else line
-        if shown is None or len(shown.voice_parts) < 2:
+        if shown is None:
             continue
-        out[emission.seg.id] = tuple(
-            SegmentTurnSlice(part.speaker, part.text, part.start_seconds)
-            for part in shown.voice_parts
-        )
+        if shown.voiced_by is not None:
+            # A piece the downloads print whole under one other voice (#901).
+            out[line_key(emission)] = (
+                SegmentTurnSlice(shown.speaker, shown.text.strip(), shown.start_seconds),
+            )
+        elif len(shown.voice_parts) >= 2:
+            out[line_key(emission)] = tuple(
+                SegmentTurnSlice(part.speaker, part.text, part.start_seconds)
+                for part in shown.voice_parts
+            )
     return out
 
 

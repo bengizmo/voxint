@@ -129,14 +129,15 @@ def build_word_marks_payload(
             key=lambda key: (segment_starts[key[0]], key[1], key[2], str(key[0])),
         )
     ]
-    # Where the editor's own downloads (reviewed text, marks=apply) split a
-    # whole segment between voices, so its split note can follow each mark.
+    # Where the editor's own downloads (reviewed text, marks=apply) give a line
+    # to other voices, so its note can follow each mark. A whole line is keyed by
+    # its segment id, a split piece by "<segment id>:<first word>" (#901).
     export_turns = {
-        str(segment_id): [
+        (str(segment_id) if word_start is None else f"{segment_id}:{word_start}"): [
             {"speaker": part.speaker, "text": part.text, "start": part.start_seconds}
             for part in slices
         ]
-        for segment_id, slices in marked_export_turns(
+        for (segment_id, word_start), slices in marked_export_turns(
             emissions,
             walk_lines(emissions, projected, text=TranscriptText.CORRECTED),
             {key: "omit" for key, action in marks.items() if action == "omit"},

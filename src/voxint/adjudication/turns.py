@@ -8,9 +8,14 @@ projection composes with :func:`walk_attributions`, it never re-derives it.
 
 Per emission, first match wins:
 
-* **E1** a derived split child (an operator cut) is one coarse piece under the
-  child's winning attribution. It is never subdivided.
+* **E1** a derived split child (an operator cut) that carries a speaker ruling,
+  its own word-range ruling or the line's whole-segment one, is one coarse
+  piece under that ruling. It is never subdivided.
 * **E2** a whole-segment override is one coarse piece under the override.
+
+A split child with no ruling of either kind is projected like a whole line, over
+its own words only (#901): the rules below apply to its word range, and its
+pieces keep the parent's token coordinates.
 * **E3** no usable words (``words`` NULL or empty, structural validation fails,
   the tokens do not reconcatenate to ``raw_text``, or they hold no text) is one
   coarse piece under the existing attribution.
@@ -137,8 +142,11 @@ class TurnPiece:
 
     ``segment_start`` marks where the segment boundary join rule applies.
     Leading whitespace belongs to the piece and is never stripped.
-    ``segment_id`` names the emission's segment; it is outside equality, like
-    ``anchors``, and read only by :func:`segment_turn_slices`.
+    ``segment_id`` names the emission's segment, ``word_start`` the split
+    child's first word (``None`` on a whole line), and ``line_identity`` the
+    identity the emission's line prints under without the projection. All three
+    are outside equality, like ``anchors``, and read only by
+    :func:`segment_turn_slices` and :func:`walk_lines`.
     """
 
     text: str
@@ -150,10 +158,14 @@ class TurnPiece:
     mapping: TextMapping
     anchors: tuple[WordAnchor, ...] = field(default=(), compare=False, repr=False)
     segment_id: uuid.UUID | None = field(default=None, compare=False, repr=False)
+    word_start: int | None = field(default=None, compare=False, repr=False)
+    line_identity: "IdentityKey | None" = field(default=None, compare=False, repr=False)
 
 
 IdentityKey = tuple[str, ...]
 _Identity = tuple[IdentityKey, str]
+# One editor line: a segment, and the split child's first word (None when whole).
+LineKey = tuple[uuid.UUID, int | None]
 
 
 @dataclass(frozen=True)
@@ -371,6 +383,36 @@ def _usable_words(words: list[WordToken], raw_text: str) -> bool:
     return reconcatenates(words, raw_text) and any(w.text.strip() for w in words)
 
 
+def _ruled(emission: Emission) -> bool:
+    """True when an operator ruling covers the emission: its own word-range
+    ruling (split children only) or the line's whole-segment one."""
+    return emission.seg_override is not None or emission.range_override is not None
+
+
+def _projected_units(emission: Emission) -> list[_Unit] | None:
+    """The word units the projection times one by one, or ``None`` when the
+    emission stays one coarse piece (a ruling, no usable words, or a split
+    child whose stored range no longer fits its line's words).
+
+    A split child's units cover only its own words, in the parent's token
+    coordinates, so its pieces and anchors match the parent's word marks.
+    """
+    if _ruled(emission):
+        return None
+    words = validated_words(emission.seg, min_words=1)
+    if words is None or not _usable_words(words, emission.seg.raw_text):
+        return None
+    child = emission.child
+    if child is None:
+        return _word_units(words)
+    if not 0 <= child.word_start < child.word_end <= len(words):
+        return None
+    piece = words[child.word_start:child.word_end]
+    if not any(w.text.strip() for w in piece):
+        return None
+    return _word_units(piece, token_start=child.word_start)
+
+
 def _coarse_anchors(emission: Emission, selected: str) -> tuple[WordAnchor, ...]:
     """Prepare E1/E2 provenance without adding attribution evidence or brackets."""
     words = validated_words(emission.seg, min_words=1)
@@ -405,21 +447,15 @@ def word_unit_times(emission: Emission) -> dict[tuple[int, int], tuple[float, fl
     """Each word unit's (start, end), keyed by its token range, for an emission
     the turn projection times word by word (#872).
 
-    Empty for the emissions it keeps as one coarse piece (a split child, an
-    operator override, no usable word timings): there, as in the turns
-    exports, the line's own interval stands.
+    Empty for the emissions it keeps as one coarse piece (an operator ruling on
+    the line or the split piece, no usable word timings): there, as in the turns
+    exports, the line's own interval stands. A split piece with no ruling is
+    timed over its own words (#901).
     """
-    if (
-        emission.child is not None or emission.seg_override is not None
-        or emission.range_override is not None
-    ):
+    units = _projected_units(emission)
+    if units is None:
         return {}
-    words = validated_words(emission.seg, min_words=1)
-    if words is None or not _usable_words(words, emission.seg.raw_text):
-        return {}
-    return {
-        (unit.token_start, unit.token_end): (unit.start, unit.end) for unit in _word_units(words)
-    }
+    return {(unit.token_start, unit.token_end): (unit.start, unit.end) for unit in units}
 
 
 # Why a line's words can't take clean-up marks, in the console's words (#880).
@@ -525,17 +561,18 @@ def project_turns(
         selected = selected_text(emission, text)
         existing = _existing_identity(emission)
         rule: PieceRule | None = None
-        words = validated_words(seg, min_words=1)
-        if child is not None:
+        projected = _projected_units(emission)
+        if child is not None and _ruled(emission):
+            # A ruled split piece (its own range ruling or the line's whole one).
             rule = PieceRule.SPLIT_CHILD
-        elif emission.seg_override is not None or emission.range_override is not None:
+        elif _ruled(emission):
             # The walk only attaches a range override to a split child (E1).
             # Should one ever arrive on a whole segment, it is still an
             # operator ruling: stay coarse under it, never subdivide.
             rule = PieceRule.SEGMENT_OVERRIDE
-        elif words is None or not _usable_words(words, seg.raw_text):
+        elif projected is None:
             rule = PieceRule.NO_WORDS
-        units = _word_units(words) if rule is None and words is not None else []
+        units = projected if rule is None and projected is not None else []
         supported = []
         for unit in units:
             label = lookup.label(unit)
@@ -604,10 +641,18 @@ def project_turns(
                             body, unit.start, unit.end, True, j == 0, rule, mapping,
                             _word_anchors(item.emission.seg.id, body, [unit], [body]),
                             item.emission.seg.id,
+                            item.emission.child.word_start if item.emission.child else None,
+                            item.existing[0],
                         ),
                     )
                 )
         else:
+            # A coarse piece. An unruled split piece never lands here with
+            # projected units: its text is the stripped join of its own tokens
+            # (derive_children), so T1 always maps it. Should that ever change,
+            # this piece would carry no segment_id (no editor note) and no
+            # anchors (its Omit marks skipped in the turns layouts) while the
+            # segment layouts still applied them (#901 review L2).
             seg, child = item.emission.seg, item.emission.child
             emitted.append(
                 (
@@ -653,48 +698,61 @@ class SegmentTurnSlice:
 
 def _segment_runs(
     turns: Iterable[SpeakerTurn],
-) -> dict[uuid.UUID, list[tuple[IdentityKey, str, list[TurnPiece]]]]:
-    """Each divided segment's word-level pieces, grouped by identity in order.
+) -> dict[LineKey, list[tuple[IdentityKey, str, list[TurnPiece]]]]:
+    """Each divided line's word pieces, grouped by identity in order, keyed by
+    segment and split child (:data:`LineKey`).
 
-    Only word-level pieces (E5) divide a whole segment: a split child (E1) is
-    already its own editor line and every other rule keeps one identity per
-    emission. A segment appears only when its runs carry two or more identities.
+    A whole segment appears only when its word-level pieces (E5) carry two or
+    more identities. An unruled split piece (#901) also appears when its words
+    hold one voice other than the one its line prints under (E4), so that voice
+    reaches every export. A ruled piece (E1) and every other rule keep one
+    identity per emission and never appear.
     """
-    runs: dict[uuid.UUID, list[tuple[IdentityKey, str, list[TurnPiece]]]] = {}
+    runs: dict[LineKey, list[tuple[IdentityKey, str, list[TurnPiece]]]] = {}
+    line_identity: dict[LineKey, IdentityKey | None] = {}
     for turn in turns:
         for piece in turn.pieces:
             segment_id = piece.segment_id
-            if piece.rule is not PieceRule.WORD_LEVEL or segment_id is None:
+            if segment_id is None:
                 continue
-            slices = runs.setdefault(segment_id, [])
+            if piece.word_start is None:
+                if piece.rule is not PieceRule.WORD_LEVEL:
+                    continue
+            elif piece.rule not in (PieceRule.WORD_LEVEL, PieceRule.SINGLE_IDENTITY):
+                continue
+            key: LineKey = (segment_id, piece.word_start)
+            line_identity.setdefault(key, piece.line_identity)
+            slices = runs.setdefault(key, [])
             if slices and slices[-1][0] == turn.identity_key:
                 slices[-1][2].append(piece)
             else:
                 slices.append((turn.identity_key, turn.speaker, [piece]))
-    return {
-        segment_id: slices
-        for segment_id, slices in runs.items()
-        if len({key for key, *_ in slices}) > 1
-    }
+    out: dict[LineKey, list[tuple[IdentityKey, str, list[TurnPiece]]]] = {}
+    for key, slices in runs.items():
+        identities = {identity for identity, *_ in slices}
+        if len(identities) > 1 or (key[1] is not None and identities != {line_identity[key]}):
+            out[key] = slices
+    return out
 
 
 def segment_turn_slices(
     turns: Iterable[SpeakerTurn],
-) -> dict[uuid.UUID, tuple[SegmentTurnSlice, ...]]:
-    """The segments the turn projection splits between speakers, in order.
+) -> dict[LineKey, tuple[SegmentTurnSlice, ...]]:
+    """The lines the turn projection gives to other voices than their own, in
+    order, keyed by segment and split child.
 
-    See :func:`_segment_runs` for which segments appear. Text is the pieces'
+    See :func:`_segment_runs` for which lines appear. Text is the pieces'
     own, joined and trimmed, so it matches what an export prints before its
     filters run.
     """
     return {
-        segment_id: tuple(
+        key: tuple(
             SegmentTurnSlice(
                 speaker, "".join(p.text for p in pieces).strip(), pieces[0].start_seconds,
             )
             for _, speaker, pieces in slices
         )
-        for segment_id, slices in _segment_runs(turns).items()
+        for key, slices in _segment_runs(turns).items()
     }
 
 
@@ -729,6 +787,12 @@ def emission_words(emission: Emission, *, text: TranscriptText) -> tuple[TimedWo
     )
 
 
+def line_key(emission: Emission) -> LineKey:
+    """The editor line an emission renders: its segment, and the split child's
+    first word (``None`` for a whole line)."""
+    return emission.seg.id, emission.child.word_start if emission.child is not None else None
+
+
 def _piece_word(piece: TurnPiece) -> TimedWord:
     """A timed word piece as a word, keyed by its token range when anchored."""
     anchor = piece.anchors[0] if piece.anchors else None
@@ -736,8 +800,18 @@ def _piece_word(piece: TurnPiece) -> TimedWord:
     return TimedWord(piece.text, piece.start_seconds, piece.end_seconds, tokens)
 
 
+def _voice_key(identity: IdentityKey | None, speaker: str) -> IdentityKey:
+    """The key that tells two voices apart: the projection's identity key.
+
+    Lines built outside :func:`walk_lines` (synthetic export lines in tests)
+    carry no identity, and only there the shown name stands in for it.
+    """
+    return identity if identity is not None else ("name", speaker)
+
+
 def _voice_parts(
-    line: TranscriptLine, runs: Sequence[tuple[str, Sequence[TimedWord]]],
+    line: TranscriptLine,
+    runs: Sequence[tuple[IdentityKey | None, str, Sequence[TimedWord]]],
 ) -> tuple[VoicePart, ...]:
     """Time each speaker's share of one divided line.
 
@@ -747,14 +821,14 @@ def _voice_parts(
     line so a stray word timing cannot run a share outside it.
     """
     starts: list[float] = []
-    for index, (_, words) in enumerate(runs):
+    for index, (_, _, words) in enumerate(runs):
         if index == 0:
             starts.append(line.start_seconds)
         else:
             first = min(max(words[0].start_seconds, starts[-1]), line.end_seconds)
             starts.append(first)
     parts: list[VoicePart] = []
-    for index, (speaker, words) in enumerate(runs):
+    for index, (identity, speaker, words) in enumerate(runs):
         start = starts[index]
         if index == len(runs) - 1:
             end = line.end_seconds
@@ -762,8 +836,26 @@ def _voice_parts(
             end = min(max(max(w.end_seconds for w in words), start), starts[index + 1])
         parts.append(VoicePart(
             start, end, speaker, "".join(w.text for w in words).strip(), tuple(words),
+            identity,
         ))
     return tuple(parts)
+
+
+def _ordinary_piece(line: TranscriptLine) -> TranscriptLine:
+    """A split piece whose words all belong to one voice other than its line's
+    prints as an ordinary line under that voice (#901): that voice becomes the
+    line's ``speaker`` and there are no voice parts, so every export (json's
+    ``speaker`` included) names it. ``voiced_by`` keeps the fact that the
+    downloads moved the piece, for the editor's note. A whole line, or a piece
+    with two or more voices, is returned unchanged.
+    """
+    if line.word_start is None or len(line.voice_parts) != 1:
+        return line
+    part = line.voice_parts[0]
+    return replace(
+        line, speaker=part.speaker, voice_parts=(),
+        voiced_by=_voice_key(part.identity, part.speaker),
+    )
 
 
 def _remap_words(text: str, kept: Sequence[TimedWord]) -> tuple[TimedWord, ...]:
@@ -798,7 +890,8 @@ def filter_export_line(
     line's own speaker is all that is left, it is an ordinary line again. When
     the rewritten text no longer maps onto the kept words, the line keeps no
     word evidence and stays whole under its speaker, as the projection's E6
-    rule does.
+    rule does. A split piece left with one voice other than its line's prints
+    as an ordinary line under that voice (:func:`_ordinary_piece`).
     """
     kept = [word for word in line.words if word.tokens not in omitted]
     words = _remap_words(line.text, kept)
@@ -807,18 +900,21 @@ def filter_export_line(
     if not words:
         return replace(line, words=(), voice_parts=())
     by_tokens = {word.tokens: word for word in words}
-    runs: list[tuple[str, list[TimedWord]]] = []
+    # Voices compare by identity key, as _segment_runs does: two voices that
+    # show the same name stay two voices (#901 review M2).
+    runs: list[tuple[IdentityKey, str, list[TimedWord]]] = []
     for part in line.voice_parts:
         shown = [by_tokens[w.tokens] for w in part.words if w.tokens in by_tokens]
         if not shown:
             continue
-        if runs and runs[-1][0] == part.speaker:
-            runs[-1][1].extend(shown)
+        key = _voice_key(part.identity, part.speaker)
+        if runs and runs[-1][0] == key:
+            runs[-1][2].extend(shown)
         else:
-            runs.append((part.speaker, shown))
-    if len(runs) == 1 and runs[0][0] == line.speaker:
+            runs.append((key, part.speaker, shown))
+    if len(runs) == 1 and runs[0][0] == _voice_key(line.identity, line.speaker):
         return replace(line, words=words, voice_parts=())
-    return replace(line, words=words, voice_parts=_voice_parts(line, runs))
+    return _ordinary_piece(replace(line, words=words, voice_parts=_voice_parts(line, runs)))
 
 
 def export_walk(
@@ -840,21 +936,23 @@ def walk_lines(
     """:func:`export_walk`'s lines from a walk the caller already projected.
 
     ``turns`` must be ``project_turns`` over these ``emissions`` with the same
-    ``text``.
+    ``text``. A split piece whose words all belong to one other voice comes
+    back as an ordinary line under that voice (:func:`_ordinary_piece`).
     """
     lines = transcript_lines(emissions, text=text)
     runs = _segment_runs(turns)
     out: list[TranscriptLine] = []
     for emission, line in zip(emissions, lines, strict=True):
-        segment_runs = runs.get(emission.seg.id) if emission.child is None else None
-        out.append(replace(
+        segment_runs = runs.get(line_key(emission))
+        line = replace(line, identity=emission_identity(emission)[0])
+        out.append(_ordinary_piece(replace(
             line,
             words=emission_words(emission, text=text),
             voice_parts=_voice_parts(line, [
-                (speaker, [_piece_word(piece) for piece in pieces])
-                for _, speaker, pieces in segment_runs
+                (identity, speaker, [_piece_word(piece) for piece in pieces])
+                for identity, speaker, pieces in segment_runs
             ]) if segment_runs else (),
-        ))
+        )))
     return out
 
 

@@ -359,7 +359,11 @@ def test_different_brackets_edges_and_no_chaining() -> None:
 def test_coarse_barriers(barrier: str, side: str) -> None:
     middle = emission((" barrier",), start=2)
     if barrier == "E1":
-        middle = replace(middle, child=DerivedChild(0, 1, 2, 3, "barrier"), child_index=0)
+        # A ruled piece (#901: an unruled one is projected and is no barrier).
+        middle = replace(
+            middle, child=DerivedChild(0, 1, 2, 3, "barrier"), child_index=0,
+            range_override=override(C),
+        )
     elif barrier == "E2":
         middle = replace(middle, seg_override=override(B))
     else:
@@ -386,7 +390,7 @@ def test_override_and_child_precedence() -> None:
     assert result[0].pieces[0].rule == PieceRule.SEGMENT_OVERRIDE
     child = DerivedChild(0, 1, 0.25, 0.75, "hello")
     for segment, ranged, name in [
-        (None, None, "Jo"),
+        (None, override(C), "Jo"),
         (override(B), None, "Sam"),
         (override(B), override(A), "Alex"),
     ]:
@@ -521,6 +525,45 @@ def test_coarse_translation_children_and_counts() -> None:
     assert coarse_turns(children, ["", " "]) == []
 
 
+def test_translation_keeps_unruled_pieces_coarse() -> None:
+    """#901 projects an unruled split piece word by word, but a translation has
+    no word evidence: each piece stays one coarse piece under its line's voice."""
+    parent = emission((" hello", " world", " again"))
+    children = derive_children(parent.seg, [1])
+    assert children is not None
+    pieces = [replace(parent, child=child, child_index=i) for i, child in enumerate(children)]
+    spans = [Span(0, 0, 1, A), Span(1, 1, 3, B)]
+    projected = check(pieces, spans)
+    assert [t.speaker for t in projected] == ["Alex", "Sam"]
+    translated = coarse_turns(pieces, ["Hola", "mundo otra vez"])
+    assert [t.speaker for t in translated] == ["Jo"]
+    assert [(p.text, p.rule, p.timed, p.start_seconds, p.end_seconds)
+            for t in translated for p in t.pieces] == [
+        ("Hola", PieceRule.TRANSLATION, False, 0, 1),
+        ("mundo otra vez", PieceRule.TRANSLATION, False, 1, 3),
+    ]
+
+
+def test_unruled_pieces_are_keyed_apart_and_carry_a_single_foreign_voice() -> None:
+    """#901: each unruled piece of one line has its own slices, and a piece
+    whose words hold only a voice other than its line's still appears."""
+    parent = emission((" hello", " world", " again"))
+    children = derive_children(parent.seg, [1])
+    assert children is not None
+    pieces = [replace(parent, child=child, child_index=i) for i, child in enumerate(children)]
+    slices = segment_turn_slices(check(pieces, [Span(0, 0, 1, A), Span(1, 1, 3, B)]))
+    assert {key: [(p.speaker, p.text) for p in parts] for key, parts in slices.items()} == {
+        (parent.seg.id, 0): [("Alex", "hello")],
+        (parent.seg.id, 1): [("Sam", "world again")],
+    }
+    # Words in the line's own voice (Jo): no slices at all.
+    assert segment_turn_slices(check(pieces, [Span(0, 0, 3, C)])) == {}
+    # An unruled piece is no inference barrier; a gap between two Alex words
+    # across the cut is inferred as Alex.
+    gap = check(pieces, [Span(0, 0, 1, A), Span(1, 2, 3, A)])
+    assert [t.speaker for t in gap] == ["Alex"]
+
+
 @pytest.mark.parametrize("edited", [False, True])
 @pytest.mark.parametrize("multiple_identities", [False, True])
 def test_word_piece_anchors(edited: bool, multiple_identities: bool) -> None:
@@ -565,7 +608,10 @@ def test_split_child_anchors_use_parent_ranges_and_outer_trim() -> None:
     parent = emission((" \t hello", " world  ", " \n again", " friend\t ", "\n"))
     children = derive_children(parent.seg, [2])
     assert children is not None
-    emissions = [replace(parent, child=child, child_index=i) for i, child in enumerate(children)]
+    emissions = [
+        replace(parent, child=child, child_index=i, range_override=override(C))
+        for i, child in enumerate(children)
+    ]
     result = check(emissions, [Span(0, 0, 5, A)])
     assert result[0].speaker == "Jo"
     pieces = result[0].pieces
@@ -581,7 +627,10 @@ def test_split_child_anchors_use_parent_ranges_and_outer_trim() -> None:
 
 @pytest.mark.parametrize("body", ["hello  world", "hello WORLD", "hello elsewhere"])
 def test_split_child_anchor_mismatch_fails_closed(body: str) -> None:
-    e = replace(emission(), child=DerivedChild(0, 2, 0, 2, body), child_index=0)
+    e = replace(
+        emission(), child=DerivedChild(0, 2, 0, 2, body), child_index=0,
+        range_override=override(C),
+    )
     piece = check([e], [])[0].pieces[0]
     assert piece.text == body and piece.rule is PieceRule.SPLIT_CHILD
     assert piece.anchors == ()
@@ -641,7 +690,10 @@ def test_unanchored_coarse_rules(rule: PieceRule) -> None:
 def test_anchor_units_preserve_coarse_barrier_pieces(barrier: PieceRule, side: str) -> None:
     middle = emission((" barrier",), start=2)
     middle = (
-        replace(middle, child=DerivedChild(0, 1, 2, 3, "barrier"), child_index=0)
+        replace(
+            middle, child=DerivedChild(0, 1, 2, 3, "barrier"), child_index=0,
+            range_override=override(C),
+        )
         if barrier is PieceRule.SPLIT_CHILD
         else replace(middle, seg_override=override(B))
     )
@@ -687,13 +739,24 @@ def test_split_cut_inside_a_glued_word_anchors_each_child_part() -> None:
     parent = emission((" can", "'t", " go"))
     children = derive_children(parent.seg, [1])
     assert children is not None
-    emissions = [replace(parent, child=child, child_index=i) for i, child in enumerate(children)]
+    emissions = [
+        replace(parent, child=child, child_index=i, range_override=override(C))
+        for i, child in enumerate(children)
+    ]
     pieces = [p for t in check(emissions, [Span(0, 0, 4, A)]) for p in t.pieces]
     assert [(p.text, p.anchors) for p in pieces] == [
         ("can", (WordAnchor(parent.seg.id, 0, 1, 0, 3),)),
         ("'t go", (
             WordAnchor(parent.seg.id, 1, 2, 0, 2), WordAnchor(parent.seg.id, 2, 3, 3, 5),
         )),
+    ]
+    # #901: unruled, the same pieces are projected word by word, in parent coordinates.
+    unruled = [replace(e, range_override=None) for e in emissions]
+    pieces = [p for t in check(unruled, [Span(0, 0, 4, A)]) for p in t.pieces]
+    assert [(p.text, p.rule, p.word_start, p.anchors) for p in pieces] == [
+        (" can", PieceRule.SINGLE_IDENTITY, 0, (WordAnchor(parent.seg.id, 0, 1, 1, 4),)),
+        ("'t", PieceRule.SINGLE_IDENTITY, 1, (WordAnchor(parent.seg.id, 1, 2, 0, 2),)),
+        (" go", PieceRule.SINGLE_IDENTITY, 1, (WordAnchor(parent.seg.id, 2, 3, 1, 3),)),
     ]
 
 
@@ -736,10 +799,12 @@ def test_emission_anchor_refusal_reason(missing: bool) -> None:
 
 
 def _slices(turns: list[SpeakerTurn]) -> dict[uuid.UUID, list[tuple[str, str, float]]]:
-    return {
-        segment_id: [(part.speaker, part.text, part.start_seconds) for part in parts]
-        for segment_id, parts in segment_turn_slices(turns).items()
-    }
+    """Whole-line slices by segment id (split pieces have their own tests)."""
+    out = {}
+    for (segment_id, word_start), parts in segment_turn_slices(turns).items():
+        assert word_start is None
+        out[segment_id] = [(part.speaker, part.text, part.start_seconds) for part in parts]
+    return out
 
 
 def test_segment_turn_slices_name_each_speakers_share() -> None:
@@ -778,7 +843,10 @@ def test_segment_turn_slices_skip_unsplit_and_ruled_segments() -> None:
     spans = [Span(0, 0, 1, A), Span(1, 1, 2, B)]
     one_speaker = emission(start=0)
     ruled = replace(emission(), seg_override=override(A))
-    child = replace(emission(), child=DerivedChild(0, 1, 0.25, 0.75, "hello"), child_index=0)
+    child = replace(
+        emission(), child=DerivedChild(0, 1, 0.25, 0.75, "hello"), child_index=0,
+        range_override=override(C),
+    )
     unmapped = replace(
         emission(), review=SegmentReviewState(corrected_text="something else entirely")
     )

@@ -354,9 +354,12 @@ def test_mark_on_real_split_child_uses_parent_unit(
         text=TranscriptText.RAW,
     )
     key = (parent.seg.id, 1, 2)
-    assert turns[0].pieces[1].anchors[0] == WordAnchor(parent.seg.id, 1, 2, 0, 2)
+    # #901: an unruled piece is projected word by word, so " um" is its own
+    # piece with its leading space; the anchor keeps the parent's token range.
+    assert turns[0].pieces[1].anchors[0] == WordAnchor(parent.seg.id, 1, 2, 1, 3)
     result = _filter(turns, {key: action})
-    assert _texts(result) == [expected]
+    # Word pieces keep the first word's leading space, as a whole line's do.
+    assert _texts(result) == [" " + expected]
     assert (result.kept, result.omitted, result.fillers_removed) == (
         (1, 0, 0) if action == "keep" else (0, 1, 0)
     )
