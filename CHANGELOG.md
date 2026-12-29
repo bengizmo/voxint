@@ -48,6 +48,12 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   `voices` gives each person their words. Downloads of lines you already split change on
   upgrade to give each piece to the right speaker; pieces you gave a speaker
   yourself keep it.
+
+- The editor no longer flashes "Read-only view. Claim this run to edit." while
+  it loads, and screen readers no longer announce it (#901). The notice is the
+  no-JS page's own text; with JS on it shows only if the editor has not loaded
+  after 2 s. The progress card's note about models loading now appears only once a
+  run has taken 20 s, and says it applies to the first run since start-up.
 - A recording in the trash, or one whose trash was emptied, no longer shows
   anywhere (#901). Explore's word and meaning search, "more like this", the
   map, the term and tag counts, the quote board and its CSV, the Runs list,
