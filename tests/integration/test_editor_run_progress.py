@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 from sqlalchemy import update
@@ -170,7 +171,10 @@ def test_fragment_queued_waits_to_start_and_polls(
     assert 'hx-trigger="every 3s"' in body
     assert body.count("run-step-waiting") == 6
     assert "Time so far: 2 min" in body
-    assert "The first run after start-up can take a few minutes while models load." in body
+    assert (
+        "If this is the first run since Voxint started, it can take a few minutes longer"
+        " while models load." in body
+    )
 
 
 def test_fragment_running_mid_stage_shows_stage_and_elapsed(
@@ -571,3 +575,39 @@ def test_settled_run_shows_no_service_warning(
         error="interrupted: lease expired",
     )
     assert "data-degraded" not in _fragment(_app(session_factory), media_id, run_id).text
+
+
+def test_a_quick_run_shows_no_warm_up_note(session_factory: sessionmaker[Session]) -> None:
+    # #901 item 9: the note about models loading is for a slow first run, not
+    # for one a few seconds in.
+    media_id = _new_media(session_factory)
+    run_id = _add_run(session_factory, media_id, status=RunStatus.QUEUED, age=3, queued_for=3)
+    body = _fragment(_app(session_factory), media_id, run_id).text
+    assert "Time so far:" in body
+    assert "while models load" not in body
+
+
+@pytest.mark.parametrize(("age", "shown"), [(10, False), (21, True)])
+def test_the_warm_up_note_starts_at_20_seconds(
+    session_factory: sessionmaker[Session], age: float, shown: bool
+) -> None:
+    media_id = _new_media(session_factory)
+    run_id = _add_run(session_factory, media_id, status=RunStatus.QUEUED, age=age, queued_for=age)
+    body = _fragment(_app(session_factory), media_id, run_id).text
+    assert ("while models load" in body) is shown
+
+
+def test_the_read_only_notice_is_the_fallbacks_own_text(
+    session_factory: sessionmaker[Session],
+) -> None:
+    # #901 item 9: with JS on, the island replaces the fallback; its notice waits
+    # 2 s (CSS) so it does not flash, and is not a live region.
+    media_id, _run_id = _seed(session_factory, status=RunStatus.COMPLETED)
+    body = _editor(_app(session_factory), media_id)
+    island = body[body.index('id="transcript-editor"') :]
+    notice = (
+        '<p class="notice readonly-fallback-notice">Read-only view. Claim this run to edit.</p>'
+    )
+    assert notice in island, "the notice sits inside the island the editor replaces"
+    assert 'role="status">Read-only view' not in body
+    assert ":root.js .readonly-fallback-notice { visibility: hidden;" in body

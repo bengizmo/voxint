@@ -54,6 +54,11 @@ FAILED_POLL_SECONDS: Final[int] = 15
 # page. It is not a diagnosis: a busy queue can legitimately wait this long.
 LONG_WAIT_SECONDS: Final[float] = 300.0
 
+# A warm run finishes in seconds; only one that has taken this long gets the
+# "models may still be loading" note (#901 item 9), so a quick run never shows
+# a warning that does not apply to it.
+SLOW_START_SECONDS: Final[float] = 20.0
+
 StepState = Literal["done", "current", "waiting", "failed", "stopped"]
 Phase = Literal[
     "waiting_to_start",  # queued, no stage begun yet
@@ -117,6 +122,14 @@ class RunProgress:
         if self.phase == "failed":
             return FAILED_POLL_SECONDS
         return None
+
+    @property
+    def slow(self) -> bool:
+        """The run (or its wait in the queue) has taken long enough that a cold
+        start could be part of why. Any model stage can load cold, so this does
+        not look at stages; the note's wording is conditional instead."""
+        taken = max(self.total_seconds or 0.0, self.queued_seconds or 0.0)
+        return taken >= SLOW_START_SECONDS
 
     @property
     def waiting_long(self) -> bool:
