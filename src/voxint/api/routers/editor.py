@@ -100,6 +100,7 @@ from voxint.media.clips import (
     write_clip_wav,
 )
 from voxint.media.normalize import TARGET_SAMPLE_RATE
+from voxint.media.purge_data import TOMBSTONE_PREFIX
 from voxint.pipeline.enhancement_outcome import enhancement_summary
 from voxint.speakers.matching import gates_from_settings
 from voxint.speakers.sample_problems import voice_sample_problems
@@ -193,7 +194,13 @@ def media_detail_page(
         raise HTTPException(status_code=404, detail="not found")
 
     settings: Settings = request.app.state.settings
-    media_label = friendly_media_label(None, detail.media.source_path)
+    # A fully deleted recording's path is scrubbed (#901): name it plainly.
+    fully_deleted = detail.media.source_path.startswith(TOMBSTONE_PREFIX)
+    media_label = (
+        "Deleted recording"
+        if fully_deleted
+        else friendly_media_label(None, detail.media.source_path)
+    )
 
     # A recording in the trash or permanently deleted shows no transcript,
     # claim or downloads (#901): a plain page says where it went instead.
@@ -207,6 +214,7 @@ def media_detail_page(
                 "request": request,
                 "media_label": media_label,
                 "gone": gone,
+                "fully_deleted": fully_deleted,
                 # The bundled tour's recording says what restoring it gives back.
                 "tutorial_media": media_row is not None
                 and media_row.source_path == TUTORIAL_SOURCE_PATH,

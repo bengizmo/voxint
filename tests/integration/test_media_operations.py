@@ -16,7 +16,6 @@ from voxint.db.models import (
     MediaItem,
     MediaOperation,
     MediaOperationFile,
-    OperationFileStatus,
     OperationState,
     OperationType,
     PipelineRun,
@@ -314,6 +313,8 @@ def test_execute_purge_full_flow(
         )
         assert len(chunks) == 0
 
+        # The journal keeps the operation as history, without the file paths
+        # (#901: purge leaves nothing that names the recording).
         children = (
             session.execute(
                 MediaOperationFile.__table__.select().where(
@@ -323,11 +324,8 @@ def test_execute_purge_full_flow(
             .mappings()
             .all()
         )
-        resolved = {c["status"] for c in children}
-        assert resolved <= {
-            OperationFileStatus.DONE.value,
-            OperationFileStatus.MISSING.value,
-        }
+        assert children == []
+        assert refreshed_op.origin_path is None
 
         for rel in [
             "_trash/deadbeef/source.wav",
@@ -337,8 +335,9 @@ def test_execute_purge_full_flow(
         ]:
             assert not (media_root / rel).exists()
 
-        preserved_run = session.get(PipelineRun, run_id)
-        assert preserved_run is not None
+        # #901: emptying the trash deletes the recording's runs too.
+        assert session.get(PipelineRun, run_id) is None
+        assert refreshed_media.source_path == f"voxint-purged:{media.id}"
 
 
 def test_execute_purge_partial_failure_schedules_retry(

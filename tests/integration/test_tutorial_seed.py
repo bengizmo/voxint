@@ -384,13 +384,13 @@ def test_reseed_repairs_the_original_where_it_was_moved(
     assert not (media_root / TUTORIAL_SOURCE_PATH).exists()
 
 
-def test_reseed_after_purge_with_cleared_run_id_revives_the_item(
+def test_reseed_after_purge_builds_a_fresh_item(
     session_factory: sessionmaker[Session], settings: Settings, media_root: Path
 ) -> None:
-    # #676: the run row survives a purge, but if tutorial_run_id was also
-    # cleared the fresh-build path finds the purged MediaItem (UNIQUE
-    # source_path). It must revive that item deliberately and archive the old
-    # run, never attach a new run to a purged tombstone.
+    # #901: emptying the trash deletes the tutorial's runs and moves its
+    # tombstone off the reserved path, so set-up builds a fresh item at that
+    # path and never attaches a new run to the tombstone. (#676's revive path
+    # still covers an item purged before that rule, which kept its path.)
     first = _seed(session_factory, settings)
     client = TestClient(create_app(settings=settings, session_factory=session_factory))
     client.auth = CREDS
@@ -410,8 +410,7 @@ def test_reseed_after_purge_with_cleared_run_id_revives_the_item(
         assert media.purged_at is None
         assert media.trashed_at is None
         assert media.current_path == TUTORIAL_SOURCE_PATH
-        old = session.get(PipelineRun, first)
-        assert old is not None and old.archived_at is not None
+        assert session.get(PipelineRun, first) is None
         new = session.get(PipelineRun, second)
         assert new is not None and new.archived_at is None
         assert new.media_item_id == media.id
@@ -419,6 +418,40 @@ def test_reseed_after_purge_with_cleared_run_id_revives_the_item(
         resources.load_sample_wav_bytes()
     )
     assert (media_root / "artifacts" / str(second) / "normalized.wav").is_file()
+
+
+def test_reseed_revives_an_item_purged_before_purge_deleted_everything(
+    session_factory: sessionmaker[Session], settings: Settings, media_root: Path
+) -> None:
+    # #676: an item purged under the old audio-only rule keeps its reserved
+    # path and its run. Set-up revives that item deliberately and archives the
+    # old run, never attaching a new run to a purged tombstone.
+    first = _seed(session_factory, settings)
+    with session_scope(session_factory) as session:
+        media = session.execute(
+            select(MediaItem).where(MediaItem.source_path == TUTORIAL_SOURCE_PATH)
+        ).scalar_one()
+        media.trashed_at = func.now()
+        media.purged_at = func.now()
+        media.current_path = None
+        row = get_app_settings(session)
+        assert row is not None
+        row.tutorial_run_id = None
+    (media_root / TUTORIAL_SOURCE_PATH).unlink()
+
+    second = _seed(session_factory, settings)
+    assert second != first
+    with session_factory() as session:
+        media = session.execute(
+            select(MediaItem).where(MediaItem.source_path == TUTORIAL_SOURCE_PATH)
+        ).scalar_one()
+        assert media.purged_at is None
+        assert media.trashed_at is None
+        old = session.get(PipelineRun, first)
+        assert old is not None and old.archived_at is not None
+        new = session.get(PipelineRun, second)
+        assert new is not None and new.media_item_id == media.id
+        assert _count(session, MediaItem) == 1
 
 
 def test_reseed_refuses_to_revive_a_purged_item_mid_operation(
@@ -656,13 +689,13 @@ def test_purged_tutorial_reads_as_not_set_up_and_reseeds_fresh(
 
     with session_factory() as session:
         assert ready_tutorial_run_id(session) == new_run
-        old = session.get(PipelineRun, old_run)
-        assert old is not None and old.archived_at is not None
+        assert session.get(PipelineRun, old_run) is None
         media = session.execute(
             select(MediaItem).where(MediaItem.source_path == TUTORIAL_SOURCE_PATH)
         ).scalar_one()
         assert media.purged_at is None and media.trashed_at is None
-        assert _count(session, MediaItem) == 1
+        # The fresh item, plus the purged one's scrubbed tombstone (#901).
+        assert _count(session, MediaItem) == 2
     assert (media_root / TUTORIAL_SOURCE_PATH).read_bytes() == (
         resources.load_sample_wav_bytes()
     )

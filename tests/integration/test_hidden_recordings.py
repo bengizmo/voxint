@@ -45,6 +45,7 @@ from voxint.db.models import (
 )
 from voxint.embeddings.onnx_embedder import EMBEDDING_SPACE
 from voxint.ingest import RunMediaGoneError, restart_run
+from voxint.media.purge_data import delete_recording_data
 from voxint.speakers.matching import MatchingGates
 
 CREDS = ("reviewer", "s3cret")
@@ -445,6 +446,23 @@ def test_editor_says_the_recording_was_permanently_deleted(
     assert 'id="export-menu"' not in page.text
 
 
+def test_editor_of_a_fully_deleted_recording_names_no_path(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    # Emptying the trash now deletes the rows and scrubs the path (#901).
+    media_id, _run_id = _seed_one(session_factory, ["A secret line."])
+    _hide(session_factory, media_id, "purged")
+    with session_factory() as session:
+        delete_recording_data(session, media_id)
+        session.commit()
+
+    page = client.get(f"/media/{media_id}/editor")
+    assert page.status_code == 410
+    assert "Deleted recording" in page.text
+    assert "voxint-purged" not in page.text
+    assert "Its audio, transcript, rulings and quotes were deleted" in page.text
+
+
 @pytest.mark.parametrize(
     ("how", "copy"),
     [
@@ -480,11 +498,12 @@ def test_restart_is_refused_for_a_hidden_recording(
     assert 'id="restart-form"' in client.get(f"/runs/{run_id}").text
 
 
-def test_empty_trash_copy_says_the_transcripts_stay_hidden(client: TestClient) -> None:
-    page = client.get("/media?empty_trash_done=2&trashed=1")
+def test_empty_trash_copy_says_everything_is_deleted(client: TestClient) -> None:
+    page = client.get("/media?empty_trash_done=2&trashed=1&skipped=1")
     assert re.search(
-        r"Permanently deleted 2 files\. The audio files are deleted\. "
-        r"The transcripts stay hidden and are not shown anywhere\.",
+        r"Permanently deleted 2 files, with their transcripts, rulings and quotes\. "
+        r"1 file left in the trash: still processing, open in the editor, or running "
+        r"a job\. Try again once that is done\.",
         page.text,
     )
 
