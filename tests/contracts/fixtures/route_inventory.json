@@ -1178,6 +1178,12 @@
     ]
   ],
   [
+    "/speakers/{speaker_id}/delete",
+    [
+      "POST"
+    ]
+  ],
+  [
     "/speakers/{speaker_id}/embeddings/{embedding_id}/delete",
     [
       "POST"

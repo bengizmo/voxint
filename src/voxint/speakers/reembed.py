@@ -27,6 +27,7 @@ from voxint.speakers.matching import (
     label_centroid,
     replace_run_match_candidates,
     replace_run_proposals,
+    top_candidate_ids,
 )
 
 
@@ -246,5 +247,7 @@ def refresh_run_matches(
     )
     decisions = evaluate_run(session, run_id, gates)
     proposals = tuple(d.proposal for d in decisions if d.proposal is not None)
-    replace_run_proposals(session, run_id, proposals, hints)
+    replace_run_proposals(
+        session, run_id, proposals, hints, candidate_speaker_ids=top_candidate_ids(decisions)
+    )
     replace_run_match_candidates(session, run_id, decisions)

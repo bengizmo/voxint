@@ -16,6 +16,7 @@
 {% set unused_qs = "&unused=1" if show_unused else "" %}
 {% set qs = "sort=" ~ sort ~ "&view=" ~ view ~ unused_qs %}
 {% if roster_error %}<p class="error" role="alert">{{ roster_error }}</p>{% endif %}
+{% if roster_notice %}<p class="notice success" role="status" data-roster-notice>{{ roster_notice }}</p>{% endif %}
 {# Mutation CSRF tokens: the overview's action forms live on the detail page,
    but the route handler re-renders this fragment after mutations, so the tokens
    must survive here for htmx round-trips. #}
@@ -252,11 +253,11 @@
   <summary>Former speakers ({{ overview.inactive|length }})</summary>
   {% for entry in overview.inactive %}
   <p class="oc-muted">
-    {{ entry.speaker.display_name }} —
+    {{ entry.speaker.display_name }}
     {% if entry.merged_into_name %}
-    merged into {{ entry.merged_into_name }}
+    (merged into {{ entry.merged_into_name }})
     {% else %}
-    archived
+    (archived)
     {% if shell.can_write %}
     <form class="inline" method="post"
           action="/speakers/{{ entry.speaker.id }}/restore?{{ qs }}"

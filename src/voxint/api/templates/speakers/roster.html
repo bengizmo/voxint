@@ -3,6 +3,7 @@
    destructive forms carry hx-confirm (the plain no-JS path has no confirm —
    htmx is vendored and always served, so that path is a deliberate fallback). #}
 {% if roster_error %}<p class="error" role="alert">{{ roster_error }}</p>{% endif %}
+{% if roster_notice %}<p class="notice success" role="status" data-roster-notice>{{ roster_notice }}</p>{% endif %}
 
 {% for entry in overview.active %}
 <div class="label-card roster-card">

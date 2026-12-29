@@ -25,6 +25,7 @@ import itertools
 import logging
 import math
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -40,7 +41,7 @@ from voxint.db.models import (
     SpeakerAssignment,
     SpeakerEmbedding,
 )
-from voxint.speakers.roster import active_speaker_clause
+from voxint.speakers.roster import active_speaker_clause, lock_existing_speakers
 
 if TYPE_CHECKING:
     from voxint.config import Settings
@@ -487,10 +488,19 @@ def replace_run_proposals(
     run_id: uuid.UUID,
     cosine: tuple[CosineProposal, ...],
     name_hints: tuple[NameHintProposal, ...],
+    *,
+    candidate_speaker_ids: Iterable[uuid.UUID] = (),
 ) -> None:
     """The single choke point writing ``speaker_assignments`` — validates every
     proposal against the matching invariants, then delete-then-inserts the
-    run's rows (idempotent under stage retry)."""
+    run's rows (idempotent under stage retry).
+
+    ``candidate_speaker_ids`` are the other speakers the caller will name next
+    (every decision's top candidate, for :func:`replace_run_match_candidates`).
+    They are locked together with the proposals' speakers, in one statement in
+    id order, before the run's assignments are touched: the lock order every
+    speaker writer uses (speaker rows first, child rows second), so a
+    concurrent merge or delete cannot deadlock with this run's re-match."""
     known_labels = set(
         session.execute(
             select(DiarizationTurn.label).where(DiarizationTurn.pipeline_run_id == run_id)
@@ -531,14 +541,23 @@ def replace_run_proposals(
     # proposal for a curated-away speaker is dropped, mirroring what the
     # curation itself would have purged.
     proposal_speaker_ids = {cp.speaker_id for cp in cosine}
-    if proposal_speaker_ids:
-        active_ids = set(
-            session.execute(
-                select(Speaker.id)
-                .where(Speaker.id.in_(proposal_speaker_ids), active_speaker_clause())
+    lock_ids = proposal_speaker_ids | set(candidate_speaker_ids)
+    locked: dict[uuid.UUID, bool] = {}
+    if lock_ids:
+        # FOR SHARE for all of them (KEY SHARE would do for the candidates, but
+        # one statement keeps the order total). The row values come back as
+        # locked, so the active test sees any archive or merge that won.
+        locked = {
+            row.id: bool(row.active)
+            for row in session.execute(
+                select(Speaker.id, active_speaker_clause().label("active"))
+                .where(Speaker.id.in_(lock_ids))
+                .order_by(Speaker.id)
                 .with_for_update(read=True)
-            ).scalars()
-        )
+            )
+        }
+    if proposal_speaker_ids:
+        active_ids = {sid for sid in proposal_speaker_ids if locked.get(sid, False)}
         stale = tuple(cp for cp in cosine if cp.speaker_id not in active_ids)
         if stale:
             for cp in stale:
@@ -580,6 +599,11 @@ def replace_run_proposals(
         )
 
 
+def top_candidate_ids(decisions: tuple[LabelDecision, ...]) -> set[uuid.UUID]:
+    """Every speaker the decisions name as top candidate (accepted or not)."""
+    return {d.top_speaker_id for d in decisions if d.top_speaker_id is not None}
+
+
 def replace_run_match_candidates(
     session: Session, run_id: uuid.UUID, decisions: tuple[LabelDecision, ...]
 ) -> None:
@@ -590,11 +614,30 @@ def replace_run_match_candidates(
     attribution, so nothing here re-validates the matcher's decisions. The DB
     CHECK constraints mirror the matcher's own numeric guarantees (clamped
     cosine, bounded vote-agreement), so a violation would be a bug, not data.
+
+    The decisions name speakers from an earlier roster snapshot. Their rows
+    are locked ``FOR KEY SHARE`` first (:func:`lock_existing_speakers`), and a
+    label whose top candidate was deleted since is left out rather than
+    failing the stage on the foreign key (#901).
     """
+    # Already held FOR SHARE when the caller passed these to
+    # replace_run_proposals; re-locking is a no-op then, and the lock a
+    # caller that did not still needs.
+    existing = lock_existing_speakers(session, top_candidate_ids(decisions))
     session.execute(
         delete(MatchCandidate).where(MatchCandidate.pipeline_run_id == run_id)
     )
     for decision in decisions:
+        if decision.top_speaker_id is not None and decision.top_speaker_id not in existing:
+            # Accepted gap (review D2): the label keeps no row until its next re-match.
+            logger.warning(
+                "run %s label %s: not recording the match candidate, speaker %s"
+                " was deleted",
+                run_id,
+                decision.diarization_label,
+                decision.top_speaker_id,
+            )
+            continue
         session.add(
             MatchCandidate(
                 pipeline_run_id=run_id,

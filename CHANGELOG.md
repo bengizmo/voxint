@@ -7,6 +7,19 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 ## [Unreleased]
 
 ### Added
+- **Delete a speaker that no recording uses** (#901). A speaker's "..." menu
+  now has **Delete speaker**, for an active or an archived speaker. It is
+  offered only when nothing keeps the speaker: no ruling names it on any
+  recording (one in the trash counts until you empty the trash), Voxint's
+  voice matching on no recording points at it, it has never been renamed, it
+  has no web research findings, no research job is running, and it is not
+  part of a merge. Otherwise the item is disabled and says why. The confirm
+  lists what goes with it: its voice samples, profile details, notes and past
+  research attempts. A speaker left behind after its recordings were emptied
+  from the trash can now be deleted. Matching and auto-enrollment now skip a
+  speaker deleted while they run instead of failing, and a profile edit or
+  research start for one answers "not found".
+
 - **Clear my ruling** (#901). Once a ruling's undo had run out, nothing put a
   voice back the way Voxint had it: a settled card's **Change** offered only
   Reassign, Not a person and Can't tell. It now also offers **Clear my
@@ -51,6 +64,10 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   read-only transcript does. It opened at the first line before.
 
 ### Fixed
+- The Former speakers list put a long dash between a speaker's name and
+  "archived". It now reads "Audit Person (archived)", and a merged speaker
+  "(merged into ...)" (#901).
+
 - **Small fixes from the review-console audit** (#901).
   - Opening the upload panel, from Home's button or the Add media menu, puts
     keyboard focus on "Choose files". When an upload ends, focus moves to its
