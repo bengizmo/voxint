@@ -93,6 +93,27 @@ def test_is_unused_voice(row: OverviewRow, unused: bool) -> None:
     assert is_unused_voice(row) is unused
 
 
+@pytest.mark.parametrize(
+    ("name", "unnamed", "verified", "unused"),
+    [
+        ("Voice 2", False, False, True),  # a person's "Voice N", heard only in the trash
+        ("Voice 2", True, False, True),
+        ("Voice 2", False, True, False),  # confirmed: never hidden
+        ("Dana Lopez", False, False, False),
+    ],
+)
+def test_a_voice_heard_only_in_the_trash(
+    name: str, unnamed: bool, verified: bool, unused: bool
+) -> None:
+    """#903: trashed recordings count nowhere (``files == 0``), so the rule
+    reads ``hidden_files`` to tell "heard only in the trash" from "never heard"."""
+    row = _row(name, unnamed=unnamed, verified=verified)
+    row = replace(row, aggregate=replace(row.aggregate, hidden_files=1))
+    assert is_unused_voice(row) is unused
+    never_heard = _row(name, unnamed=unnamed, verified=verified)
+    assert is_unused_voice(never_heard) is (unnamed and not verified and name == "Voice 2")
+
+
 def test_hide_unused_voices_keeps_order_and_counts() -> None:
     rows = (_row("Voice 1", files=2), _row("Voice 2"), _row("Dana Lopez"), _row("Voice 3"))
     overview = SpeakersOverview(

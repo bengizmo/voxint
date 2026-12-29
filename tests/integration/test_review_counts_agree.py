@@ -443,8 +443,9 @@ def test_sql_and_python_rules_pick_the_same_current_runs(
     # Speakers' review figures (the waiting sections and the strip) read
     # exactly the runs Home counts.
     assert review_set == sql_counted
-    # Verification and lifetime numbers keep every live recording's current
-    # run, trashed and benchmark ones included.
+    # canonical_runs keeps every live recording's current run, trashed and
+    # benchmark ones included: verification reads them all, and the shown
+    # numbers drop trashed ones themselves (#903).
     assert lifetime_set == sql_current
     assert {lib.trashed_run, lib.benchmark_run} <= lifetime_set
 
@@ -475,14 +476,14 @@ def test_speakers_sections_and_strip_agree_with_the_rule(
     assert "Jordan Rivera (Tutorial)" in named_section
     assert "Voice 1" in unnamed_section
     assert "Unnamed voices" not in html
-    # Shown on request, its lifetime numbers still count the trashed
-    # recording: trashing changes what needs review, not the history.
+    # Shown on request, its numbers leave the trashed recording out, as every
+    # list does (#903); it is still filed as a saved voice waiting for a name.
     with session_factory() as session:
         assert lib.trash_only_voice is not None
         stale = session.get_one(Speaker, lib.trash_only_voice)
         assert stale.display_name == "Voice 7"
     card = unnamed_section[unnamed_section.index("Voice 7") :]
-    assert "1 file" in card[:600]
+    assert "0 files" in card[:600]
     # The strip never names it.
     assert "Voice 7" not in html[: html.index('id="unnamed-voices"')]
     # Nobody has a human ruling, so nobody is "verified by you".
@@ -529,9 +530,9 @@ def test_home_feed_never_calls_a_new_speaker_row_verified(
 def test_trashing_a_confirmed_speakers_only_recording_keeps_them_verified(
     session_factory: sessionmaker[Session], client: TestClient, settings: Settings
 ) -> None:
-    """Delta review: the library filter is for review counts only. A person
-    confirmed on one recording stays verified, a Known speaker, with their
-    lifetime numbers, after that recording goes to the trash."""
+    """Delta review: a person confirmed on one recording stays verified, a
+    Known speaker, after that recording goes to the trash. Their numbers leave
+    the trashed recording out (#903) and come back when it is restored."""
     with session_factory() as session:
         dana = Speaker(display_name="Dana Lopez")
         session.add(dana)
@@ -567,10 +568,8 @@ def test_trashing_a_confirmed_speakers_only_recording_keeps_them_verified(
 
     after = overview_row()
     assert after.aggregate.verified
-    assert (after.aggregate.files, after.aggregate.seconds) == (
-        before.aggregate.files,
-        before.aggregate.seconds,
-    )
+    assert (after.aggregate.files, after.aggregate.seconds) == (0, 0.0)
+    assert after.aggregate.hidden_files == 1
     assert after.aggregate.review_files == 0
     assert not is_unused_voice(after)
     page = client.get("/speakers").text
@@ -579,3 +578,12 @@ def test_trashing_a_confirmed_speakers_only_recording_keeps_them_verified(
     # Nothing on Home asks to review the trashed recording.
     recordings, voices, _failed = _attention_counts(client.get("/").text)
     assert (recordings, voices) == (0, 0)
+
+    with session_factory() as session:
+        session.get_one(MediaItem, media).trashed_at = None
+        session.commit()
+    restored = overview_row()
+    assert (restored.aggregate.files, restored.aggregate.seconds) == (
+        before.aggregate.files,
+        before.aggregate.seconds,
+    )

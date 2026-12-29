@@ -975,13 +975,9 @@ def _profile_context(
         "gates": gates,
         "enrollments": enrollment_count(session, speaker.id),
         "runs_by_id": runs_by_id,
-        # HEARD IN leaves out a recording in the trash (purged media is never
-        # an appearance); the lifetime numbers above keep it (#901).
-        "heard_in": [
-            a
-            for a in aggregate.appearances
-            if a.run_id not in runs_by_id or runs_by_id[a.run_id].media_item.trashed_at is None
-        ],
+        # HEARD IN, like every number above, leaves out a recording in the
+        # trash; purged media is never an appearance (#901, #903).
+        "heard_in": list(aggregate.appearances),
         "insights": insights,
         "insights_eligible": insights_eligible,
         "research": _research_state(session, settings, speaker, include_aliases=True),
