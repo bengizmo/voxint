@@ -1843,11 +1843,25 @@ operations system that survives crashes at any filesystem boundary:
   to its original location. Refuses if the destination is occupied (an honest
   "destination occupied" error, never an overwrite).
 - **Empty trash** (`POST /media/empty-trash`): permanently deletes every trashed
-  file and all its derived artifacts (preprocessed WAV, chunks, peaks, clips).
-  The button asks for confirmation before it submits.
+  recording: its file and derived audio (preprocessed WAV, chunks, peaks, clips),
+  then everything of it in the database (runs, transcripts, rulings, quotes,
+  assets, translations, clean-ups, search indexes and the voice samples taken
+  from it). The button asks for confirmation before it submits.
   Builds a durable per-file manifest first, deletes children one at a time with
-  per-child commits, then removes artifact DB rows and sets `purged_at`. A partial
-  purge is recoverable (the reconciler retries failed children on the next sweep).
+  per-child commits, then deletes the database rows and sets `purged_at` in one
+  transaction. A partial purge is recoverable (the reconciler retries failed
+  children on the next sweep). A recording still in use (a run processing, an
+  editor open on it, or a clean-up, translation, summary or research job
+  running) is skipped and stays in the trash. One that becomes busy after its
+  files are deleted is reported as "not finished yet" and the reconciler
+  deletes the rest once it is free.
+  Named speakers, their samples from other recordings, accepted profile values
+  and name history stay; an unnamed "Voice N" only this recording used is
+  archived. ADR 0007's amendment lists every table. Backups keep their copies.
+- **Finish older purges** (`voxint media finish-purges`): recordings emptied
+  from the trash before this rule kept their transcripts hidden in the
+  database. This command deletes them the same way, after a prompt (`--yes`
+  skips it). Run `voxint backup` first if you may want them back.
 
 Each operation is recorded in the `media_operations` journal. The route plans the
 operation (committing the journal row), then executes it inline. If execution is
@@ -1870,9 +1884,10 @@ trash view) or was permanently deleted. Every route addressed by a run id
 `/api/v1/runs/{id}`) answers 404 for a trashed recording and 410 for a purged
 one, with no content, and refuses writes (Restart, Retry, generate, save) with
 409. Cancelling an open job (still listed on the Runs jobs panel) and
-releasing an editor claim still work. Emptying the trash deletes the audio files but keeps the runs, transcripts
-and rulings in the database, hidden; restoring a trashed item brings everything
-back. A speaker's lifetime numbers still count a trashed recording.
+releasing an editor claim still work. Emptying the trash deletes the recording
+from the database too, so its run pages then answer 404; restoring a trashed
+item brings everything back. A speaker's lifetime numbers still count a trashed
+recording.
 
 Beyond these, the console stays **append-only** for evidence: archive hides but
 never deletes rows, media-delete only removes re-derivable audio files (never the

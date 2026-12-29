@@ -2,6 +2,10 @@
 
 > **Status:** Accepted (Console 2.0 P2c, issue #155). Migration 0044, the
 > executor, the reconciler, and the library UI land in the same slice.
+> **Amended** by issue #901 (migration 0076): purge now deletes every database
+> row of the recording, not only its audio. See "Amendment: purge deletes
+> everything" at the end; it supersedes the parts of sections 5, 7 and 8 that
+> say transcripts and run history are kept.
 
 ## Context
 
@@ -234,8 +238,8 @@ operations by state:
 | State | Action |
 |---|---|
 | `planned` | The manifest may or may not be built. If `media_operation_files` has no children for this operation, build the manifest and commit. Then attempt each `pending` child (unlink, mark `done`/`missing`/`failed`). |
-| `fs_applied` | All children are resolved (`done` or `missing`). Delete artifact rows, set `purged_at`, advance to `db_applied`. |
-| `db_applied` | Artifact rows deleted, `purged_at` set. Advance to `completed`. |
+| `fs_applied` | All children are resolved (`done` or `missing`). Delete every database row of the recording (see the amendment), set `purged_at`, advance to `db_applied`, all in one transaction. If the recording is still in use, nothing is deleted and the operation waits at `fs_applied` for the next sweep. |
+| `db_applied` | The recording's rows are deleted and `purged_at` is set. Advance to `completed`. |
 | `awaiting_retry` | Re-attempt `failed` children. If all children reach `done` or `missing`, advance to `fs_applied`. |
 
 A purge operation transitions from `planned` to `fs_applied` only when every
@@ -280,8 +284,8 @@ sequence:
    child is `failed`, the parent operation moves to `awaiting_retry` with
    `error_code = 'partial_purge'`, preserving the manifest for retry. The
    reconciler re-attempts failed children on the next pass.
-4. Delete the artifact database rows (`AudioArtifact`, `AudioChunk`, peaks
-   metadata) and set `media_items.purged_at`. Commit.
+4. Delete every database row of the recording (the amendment lists them) and
+   set `media_items.purged_at`. Commit.
 5. Advance the parent operation to `completed`.
 
 The existing `delete_run_derived_media` is not reused as-is because it deletes
@@ -435,3 +439,73 @@ Session-level advisory locks (finding 4 alternative) were considered and
 rejected (see "Rejected alternatives"). R4a (origin vanished + temp exists)
 was independently identified before the review arrived. R11 was reframed as a
 post-publication destination loss with temp recovery.
+
+## Amendment: purge deletes everything (issue #901, migration 0076)
+
+The fifth UX audit found a purged recording still searchable and editable,
+and the maintainer decided that emptying the trash deletes everything of a
+recording. Step 4 of the purge sequence now calls
+`voxint.media.purge_data.delete_recording_data` in the same transaction that
+sets `purged_at`.
+
+**What is deleted.** Every run of the recording and every row that hangs off
+a run: transcripts, word marks, review states, splits, annotations, saved
+quotes, rulings (including REVOKEs), speaker assignments, diarization turns,
+run assets, translations, clean-ups, search and voice indexes, every job,
+activity events and notification deliveries. Also the voice samples taken
+from the recording, the enrichment candidates that target it with their
+evidence and review decisions, a pending candidate about a speaker whose only
+evidence is this recording, evidence on other candidates that cites its
+transcript or source metadata, its source metadata, a suggested correction
+learned only from its lines, and the corpus, speaker and project summary
+caches that could quote it (the folder's project and every project holding a
+saved quote from it).
+
+**What stays.** Named speakers, and their samples from other recordings.
+Accepted speaker-profile values and the candidates they were accepted from,
+which belong to the speaker. Speaker name history. Accepted project correction
+rules. Voice samples with no recorded source, which cannot be attributed. An
+unnamed "Voice N" speaker that only this recording used is archived
+(`speakers.deleted_at`), not deleted, because its name history must stay.
+
+**Tombstone.** The `media_items` row stays, so a link to it answers 410 and
+the journal keeps its history. Its identifying columns are scrubbed:
+`source_path` becomes `voxint-purged:<id>` (so the same path can be added
+again as a new recording), and the hash, size, duration, source URL, pickup
+folder and recording date are cleared. The journal's file rows for the item
+are deleted and its operations lose their paths.
+
+**Append-only tables.** Eight tables reject DELETE with a trigger (the
+ruling ledger, run assets, translations, clean-ups, and the enrichment
+candidates, evidence, producer runs and profile review decisions). Migration
+0076 splits each guard so that a DELETE passes only for a row of the
+recording named in the transaction-local setting `voxint.purge_media_id`,
+and only while that item is trashed or purged. The sole-source speaker
+candidates are listed by id in a second setting, `voxint.purge_candidate_ids`,
+which counts only while the first one is in force. The setting ends with the
+transaction. It guards against application bugs; it is not an authorization
+boundary.
+
+**In use.** Purge refuses, before any file is touched and again inside the
+delete transaction, while a run of the recording is still processing, an
+editor claim on it is live, or a clean-up, translation, run-asset or speaker
+research job of it is running. Planning cancels its queued jobs, which every
+job claim refuses, so none can start once the files go. A running embedding
+or synthdetect job does not block: those lanes have no outside effect, are
+fenced by their terminal compare-and-set, and are deleted like queued ones.
+If the recording is in use at the database step anyway (or the step fails),
+the transaction rolls back whole and the operation moves to `awaiting_retry`
+with `error_code` `purge_blocked` (or `purge_db_error`) and the usual backoff;
+the reconciler finishes it later. The console reports such an item as "not
+finished yet" rather than done.
+
+**Run pages.** With the runs gone, a run page or run-addressed route of a
+purged recording answers 404 like any unknown run. The media-level 410
+contract in section 7 still holds for the tombstone.
+
+**Recordings purged before this rule.** `voxint media finish-purges` applies
+the same deletion to them, one transaction per recording, after warning that
+existing backups keep copies.
+
+**Backups.** Purge does not touch backups. Restoring a backup made before a
+purge brings the recording back.
