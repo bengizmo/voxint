@@ -471,6 +471,14 @@ def _persist_evidence(
         "roster_size": match_result.roster_size if match_result else None,
     }
     stmt = pg_insert(AutoEnrollEvidence).values(**values)
+    # A later pass that finds the label already ruled keeps the earlier
+    # linked/created outcome: voiceprint validity reads it to tell a link
+    # (which waits for a confirm) from the creation of a new voice.
+    keep_outcome = (
+        AutoEnrollEvidence.decision.not_in((AE_DECISION_LINKED, AE_DECISION_CREATED))
+        if reason == AE_REASON_EXISTING_DECISION
+        else None
+    )
     stmt = stmt.on_conflict_do_update(
         constraint="auto_enroll_evidence_label_key",
         set_={
@@ -478,6 +486,7 @@ def _persist_evidence(
             for key in values
             if key not in ("id", "pipeline_run_id", "diarization_label")
         },
+        where=keep_outcome,
     )
     session.execute(stmt)
 
@@ -623,6 +632,19 @@ def auto_enroll_run(
 
     created = 0
     matched = 0
+    # One roster read per embedding space for the pass, refreshed for the one
+    # speaker each write touches: validity is judged against the ledger, so a
+    # full re-read per label costs a whole-roster check while the pass holds
+    # the auto-enroll lock. Dropped on any failure, as its savepoint rolled back.
+    rosters: dict[str, dict[uuid.UUID, np.ndarray]] = {}
+
+    def _refresh(space: str, speaker_id: uuid.UUID) -> None:
+        fresh = roster_centroids(session, space, gates, {speaker_id})
+        roster = rosters.setdefault(space, {})
+        if speaker_id in fresh:
+            roster[speaker_id] = fresh[speaker_id]
+        else:
+            roster.pop(speaker_id, None)
 
     for label in candidate_labels:
         space, centroid, entries = centroids_by_label[label]
@@ -646,8 +668,20 @@ def auto_enroll_run(
                     )
                     continue
 
-                roster = roster_centroids(session, space)
-                match_result = _cosine_match(centroid, roster, entries, gates)
+                if space not in rosters:
+                    rosters[space] = roster_centroids(session, space, gates)
+                match_result = _cosine_match(centroid, rosters[space], entries, gates)
+                # The cached roster may predate a correction another session
+                # committed during this pass: re-read each winner's samples and
+                # match again, until the winner is one already re-read.
+                refreshed: set[uuid.UUID] = set()
+                while (
+                    match_result.matched_speaker_id is not None
+                    and match_result.matched_speaker_id not in refreshed
+                ):
+                    refreshed.add(match_result.matched_speaker_id)
+                    _refresh(space, match_result.matched_speaker_id)
+                    match_result = _cosine_match(centroid, rosters[space], entries, gates)
                 match_speaker_id = match_result.matched_speaker_id
 
                 if match_speaker_id is not None:
@@ -696,6 +730,7 @@ def auto_enroll_run(
                         eligible_turns,
                         eligible_seconds,
                     )
+                    _refresh(space, match_speaker_id)
                     matched += 1
                     logger.debug(
                         "auto-enroll run %s label %s: matched existing speaker %s",
@@ -766,6 +801,7 @@ def auto_enroll_run(
                         eligible_turns,
                         eligible_seconds,
                     )
+                    _refresh(space, speaker.id)
                     created += 1
                     logger.debug(
                         "auto-enroll run %s label %s: created speaker %s (%s)",
@@ -775,6 +811,7 @@ def auto_enroll_run(
                         speaker.display_name,
                     )
         except Exception:
+            rosters.clear()
             logger.exception(
                 "auto-enroll run %s label %s: failed, continuing",
                 run_id,

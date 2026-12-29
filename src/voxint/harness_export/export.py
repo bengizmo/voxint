@@ -29,17 +29,18 @@ from voxint.db.models import (
     DiarizationTurn,
     MatchCandidate,
     Speaker,
-    SpeakerEmbedding,
 )
 from voxint.speakers.matching import (
     MatchingGates,
     _unit,
+    centroids_from_samples,
+    counting_roster_samples,
     eligible_label_vectors,
     gates_from_settings,
     label_centroid,
     roster_centroids,
 )
-from voxint.speakers.roster import active_speaker_clause, canonicalize, merge_map
+from voxint.speakers.roster import canonicalize, merge_map
 
 # Ground-truth sentinels the name-accuracy scorer understands (docs/harness.md):
 # ``__ABSTAIN__`` = no name should be assigned; ``__NEITHER_DETERMINABLE__`` =
@@ -342,23 +343,16 @@ def agreement_enrollment(
     provenance means we cannot attest the voiceprint did not see the item being
     scored, so we fail the attestation (the CLI then abstains on every use).
     """
-    centroids = roster_centroids(session, embedding_space)
-    rows = session.execute(
-        select(
-            SpeakerEmbedding.speaker_id,
-            SpeakerEmbedding.embedding,
-            SpeakerEmbedding.source_pipeline_run_id,
-        )
-        .join(Speaker, Speaker.id == SpeakerEmbedding.speaker_id)
-        .where(SpeakerEmbedding.embedding_space == embedding_space, active_speaker_clause())
-    ).all()
-
-    # Per speaker, the provenance of the rows that actually built the centroid.
+    # One read: the centroids and their provenance come from the same counted
+    # samples, so a correction committed mid-export can't split them.
+    samples = counting_roster_samples(session, embedding_space)
+    centroids = centroids_from_samples(samples)
+    # Per speaker, the provenance of the samples that actually built the centroid.
     contributed: dict[uuid.UUID, list[uuid.UUID | None]] = {}
-    for speaker_id, embedding, source_run_id in rows:
-        if _unit(np.asarray(embedding, dtype=np.float64)) is None:
+    for sample in samples:
+        if _unit(sample.embedding) is None:
             continue  # zero vector — excluded from the centroid, so not counted
-        contributed.setdefault(speaker_id, []).append(source_run_id)
+        contributed.setdefault(sample.speaker_id, []).append(sample.source_pipeline_run_id)
 
     if roster_speaker_ids is not None:
         wanted = list(roster_speaker_ids)

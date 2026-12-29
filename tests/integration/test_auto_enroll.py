@@ -1557,10 +1557,10 @@ def test_restart_waits_for_auto_enroll_holding_the_run_lock(
     locked = threading.Event()
     release = threading.Event()
 
-    def _roster_and_wait(session: Session, space: str) -> dict:  # type: ignore[type-arg]
+    def _roster_and_wait(session: Session, space: str, *args: object) -> dict:  # type: ignore[type-arg]
         locked.set()
         assert release.wait(30)
-        return _real_roster(session, space)
+        return _real_roster(session, space, *args)  # type: ignore[arg-type]
 
     monkeypatch.setattr(_ae, "roster_centroids", _roster_and_wait)
     box: dict[str, object] = {}

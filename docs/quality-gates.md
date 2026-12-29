@@ -112,7 +112,16 @@ unknown voices; that is the adjudication UI's job (P5).
 Auto-enrollment (see [operations.md](operations.md#auto-enrollment)) uses the
 **proposal-tier** thresholds when deciding whether a label matches an existing
 roster speaker. A label that meets proposal but not grounding is linked to the
-matched speaker (growing its centroid), not skipped.
+matched speaker, not skipped. The link grows that speaker's centroid only if
+its stored figures (`auto_enroll_evidence`) meet the grounded tier, or once a
+person confirms it.
+
+A stored sample counts toward a roster centroid only while the effective
+ruling of its source label still names that speaker and its recording is not in
+the trash (`speakers/exemplar_validity.py`). Reassigning, excluding or clearing
+the label, or undoing the ruling that made it, takes the sample out of
+matching; undoing the correction puts it back. One recording label counts once
+per speaker.
 
 > Separately, every run records an observational `match_candidates` row per
 > label (issue #113): what the matcher decided (accepted / rejected /

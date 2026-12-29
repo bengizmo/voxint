@@ -107,10 +107,21 @@ def _archive_if_orphaned(
 ) -> bool:
     if speaker_id is None:
         return False
+    # A sample tied to a recording label counts only while a live ruling names
+    # this speaker (voxint.speakers.exemplar_validity), so with no live
+    # decision only a sample outside the ledger (a seed, a label-less row)
+    # still gives the speaker a voiceprint. A learned sample left behind by an
+    # undone assign must not keep an otherwise empty speaker on the roster.
     embedding_count = session.execute(
         select(func.count())
         .select_from(SpeakerEmbedding)
-        .where(SpeakerEmbedding.speaker_id == speaker_id)
+        .where(
+            SpeakerEmbedding.speaker_id == speaker_id,
+            or_(
+                SpeakerEmbedding.source_pipeline_run_id.is_(None),
+                SpeakerEmbedding.source_diarization_label.is_(None),
+            ),
+        )
     ).scalar_one()
     if embedding_count or _has_live_decisions(session, speaker_id):
         return False

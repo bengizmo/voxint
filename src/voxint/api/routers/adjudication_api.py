@@ -68,7 +68,11 @@ from voxint.adjudication.clear_ruling import (
     clear_ruling_shape,
     clear_views,
 )
-from voxint.adjudication.enrollment import EnrollmentError, enroll_new_speaker
+from voxint.adjudication.enrollment import (
+    EnrollmentError,
+    enroll_new_speaker,
+    remember_label_sample,
+)
 from voxint.adjudication.learned_corrections import observe_segment_edit
 from voxint.adjudication.ledger import (
     ConflictingReplayError,
@@ -776,6 +780,15 @@ def decide(
     except ConflictingReplayError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     settings: Settings = request.app.state.settings
+    if not is_replay and decision is Decision.ASSIGN and speaker_id is not None:
+        # A person ruled this voice theirs: it now teaches their voiceprint.
+        remember_label_sample(
+            session,
+            run_id=run_id,
+            diarization_label=label,
+            speaker_id=speaker_id,
+            gates=gates_from_settings(settings),
+        )
     if (
         settings.console_activity_enabled
         and not is_replay

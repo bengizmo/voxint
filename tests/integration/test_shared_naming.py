@@ -982,3 +982,27 @@ def test_speakers_page_refused_undo(
     )
     assert refused.status_code == 409
     assert "Sam Lee was renamed again since" in refused.text
+
+
+def test_naming_a_voice_as_an_existing_person_teaches_their_voiceprint(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Speaker-matching plan slice 2: the placeholder's sample of this label is
+    copied to the person, tied to no decision, so the next recording of the
+    voice matches them."""
+    with session_factory() as s:
+        run, placeholder, _others = placeholder_in(s, linked_runs=0)
+        sam = Speaker(display_name="Sam")
+        s.add(sam)
+        s.commit()
+        outcome = name(s, run, "Sam", existing="assign")
+        s.commit()
+        assert outcome.plan.action == "assign"
+        (learned,) = s.scalars(
+            select(SpeakerEmbedding).where(SpeakerEmbedding.speaker_id == sam.id)
+        ).all()
+        assert learned.source_pipeline_run_id == run
+        assert learned.source_diarization_label == "SPEAKER_00"
+        assert learned.source_adjudication_decision_id is None
+        assert list(learned.embedding) == unit(0)
+        assert placeholder != sam.id

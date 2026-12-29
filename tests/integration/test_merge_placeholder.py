@@ -1030,4 +1030,9 @@ def test_console_merge_into_the_placeholder_keeps_it_unnamed(
         assert {st.speaker_id for st in label_states(s, run)} == {voice_id}
         assert s.scalar(select(func.count()).select_from(Speaker)) == speakers_before
         assert s.scalar(select(func.count()).select_from(SpeakerNameEvent)) == 0
-        assert len(embeddings(s, voice_id)) == 1
+        # Its own voiceprint, plus SPEAKER_01's sample: the merged voice now
+        # teaches the target (speaker-matching plan, slice 2), tied to no decision.
+        own, learned = embeddings(s, voice_id)
+        assert own.source_diarization_label == "SPEAKER_00"
+        assert learned.source_diarization_label == "SPEAKER_01"
+        assert learned.source_adjudication_decision_id is None

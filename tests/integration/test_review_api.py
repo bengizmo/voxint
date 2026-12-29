@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tests.integration.conftest import seed_onboarded
@@ -563,9 +563,15 @@ def test_assign_to_existing_speaker(
     assert s1["candidateSpeakerName"] is None
     assert "matchSimilarity" in s1
     assert "matchVoteAgreement" in s1
-    # Assign-to-existing must NOT create an enrollment centroid.
+    # Assign-to-existing teaches the person's voiceprint (speaker-matching
+    # plan, slice 2) with a sample of S1, tied to no decision: it is not an
+    # enrollment, so undo and clear still treat the ruling as a plain assign.
     with session_factory() as session:
-        assert session.execute(select(SpeakerEmbedding)).scalars().all() == []
+        (sample,) = session.execute(select(SpeakerEmbedding)).scalars().all()
+        assert sample.speaker_id == known_id
+        assert sample.source_pipeline_run_id == run_id
+        assert sample.source_diarization_label == "S1"
+        assert sample.source_adjudication_decision_id is None
 
 
 def test_media_range_serving(
@@ -1196,3 +1202,54 @@ def test_two_runs_same_project_share_suggestion(
             learned_correction_id=lc.id
         ).count()
         assert ev_count == 2
+
+
+def test_assign_replay_and_flip_flop_keep_one_sample_per_person(
+    client: TestClient, session_factory: sessionmaker[Session], media_root: Path
+) -> None:
+    """Speaker-matching plan slice 2 through the route: a replayed nonce writes
+    nothing more, and assigning S1 to Other and back to Known leaves one sample
+    each, of which only Known's counts toward matching."""
+    from voxint.speakers.matching import counting_roster_samples
+
+    with session_factory() as session:
+        run_id = seed_run(session, media_root)
+        known_id = session.execute(select(Speaker)).scalars().one().id
+        other = Speaker(display_name="Other Voice")
+        session.add(other)
+        session.commit()
+        other_id = other.id
+
+    token = claim_token(client, run_id)
+
+    def assign(speaker_id: uuid.UUID, nonce: str) -> None:
+        response = client.post(
+            f"/review/{run_id}/labels/S1/decision",
+            data={
+                "token": token,
+                "nonce": nonce,
+                "action": "assign",
+                "speaker_id": str(speaker_id),
+            },
+            headers={"HX-Request": "true"},
+        )
+        assert response.status_code == 200, response.text
+
+    first = uuid.uuid4().hex
+    assign(known_id, first)
+    with session_factory() as session:
+        # Delete the learned sample: a replay must not write it again, so the
+        # replay guard (not the per-person dedup) is what is tested here.
+        session.execute(delete(SpeakerEmbedding))
+        session.commit()
+    assign(known_id, first)  # replay
+    with session_factory() as session:
+        assert session.execute(select(SpeakerEmbedding)).scalars().all() == []
+    assign(other_id, uuid.uuid4().hex)
+    assign(known_id, uuid.uuid4().hex)
+    with session_factory() as session:
+        rows = session.execute(select(SpeakerEmbedding)).scalars().all()
+        assert sorted(str(r.speaker_id) for r in rows) == sorted([str(known_id), str(other_id)])
+        space = rows[0].embedding_space
+        counted = {s.speaker_id for s in counting_roster_samples(session, space)}
+        assert counted == {known_id}
