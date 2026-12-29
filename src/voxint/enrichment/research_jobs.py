@@ -33,7 +33,13 @@ from voxint.app_settings import (
 )
 from voxint.clients.llm import HttpLLMClient
 from voxint.config import DEFAULT_LLM_TIMEOUT_SECONDS, Settings
-from voxint.db.models import POST_SEGMENT, AppSettings, ResearchJob, ResearchJobStatus
+from voxint.db.models import (
+    POST_SEGMENT,
+    AppSettings,
+    ResearchJob,
+    ResearchJobStatus,
+    Speaker,
+)
 from voxint.enrichment.producers.web_researcher import (
     WebResearcherError,
     build_seed,
@@ -60,6 +66,10 @@ MAX_ERROR_CHARS = 500
 
 class ResearchJobError(Exception):
     """A job cannot be created or started — gates off, bad target, unknown id."""
+
+
+class ResearchSpeakerGoneError(ResearchJobError):
+    """The speaker was deleted (#901) before the job could be created."""
 
 
 def research_gates_open(settings: Settings, row: AppSettings | None) -> bool:
@@ -130,6 +140,17 @@ def create_job(
             " VOXINT_WEB_RESEARCH, and LLM enablement (env LLM_ENABLED or the in-UI"
             " toggle)"
         )
+    # FOR SHARE on the speaker, re-read under it: a concurrent archive, merge
+    # or delete (FOR UPDATE) either lands first and is seen here, or waits for
+    # this job, which then blocks the delete (#901).
+    locked = session.execute(
+        select(Speaker.id).where(Speaker.id == speaker_id).with_for_update(read=True)
+    ).scalar_one_or_none()
+    if locked is None:
+        raise ResearchSpeakerGoneError(f"speaker {speaker_id} not found")
+    session.execute(
+        select(Speaker).where(Speaker.id == speaker_id).execution_options(populate_existing=True)
+    )
     try:
         speaker = load_research_speaker(session, speaker_id)
     except WebResearcherError as exc:

@@ -1564,6 +1564,14 @@
     true
   ],
   [
+    "/speakers/{speaker_id}/delete",
+    [
+      "POST"
+    ],
+    "onboarding",
+    true
+  ],
+  [
     "/speakers/{speaker_id}/embeddings/{embedding_id}/delete",
     [
       "POST"

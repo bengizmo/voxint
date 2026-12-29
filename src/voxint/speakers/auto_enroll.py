@@ -21,6 +21,7 @@ from sqlalchemy import (
     ColumnExpressionArgument,
     String,
     cast,
+    delete,
     func,
     literal,
     or_,
@@ -55,7 +56,7 @@ from voxint.speakers.matching import (
     label_centroid,
     roster_centroids,
 )
-from voxint.speakers.roster import is_active
+from voxint.speakers.roster import is_active, lock_existing_speakers
 
 logger = logging.getLogger(__name__)
 
@@ -431,7 +432,29 @@ def _persist_evidence(
     eligible_turns: int,
     eligible_seconds: float,
 ) -> None:
-    """Upsert one auto_enroll_evidence row (per-label, not run-wide)."""
+    """Upsert one auto_enroll_evidence row (per-label, not run-wide).
+
+    The top candidate comes from an earlier roster snapshot: its row is locked
+    ``FOR KEY SHARE`` first, and if it was deleted since (#901) the label's
+    evidence is left out (any older row for the label is removed) rather than
+    failing on the foreign key.
+    """
+    top = match_result.top_speaker_id if match_result else None
+    if top is not None and not lock_existing_speakers(session, {top}):
+        # Accepted gap (review D2): no evidence for the label until its next run.
+        logger.warning(
+            "run %s label %s: not recording auto-enroll evidence, speaker %s was deleted",
+            run_id,
+            label,
+            top,
+        )
+        session.execute(
+            delete(AutoEnrollEvidence).where(
+                AutoEnrollEvidence.pipeline_run_id == run_id,
+                AutoEnrollEvidence.diarization_label == label,
+            )
+        )
+        return
     values: dict[str, Any] = {
         "id": uuid.uuid4(),
         "pipeline_run_id": run_id,

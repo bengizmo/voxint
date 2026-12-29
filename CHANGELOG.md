@@ -6,6 +6,20 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Added
+- **Delete a speaker that no recording uses** (#901). A speaker's "..." menu
+  now has **Delete speaker**, for an active or an archived speaker. It is
+  offered only when nothing keeps the speaker: no ruling names it on any
+  recording (one in the trash counts until you empty the trash), Voxint's
+  voice matching on no recording points at it, it has never been renamed, it
+  has no web research findings, no research job is running, and it is not
+  part of a merge. Otherwise the item is disabled and says why. The confirm
+  lists what goes with it: its voice samples, profile details, notes and past
+  research attempts. A speaker left behind after its recordings were emptied
+  from the trash can now be deleted. Matching and auto-enrollment now skip a
+  speaker deleted while they run instead of failing, and a profile edit or
+  research start for one answers "not found".
+
 ### Changed
 - **Emptying the trash now deletes everything of a recording** (#901). Before,
   it deleted the audio and kept the transcripts hidden in the database. Now it
@@ -35,6 +49,9 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   read-only transcript does. It opened at the first line before.
 
 ### Fixed
+- The Former speakers list put a long dash between a speaker's name and
+  "archived". It now reads "Audit Person (archived)", and a merged speaker
+  "(merged into ...)" (#901).
 - **Web research no longer uses a recording you took back or deleted**
   (#901). When you undo naming a voice, or later change it to someone else or
   to Not a person, that voice's heard names stop being used as starting points

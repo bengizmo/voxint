@@ -361,6 +361,34 @@ def roster_overview(session: Session) -> RosterOverview:
     return RosterOverview(active=tuple(active), inactive=tuple(inactive))
 
 
+def lock_existing_speakers(
+    session: Session, speaker_ids: set[uuid.UUID] | frozenset[uuid.UUID]
+) -> set[uuid.UUID]:
+    """``FOR KEY SHARE`` on each speaker row a writer is about to reference,
+    in id order; returns the ids that still exist.
+
+    For writers that record a speaker id from an earlier roster snapshot
+    (match diagnostics, auto-enroll evidence). The lock waits for a concurrent
+    ``speakers.deletion.delete_speaker`` (which holds the row ``FOR UPDATE``),
+    and a speaker it deleted comes back missing, so the caller skips it
+    instead of failing on the foreign key. Take it before touching any child
+    row (speaker locks first, child rows second, as the delete and the merge
+    do); the matcher's stage does so in ``matching.replace_run_proposals``,
+    and this call is then a no-op re-lock. Id order keeps two such writers
+    from deadlocking with each other.
+    """
+    if not speaker_ids:
+        return set()
+    return set(
+        session.execute(
+            select(Speaker.id)
+            .where(Speaker.id.in_(speaker_ids))
+            .order_by(Speaker.id)
+            .with_for_update(key_share=True)
+        ).scalars()
+    )
+
+
 def _require_speaker(
     session: Session, speaker_id: uuid.UUID, *, for_update: bool = False
 ) -> Speaker:
