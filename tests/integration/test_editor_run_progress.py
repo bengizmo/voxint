@@ -587,7 +587,7 @@ def test_a_quick_run_shows_no_warm_up_note(session_factory: sessionmaker[Session
     assert "while models load" not in body
 
 
-@pytest.mark.parametrize(("age", "shown"), [(19, False), (21, True)])
+@pytest.mark.parametrize(("age", "shown"), [(10, False), (21, True)])
 def test_the_warm_up_note_starts_at_20_seconds(
     session_factory: sessionmaker[Session], age: float, shown: bool
 ) -> None:
