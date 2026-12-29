@@ -289,10 +289,11 @@ it("marks verified lines, and only those, as verified", () => {
 });
 
 // #833: a piece names the voice it follows in plain words, never "inherit".
+// Under a whole-line ruling it follows that ruling (#901).
 it("names a piece's speaker in plain words", () => {
   render(<TranscriptPlayer
     runId="run" mediaUrl="/audio"
-    segments={[{ ...splitPart, lineSpeaker: "Priya" }]}
+    segments={[{ ...splitPart, lineSpeaker: "Priya", segmentSpeakerId: "priya" }]}
     capability={{ seekEnabled: true, reasons: [], mediaDuration: 1 }}
     lowConfidenceThreshold={0.5}
     reassignSpeakers={[{ id: "alice", displayName: "Alice" }]}
@@ -307,9 +308,55 @@ it("names a piece's speaker in plain words", () => {
   expect(screen.queryByText(/inherit/i)).toBeNull();
 });
 
+// #901: with no ruling on the piece or its line, the piece follows who spoke
+// each of its words, and the picker says so rather than naming the line's voice.
+it("says an unruled piece follows who spoke its words", () => {
+  render(<TranscriptPlayer
+    runId="run" mediaUrl="/audio"
+    segments={[{
+      ...splitPart, lineSpeaker: "Voice 3",
+      exportTurns: [{ speaker: "Audit Person", text: "First", start: 0 }],
+    }]}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 1 }}
+    lowConfidenceThreshold={0.5}
+    reassignSpeakers={[{ id: "alice", displayName: "Alice" }]}
+    onReassign={() => {}}
+  />);
+  const picker = screen.getByRole("button", { name: 'Speaker for "First part"' });
+  expect(picker.textContent).toContain("Automatic, from who spoke each word: Audit Person");
+  expect(picker.textContent).not.toContain("Voice 3");
+  fireEvent.click(picker);
+  expect(screen.getByRole("option", { name: "Automatic, from who spoke each word" })).toBeTruthy();
+  expect(screen.getByRole("note").textContent).toBe(
+    "Transcript downloads give this piece to Audit Person, who spoke its words.",
+  );
+});
+
+// #901 review: the picker names the voices the marks-aware note names.
+it("names the voices the editor's downloads give the piece", () => {
+  render(<TranscriptPlayer
+    runId="run" mediaUrl="/audio"
+    segments={[{
+      ...splitPart, lineSpeaker: "Voice 3",
+      exportTurns: [
+        { speaker: "Audit Person", text: "First", start: 0 },
+        { speaker: "Voice 2", text: "part", start: 0.5 },
+      ],
+    }]}
+    exportTurnsByLine={new Map([[0, [{ speaker: "Voice 2", text: "part", start: 0.5 }]]])}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 1 }}
+    lowConfidenceThreshold={0.5}
+    reassignSpeakers={[{ id: "alice", displayName: "Alice" }]}
+    onReassign={() => {}}
+  />);
+  const picker = screen.getByRole("button", { name: 'Speaker for "First part"' });
+  expect(picker.textContent).toContain("Automatic, from who spoke each word: Voice 2");
+  expect(picker.textContent).not.toContain("Audit Person");
+});
+
 it("falls back to the piece's speaker when the line's name is missing", () => {
   render(<TranscriptPlayer
-    runId="run" mediaUrl="/audio" segments={[splitPart]}
+    runId="run" mediaUrl="/audio" segments={[{ ...splitPart, segmentSpeakerId: "alice" }]}
     capability={{ seekEnabled: true, reasons: [], mediaDuration: 1 }}
     lowConfidenceThreshold={0.5}
     reassignSpeakers={[{ id: "alice", displayName: "Alice" }]}

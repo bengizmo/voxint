@@ -63,6 +63,9 @@ class VoicePart:
     speaker: str
     text: str
     words: tuple[TimedWord, ...]
+    # The part's canonical identity key (the turn projection's), so code that
+    # merges or drops parts compares voices, never display names (#901).
+    identity: tuple[str, ...] | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -135,6 +138,13 @@ class TranscriptLine:
     # every export gives each share to its own voice.
     words: tuple[TimedWord, ...] = ()
     voice_parts: tuple[VoicePart, ...] = ()
+    # Export-only identity keys (#901). ``identity`` is the voice the line has
+    # without the word-level projection (its ruling, else its label).
+    # ``voiced_by`` is set only on a split piece whose words all belong to one
+    # other voice: the piece then prints as an ordinary line under that voice,
+    # and this records that the downloads moved it there.
+    identity: tuple[str, ...] | None = field(default=None, compare=False)
+    voiced_by: tuple[str, ...] | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)

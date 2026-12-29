@@ -2559,7 +2559,7 @@ export function MediaEditor({
                     ))}
                   </ul>
                 )}
-                <ExportTurnsNote turns={markedExportTurns(current, marksSnapshot?.payload)} advice />
+                <ExportTurnsNote turns={markedExportTurns(current, marksSnapshot?.payload)} advice piece={isSplitPiece(current)} />
                 <textarea
                   ref={editRef}
                   value={editText}

@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { PiecePicker } from "./PiecePicker";
+import { PiecePicker, pieceDefault } from "./PiecePicker";
 import type { Segment } from "./TranscriptPlayer";
 
 afterEach(cleanup);
@@ -127,5 +127,34 @@ describe("PiecePicker while a name is being saved (delta L1)", () => {
     ).toBe(false));
     fireEvent.keyDown(box(), { key: "Escape" });
     expect(screen.queryByLabelText("Name Voice 2 to give it this piece")).toBeNull();
+  });
+});
+
+describe("pieceDefault (#901)", () => {
+  it("names the voices the marks-aware note names, not the unmarked ones", () => {
+    const unmarked = { ...piece, exportTurns: [
+      { speaker: "Audit Person", text: "Hey,", start: 0 },
+      { speaker: "Voice 2", text: "Pearl saw", start: 1 },
+    ] };
+    expect(pieceDefault(unmarked, [{ speaker: "Voice 2", text: "Pearl saw", start: 1 }]))
+      .toBe("Automatic, from who spoke each word: Voice 2");
+    // The marks left only the line's own voice: no note, so the line's voice.
+    expect(pieceDefault(unmarked, null)).toBe("Automatic, from who spoke each word: Alice");
+  });
+  it("names the whole-line ruling a piece follows", () => {
+    expect(pieceDefault({ ...piece, segmentSpeakerId: "alice" })).toBe("Same as the line: Alice");
+  });
+  it("says an unruled piece follows who spoke its words, naming its voices", () => {
+    expect(pieceDefault({ ...piece, lineSpeaker: "Voice 3", speaker: "Voice 3" }))
+      .toBe("Automatic, from who spoke each word: Voice 3");
+    expect(pieceDefault({ ...piece, exportTurns: [
+      { speaker: "Audit Person", text: "Hey,", start: 0 },
+      { speaker: "Voice 2", text: "Pearl saw", start: 1 },
+      { speaker: "Audit Person", text: "yes", start: 2 },
+    ] })).toBe("Automatic, from who spoke each word: Audit Person and Voice 2");
+    expect(pieceDefault({ ...piece, exportTurns: [
+      { speaker: "A", text: "a", start: 0 }, { speaker: "B", text: "b", start: 1 },
+      { speaker: "C", text: "c", start: 2 },
+    ] })).toBe("Automatic, from who spoke each word: A, B and C");
   });
 });

@@ -599,24 +599,41 @@ def test_a_middle_omit_keeps_the_line_times(session_factory: sessionmaker[Sessio
     assert marked["text"] != plain["text"]
 
 
-def test_a_split_piece_keeps_its_times_like_the_turns_export(
-    session_factory: sessionmaker[Session],
+@pytest.mark.parametrize("ruled", [False, True])
+def test_a_split_piece_times_like_the_turns_export(
+    session_factory: sessionmaker[Session], ruled: bool,
 ) -> None:
-    """A split piece is one coarse unit in every layout: its times stay the piece's."""
+    """A split piece is timed as the turns exports time it (#901): an unruled
+    piece is projected word by word, so omitting its first word moves its start
+    to the next kept word, as on a whole line; a ruled piece is one coarse unit
+    and keeps its own interval."""
+    from voxint.adjudication.ledger import record_decision
     from voxint.adjudication.splits import record_split
+    from voxint.db.models import Decision, Speaker
 
     with session_factory() as session:
         _media, run_id, (first, _second) = _seed(session)
         parent = session.get(TranscriptSegment, first)
         assert parent is not None
         record_split(session, parent=parent, word_index=2, operator="test")
+        if ruled:
+            speaker = Speaker(display_name="Piece Owner")
+            session.add(speaker)
+            session.flush()
+            record_decision(
+                session, pipeline_run_id=run_id, diarization_label="SPEAKER_00",
+                transcript_segment_id=first, decision=Decision.ASSIGN,
+                speaker_id=speaker.id, operator="test", idempotency_key=str(uuid.uuid4()),
+                start_word_index=2, end_word_index=len(FIRST.split()),
+            )
         session.commit()
         mark(session, run_id, first, 2, WordMarkAction.OMIT)  # "we", first word of piece 2
     client = _client(session_factory)
     plain = client.get(f"/review/{run_id}/export.json").text
     marked = client.get(f"/review/{run_id}/export.json?marks=apply").text
     assert "we start" in plain and "we start" not in marked
-    assert _json_line(marked, 1)["start_seconds"] == _json_line(plain, 1)["start_seconds"]
+    assert _json_line(plain, 1)["start_seconds"] == 2.0
+    assert _json_line(marked, 1)["start_seconds"] == (2.0 if ruled else 3.0)
 
 
 def test_marks_apply_with_repeats_drop(session_factory: sessionmaker[Session]) -> None:

@@ -834,9 +834,12 @@ press Enter to select. If you need a new speaker, type their name and choose
   (undo your override). Clicking the speaker name on a line (or pressing `s`)
   opens the same choice as a menu next to the line.
 - **Half of a split segment:** after you split a segment, **each part gets its
-  own speaker picker** in the transcript. Until you choose, it reads "Same as
-  the line:" and the line's speaker. Choose the speaker for each piece on its
-  own, or pick **Follow the line's speaker** to send it back.
+  own speaker picker** in the transcript. Until you choose, each piece goes to
+  whoever spoke its words, and the picker reads "Automatic, from who spoke each
+  word:" with those speakers' names. If you assigned a speaker to the whole line
+  before splitting it, the picker reads "Same as the line:" and that speaker
+  instead. Choose the speaker for each piece on its own, or pick **Automatic,
+  from who spoke each word** (or **Follow the line's speaker**) to send it back.
 
 Reassigning changes *attribution only* (it never rewrites the words), and it
 flows through to your exports.

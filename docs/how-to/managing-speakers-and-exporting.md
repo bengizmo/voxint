@@ -214,8 +214,9 @@ read a finished transcript or share your screen with someone.
 
 Speakers are worked out word by word from the recording's timing, so two people
 trading short remarks are kept apart even when the transcriber put them in one
-line. Any speaker you assigned or split yourself in the editor stays exactly as
-you set it.
+line. Any speaker you assigned in the editor stays exactly as you set it. When
+you split a line, each piece is worked out the same way from its own words until
+you choose a speaker for that piece or for the whole line.
 
 The editor still shows the transcriber's lines. When one of those lines holds
 two people, every transcript download of the reviewed, enhanced or raw text
@@ -226,7 +227,10 @@ part at the time their first word was recorded. The editor says so in one short
 line under the line, for example *Transcript downloads split this line:
 Alex, then Sam from “thanks” (0:01.8).* To keep the line whole, assign a speaker to **Just
 this line**; to move where it divides, split the line yourself. After you
-change a line's text, the note comes back the next time the page loads. The
+change a line's text, the note comes back the next time the page loads. A piece
+of a split line gets the same note when its words belong to someone other than
+the line's own speaker, for example *Transcript downloads give this piece to
+Audit Person, who spoke its words.* The
 editor's downloads leave out the words you mark Omit, and the note follows
 them: if you omit every word one person says in the line, the downloads print
 it whole under the other person and the note goes away.

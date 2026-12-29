@@ -111,4 +111,17 @@ describe("the editor's split note under marks (#872)", () => {
     const plain = { ...seg, exportTurns: null };
     expect(markedExportTurns(plain, { ...payload, exportTurns: { seg: turns } })).toBeNull();
   });
+  it("keeps the line's own note when the payload has no exportTurns map", () => {
+    const { exportTurns: _dropped, ...older } = payload;
+    void _dropped;
+    expect(markedExportTurns(seg, older)).toBe(turns);
+  });
+  it("keys a split piece's note by its first word (#901)", () => {
+    const pieceSeg = { ...seg, wordStart: 2 };
+    const mine = [turns[1]];
+    const other = [turns[0]];
+    const exportTurns = { "seg:2": mine, "seg:0": other, seg: turns };
+    expect(markedExportTurns(pieceSeg, { ...payload, exportTurns })).toBe(mine);
+    expect(markedExportTurns({ ...seg, wordStart: 5 }, { ...payload, exportTurns })).toBeNull();
+  });
 });
