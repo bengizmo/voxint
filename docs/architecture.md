@@ -753,7 +753,13 @@ flow that genuinely blocks downstream processing; nothing enters it today.)
   one operator nonce backs several ledger rows, a replay returns the original
   outcome, and reusing the nonce for a different label set collides loudly
   rather than half-applying. `preview_merge` computes the exact impact
-  server-side (advisory client counts are never trusted); the claim token proves
+  server-side (advisory client counts are never trusted). `merge_moves` counts
+  what changes speaker: editor lines of the merged labels, and (#901) runs of
+  words inside other lines, found by running the word-level turn projection
+  twice, as the ledger stands and with the merged labels resolved to the
+  survivor, and comparing the words the segment downloads print under each
+  speaker (`walk_lines` voice parts); one walk, two projections, whatever the
+  label count. The claim token proves
   ownership, not content-version, so apply re-checks each label's expected
   effective-ruling id and returns 409 if it drifted since the preview.
 - **Two-scope relabel** (issue #54 Phase B): a ruling can target ONE transcript

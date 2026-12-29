@@ -989,3 +989,45 @@ def test_console_preview_without_a_placeholder_moves_every_line(
     preview = _preview(client, run, token)
     assert preview.status_code == 200, preview.text
     assert preview.json()["linesMoved"] == 5
+
+
+def test_console_merge_into_the_placeholder_keeps_it_unnamed(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    """#901 "Keep as Voice N": the placeholder as the target assigns the other
+    voice to it and names no one. It stays an unnamed auto-saved voice, with
+    its one voiceprint, and no speaker is created."""
+    with session_factory() as s:
+        run, voice_id, _ = seed(s, placeholder_turns=2, other_turns=3)
+        speakers_before = s.scalar(select(func.count()).select_from(Speaker))
+    token = claim_token(client, run)
+    preview = client.post(
+        f"/review/{run}/merge/preview",
+        data={"token": token, "labels": ["SPEAKER_00", "SPEAKER_01"], "target": str(voice_id)},
+        headers=JSON,
+    )
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["naming"] is None and body["speakerId"] == str(voice_id)
+    # SPEAKER_00's two lines already show the placeholder; SPEAKER_01's three move.
+    assert (body["linesMoved"], body["passagesMoved"]) == (3, 0)
+    applied = client.post(
+        f"/review/{run}/merge",
+        data={
+            "token": token,
+            "nonce": uuid.uuid4().hex,
+            "labels": body["labels"],
+            "expected": json.dumps(body["expected"]),
+            "speaker_id": str(voice_id),
+        },
+        headers=JSON,
+    )
+    assert applied.status_code == 200, applied.text
+    with session_factory() as s:
+        voice = s.get(Speaker, voice_id)
+        assert voice is not None and voice.display_name == "Voice 7"
+        assert is_placeholder(s, voice)
+        assert {st.speaker_id for st in label_states(s, run)} == {voice_id}
+        assert s.scalar(select(func.count()).select_from(Speaker)) == speakers_before
+        assert s.scalar(select(func.count()).select_from(SpeakerNameEvent)) == 0
+        assert len(embeddings(s, voice_id)) == 1

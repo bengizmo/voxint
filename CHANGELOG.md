@@ -71,6 +71,19 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   classic roster's machine proposals and last seen. Restoring a recording
   from the trash brings its numbers back. A person you confirmed on a
   trashed recording stays verified.
+
+- **The merge preview counts words that move inside other lines** (#901). It
+  counted only whole lines, so merging a voice whose only words sat inside
+  another voice's line said "no line changes speaker" while the downloads
+  moved those words. Passages are counted as the segment downloads (srt,
+  vtt, json, docx) print them. The preview now says, for example, "2 lines and 1
+  passage inside a line change speaker". `/review/{run_id}/merge/preview`
+  returns `passagesMoved` beside `linesMoved`.
+- **The merge panel shows how to keep a voice unnamed** (#901). A **Voice N**
+  Voxint saved automatically is marked "keeps this voice unnamed" in **Who
+  are they?**, and its confirm reads **Keep as Voice N**. When the recording
+  has no saved unnamed voice to offer, the panel says an unnamed voice can't
+  be kept as it is yet, so name the person or choose someone already named.
 - **A recording moved to the trash is no longer sent to the language model**
   (#903). Before, a clean-up, translation, summary, topic list, mentions
   list or synthetic-voice check queued before you trashed a recording still

@@ -26,7 +26,14 @@ import {
 } from "../lib/speaker-groups";
 import { canSaveAsNewPerson, noSampleNote, sampleProblemOf } from "../lib/sample-problems";
 import { makeNonce } from "../lib/nonce";
-import { mergeTargetName } from "../lib/merge-candidates";
+import {
+  CANNOT_KEEP_UNNAMED,
+  cannotKeepUnnamed,
+  keepsUnnamed,
+  mergeMovesCopy,
+  mergeTargetName,
+  withKeepUnnamed,
+} from "../lib/merge-candidates";
 import { SpeakerCombobox } from "./SpeakerCombobox";
 import {
   coverage,
@@ -892,6 +899,9 @@ interface MergePreview {
   // Lines whose speaker the merge changes (#872); turnsMoved counts every
   // speaking turn of the merged voices, including ones already the target's.
   linesMoved: number;
+  // Runs of the merged voices' words inside other lines that change speaker
+  // (#901); absent from an older server.
+  passagesMoved?: number;
   expected: Record<string, string | null>;
   // Set when the new name renames an auto-saved voice among these (#856):
   // the rename, the other recordings it reaches, and the fingerprint the
@@ -1075,6 +1085,12 @@ function MergePanel({
   const nameOf = (label: string) =>
     labelStates.find((state) => state.label === label)?.displayName ?? humanizeLabel(label);
   const rename = preview?.naming ? mergeRenameCopy(preview.naming) : null;
+  const targetName = preview
+    ? mergeTargetName(labelStates, preview.speakerId, preview.speakerName)
+    : "";
+  // Merging into an unnamed voice Voxint saved keeps it unnamed (#901).
+  const keepLabel =
+    preview && keepsUnnamed(groups, preview.speakerId) ? `Keep as ${targetName}` : null;
 
   return (
     <div className="card my-2">
@@ -1121,7 +1137,7 @@ function MergePanel({
           <span className="text-sm mr-2">Who are they?</span>
           <SpeakerCombobox
             speakers={speakers}
-            groups={groups}
+            groups={groups ? withKeepUnnamed(groups) : groups}
             mode="controlled"
             value={target === "new" ? "" : target}
             label="Who they are"
@@ -1140,6 +1156,9 @@ function MergePanel({
             }}
           />
         </div>
+        {cannotKeepUnnamed(labelStates, selected, groups, target) && (
+          <p className="muted text-sm my-1">{CANNOT_KEEP_UNNAMED}</p>
+        )}
         <div className="my-1">
           <button
             type="button"
@@ -1160,11 +1179,7 @@ function MergePanel({
           <div className="my-1" aria-live="polite" ref={previewRef} tabIndex={-1}>
             <p className="text-sm">
               Merge {preview.labels.map((label) => nameOf(label)).join(", ")} →{" "}
-              {mergeTargetName(labelStates, preview.speakerId, preview.speakerName)} (
-              {preview.linesMoved === 0
-                ? "no line changes speaker"
-                : `${countNoun(preview.linesMoved, "line")} ${preview.linesMoved === 1 ? "changes" : "change"} speaker`}
-              ).
+              {targetName} ({mergeMovesCopy(preview.linesMoved, preview.passagesMoved ?? 0)}).
             </p>
             {rename && (
               <div className="text-sm my-1">
@@ -1192,7 +1207,7 @@ function MergePanel({
               disabled={busy || mergeBusy}
               className="secondary text-sm mr-2"
             >
-              {mergeBusy ? "Merging…" : (rename?.confirmLabel ?? "Confirm merge")}
+              {mergeBusy ? "Merging…" : (rename?.confirmLabel ?? keepLabel ?? "Confirm merge")}
             </button>
             <button
               type="button"
