@@ -64,6 +64,17 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   read-only transcript does. It opened at the first line before.
 
 ### Fixed
+- **No duplicate voice when a match is unclear.** When a voice in a new
+  recording sounds about as much like one person you know as another, or its
+  turns split between two people, Voxint no longer saves it as a new
+  "Voice N". It leaves the voice for you to name, so a person you already have
+  doesn't end up with a second profile. With only one known person, a voice
+  that is only somewhat like them is also left for you.
+- **Re-checking a recording no longer confirms its own voices.** When Voxint
+  re-scores a recording's voices against the people you know, it leaves out
+  the voice samples that recording itself provided, so a voice saved from it
+  can't match itself and look certain. A voice that was only matched to another
+  voice from the same recording may now show as needing you after a re-check.
 - **Voiceprints follow your corrections.** A voice sample now counts toward a
   speaker only while the label it came from is still ruled to that speaker.
   Reassigning a voice, marking it as not a person, or undoing the ruling stops

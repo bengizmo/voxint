@@ -85,6 +85,10 @@ AE_REASON_SPEAKER_INACTIVE = "speaker_inactive"
 AE_REASON_NAMING_COLLISION = "naming_collision"
 AE_REASON_EXCEPTION = "exception"
 
+# A candidate passed the cosine bar but the match is not distinct: these leave
+# the label unresolved instead of creating a new speaker.
+AMBIGUOUS_REASONS = frozenset({AE_REASON_BELOW_MARGIN, AE_REASON_BELOW_VOTE_AGREEMENT})
+
 
 @dataclass(frozen=True)
 class AutoEnrollResult:
@@ -175,6 +179,19 @@ def _cosine_match(
 
     # Singleton guard: with only one roster speaker the margin is infinite
     # and provides no discrimination, so require the higher grounding cosine.
+    if len(ranked) == 1 and gates.min_cosine <= top_sim < gates.grounded_min_cosine:
+        # Like the one known speaker, but not enough to link without a margin
+        # to measure: no clear winner, so leave it for review rather than
+        # create a likely duplicate of that speaker.
+        return AutoEnrollMatchResult(
+            matched_speaker_id=None,
+            reason=AE_REASON_BELOW_MARGIN,
+            top_speaker_id=top_speaker,
+            similarity=top_sim,
+            margin=None,
+            vote_agreement=None,
+            roster_size=1,
+        )
     cosine_floor = gates.grounded_min_cosine if len(ranked) == 1 else gates.min_cosine
     if top_sim < cosine_floor:
         return AutoEnrollMatchResult(
@@ -737,6 +754,28 @@ def auto_enroll_run(
                         run_id,
                         label,
                         match_speaker_id,
+                    )
+                elif match_result.reason in AMBIGUOUS_REASONS:
+                    # A candidate passed the cosine bar but did not stand out
+                    # (margin or vote): this is probably someone on the roster,
+                    # so a new "Voice N" would be a duplicate. Leave the label
+                    # for the operator, with the top candidate in the evidence.
+                    _persist_evidence(
+                        session,
+                        run_id,
+                        label,
+                        AE_DECISION_SKIPPED,
+                        match_result.reason,
+                        space,
+                        match_result,
+                        eligible_turns,
+                        eligible_seconds,
+                    )
+                    logger.debug(
+                        "auto-enroll run %s label %s: ambiguous (%s), left for review",
+                        run_id,
+                        label,
+                        match_result.reason,
                     )
                 else:
                     speaker: Speaker | None = None

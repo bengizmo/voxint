@@ -33,6 +33,8 @@ from voxint.speakers.auto_enroll import (
     AE_DECISION_LINKED,
     AE_DECISION_SKIPPED,
     AE_REASON_BELOW_COSINE,
+    AE_REASON_BELOW_MARGIN,
+    AE_REASON_BELOW_VOTE_AGREEMENT,
     AE_REASON_EXCEPTION,
     AE_REASON_MATCHED,
     AE_REASON_NO_ROSTER,
@@ -113,6 +115,7 @@ def _enroll_speaker(
 
 # -- Basic enrollment ---------------------------------------------------------
 
+
 def test_auto_enroll_creates_speakers_for_unresolved_labels(
     session_factory: sessionmaker[Session],
 ) -> None:
@@ -131,19 +134,25 @@ def test_auto_enroll_creates_speakers_for_unresolved_labels(
     assert result.skipped == 0
 
     with session_factory() as session:
-        speakers = session.execute(
-            select(Speaker).where(Speaker.display_name.like("Voice %"))
-        ).scalars().all()
+        speakers = (
+            session.execute(select(Speaker).where(Speaker.display_name.like("Voice %")))
+            .scalars()
+            .all()
+        )
         assert len(speakers) == 2
         names = sorted(s.display_name for s in speakers)
         assert names == ["Voice 1", "Voice 2"]
 
-        decisions = session.execute(
-            select(AdjudicationDecision).where(
-                AdjudicationDecision.pipeline_run_id == run_id,
-                AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
+        decisions = (
+            session.execute(
+                select(AdjudicationDecision).where(
+                    AdjudicationDecision.pipeline_run_id == run_id,
+                    AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert len(decisions) == 2
 
         for d in decisions:
@@ -151,11 +160,13 @@ def test_auto_enroll_creates_speakers_for_unresolved_labels(
             assert d.operator == "system:auto_enroll"
             assert d.idempotency_key.startswith("auto_enroll:")
 
-        embeddings = session.execute(
-            select(SpeakerEmbedding).where(
-                SpeakerEmbedding.source_pipeline_run_id == run_id
+        embeddings = (
+            session.execute(
+                select(SpeakerEmbedding).where(SpeakerEmbedding.source_pipeline_run_id == run_id)
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert len(embeddings) == 2
         for e in embeddings:
             assert e.embedding_space == SPACE
@@ -169,6 +180,7 @@ def test_auto_enroll_creates_speakers_for_unresolved_labels(
 
 
 # -- Idempotency --------------------------------------------------------------
+
 
 def test_auto_enroll_second_invocation_is_noop(
     session_factory: sessionmaker[Session],
@@ -196,14 +208,14 @@ def test_auto_enroll_second_invocation_is_noop(
 
     with session_factory() as session:
         speaker_count = session.scalar(
-            select(func.count()).select_from(Speaker).where(
-                Speaker.display_name.like("Voice %")
-            )
+            select(func.count()).select_from(Speaker).where(Speaker.display_name.like("Voice %"))
         )
         assert speaker_count == 2
 
         decision_count = session.scalar(
-            select(func.count()).select_from(AdjudicationDecision).where(
+            select(func.count())
+            .select_from(AdjudicationDecision)
+            .where(
                 AdjudicationDecision.pipeline_run_id == run_id,
             )
         )
@@ -211,6 +223,7 @@ def test_auto_enroll_second_invocation_is_noop(
 
 
 # -- Human decision preemption ------------------------------------------------
+
 
 def test_auto_enroll_skips_label_with_human_decision(
     session_factory: sessionmaker[Session],
@@ -244,9 +257,11 @@ def test_auto_enroll_skips_label_with_human_decision(
     assert result.matched == 0
 
     with session_factory() as session:
-        voices = session.execute(
-            select(Speaker).where(Speaker.display_name.like("Voice %"))
-        ).scalars().all()
+        voices = (
+            session.execute(select(Speaker).where(Speaker.display_name.like("Voice %")))
+            .scalars()
+            .all()
+        )
         assert len(voices) == 1
         assert voices[0].display_name == "Voice 1"
 
@@ -258,6 +273,7 @@ def test_auto_enroll_skips_label_with_human_decision(
 
 
 # -- Decision injected after candidate selection (exercises _label_has_decision)
+
 
 def test_auto_enroll_decision_injected_after_candidate_selection(
     session_factory: sessionmaker[Session],
@@ -304,18 +320,20 @@ def test_auto_enroll_decision_injected_after_candidate_selection(
 
     with session_factory() as session:
         voice_count = session.scalar(
-            select(func.count()).select_from(Speaker).where(
-                Speaker.display_name.like("Voice %")
-            )
+            select(func.count()).select_from(Speaker).where(Speaker.display_name.like("Voice %"))
         )
         assert voice_count == 0
 
-        auto_decisions = session.execute(
-            select(AdjudicationDecision).where(
-                AdjudicationDecision.pipeline_run_id == run_id,
-                AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
+        auto_decisions = (
+            session.execute(
+                select(AdjudicationDecision).where(
+                    AdjudicationDecision.pipeline_run_id == run_id,
+                    AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert len(auto_decisions) == 0
 
         states = label_states(session, run_id)
@@ -324,6 +342,7 @@ def test_auto_enroll_decision_injected_after_candidate_selection(
 
 
 # -- Naming offset with pre-existing Voice N ----------------------------------
+
 
 def test_auto_enroll_names_past_existing_voice_numbers(
     session_factory: sessionmaker[Session],
@@ -356,6 +375,7 @@ def test_auto_enroll_names_past_existing_voice_numbers(
 
 # -- Intra-run consolidation --------------------------------------------------
 
+
 def test_auto_enroll_two_labels_same_voice_consolidate(
     session_factory: sessionmaker[Session],
 ) -> None:
@@ -377,32 +397,41 @@ def test_auto_enroll_two_labels_same_voice_consolidate(
     assert result.skipped == 0
 
     with session_factory() as session:
-        voices = session.execute(
-            select(Speaker).where(Speaker.display_name.like("Voice %"))
-        ).scalars().all()
+        voices = (
+            session.execute(select(Speaker).where(Speaker.display_name.like("Voice %")))
+            .scalars()
+            .all()
+        )
         assert len(voices) == 1
 
-        decisions = session.execute(
-            select(AdjudicationDecision).where(
-                AdjudicationDecision.pipeline_run_id == run_id,
-                AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
+        decisions = (
+            session.execute(
+                select(AdjudicationDecision).where(
+                    AdjudicationDecision.pipeline_run_id == run_id,
+                    AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert len(decisions) == 2
         speaker_ids = {d.speaker_id for d in decisions}
         assert len(speaker_ids) == 1
 
-        embeddings = session.execute(
-            select(SpeakerEmbedding).where(
-                SpeakerEmbedding.source_pipeline_run_id == run_id
+        embeddings = (
+            session.execute(
+                select(SpeakerEmbedding).where(SpeakerEmbedding.source_pipeline_run_id == run_id)
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert len(embeddings) == 2
         labels = {e.source_diarization_label for e in embeddings}
         assert labels == {"S0", "S1"}
 
 
 # -- Per-label failure containment --------------------------------------------
+
 
 def test_auto_enroll_per_label_failure_containment(
     session_factory: sessionmaker[Session],
@@ -434,17 +463,23 @@ def test_auto_enroll_per_label_failure_containment(
     assert result.skipped == 1
 
     with session_factory() as session:
-        voices = session.execute(
-            select(Speaker).where(Speaker.display_name.like("Voice %"))
-        ).scalars().all()
+        voices = (
+            session.execute(select(Speaker).where(Speaker.display_name.like("Voice %")))
+            .scalars()
+            .all()
+        )
         assert len(voices) == 1
 
-        decisions = session.execute(
-            select(AdjudicationDecision).where(
-                AdjudicationDecision.pipeline_run_id == run_id,
-                AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
+        decisions = (
+            session.execute(
+                select(AdjudicationDecision).where(
+                    AdjudicationDecision.pipeline_run_id == run_id,
+                    AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert len(decisions) == 1
         assert decisions[0].diarization_label == "S1"
 
@@ -456,6 +491,7 @@ def test_auto_enroll_per_label_failure_containment(
 
 
 # -- Archived speaker not matched ---------------------------------------------
+
 
 def test_auto_enroll_does_not_match_archived_speaker(
     session_factory: sessionmaker[Session],
@@ -488,6 +524,7 @@ def test_auto_enroll_does_not_match_archived_speaker(
 
 # -- Matching an existing active speaker --------------------------------------
 
+
 def test_auto_enroll_matches_active_roster_speaker(
     session_factory: sessionmaker[Session],
 ) -> None:
@@ -517,14 +554,13 @@ def test_auto_enroll_matches_active_roster_speaker(
         assert decision.speaker_id == existing_id
 
         voice_count = session.scalar(
-            select(func.count()).select_from(Speaker).where(
-                Speaker.display_name.like("Voice %")
-            )
+            select(func.count()).select_from(Speaker).where(Speaker.display_name.like("Voice %"))
         )
         assert voice_count == 0
 
 
 # -- Grounding floor: independent gate predicates -----------------------------
+
 
 def test_auto_enroll_skips_label_below_turn_floor(
     session_factory: sessionmaker[Session],
@@ -534,7 +570,10 @@ def test_auto_enroll_skips_label_below_turn_floor(
         run_id = _make_run(session)
         _add_turns(session, run_id, "S0", vector=_unit(0), count=4, start_index=0)
         _add_turns(
-            session, run_id, "S1", vector=_unit(1),
+            session,
+            run_id,
+            "S1",
+            vector=_unit(1),
             count=GATES.grounded_min_turns - 1,
             duration=GATES.grounded_min_seconds + 1.0,
             start_index=10,
@@ -565,7 +604,10 @@ def test_auto_enroll_skips_label_below_seconds_floor(
         run_id = _make_run(session)
         _add_turns(session, run_id, "S0", vector=_unit(0), count=4, start_index=0)
         _add_turns(
-            session, run_id, "S1", vector=_unit(1),
+            session,
+            run_id,
+            "S1",
+            vector=_unit(1),
             count=GATES.grounded_min_turns + 1,
             duration=seconds_per_turn,
             start_index=10,
@@ -590,14 +632,14 @@ def test_auto_enroll_skips_label_below_seconds_floor(
 # -- Evidence persistence (#434) -----------------------------------------------
 
 
-def _evidence_for(
-    session: Session, run_id: uuid.UUID
-) -> dict[str, AutoEnrollEvidence]:
-    rows = session.execute(
-        select(AutoEnrollEvidence).where(
-            AutoEnrollEvidence.pipeline_run_id == run_id
+def _evidence_for(session: Session, run_id: uuid.UUID) -> dict[str, AutoEnrollEvidence]:
+    rows = (
+        session.execute(
+            select(AutoEnrollEvidence).where(AutoEnrollEvidence.pipeline_run_id == run_id)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     return {r.diarization_label: r for r in rows}
 
 
@@ -665,7 +707,10 @@ def test_evidence_skipped_for_eligibility_failures(
         run_id = _make_run(session)
         _add_turns(session, run_id, "S0", vector=_unit(0), count=4, start_index=0)
         _add_turns(
-            session, run_id, "S1", vector=_unit(1),
+            session,
+            run_id,
+            "S1",
+            vector=_unit(1),
             count=GATES.grounded_min_turns - 1,
             duration=GATES.grounded_min_seconds + 1.0,
             start_index=10,
@@ -695,7 +740,10 @@ def test_evidence_skipped_below_seconds(
         run_id = _make_run(session)
         _add_turns(session, run_id, "S0", vector=_unit(0), count=4, start_index=0)
         _add_turns(
-            session, run_id, "S1", vector=_unit(1),
+            session,
+            run_id,
+            "S1",
+            vector=_unit(1),
             count=GATES.grounded_min_turns + 1,
             duration=seconds_per_turn,
             start_index=10,
@@ -1206,11 +1254,14 @@ def test_restart_fate_of_the_old_placeholder_and_its_embedding(
     _restart(session_factory, run_id)
     with session_factory() as session:
         assert _cycle(session, run_id) == 2
-        assert session.scalar(
-            select(func.count()).select_from(SpeakerEmbedding).where(
-                SpeakerEmbedding.speaker_id == old_speaker
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(SpeakerEmbedding)
+                .where(SpeakerEmbedding.speaker_id == old_speaker)
             )
-        ) == 0
+            == 0
+        )
         speaker = session.get(Speaker, old_speaker)
         assert speaker is not None and speaker.deleted_at is not None
 
@@ -1254,11 +1305,14 @@ def test_restart_same_voice_is_saved_again_under_the_new_cycle_key(
         (state,) = label_states(session, run_id)
         assert state.resolution is Resolution.AUTO_ENROLL
         assert state.speaker_id == new.speaker_id
-        assert session.scalar(
-            select(func.count()).select_from(SpeakerEmbedding).where(
-                SpeakerEmbedding.source_adjudication_decision_id == new.id
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(SpeakerEmbedding)
+                .where(SpeakerEmbedding.source_adjudication_decision_id == new.id)
             )
-        ) == 1
+            == 1
+        )
 
 
 def test_restart_different_voice_links_without_a_conflicting_replay(
@@ -1344,8 +1398,7 @@ def test_same_cycle_undo_is_not_redone(
     with session_factory() as session:
         assert [r.id for r in _ae_rows(session, run_id, "S0")] == [row.id]
         assert (
-            session.scalar(select(func.count()).select_from(SpeakerEmbedding))
-            == embeddings_before
+            session.scalar(select(func.count()).select_from(SpeakerEmbedding)) == embeddings_before
         )
         assert _evidence_for(session, run_id)["S0"].decision == evidence_before
 
@@ -1595,16 +1648,17 @@ def test_restart_waits_for_auto_enroll_holding_the_run_lock(
         assert _cycle(session, run_id) == 2
         (row,) = _ae_rows(session, run_id, "S0")
         assert row.idempotency_key.endswith(":c1")
-        assert session.scalar(
-            select(func.count()).select_from(AdjudicationDecision).where(
-                AdjudicationDecision.voids_decision_id == row.id
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(AdjudicationDecision)
+                .where(AdjudicationDecision.voids_decision_id == row.id)
             )
-        ) == 1
+            == 1
+        )
 
 
-def _backfill(
-    session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
-) -> int:
+def _backfill(session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch) -> int:
     from sqlalchemy import create_engine
 
     from voxint.cli import main
@@ -1876,3 +1930,81 @@ def test_ruling_committed_before_the_lock_keeps_stale_eligibility_evidence_out(
     assert (result.created, result.matched, result.skipped) == (0, 0, 1)
     with session_factory() as session:
         assert _evidence_for(session, run_id) == {}
+
+
+# -- Ambiguous matches stay unresolved (speaker-matching plan, slice 3) ---------
+
+
+def _between(a: int, b: int, weight: float) -> list[float]:
+    vec = [0.0] * EMBEDDING_DIM
+    vec[a], vec[b] = 1.0, weight
+    norm = (1.0 + weight * weight) ** 0.5
+    return [x / norm for x in vec]
+
+
+def _assert_left_for_review(
+    session: Session, run_id: uuid.UUID, reason: str, candidates: set[uuid.UUID]
+) -> None:
+    evidence = session.execute(
+        select(AutoEnrollEvidence).where(AutoEnrollEvidence.pipeline_run_id == run_id)
+    ).scalar_one()
+    assert (evidence.decision, evidence.reason) == (AE_DECISION_SKIPPED, reason)
+    assert evidence.top_speaker_id in candidates
+    (state,) = label_states(session, run_id)
+    assert state.resolution is Resolution.UNRESOLVED
+    assert session.scalar(select(func.count()).select_from(Speaker)) == len(candidates)
+
+
+def test_a_voice_between_two_people_creates_no_new_voice(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Below margin: the voice is as close to Bob as to Carol (cosine 0.71
+    each), so it is probably one of them. A new "Voice N" would be a duplicate."""
+    with session_factory() as session:
+        bob = _enroll_speaker(session, "Bob", _unit(0))
+        carol = _enroll_speaker(session, "Carol", _unit(1))
+        run_id = _make_run(session)
+        _add_turns(session, run_id, "SPEAKER_00", vector=_between(0, 1, 1.0))
+        session.commit()
+        result = auto_enroll_run(session, run_id, GATES)
+        session.commit()
+        assert (result.created, result.matched, result.skipped) == (0, 0, 1)
+        _assert_left_for_review(session, run_id, AE_REASON_BELOW_MARGIN, {bob, carol})
+
+
+def test_a_voice_whose_turns_split_between_two_people_creates_no_new_voice(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Below vote agreement: the centroid leans to Bob, but most of the
+    voice's turns sound like Carol."""
+    with session_factory() as session:
+        bob = _enroll_speaker(session, "Bob", _unit(0))
+        carol = _enroll_speaker(session, "Carol", _unit(1))
+        run_id = _make_run(session)
+        _add_turns(session, run_id, "SPEAKER_00", count=2, vector=_unit(0))
+        _add_turns(
+            session, run_id, "SPEAKER_00", count=3, vector=_between(1, 0, 0.85), start_index=2
+        )
+        session.commit()
+        result = auto_enroll_run(session, run_id, GATES)
+        session.commit()
+        assert result.created == 0 and result.matched == 0
+        _assert_left_for_review(session, run_id, AE_REASON_BELOW_VOTE_AGREEMENT, {bob, carol})
+
+
+def test_a_voice_unlike_anyone_still_creates_a_new_voice(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        _enroll_speaker(session, "Bob", _unit(0))
+        _enroll_speaker(session, "Carol", _unit(1))
+        run_id = _make_run(session)
+        _add_turns(session, run_id, "SPEAKER_00", vector=_unit(2))
+        session.commit()
+        result = auto_enroll_run(session, run_id, GATES)
+        session.commit()
+        assert result.created == 1
+        evidence = session.execute(
+            select(AutoEnrollEvidence).where(AutoEnrollEvidence.pipeline_run_id == run_id)
+        ).scalar_one()
+        assert (evidence.decision, evidence.reason) == (AE_DECISION_CREATED, AE_REASON_BELOW_COSINE)

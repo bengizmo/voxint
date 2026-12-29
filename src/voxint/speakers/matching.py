@@ -327,7 +327,10 @@ def evaluate_run(
             )
             continue
         if space not in rosters:
-            rosters[space] = roster_centroids(session, space, gates)
+            # Leave out this recording's own samples: a "Voice N" created
+            # from one of its labels would otherwise match that label at
+            # cosine 1.0 and confirm itself.
+            rosters[space] = roster_centroids(session, space, gates, exclude_run_id=run_id)
         roster = rosters[space]
         roster_size = len(roster)
         if not roster:
@@ -672,6 +675,7 @@ def counting_roster_samples(
     space: str,
     gates: MatchingGates | None = None,
     speaker_ids: Collection[uuid.UUID] | None = None,
+    exclude_run_id: uuid.UUID | None = None,
 ) -> list[CountingSample]:
     """The stored samples of active speakers that count toward matching now.
 
@@ -679,7 +683,9 @@ def counting_roster_samples(
     re-ruled, whose recording is in the trash, or that came from an unconfirmed
     proposal-tier auto-link is left out. *gates* default to the configured ones;
     *speaker_ids* limits the read to those speakers (all of their samples are
-    still judged together).
+    still judged together). *exclude_run_id* drops the samples taken from that
+    recording after they are judged, so a recording is never scored against
+    its own voices.
     """
     # Imported here: the resolver this reads the ledger through imports this module.
     from voxint.config import get_settings
@@ -723,6 +729,7 @@ def counting_roster_samples(
         )
         for row in rows
         if row.id in counted
+        and (exclude_run_id is None or row.source_pipeline_run_id != exclude_run_id)
     ]
 
 
@@ -731,6 +738,7 @@ def roster_centroids(
     space: str,
     gates: MatchingGates | None = None,
     speaker_ids: Collection[uuid.UUID] | None = None,
+    exclude_run_id: uuid.UUID | None = None,
 ) -> dict[uuid.UUID, np.ndarray]:
     """One unit centroid per active enrolled speaker, within one embedding space.
 
@@ -741,7 +749,9 @@ def roster_centroids(
     its embeddings anyway (belt and braces here), and an archived speaker must
     stop attracting proposals until restored.
     """
-    return centroids_from_samples(counting_roster_samples(session, space, gates, speaker_ids))
+    return centroids_from_samples(
+        counting_roster_samples(session, space, gates, speaker_ids, exclude_run_id)
+    )
 
 
 def centroids_from_samples(samples: Iterable[CountingSample]) -> dict[uuid.UUID, np.ndarray]:

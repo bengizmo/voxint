@@ -8,9 +8,10 @@ reconcile pass re-evaluates earlier runs against the now-mature roster.
 from __future__ import annotations
 
 import uuid
+from collections import Counter
 from dataclasses import dataclass
 
-from sqlalchemy import and_, distinct, func, or_, select
+from sqlalchemy import distinct, func, select
 from sqlalchemy.orm import Session
 
 from voxint.db.models import (
@@ -21,7 +22,7 @@ from voxint.db.models import (
     SpeakerAssignment,
     SpeakerEmbedding,
 )
-from voxint.speakers.matching import MatchingGates
+from voxint.speakers.matching import MatchingGates, counting_roster_samples
 from voxint.speakers.reembed import refresh_run_matches
 from voxint.speakers.roster import active_speaker_clause
 
@@ -45,18 +46,38 @@ class RunReconcileResult:
         return self.added == 0 and self.removed == 0 and self.changed == 0
 
 
-def _current_roster_sizes(session: Session) -> dict[str, int]:
-    """Count distinct active enrolled speakers per embedding space."""
-    rows = session.execute(
-        select(
-            SpeakerEmbedding.embedding_space,
-            func.count(distinct(SpeakerEmbedding.speaker_id)),
-        )
+def _counting_rosters(
+    session: Session,
+) -> tuple[dict[str, int], dict[str, Counter[uuid.UUID]]]:
+    """Per embedding space: how many speakers have a counting sample, and, per
+    run, how many of them are known only from that run's samples.
+
+    The same samples :func:`~voxint.speakers.matching.evaluate_run` scores
+    against, so a run's recorded ``roster_size`` and today's figure compare
+    like with like.
+    """
+    spaces = session.scalars(
+        select(distinct(SpeakerEmbedding.embedding_space))
         .join(Speaker, SpeakerEmbedding.speaker_id == Speaker.id)
         .where(active_speaker_clause())
-        .group_by(SpeakerEmbedding.embedding_space)
     ).all()
-    return {space: count for space, count in rows}
+    sizes: dict[str, int] = {}
+    only_from: dict[str, Counter[uuid.UUID]] = {}
+    for space in spaces:
+        runs_by_speaker: dict[uuid.UUID, set[uuid.UUID | None]] = {}
+        for sample in counting_roster_samples(session, space):
+            runs_by_speaker.setdefault(sample.speaker_id, set()).add(sample.source_pipeline_run_id)
+        if not runs_by_speaker:
+            continue
+        sizes[space] = len(runs_by_speaker)
+        only_from[space] = Counter(
+            run
+            for runs in runs_by_speaker.values()
+            if len(runs) == 1
+            for run in runs
+            if run is not None
+        )
+    return sizes, only_from
 
 
 def cold_start_affected_runs(
@@ -68,54 +89,46 @@ def cold_start_affected_runs(
 
     Only considers runs with non-NULL ``MatchCandidate.roster_size`` rows.
     Comparison is per embedding space: roster growth in space A does not
-    flag runs matched in space B.
+    flag runs matched in space B. Today's roster for a run leaves out the
+    speakers known only from that run, as scoring it does; otherwise a run's
+    own saved voices would flag it on every pass.
 
     When *run_id* is given it acts as a discovery filter: only that run is
     returned, and only if it qualifies.  Archived runs are included
     (consistent with auto-enroll-backfill).
     """
-    sizes = _current_roster_sizes(session)
+    sizes, only_from = _counting_rosters(session)
     if not sizes:
         return ReconcilePlan({}, (), 0)
 
-    space_predicates = [
-        and_(
-            MatchCandidate.embedding_space == space,
-            MatchCandidate.roster_size < count,
-        )
-        for space, count in sizes.items()
-    ]
-
     query = (
-        select(MatchCandidate.pipeline_run_id)
-        .distinct()
+        select(
+            MatchCandidate.pipeline_run_id,
+            MatchCandidate.embedding_space,
+            func.min(MatchCandidate.roster_size),
+        )
         .join(PipelineRun, MatchCandidate.pipeline_run_id == PipelineRun.id)
         .where(
             PipelineRun.status == RunStatus.COMPLETED.value,
             MatchCandidate.roster_size.isnot(None),
-            or_(*space_predicates),
+            MatchCandidate.embedding_space.in_(list(sizes)),
         )
-        .order_by(MatchCandidate.pipeline_run_id)
+        .group_by(MatchCandidate.pipeline_run_id, MatchCandidate.embedding_space)
     )
     if run_id is not None:
         query = query.where(MatchCandidate.pipeline_run_id == run_id)
 
-    affected = tuple(session.scalars(query))
-
+    affected: set[uuid.UUID] = set()
     max_deficit = 0
-    if affected:
-        for space, current in sizes.items():
-            min_observed = session.scalar(
-                select(func.min(MatchCandidate.roster_size)).where(
-                    MatchCandidate.pipeline_run_id.in_(affected),
-                    MatchCandidate.embedding_space == space,
-                    MatchCandidate.roster_size.isnot(None),
-                )
-            )
-            if min_observed is not None:
-                max_deficit = max(max_deficit, current - min_observed)
+    for run, space, observed in session.execute(query).all():
+        if space is None or observed is None:  # excluded by the WHERE clause
+            continue
+        today = sizes[space] - only_from[space][run]
+        if observed < today:
+            affected.add(run)
+            max_deficit = max(max_deficit, today - observed)
 
-    return ReconcilePlan(sizes, affected, max_deficit)
+    return ReconcilePlan(sizes, tuple(sorted(affected)), max_deficit)
 
 
 def _snapshot_assignments(

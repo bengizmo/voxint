@@ -741,3 +741,55 @@ def test_restarting_a_recording_that_only_linked_a_person_does_not_archive_them(
     with session_factory() as session:
         alice_row = session.get(Speaker, alice_id)
         assert alice_row is not None and alice_row.deleted_at is None
+
+
+def test_a_recording_is_not_scored_against_its_own_voices(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Slice 4: re-scoring recording A must not match A's voice against the
+    "Voice N" made from that same voice (cosine 1.0, self-confirmation).
+    Another recording of the voice still matches it."""
+    from voxint.speakers.matching import evaluate_run
+
+    with session_factory() as session:
+        first, created = _created_run(session, _unit(3))
+        voice = created.speaker_id
+        _seed_speaker(session, "Carol", _unit(5))
+        session.commit()
+        (own,) = [d for d in evaluate_run(session, first, GATES) if d.diarization_label == "S0"]
+        assert own.top_speaker_id != voice
+        assert voice not in roster_centroids(session, SPACE, GATES, exclude_run_id=first)
+        assert voice in roster_centroids(session, SPACE, GATES)
+
+        second = _make_run(session)
+        _add_turns(session, second, "S0", vector=_unit(3))
+        session.commit()
+        (other,) = [d for d in evaluate_run(session, second, GATES) if d.diarization_label == "S0"]
+        assert other.top_speaker_id == voice
+
+
+def test_a_recordings_own_voices_do_not_flag_it_for_reconcile(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Cold-start detection compares like with like: a run scored without its
+    own samples is not flagged just because it saved a voice, and reconciling
+    a flagged run clears it."""
+    from voxint.speakers.reconcile import cold_start_affected_runs, reconcile_run
+    from voxint.speakers.reembed import refresh_run_matches
+
+    with session_factory() as session:
+        _seed_speaker(session, "Carol", _unit(5))
+        session.commit()
+        first, _created = _created_run(session, _unit(3))
+        refresh_run_matches(session, first, GATES)
+        session.commit()
+        # Scored against Carol only (its own "Voice N" left out): roster 1,
+        # and today's roster for it, without its own voice, is also 1.
+        assert first not in cold_start_affected_runs(session).affected_run_ids
+
+        _seed_speaker(session, "Dave", _unit(6))
+        session.commit()
+        assert first in cold_start_affected_runs(session).affected_run_ids
+        reconcile_run(session, first, GATES)
+        session.commit()
+        assert first not in cold_start_affected_runs(session).affected_run_ids
