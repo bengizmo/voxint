@@ -25,7 +25,7 @@ import itertools
 import logging
 import math
 import uuid
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -327,7 +327,7 @@ def evaluate_run(
             )
             continue
         if space not in rosters:
-            rosters[space] = roster_centroids(session, space)
+            rosters[space] = roster_centroids(session, space, gates)
         roster = rosters[space]
         roster_size = len(roster)
         if not roster:
@@ -657,23 +657,100 @@ def replace_run_match_candidates(
         )
 
 
-def roster_centroids(session: Session, space: str) -> dict[uuid.UUID, np.ndarray]:
+@dataclass(frozen=True)
+class CountingSample:
+    """One stored sample that counts toward its speaker's roster centroid."""
+
+    embedding_id: uuid.UUID
+    speaker_id: uuid.UUID
+    embedding: np.ndarray
+    source_pipeline_run_id: uuid.UUID | None
+
+
+def counting_roster_samples(
+    session: Session,
+    space: str,
+    gates: MatchingGates | None = None,
+    speaker_ids: Collection[uuid.UUID] | None = None,
+) -> list[CountingSample]:
+    """The stored samples of active speakers that count toward matching now.
+
+    See :mod:`voxint.speakers.exemplar_validity`: a sample whose label was
+    re-ruled, whose recording is in the trash, or that came from an unconfirmed
+    proposal-tier auto-link is left out. *gates* default to the configured ones;
+    *speaker_ids* limits the read to those speakers (all of their samples are
+    still judged together).
+    """
+    # Imported here: the resolver this reads the ledger through imports this module.
+    from voxint.config import get_settings
+    from voxint.speakers.exemplar_validity import SampleSource, counting_samples
+
+    query = (
+        select(
+            SpeakerEmbedding.id,
+            SpeakerEmbedding.speaker_id,
+            SpeakerEmbedding.embedding,
+            SpeakerEmbedding.source_pipeline_run_id,
+            SpeakerEmbedding.source_diarization_label,
+            SpeakerEmbedding.created_at,
+        )
+        .join(Speaker, Speaker.id == SpeakerEmbedding.speaker_id)
+        .where(SpeakerEmbedding.embedding_space == space, active_speaker_clause())
+    )
+    if speaker_ids is not None:
+        query = query.where(SpeakerEmbedding.speaker_id.in_(list(speaker_ids)))
+    rows = session.execute(query).all()
+    counted = counting_samples(
+        session,
+        [
+            SampleSource(
+                embedding_id=row.id,
+                speaker_id=row.speaker_id,
+                run_id=row.source_pipeline_run_id,
+                label=row.source_diarization_label,
+                created_at=row.created_at,
+            )
+            for row in rows
+        ],
+        gates if gates is not None else gates_from_settings(get_settings()),
+    )
+    return [
+        CountingSample(
+            embedding_id=row.id,
+            speaker_id=row.speaker_id,
+            embedding=np.asarray(row.embedding, dtype=np.float64),
+            source_pipeline_run_id=row.source_pipeline_run_id,
+        )
+        for row in rows
+        if row.id in counted
+    ]
+
+
+def roster_centroids(
+    session: Session,
+    space: str,
+    gates: MatchingGates | None = None,
+    speaker_ids: Collection[uuid.UUID] | None = None,
+) -> dict[uuid.UUID, np.ndarray]:
     """One unit centroid per active enrolled speaker, within one embedding space.
+
+    Built from :func:`counting_roster_samples` only. A speaker with no counting
+    sample has no centroid.
 
     Merged and archived speakers leave the matching roster: a merge repoints
     its embeddings anyway (belt and braces here), and an archived speaker must
     stop attracting proposals until restored.
     """
-    rows = session.execute(
-        select(SpeakerEmbedding.speaker_id, SpeakerEmbedding.embedding)
-        .join(Speaker, Speaker.id == SpeakerEmbedding.speaker_id)
-        .where(SpeakerEmbedding.embedding_space == space, active_speaker_clause())
-    ).all()
+    return centroids_from_samples(counting_roster_samples(session, space, gates, speaker_ids))
+
+
+def centroids_from_samples(samples: Iterable[CountingSample]) -> dict[uuid.UUID, np.ndarray]:
+    """The unit mean of each speaker's counting unit vectors (zero vectors skipped)."""
     grouped: dict[uuid.UUID, list[np.ndarray]] = {}
-    for speaker_id, embedding in rows:
-        vector = _unit(np.asarray(embedding, dtype=np.float64))
+    for sample in samples:
+        vector = _unit(sample.embedding)
         if vector is not None:
-            grouped.setdefault(speaker_id, []).append(vector)
+            grouped.setdefault(sample.speaker_id, []).append(vector)
     centroids: dict[uuid.UUID, np.ndarray] = {}
     for speaker_id, vectors in grouped.items():
         centroid = _unit(np.mean(vectors, axis=0))

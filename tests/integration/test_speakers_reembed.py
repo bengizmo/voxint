@@ -8,10 +8,12 @@ from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tests.fakes import FakeEmbedder
+from voxint.adjudication.ledger import record_decision
 from voxint.db.models import (
     EMBEDDING_DIM,
     ArtifactKind,
     AudioArtifact,
+    Decision,
     DiarizationTurn,
     MatchCandidate,
     MediaItem,
@@ -98,12 +100,26 @@ def _enrollment(
     speaker = Speaker(display_name=f"Speaker {uuid.uuid4()}")
     session.add(speaker)
     session.flush()
+    decision_id = None
+    if run_id is not None and label is not None:
+        # The enrolment ruling every production writer records with its
+        # sample: without it the sample would not count toward matching.
+        decision_id = record_decision(
+            session,
+            pipeline_run_id=run_id,
+            diarization_label=label,
+            decision=Decision.ASSIGN,
+            operator="ben",
+            idempotency_key=f"enroll-{uuid.uuid4()}",
+            speaker_id=speaker.id,
+        ).id
     row = SpeakerEmbedding(
         speaker_id=speaker.id,
         embedding_space=OLD,
         embedding=_unit(1),
         source_pipeline_run_id=run_id,
         source_diarization_label=label,
+        source_adjudication_decision_id=decision_id,
     )
     session.add(row)
     session.flush()

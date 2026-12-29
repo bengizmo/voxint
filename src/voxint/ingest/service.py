@@ -1584,14 +1584,33 @@ def _invalidate_run_embeddings(session: Session, run_id: uuid.UUID) -> int:
     Returns the count of deleted embeddings.
     """
     from voxint.adjudication.undo import _archive_if_orphaned
-    from voxint.db.models import SpeakerEmbedding
+    from voxint.db.models import AdjudicationDecision, Speaker, SpeakerEmbedding
 
     embeddings = list(
         session.execute(
             select(SpeakerEmbedding).where(SpeakerEmbedding.source_pipeline_run_id == run_id)
         ).scalars()
     )
-    affected_speaker_ids = {e.speaker_id for e in embeddings}
+    # Only the sample of the ruling that CREATED its speaker (an enrollment or
+    # an auto-enroll creation: speaker and ruling share one transaction's
+    # now()) can be what made the speaker. A learned sample or an auto-link to
+    # someone who already existed must not archive a person created elsewhere.
+    sourced = {
+        e.source_adjudication_decision_id: e.speaker_id
+        for e in embeddings
+        if e.source_adjudication_decision_id is not None
+    }
+    affected_speaker_ids: set[uuid.UUID] = set()
+    if sourced:
+        created_together = session.execute(
+            select(Speaker.id)
+            .join(AdjudicationDecision, AdjudicationDecision.speaker_id == Speaker.id)
+            .where(
+                AdjudicationDecision.id.in_(list(sourced)),
+                AdjudicationDecision.created_at == Speaker.created_at,
+            )
+        ).scalars()
+        affected_speaker_ids = set(created_together)
     for e in embeddings:
         session.delete(e)
     session.flush()

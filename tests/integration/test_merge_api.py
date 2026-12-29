@@ -160,7 +160,14 @@ def test_merge_applies_run_local_no_roster_merge(
         speakers = session.execute(select(Speaker)).scalars().all()
         assert len(speakers) == 1  # only "Known Voice"; nothing merged or created
         assert speakers[0].merged_into_id is None
-        assert session.execute(select(SpeakerEmbedding)).scalars().all() == []
+        # Merged into an existing person: each merged voice teaches their
+        # voiceprint (speaker-matching plan, slice 2), tied to no decision.
+        learned = session.execute(select(SpeakerEmbedding)).scalars().all()
+        assert {row.source_diarization_label for row in learned} == {"S0", "S1"}
+        assert all(
+            row.speaker_id == known_id and row.source_adjudication_decision_id is None
+            for row in learned
+        )
 
 
 def test_merge_enrolls_new_speaker_and_assigns_all(

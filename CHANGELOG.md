@@ -64,6 +64,22 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   read-only transcript does. It opened at the first line before.
 
 ### Fixed
+- **Voiceprints follow your corrections.** A voice sample now counts toward a
+  speaker only while the label it came from is still ruled to that speaker.
+  Reassigning a voice, marking it as not a person, or undoing the ruling stops
+  it shaping that speaker's matches, and undoing the correction brings it back;
+  samples from recordings in the trash stop counting until restored. Before,
+  a wrongly linked sample stayed in the profile for good and kept pulling
+  other voices toward that name. An automatic link to an existing person grows
+  their voiceprint only when the match was strong (the grounded tier);
+  a weaker link waits for your confirm.
+- **Assigning a voice to someone teaches Voxint that voice.** Confirming a
+  suggested name, or assigning a voice to a person you already have, now adds
+  that recording's sample to their voiceprint. Before, it added nothing: if you
+  told Voxint that "Voice 3" was Bob, the next recording of that voice still
+  matched "Voice 3". Now "Voice 3" leaves matching and the voice lands on Bob.
+  Undoing the assign takes the sample back out. Merging voices into a person
+  you already have teaches their voiceprint the same way.
 - **A speaker's numbers leave out recordings in the trash** (#903). The
   profile's recordings, talk time, lines, first and last heard, the voice
   match counts and the Heard in list now count only recordings you can see,

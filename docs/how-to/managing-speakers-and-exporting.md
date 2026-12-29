@@ -178,6 +178,14 @@ was captured from the wrong voice, click **Remove** next to it and confirm. That
 sample and any machine proposals that came from it are removed. The decision
 history on past recordings stays intact.
 
+You often don't need to: when you reassign a line's voice to someone else, or
+mark it as not a person, the sample taken from that voice stops counting toward
+the old speaker straight away, and undoing your change brings it back. Samples
+from recordings in the trash don't count either, until you restore them. It
+works the other way too: when you assign a voice to someone you already have,
+or confirm a suggested name, that recording's sample joins their voiceprint, so
+Voxint recognises the voice next time.
+
 One caution the page will show you: if you remove a speaker's **last** voice
 sample, Voxint has nothing left to match them by, so it can no longer suggest
 that speaker on future recordings until you enroll a new sample.

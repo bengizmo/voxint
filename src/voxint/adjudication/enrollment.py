@@ -165,3 +165,64 @@ def enroll_new_speaker(
     return EnrollmentResult(
         speaker_id=speaker.id, decision_id=decision.id, created_speaker=True
     )
+
+
+def remember_label_sample(
+    session: Session,
+    *,
+    run_id: uuid.UUID,
+    diarization_label: str,
+    speaker_id: uuid.UUID,
+    gates: MatchingGates,
+) -> int:
+    """Teach *speaker_id*'s voiceprint the voice a person just ruled theirs.
+
+    Called after a human label-scope ASSIGN to an existing speaker (a confirm,
+    an assign, a naming that reuses a person). The sample is the label's own:
+    copied from a stored sample of the same label when one exists (a "Voice N"
+    auto-enroll made, or a proposal-tier link), else derived from the label's
+    turns. Whether it counts is decided at read time
+    (:mod:`voxint.speakers.exemplar_validity`): only while the label's
+    effective ruling still names this speaker, so undoing the ruling, or ruling
+    the label to someone else, takes it out of matching again.
+
+    The row carries no ``source_adjudication_decision_id``: that column marks
+    the sample an enrollment or merge created alongside its ruling, which undo
+    and clear read as "this ruling created the person". Returns the number of
+    rows written (one per embedding space still missing for this speaker).
+    """
+    existing = list(
+        session.execute(
+            select(SpeakerEmbedding)
+            .where(
+                SpeakerEmbedding.source_pipeline_run_id == run_id,
+                SpeakerEmbedding.source_diarization_label == diarization_label,
+            )
+            .order_by(SpeakerEmbedding.created_at.desc(), SpeakerEmbedding.id.desc())
+        ).scalars()
+    )
+    have = {row.embedding_space for row in existing if row.speaker_id == speaker_id}
+    sources: dict[str, list[float]] = {}
+    for row in existing:
+        if row.embedding_space not in have and row.embedding_space not in sources:
+            sources[row.embedding_space] = list(row.embedding)
+    # The label's turns in their current space, when no stored row covers it
+    # (none at all, or only rows from an older embedding space).
+    derived = centroid_for_label(session, run_id, diarization_label, gates)
+    if derived is not None:
+        space, centroid = derived
+        if space not in have and space not in sources:
+            sources[space] = [float(x) for x in centroid]
+    for space, vector in sources.items():
+        session.add(
+            SpeakerEmbedding(
+                speaker_id=speaker_id,
+                embedding_space=space,
+                embedding=vector,
+                source_pipeline_run_id=run_id,
+                source_diarization_label=diarization_label,
+            )
+        )
+    if sources:
+        session.flush()
+    return len(sources)

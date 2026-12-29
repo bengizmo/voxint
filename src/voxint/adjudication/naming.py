@@ -52,6 +52,7 @@ from voxint.adjudication.enrollment import (
     EnrollmentError,
     NoSpeakerAudioError,
     enroll_new_speaker,
+    remember_label_sample,
 )
 from voxint.adjudication.ledger import (
     ConflictingReplayError,
@@ -1157,6 +1158,18 @@ def name_label(
                 user_id=user_id,
             )
             decision_id = row.id
+            if plan.action == "assign":
+                # The person ruled this voice an existing speaker's: it now
+                # teaches their voiceprint. A rename keeps the placeholder's own
+                # samples; a merge that renames adds its primary's centroid
+                # itself, tied to the ruling its undo revokes.
+                remember_label_sample(
+                    session,
+                    run_id=run_id,
+                    diarization_label=label,
+                    speaker_id=target.id,
+                    gates=gates,
+                )
             if plan.action == "rename":
                 event = _write_rename(
                     session,

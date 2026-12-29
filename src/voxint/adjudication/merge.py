@@ -46,7 +46,11 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from voxint.adjudication.enrollment import EnrollmentError, enroll_new_speaker
+from voxint.adjudication.enrollment import (
+    EnrollmentError,
+    enroll_new_speaker,
+    remember_label_sample,
+)
 from voxint.adjudication.ledger import record_decision
 from voxint.adjudication.naming import (
     NamingConfirmRequired,
@@ -663,6 +667,18 @@ def apply_merge(
             user_id=user_id,
         )
         decision_ids[label] = row.id
+        if target_speaker_id is not None and not is_replay:
+            # Merged into an existing person: each voice now teaches their
+            # voiceprint (undoing the merge revokes the ruling, so the sample
+            # stops counting). A new person or a renamed placeholder gets its
+            # primary's centroid from its own writer instead.
+            remember_label_sample(
+                session,
+                run_id=run_id,
+                diarization_label=label,
+                speaker_id=survivor.id,
+                gates=gates,
+            )
 
     # A replay writes nothing, so a retry after the merge was undone cannot
     # re-add a voiceprint sourced from a revoked ruling.

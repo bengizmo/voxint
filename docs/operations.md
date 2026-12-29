@@ -2683,8 +2683,12 @@ When a pipeline run completes and its diarization labels have no matching
 enrolled speaker, auto-enrollment creates unnamed speaker profiles ("Voice 1",
 "Voice 2", ...) and resolves those labels automatically. Labels that match an
 existing enrolled speaker at the **proposal-tier** thresholds (cosine >= 0.60,
-see [quality-gates.md](quality-gates.md)) are linked to that speaker and grow
-its centroid with the new embedding. Labels that do not meet the proposal-tier
+see [quality-gates.md](quality-gates.md)) are linked to that speaker and shown
+under their name. A link that also meets the grounded tier joins the speaker's
+voiceprint straight away; a weaker one waits for a person's confirm (an unnamed
+"Voice N" whose first recording was restarted keeps its links, so the restarted
+recording links back to it rather than creating a duplicate). A person's assign or confirm of a
+label to an existing speaker adds that label's sample to their voiceprint. Labels that do not meet the proposal-tier
 quality gates (minimum turns, duration, cosine similarity, margin, vote
 agreement) are skipped and left for manual review.
 
