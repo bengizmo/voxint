@@ -155,14 +155,21 @@ function clock(seconds: number): string {
   return formatTime(Math.round(seconds));
 }
 
+/** Whether a merge row should repeat the voice's own "Voice N" after its name:
+ * only when the name does not already start with it, so "Voice 2 (not a
+ * person)" is not followed by "(Voice 2, ...)" (#901). */
+export function namesOtherVoice(displayName: string, voice: string): boolean {
+  return displayName !== voice && !displayName.startsWith(`${voice} (`);
+}
+
 /** The plain-words card note for a voice with no line of its own (audit B3). */
 export function silentVoiceText(silent: SilentVoice): string {
   const when = `from ${clock(silent.start)} to ${clock(silent.end)}`;
   const which =
     silent.turnCount > 1
       ? silent.turnNumber === 1
-        ? ` That is the first of its ${silent.turnCount} turns.`
-        : ` That is turn ${silent.turnNumber} of ${silent.turnCount}.`
+        ? ` That is the first of the ${silent.turnCount} times it talks.`
+        : ` That is time ${silent.turnNumber} of the ${silent.turnCount} times it talks.`
       : "";
   if (silent.status === "gap" || silent.hostSpeaker == null) {
     return `This voice talks ${when}, where the transcript has no line.${which}`;
@@ -991,7 +998,7 @@ function MergePanel({
                 {s.displayName}
                 <span className="muted">
                   {" "}
-                  ({s.displayName !== humanizeLabel(s.label)
+                  ({namesOtherVoice(s.displayName, humanizeLabel(s.label))
                     ? `${humanizeLabel(s.label)}, `
                     : ""}
                   {lineCounts

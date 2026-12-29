@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, apiFetch } from "../lib/api-client";
-import { SpeakerRail, type LabelsResult } from "./SpeakerRail";
+import { namesOtherVoice, SpeakerRail, type LabelsResult } from "./SpeakerRail";
 import type { SilentVoice } from "../lib/silent-voices";
 import type { HeardNameView } from "../lib/heard-name";
 import type { LabelStateShape } from "../lib/speaker-bands";
@@ -377,7 +377,7 @@ describe("a voice with no line of its own (audit B3)", () => {
   it("drops the split offer when the line is already split", () => {
     renderSilent({ status: "unassigned", hostSplittable: false, turnCount: 2 });
     expect(screen.getByText(
-      "This voice talks from 0:00 to 0:03, inside Voice 1's line. That line is already split: choose a speaker for the piece where this voice talks. That is the first of its 2 turns.",
+      "This voice talks from 0:00 to 0:03, inside Voice 1's line. That line is already split: choose a speaker for the piece where this voice talks. That is the first of the 2 times it talks.",
     )).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Split that line" })).toBeNull();
   });
@@ -394,7 +394,7 @@ describe("a voice with no line of its own (audit B3)", () => {
   it("names a later turn once the earlier ones are done", () => {
     renderSilent({ turnCount: 3, turnNumber: 2, start: 62, end: 64 });
     expect(screen.getByText(
-      "This voice talks from 1:02 to 1:04, inside Voice 1's line. Split the line to give it its own text. That is turn 2 of 3.",
+      "This voice talks from 1:02 to 1:04, inside Voice 1's line. Split the line to give it its own text. That is time 2 of the 3 times it talks.",
     )).toBeTruthy();
   });
 
@@ -408,6 +408,35 @@ describe("a voice with no line of its own (audit B3)", () => {
     expect(screen.getByText(/That line cannot be split here\./)).toBeTruthy();
     expect(screen.queryByText(/already split/)).toBeNull();
   });
+});
+
+it("does not repeat a voice's own name in the merge list (#901)", () => {
+  const ruled = labels.map((s) =>
+    s.label === "SPEAKER_01" ? { ...s, displayName: "Voice 2 (not a person)", resolution: "human_exclude" } : s);
+  const writeGuard = { busy: false, busyRef: { current: false }, setBusy: vi.fn() };
+  render(
+    <SpeakerRail
+      runId="run" reviewToken="token" writable lineOwners={new Set<string>()} labelStates={ruled}
+      speakers={[]} onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} writeGuard={writeGuard}
+      lineCounts={new Map([["SPEAKER_00", 2]])}
+    />,
+  );
+  fireEvent.click(screen.getByText("Are two of these voices the same person?"));
+  const box = screen.getByRole("checkbox", { name: /Voice 2 \(not a person\)/ });
+  const row = box.closest("label")!.textContent!.replace(/\s+/g, " ").trim();
+  expect(row).toBe("Voice 2 (not a person) (0 lines)");
+});
+
+it.each([
+  ["Voice 2", "Voice 2", false],
+  ["Voice 2 (not a person)", "Voice 2", false],
+  ["Voice 2 (can't tell)", "Voice 2", false],
+  ["Priya", "Voice 1", true],
+  // A placeholder shown by another label's number still says which voice it is.
+  ["Voice 3", "Voice 2", true],
+  ["Voice 21 (not a person)", "Voice 2", true],
+])("namesOtherVoice(%j, %j) is %s", (name, voice, expected) => {
+  expect(namesOtherVoice(name, voice)).toBe(expected);
 });
 
 it("names voices in the merge tool by this recording's names, never raw labels", async () => {

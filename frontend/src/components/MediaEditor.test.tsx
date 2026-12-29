@@ -905,6 +905,29 @@ it.each([
   expect(screen.queryByText(/This line changed while you were editing/)).toBeNull();
 });
 
+it("says Saved. in a polite status after Save edit, until the box changes (#901)", async () => {
+  setup();
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+  // The status region is there before the save, so the first save is heard.
+  const status = screen.getAllByRole("status").find((el) => el.textContent === "" && el.tagName === "P");
+  expect(status).toBeTruthy();
+  fireEvent.change(editBox(), { target: { value: "Saved wording" } });
+  vi.mocked(apiFetch).mockResolvedValueOnce({
+    json: async () => ({
+      verified: false, corrected: true, text: "Saved wording",
+      progress: { verified: 0, total: 2 },
+    }),
+  } as unknown as Response);
+
+  fireEvent.click(screen.getByRole("button", { name: /^Save edit/ }));
+
+  const notice = await screen.findByText("Saved.");
+  expect(notice.getAttribute("role")).toBe("status");
+  expect(notice.closest(".visually-hidden")).toBeNull();
+  fireEvent.change(editBox(), { target: { value: "Saved wording, and more" } });
+  expect(screen.queryByText("Saved.")).toBeNull();
+});
+
 it("highlights only the labels each adopted result changed", () => {
   const twoLabels = [
     { ...defaultLabelStates[0], label: "VOICE/A" },

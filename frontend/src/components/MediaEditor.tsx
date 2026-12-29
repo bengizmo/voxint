@@ -93,6 +93,8 @@ import {
 
 // How long the refetch after a refused undo may hold the editor write guard.
 const UNDO_REFETCH_TIMEOUT_MS = 10_000;
+// The brief, polite confirmation Save edit leaves (#901).
+const SAVED_NOTICE = "Saved.";
 
 // The whole-run reconcile a segment relabel returns; a fresh ruling carries
 // its undo (issue #573).
@@ -204,7 +206,9 @@ export function MediaEditor({
   const refreshMarksRef = useRef(refreshMarks);
   refreshMarksRef.current = refreshMarks;
   const [cleanupMode, setCleanupMode] = useState(false);
-  const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
+  // What the last write to this line's text did: "Saved." after Save edit,
+  // plus how many clean-up marks the new text cleared. Cleared on a new line.
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [selectedUnit, setSelectedUnit] = useState<{ line: string; start: number; end: number } | null>(null);
   const markUndoFocus = useRef<string | null>(null);
   const markUndoRequest = useRef<number | undefined>(undefined);
@@ -898,7 +902,7 @@ export function MediaEditor({
     requestMarksFocus(desiredMarksFocus);
   }, [desiredMarksFocus, requestMarksFocus]);
   useEffect(() => {
-    setCleanupNotice(null);
+    setSaveNotice(null);
   }, [current?.segmentId]);
   const marksByLine = useMemo(() => marksSnapshot
     ? wordMarksByLine(segments, marksSnapshot.payload) : undefined, [segments, marksSnapshot]);
@@ -1179,8 +1183,8 @@ export function MediaEditor({
   // Write the line's text: `submitted` is the new correction ("" reverts to
   // the words as first heard). The box takes the saved text only while it
   // still shows `shown`, so typing that went on during the write is kept.
-  // True when the text was written.
-  const writeText = useCallback(async (submitted: string, shown: string): Promise<boolean> => {
+  // True when the text was written. `confirm` says "Saved." once it is.
+  const writeText = useCallback(async (submitted: string, shown: string, confirm = false): Promise<boolean> => {
     if (current?.segmentId == null || busyRef.current) return false;
     if (siblingCount(segments, current.sourceSegmentId) > 1) return false;
     busyRef.current = true;
@@ -1206,7 +1210,8 @@ export function MediaEditor({
         setEditOvertaken(false);
         setConfirmDiscard(false);
         editRef.current?.blur();
-        setCleanupNotice(marksClearedNotice(result.marksCleared ?? 0));
+        const cleared = marksClearedNotice(result.marksCleared ?? 0);
+        setSaveNotice(confirm ? [SAVED_NOTICE, cleared].filter(Boolean).join(" ") : cleared);
       }
       applyResult(index, result, { supersedeProvenance: true });
       void reloadAnnotationsRef.current?.();
@@ -1229,7 +1234,7 @@ export function MediaEditor({
     refocusIfLost,
   ]);
   const saveEdit = useCallback(async () => {
-    await writeText(editText, editText);
+    await writeText(editText, editText, true);
   }, [writeText, editText]);
   // "Undo my edit so I can split" (#872): clear only the line's correction,
   // the same revert as saving an empty box. Split mode then reloads the words.
@@ -2322,7 +2327,8 @@ export function MediaEditor({
               {annotationToolbar}
             </div>
           )}
-          {cleanupNotice && <p role="status" className="text-sm">{cleanupNotice}</p>}
+          {/* Always mounted, so a screen reader hears "Saved." on the first save too. */}
+          <p role="status" className={saveNotice ? "text-sm" : "visually-hidden"}>{saveNotice}</p>
           {writable && marksSnapshot?.payload.detectionError && <p role="note" className="text-sm">
             Filler detection is unavailable: {marksSnapshot.payload.detectionError} You can still omit words, clear marks and undo.
           </p>}
@@ -2567,6 +2573,8 @@ export function MediaEditor({
                   onChange={(e) => {
                     setEditText(e.target.value);
                     setConfirmDiscard(false);
+                    // "Saved." no longer describes the box once it changes.
+                    setSaveNotice(null);
                   }}
                   onKeyDown={(e) => {
                     if (isSaveEditChord(e) && !e.nativeEvent.isComposing) {

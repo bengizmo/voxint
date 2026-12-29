@@ -35,6 +35,25 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   read-only transcript does. It opened at the first line before.
 
 ### Fixed
+- **Small fixes from the review-console audit** (#901).
+  - Opening the upload panel, from Home's button or the Add media menu, puts
+    keyboard focus on "Choose files". When an upload ends, focus moves to its
+    result line, which a screen reader reads out. The server and link panels
+    focus their first field the same way.
+  - The note under the folder picker said "The file stays where it is". It now
+    says where the recording goes: an upload or a download is saved in Voxint's
+    incoming folder, not in the folder you pick.
+  - The link panel no longer names a developer file. It says to ask whoever set
+    up Voxint to turn on the restricted download setup, and points to the
+    operations guide.
+  - A voice with no line of its own said "the first of its 2 turns". It now
+    says "the first of the 2 times it talks", in the editor's own words.
+  - The merge list no longer repeats a voice's number: "Voice 2 (not a person)
+    (0 lines)" instead of "Voice 2 (not a person) (Voice 2, 0 lines)".
+  - Trash rows no longer ask for review: no "needs review" chip and no Review
+    link, since a trashed recording counts nowhere else either.
+  - Save edit now says "Saved." once the edit is saved, and a screen reader
+    reads it out.
 - **Splitting a line no longer gives both pieces to the wrong speaker** (#901).
   When a line held two people, the downloads and the editor's note gave each
   person their own words, but after a split both pieces went to the voice detected for the
