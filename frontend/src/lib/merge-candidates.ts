@@ -1,4 +1,11 @@
-import { rowNameKey, SPEAKERS_LIST_HINT } from "./speaker-groups";
+import { countNoun } from "./format";
+import {
+  IN_THIS_RECORDING,
+  rowNameKey,
+  SPEAKERS_LIST_HINT,
+  type PickerSpeaker,
+  type SpeakerGroup,
+} from "./speaker-groups";
 import { isHumanRuling, type LabelStateShape } from "./speaker-bands";
 
 export interface MergeSuggestion {
@@ -71,3 +78,84 @@ export function mergeTargetName(
 }
 
 const NAMED: ReadonlySet<string> = new Set(["human_assign", "grounded_cosine", "auto_enroll"]);
+
+/**
+ * What the merge preview says moves (#901): the lines that change speaker
+ * and the passages inside other lines that do, counted by the server. A
+ * passage is a run of a merged voice's words inside a line the merge leaves
+ * alone, which the downloads then print under the new speaker.
+ */
+export function mergeMovesCopy(lines: number, passages: number): string {
+  if (lines === 0 && passages === 0) return "no line changes speaker";
+  const passagesText =
+    passages === 1 ? "1 passage inside a line" : `${passages} passages inside lines`;
+  if (passages === 0) return `${countNoun(lines, "line")} ${lines === 1 ? "changes" : "change"} speaker`;
+  if (lines === 0) return `${passagesText} ${passages === 1 ? "changes" : "change"} speaker`;
+  return `${countNoun(lines, "line")} and ${passagesText} change speaker`;
+}
+
+// The hint on a merge target that is an unnamed voice Voxint saved (#901).
+export const KEEP_UNNAMED_HINT = "keeps this voice unnamed";
+
+// Shown when the voices ticked to merge have no saved voice to keep (#901).
+export const CANNOT_KEEP_UNNAMED =
+  "An unnamed voice can't be kept as it is yet, because Voxint saved no voice for it. " +
+  "Type a name for this person, or choose someone already named.";
+
+/**
+ * The merge picker's rows, with each unnamed auto-saved voice this recording
+ * shows marked as keeping the voice unnamed (#901): merging into it assigns
+ * the other voices to it and names no one.
+ */
+export function withKeepUnnamed<S extends PickerSpeaker>(
+  groups: readonly SpeakerGroup<S>[],
+): SpeakerGroup<S>[] {
+  return groups.map((group) =>
+    group.heading !== IN_THIS_RECORDING
+      ? group
+      : {
+          ...group,
+          speakers: group.speakers.map((row) =>
+            row.placeholder
+              ? { ...row, hint: row.hint ? `${row.hint}; ${KEEP_UNNAMED_HINT}` : KEEP_UNNAMED_HINT }
+              : row,
+          ),
+        },
+  );
+}
+
+/** Whether a merge target is an unnamed auto-saved voice: its Confirm reads
+ *  "Keep as Voice N" (#901). */
+export function keepsUnnamed(
+  groups: readonly SpeakerGroup[] | undefined,
+  speakerId: string | null,
+): boolean {
+  if (speakerId == null || !groups) return false;
+  return groups.some(
+    (group) =>
+      group.heading === IN_THIS_RECORDING &&
+      group.speakers.some((row) => row.id === speakerId && row.placeholder),
+  );
+}
+
+/**
+ * Whether to say an unnamed voice can't be kept as it is (#901): two or more
+ * voices are ticked, at least one has no name, no target is picked yet, and
+ * the picker offers no unnamed saved voice to keep (review M2: the note would
+ * contradict a "keeps this voice unnamed" row).
+ */
+export function cannotKeepUnnamed(
+  labels: readonly LabelStateShape[],
+  selected: ReadonlySet<string>,
+  groups: readonly SpeakerGroup[] | undefined,
+  target: string,
+): boolean {
+  if (target !== "") return false;
+  const chosen = labels.filter((state) => selected.has(state.label));
+  if (chosen.length < 2) return false;
+  const keepOffered = (groups ?? []).some(
+    (group) => group.heading === IN_THIS_RECORDING && group.speakers.some((row) => row.placeholder),
+  );
+  if (keepOffered) return false;
+  return chosen.some((state) => state.speakerId == null || !NAMED.has(state.resolution));
+}

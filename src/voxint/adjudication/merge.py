@@ -40,13 +40,12 @@ in the same transaction and within the rename's window.
 
 import hashlib
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from voxint.adjudication.attribution import walk_attributions
 from voxint.adjudication.enrollment import EnrollmentError, enroll_new_speaker
 from voxint.adjudication.ledger import record_decision
 from voxint.adjudication.naming import (
@@ -66,6 +65,15 @@ from voxint.adjudication.resolver import (
     Resolution,
     effective_decisions,
     label_states,
+)
+from voxint.adjudication.transcript import TranscriptLine, TranscriptText
+from voxint.adjudication.turns import (
+    IdentityKey,
+    LineKey,
+    line_key,
+    load_turn_inputs,
+    project_turns,
+    walk_lines,
 )
 from voxint.adjudication.undo import UndoDriftError, UndoExpiredError, undo_merge
 from voxint.adjudication.voice_names import run_voice_names
@@ -266,28 +274,118 @@ def check_new_person_sample(
         raise MergeError(merge_refusal_text([problems[label] for label in clean]))
 
 
-def lines_moved(
-    session: Session, run_id: uuid.UUID, labels: list[str], survivor_id: uuid.UUID | None
-) -> int:
-    """How many editor lines of ``labels`` the merge gives another speaker (#872).
+@dataclass(frozen=True)
+class MergeMoves:
+    """What a merge would give another speaker, as the preview reports it.
 
-    Walks every line the editor shows, split pieces included, through the same
-    precedence the transcript uses. The merge writes a label-scope ruling, so a
-    line or piece with its own speaker (a "Just this line" choice) keeps it;
-    every other line moves unless its label already resolves to the survivor.
-    ``survivor_id`` is the chosen speaker, the placeholder a new name renames in
-    place (#856), or None for a brand-new speaker. Reads only."""
+    ``lines`` counts editor lines (split pieces included) of the merged voices
+    that change speaker (#872). ``passages`` counts runs of words inside other
+    lines that change speaker (#901): a merged voice's words the projection
+    places inside a line the merge does not move, which the downloads then
+    print under the survivor."""
+
+    lines: int
+    passages: int
+
+
+def merge_moves(
+    session: Session, run_id: uuid.UUID, labels: list[str], survivor_id: uuid.UUID | None
+) -> MergeMoves:
+    """How many lines and in-line passages the merge gives another speaker.
+
+    Lines: walks every line the editor shows, split pieces included, through
+    the same precedence the transcript uses. The merge writes a label-scope
+    ruling, so a line or piece with its own speaker (a "Just this line"
+    choice) keeps it; every other line of the merged voices moves unless its
+    label already resolves to the survivor.
+
+    Passages: the word-level turn projection, run once as the ledger stands
+    and once with the merged voices resolved to the survivor, read the way
+    the segment downloads (srt, vtt, json, docx) print it: a line's voice
+    parts, or the line's own speaker. In each line the first count leaves
+    alone, every run of consecutive words printed under a different speaker
+    in the two is one passage. A whole line the turn layouts alone give to
+    another voice is not divided in those downloads, so it never counts; nor
+    does a ruled line or piece, which stays one coarse piece in both runs.
+    Counted on the corrected text, the downloads' default: another text
+    variant whose words no longer line up can print fewer passages.
+
+    ``survivor_id`` is the chosen speaker, the placeholder a new name renames
+    in place (#856), or None for a brand-new speaker. Reads only; one walk and
+    two projections, whatever the number of voices merged.
+
+    Known overcounts, both rare and accepted (#901 item 8 review): an unruled
+    split piece of a merged voice whose words all belong to an unmerged voice
+    prints under that voice before and after, but still counts as a moved
+    line; and a passage made only of words marked Omit counts, though a
+    download with marks applied drops those words."""
     merged = set(labels)
-    moved = 0
-    for emission in walk_attributions(session, run_id):
+    states, spans, emissions = load_turn_inputs(session, run_id)
+    moved_lines: set[LineKey] = set()
+    for emission in emissions:
         if emission.seg.diarization_label not in merged:
             continue
         if emission.seg_override is not None or emission.range_override is not None:
             continue
         current = emission.label_state.speaker_id if emission.label_state else None
         if survivor_id is None or current != survivor_id:
-            moved += 1
-    return moved
+            moved_lines.add(line_key(emission))
+
+    # A brand-new speaker has no id yet: any id no voice holds stands in.
+    target = survivor_id if survivor_id is not None else uuid.uuid4()
+    after_states = {
+        label: (
+            replace(state, resolution=Resolution.HUMAN_ASSIGN, speaker_id=target)
+            if label in merged
+            else state
+        )
+        for label, state in states.items()
+    }
+    after_emissions = [
+        replace(emission, label_state=after_states.get(emission.seg.diarization_label or ""))
+        if emission.seg.diarization_label in merged
+        else emission
+        for emission in emissions
+    ]
+    text = TranscriptText.CORRECTED
+    before = walk_lines(emissions, project_turns(emissions, spans, states, text=text), text=text)
+    after = walk_lines(
+        after_emissions,
+        project_turns(after_emissions, spans, after_states, text=text),
+        text=text,
+    )
+    passages = 0
+    for emission, old_line, new_line in zip(emissions, before, after, strict=True):
+        if line_key(emission) in moved_lines:
+            continue
+        changed = [
+            old != new
+            for old, new in zip(
+                _printed_voices(old_line), _printed_voices(new_line), strict=True
+            )
+        ]
+        passages += sum(
+            1 for i, flag in enumerate(changed) if flag and (i == 0 or not changed[i - 1])
+        )
+    return MergeMoves(lines=len(moved_lines), passages=passages)
+
+
+def _printed_voices(line: TranscriptLine) -> list[IdentityKey | None]:
+    """The voice the segment downloads print each of a line's words under, in
+    order: its voice part's when the line is divided, else the line's own (a
+    split piece another voice holds prints under that voice). One entry for a
+    line with no timed words. The words come from the walk, never from the
+    label states, so two walks of one recording give lists of one length."""
+    own = line.voiced_by or line.identity
+    if not line.voice_parts:
+        return [own] * max(len(line.words), 1)
+    by_tokens: dict[tuple[int, int] | None, IdentityKey | None] = {
+        word.tokens: part.identity or own
+        for part in line.voice_parts
+        for word in part.words
+        if word.tokens is not None
+    }
+    return [by_tokens.get(word.tokens, own) for word in line.words] or [own]
 
 
 def _placeholder_labels(

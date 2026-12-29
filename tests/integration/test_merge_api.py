@@ -19,13 +19,16 @@ from sqlalchemy.orm import Session, sessionmaker
 from tests.integration.conftest import seed_onboarded
 from tests.integration.test_review_api import (
     CREDS,
+    SPACE,
     claim_token,
     seed_run,
+    unit,
 )
 from voxint.api.app import create_app
 from voxint.config import Settings
 from voxint.db.models import (
     AdjudicationDecision,
+    DiarizationTurn,
     Speaker,
     SpeakerEmbedding,
     TranscriptSegment,
@@ -831,3 +834,197 @@ def test_lines_moved_counts_each_split_piece(
         client, run_id, seg_id, token, other, start_word_index=1, end_word_index=2
     )
     assert _lines_moved(client, run_id, token, str(known_id)) == 1
+
+
+# ---- passagesMoved counts words inside other lines (#901) ---------------------
+
+
+def _voice_inside_a_line(
+    session_factory: sessionmaker[Session], media_root: Path, *, whole_line: bool = False
+) -> uuid.UUID:
+    """The seeded run plus a third voice, S2, with no line of its own: its one
+    turn covers the word "there" inside S0's line "hello there", so the
+    word-level projection gives that word to S2. With ``whole_line`` the turn
+    covers both words, so the turn layouts give S2 the whole line."""
+    with session_factory() as session:
+        run_id = seed_run(session, media_root)
+        turns = session.scalars(
+            select(DiarizationTurn)
+            .where(DiarizationTurn.pipeline_run_id == run_id)
+            .order_by(DiarizationTurn.turn_index.desc())
+        ).all()
+        # Renumber from the end so the unique turn index never collides, then
+        # put S2 between S0's first turn (cut short) and its second.
+        for turn in turns:
+            turn.turn_index = turn.turn_index * 2
+            session.flush()
+        first = next(t for t in turns if t.turn_index == 0)
+        cut = 0.4 if whole_line else 5.0
+        first.end_seconds = cut
+        session.add(
+            DiarizationTurn(
+                pipeline_run_id=run_id,
+                turn_index=1,
+                start_seconds=cut,
+                end_seconds=8.0,
+                label="S2",
+                embedding=unit(2),
+                embedding_space=SPACE,
+            )
+        )
+        seg = session.execute(
+            select(TranscriptSegment).where(
+                TranscriptSegment.pipeline_run_id == run_id,
+                TranscriptSegment.segment_index == 0,
+            )
+        ).scalar_one()
+        seg.words = [
+            {"start": 0.5, "end": 1.0, "word": "hello", "confidence": 0.9},
+            {"start": 6.0, "end": 7.0, "word": " there", "confidence": 0.9},
+        ]
+        session.commit()
+    return run_id
+
+
+def _moves(
+    client: TestClient, run_id: uuid.UUID, token: str, labels: list[str], target: str
+) -> tuple[int, int]:
+    resp = client.post(
+        f"/review/{run_id}/merge/preview",
+        data={"token": token, "labels": labels, "target": target},
+        headers=HX,
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    return int(data["linesMoved"]), int(data["passagesMoved"])
+
+
+def test_passages_moved_counts_a_voice_inside_another_line(
+    client: TestClient, session_factory: sessionmaker[Session], media_root: Path
+) -> None:
+    """The audit's case: a voice with no line of its own still has words in
+    another voice's line, and the downloads move them, so the preview says so."""
+    run_id = _voice_inside_a_line(session_factory, media_root)
+    with session_factory() as session:
+        known_id = session.execute(select(Speaker.id)).scalars().one()
+    token = claim_token(client, run_id)
+
+    # S1's one line moves; S2's word "there" inside S0's line is one passage.
+    assert _moves(client, run_id, token, ["S1", "S2"], str(known_id)) == (1, 1)
+    # A brand-new person takes S0's two lines, and S2's word sits in a moved line.
+    resp = client.post(
+        f"/review/{run_id}/merge/preview",
+        data={"token": token, "labels": ["S0", "S2"], "target": "new", "new_name": "Ada"},
+        headers=HX,
+    )
+    assert resp.status_code == 200, resp.text
+    assert (resp.json()["linesMoved"], resp.json()["passagesMoved"]) == (2, 0)
+
+
+def test_passages_moved_skips_a_piece_with_its_own_speaker(
+    client: TestClient, session_factory: sessionmaker[Session], media_root: Path
+) -> None:
+    """A piece ruling outranks the label ruling the merge writes: the piece
+    holding S2's word keeps its speaker, so nothing moves inside a line."""
+    run_id = _voice_inside_a_line(session_factory, media_root)
+    with session_factory() as session:
+        known_id = session.execute(select(Speaker.id)).scalars().one()
+    seg_id = _segment_id(session_factory, run_id, 0)
+    token = claim_token(client, run_id)
+    split = client.post(
+        f"/review/{run_id}/segments/{seg_id}/split", data={"token": token, "word_index": 1}
+    )
+    assert split.status_code == 200, split.text
+    # Unruled, the piece "there" is S2's words, and the merge moves them.
+    assert _moves(client, run_id, token, ["S1", "S2"], str(known_id)) == (1, 1)
+
+    other = _add_speaker(session_factory, "Other Person")
+    _relabel(client, run_id, seg_id, token, other, start_word_index=1, end_word_index=2)
+    assert _moves(client, run_id, token, ["S1", "S2"], str(known_id)) == (1, 0)
+    # S0 already resolves to Known Voice and S2's only word is ruled: both zero.
+    assert _moves(client, run_id, token, ["S0", "S2"], str(known_id)) == (0, 0)
+
+
+def test_passages_moved_skips_a_whole_line_only_the_turn_layouts_move(
+    client: TestClient, session_factory: sessionmaker[Session], media_root: Path
+) -> None:
+    """Review M1: every word of S0's line falls in S2's turn. The turn layouts
+    give S2 the whole line, but the segment downloads (srt, json) keep it
+    under S0, undivided, so the merge changes nothing there inside a line."""
+    run_id = _voice_inside_a_line(session_factory, media_root, whole_line=True)
+    with session_factory() as session:
+        known_id = session.execute(select(Speaker.id)).scalars().one()
+    token = claim_token(client, run_id)
+    assert _moves(client, run_id, token, ["S1", "S2"], str(known_id)) == (1, 0)
+
+
+def test_passages_moved_is_zero_when_the_voice_already_has_the_target(
+    client: TestClient, session_factory: sessionmaker[Session], media_root: Path
+) -> None:
+    """S2 already resolves to Known Voice: its word keeps its speaker."""
+    run_id = _voice_inside_a_line(session_factory, media_root)
+    with session_factory() as session:
+        known_id = session.execute(select(Speaker.id)).scalars().one()
+    token = claim_token(client, run_id)
+    ruled = client.post(
+        f"/review/{run_id}/labels/S2/decision",
+        data={
+            "token": token,
+            "nonce": uuid.uuid4().hex,
+            "action": "assign",
+            "speaker_id": str(known_id),
+        },
+        headers=HX,
+    )
+    assert ruled.status_code == 200, ruled.text
+    assert _moves(client, run_id, token, ["S1", "S2"], str(known_id)) == (1, 0)
+
+
+def _json_download(client: TestClient, run_id: uuid.UUID) -> list[dict[str, object]]:
+    resp = client.get(f"/review/{run_id}/export.json")
+    assert resp.status_code == 200, resp.text
+    segments: list[dict[str, object]] = resp.json()
+    return segments
+
+
+def test_the_preview_counts_match_the_json_download_after_apply(
+    client: TestClient, session_factory: sessionmaker[Session], media_root: Path
+) -> None:
+    """The preview's counts are what the download then shows: one segment
+    changes speaker and one keeps its speaker but changes inside."""
+    run_id = _voice_inside_a_line(session_factory, media_root)
+    with session_factory() as session:
+        known_id = session.execute(select(Speaker.id)).scalars().one()
+    token = claim_token(client, run_id)
+    preview = client.post(
+        f"/review/{run_id}/merge/preview",
+        data={"token": token, "labels": ["S1", "S2"], "target": str(known_id)},
+        headers=HX,
+    )
+    assert preview.status_code == 200, preview.text
+    data = preview.json()
+    assert (data["linesMoved"], data["passagesMoved"]) == (1, 1)
+
+    before = _json_download(client, run_id)
+    applied = client.post(
+        f"/review/{run_id}/merge",
+        data={"token": token, "nonce": uuid.uuid4().hex, **hidden_fields(preview.text)},
+        headers=HX,
+    )
+    assert applied.status_code == 200, applied.text
+    after = _json_download(client, run_id)
+
+    assert len(before) == len(after)
+    speaker_changed = [
+        b for b, a in zip(before, after, strict=True) if b["speaker"] != a["speaker"]
+    ]
+    inside_changed = [
+        b for b, a in zip(before, after, strict=True)
+        if b["speaker"] == a["speaker"] and b.get("voices") != a.get("voices")
+    ]
+    assert len(speaker_changed) == data["linesMoved"]
+    assert len(inside_changed) == data["passagesMoved"]
+    # The passage is S2's "there" inside S0's line, now Known Voice's.
+    assert inside_changed[0]["text"] == "hello there"
+    assert [v["speaker"] for v in inside_changed[0]["voices"]] == ["Known Voice", "S2"]
+    assert "voices" not in after[0] and after[0]["speaker"] == "Known Voice"
