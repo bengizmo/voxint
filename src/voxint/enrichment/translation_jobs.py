@@ -35,6 +35,7 @@ from sqlalchemy import CursorResult, case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from voxint.adjudication.review_scope import JOB_MEDIA_HIDDEN_REASON, any_run_hidden, run_hidden
 from voxint.api.languages import LANGUAGE_NAMES, language_label
 from voxint.app_settings import (
     get_app_settings,
@@ -236,26 +237,32 @@ def claim_job(session: Session, job_id: uuid.UUID) -> TranslationJob | None:
     """queued → running, exactly once (duplicate delivery no-ops). A job whose
     cancel flag is already set is refused: a cancel that lands between enqueue
     and delivery must win even if the status write raced."""
-    claimed = cast(
-        CursorResult[Any],
-        session.execute(
-            update(TranslationJob)
-            .where(
-                TranslationJob.id == job_id,
-                TranslationJob.status == TranslationJobStatus.QUEUED.value,
-                TranslationJob.cancel_requested.is_(False),
-            )
-            .values(
-                status=TranslationJobStatus.RUNNING.value,
-                # DB clock, like created_at — an app-clock value could trip
-                # the started_at >= created_at CHECK under clock skew.
-                started_at=func.now(),
-            )
-        ),
-    )
-    if claimed.rowcount != 1:
-        return None
+    hidden = run_hidden(TranslationJob.pipeline_run_id)
+    status = session.execute(
+        update(TranslationJob)
+        .where(
+            TranslationJob.id == job_id,
+            TranslationJob.status == TranslationJobStatus.QUEUED.value,
+            TranslationJob.cancel_requested.is_(False),
+        )
+        .values(
+            # A recording trashed after enqueue is cancelled in the claim
+            # itself, with the stored reason (#903). DB clock for started_at,
+            # like created_at: an app-clock value could trip the
+            # started_at >= created_at CHECK under clock skew.
+            status=case(
+                (hidden, TranslationJobStatus.CANCELLED.value),
+                else_=TranslationJobStatus.RUNNING.value,
+            ),
+            error=case((hidden, JOB_MEDIA_HIDDEN_REASON), else_=None),
+            started_at=func.now(),
+            finished_at=case((hidden, func.now()), else_=None),
+        )
+        .returning(TranslationJob.status)
+    ).scalar_one_or_none()
     session.commit()
+    if status != TranslationJobStatus.RUNNING.value:
+        return None
     return session.get(TranslationJob, job_id)
 
 
@@ -338,6 +345,12 @@ def _finish(
             (TranslationJob.cancel_requested.is_(True), TranslationJobStatus.CANCELLED.value),
             else_=status.value,
         )
+    # A job whose recording is hidden by now resolves CANCELLED with the
+    # stored reason, whatever stopped it (#903).
+    hidden = run_hidden(TranslationJob.pipeline_run_id)
+    resolved = case((hidden, TranslationJobStatus.CANCELLED.value), else_=resolved)
+    message: Any = error[:MAX_ERROR_CHARS] if error else None
+    message = case((hidden, JOB_MEDIA_HIDDEN_REASON), else_=message)
     session.execute(
         update(TranslationJob)
         .where(
@@ -348,7 +361,7 @@ def _finish(
         )
         .values(
             status=resolved,
-            error=error[:MAX_ERROR_CHARS] if error else None,
+            error=message,
             # Wall clock: this can run late in a transaction opened at claim.
             finished_at=func.clock_timestamp(),
         )
@@ -374,6 +387,7 @@ def execute_job(
         job = claim_job(session, job_id)
         if job is None:
             return
+        run_id = job.pipeline_run_id
         app_row = get_app_settings(session)
         if not translation_gates_open(settings, app_row):
             _finish(
@@ -444,11 +458,12 @@ def execute_job(
             # Column select (never the identity-mapped job object): under READ
             # COMMITTED each statement sees the latest committed flag, so a
             # cancel committed by the API between batches is actually seen.
+            # A recording trashed or purged mid-job stops it too (#903).
             return bool(
                 session.execute(
                     select(TranslationJob.cancel_requested).where(TranslationJob.id == job_id)
                 ).scalar_one()
-            )
+            ) or any_run_hidden(session, [run_id])
 
         try:
             translated = translate_lines(
@@ -491,13 +506,9 @@ def execute_job(
         # pending. The whole block sits under the same failure umbrella as
         # generation — a DB error must land as an honest FAILED row.
         try:
-            # A cancel that raced the LLM calls wins: check the flag before
-            # persisting anything.
-            if bool(
-                session.execute(
-                    select(TranslationJob.cancel_requested).where(TranslationJob.id == job_id)
-                ).scalar_one()
-            ):
+            # A cancel (or a trash, #903) that raced the LLM calls wins: check
+            # before persisting anything.
+            if _cancel_pending():
                 _finish(session, job_id, status=TranslationJobStatus.CANCELLED)
                 return
             # Source-changed race guard: the operator may have edited or split
@@ -550,6 +561,8 @@ def execute_job(
                         TranslationJob.id == job_id,
                         TranslationJob.status == TranslationJobStatus.RUNNING.value,
                         TranslationJob.cancel_requested.is_(False),
+                        # A trash after the last check still drops the result.
+                        ~run_hidden(TranslationJob.pipeline_run_id),
                     )
                     .values(
                         status=TranslationJobStatus.SUCCEEDED.value,

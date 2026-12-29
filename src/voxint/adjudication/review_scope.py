@@ -33,7 +33,7 @@ import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 from sqlalchemy import ColumnElement, and_, select, tuple_
 from sqlalchemy.orm import Session, aliased
@@ -199,6 +199,47 @@ def media_gone_text(gone: MediaGone) -> str:
             "before you restart or edit it."
         )
     return "This recording was permanently deleted, so it cannot be restarted or edited."
+
+
+# The reason a background job stores when it stops because its recording was
+# hidden after the job was queued (#903). The job ends cancelled and sends
+# nothing more to the language model or any other service. Worded to read
+# right after a restore, the only time a cancelled job's card shows.
+JOB_MEDIA_HIDDEN_REASON: Final = "The recording was in the trash when this ran. Start it again."
+
+
+def run_hidden(run_id: Any) -> ColumnElement[bool]:
+    """EXISTS: run ``run_id`` (a column or a value) has a hidden recording.
+
+    For a job table's guarded UPDATE: correlates to the outer statement, and a
+    NULL ``run_id`` is never hidden.
+    """
+    run = aliased(PipelineRun)
+    media = aliased(MediaItem)
+    return (
+        select(1)
+        .where(run.id == run_id, media.id == run.media_item_id, ~media_shown(media))
+        .correlate_except(run, media)
+        .exists()
+    )
+
+
+def runs_hidden(run_ids: Iterable[uuid.UUID]) -> ColumnElement[bool]:
+    """EXISTS: any of ``run_ids`` has a hidden recording (false for none)."""
+    run = aliased(PipelineRun)
+    media = aliased(MediaItem)
+    return (
+        select(1)
+        .where(run.id.in_(list(run_ids)), media.id == run.media_item_id, ~media_shown(media))
+        .correlate_except(run, media)
+        .exists()
+    )
+
+
+def any_run_hidden(session: Session, run_ids: Iterable[uuid.UUID | None]) -> bool:
+    """Whether any of ``run_ids`` has a hidden recording (a fresh read)."""
+    ids = [run_id for run_id in run_ids if run_id is not None]
+    return bool(ids) and bool(session.execute(select(runs_hidden(ids))).scalar_one())
 
 
 def media_in_library(media: MediaEntity = MediaItem) -> ColumnElement[bool]:

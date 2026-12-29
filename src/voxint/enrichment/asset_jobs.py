@@ -24,6 +24,7 @@ from sqlalchemy import CursorResult, case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from voxint.adjudication.review_scope import JOB_MEDIA_HIDDEN_REASON, any_run_hidden, run_hidden
 from voxint.app_settings import (
     byo_llm_configured,
     get_app_settings,
@@ -215,26 +216,32 @@ def claim_job(session: Session, job_id: uuid.UUID) -> RunAssetJob | None:
     """queued → running, exactly once (duplicate delivery no-ops). A job whose
     cancel flag is already set is refused: a cancel that lands between enqueue
     and delivery must win even if the status write raced."""
-    claimed = cast(
-        CursorResult[Any],
-        session.execute(
-            update(RunAssetJob)
-            .where(
-                RunAssetJob.id == job_id,
-                RunAssetJob.status == RunAssetJobStatus.QUEUED.value,
-                RunAssetJob.cancel_requested.is_(False),
-            )
-            .values(
-                status=RunAssetJobStatus.RUNNING.value,
-                # DB clock, like created_at — an app-clock value could trip
-                # the started_at >= created_at CHECK under clock skew.
-                started_at=func.now(),
-            )
-        ),
-    )
-    if claimed.rowcount != 1:
-        return None
+    hidden = run_hidden(RunAssetJob.pipeline_run_id)
+    status = session.execute(
+        update(RunAssetJob)
+        .where(
+            RunAssetJob.id == job_id,
+            RunAssetJob.status == RunAssetJobStatus.QUEUED.value,
+            RunAssetJob.cancel_requested.is_(False),
+        )
+        .values(
+            # A recording trashed after enqueue is cancelled in the claim
+            # itself, with the stored reason (#903). DB clock for started_at,
+            # like created_at: an app-clock value could trip the
+            # started_at >= created_at CHECK under clock skew.
+            status=case(
+                (hidden, RunAssetJobStatus.CANCELLED.value),
+                else_=RunAssetJobStatus.RUNNING.value,
+            ),
+            error=case((hidden, JOB_MEDIA_HIDDEN_REASON), else_=None),
+            started_at=func.now(),
+            finished_at=case((hidden, func.now()), else_=None),
+        )
+        .returning(RunAssetJob.status)
+    ).scalar_one_or_none()
     session.commit()
+    if status != RunAssetJobStatus.RUNNING.value:
+        return None
     return session.get(RunAssetJob, job_id)
 
 
@@ -319,6 +326,12 @@ def _finish(
             (RunAssetJob.cancel_requested.is_(True), RunAssetJobStatus.CANCELLED.value),
             else_=status.value,
         )
+    # A job whose recording is hidden by now resolves CANCELLED with the
+    # stored reason, whatever stopped it (#903).
+    hidden = run_hidden(RunAssetJob.pipeline_run_id)
+    resolved = case((hidden, RunAssetJobStatus.CANCELLED.value), else_=resolved)
+    message: Any = error[:MAX_ERROR_CHARS] if error else None
+    message = case((hidden, JOB_MEDIA_HIDDEN_REASON), else_=message)
     session.execute(
         update(RunAssetJob)
         .where(
@@ -329,11 +342,23 @@ def _finish(
         )
         .values(
             status=resolved,
-            error=error[:MAX_ERROR_CHARS] if error else None,
+            error=message,
             finished_at=func.now(),
         )
     )
     session.commit()
+
+
+def _stop_requested(session: Session, job_id: uuid.UUID, run_id: uuid.UUID) -> bool:
+    """The operator cancelled, or the recording was trashed after the job
+    was queued (#903); ``_finish`` names the reason. A column select, never the identity-mapped job,
+    so a flag committed by another session is seen."""
+    cancelled = bool(
+        session.execute(
+            select(RunAssetJob.cancel_requested).where(RunAssetJob.id == job_id)
+        ).scalar_one()
+    )
+    return cancelled or any_run_hidden(session, [run_id])
 
 
 def execute_job(
@@ -354,6 +379,7 @@ def execute_job(
         job = claim_job(session, job_id)
         if job is None:
             return
+        run_id = job.pipeline_run_id
         app_row = get_app_settings(session)
         if not run_asset_gates_open(settings, app_row):
             _finish(
@@ -459,6 +485,11 @@ def execute_job(
         else:
             client = llm
         try:
+            # Re-checked right before the one LLM call: a trash or cancel that
+            # landed while the source loaded still sends nothing (#903).
+            if _stop_requested(session, job_id, run_id):
+                _finish(session, job_id, status=RunAssetJobStatus.CANCELLED)
+                return
             payload, truncated = generate_payload(
                 client, kind, source, settings=exec_settings, domain_context=domain_context
             )
@@ -504,11 +535,7 @@ def execute_job(
             # A cancel that raced the LLM call wins: check the flag before
             # persisting anything (the single-call analogue of #40's
             # between-round checks).
-            if bool(
-                session.execute(
-                    select(RunAssetJob.cancel_requested).where(RunAssetJob.id == job_id)
-                ).scalar_one()
-            ):
+            if _stop_requested(session, job_id, run_id):
                 _finish(session, job_id, status=RunAssetJobStatus.CANCELLED)
                 return
             asset = record_asset(
@@ -537,6 +564,8 @@ def execute_job(
                         RunAssetJob.id == job_id,
                         RunAssetJob.status == RunAssetJobStatus.RUNNING.value,
                         RunAssetJob.cancel_requested.is_(False),
+                        # A trash after the last check still drops the result.
+                        ~run_hidden(RunAssetJob.pipeline_run_id),
                     )
                     .values(
                         status=RunAssetJobStatus.SUCCEEDED.value,

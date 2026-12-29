@@ -19,9 +19,15 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, case, func, select, update
+from sqlalchemy import CursorResult, case, func, or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
+from voxint.adjudication.review_scope import (
+    JOB_MEDIA_HIDDEN_REASON,
+    any_run_hidden,
+    run_hidden,
+    runs_hidden,
+)
 from voxint.app_settings import (
     get_app_settings,
     resolve_effective_enrichment_web_research_enabled,
@@ -151,26 +157,32 @@ def claim_job(session: Session, job_id: uuid.UUID) -> ResearchJob | None:
     a duplicate delivery no-ops instead of double-running the loop. A job whose
     cancel flag is already set is refused too: a cancel that lands between
     enqueue and delivery must win even if the status write raced."""
-    claimed = cast(
-        CursorResult[Any],
-        session.execute(
-            update(ResearchJob)
-            .where(
-                ResearchJob.id == job_id,
-                ResearchJob.status == ResearchJobStatus.QUEUED.value,
-                ResearchJob.cancel_requested.is_(False),
-            )
-            .values(
-                status=ResearchJobStatus.RUNNING.value,
-                # DB clock, like created_at — an app-clock value could trip the
-                # started_at >= created_at CHECK under clock skew.
-                started_at=func.now(),
-            )
-        ),
-    )
-    if claimed.rowcount != 1:
-        return None
+    hidden = run_hidden(ResearchJob.pipeline_run_id)
+    status = session.execute(
+        update(ResearchJob)
+        .where(
+            ResearchJob.id == job_id,
+            ResearchJob.status == ResearchJobStatus.QUEUED.value,
+            ResearchJob.cancel_requested.is_(False),
+        )
+        .values(
+            # A recording trashed after enqueue is cancelled in the claim
+            # itself, with the stored reason (#903). DB clock for started_at,
+            # like created_at: an app-clock value could trip the
+            # started_at >= created_at CHECK under clock skew.
+            status=case(
+                (hidden, ResearchJobStatus.CANCELLED.value),
+                else_=ResearchJobStatus.RUNNING.value,
+            ),
+            error=case((hidden, JOB_MEDIA_HIDDEN_REASON), else_=None),
+            started_at=func.now(),
+            finished_at=case((hidden, func.now()), else_=None),
+        )
+        .returning(ResearchJob.status)
+    ).scalar_one_or_none()
     session.commit()
+    if status != ResearchJobStatus.RUNNING.value:
+        return None
     return session.get(ResearchJob, job_id)
 
 
@@ -273,6 +285,7 @@ def _finish(
     *,
     status: ResearchJobStatus,
     error: str | None = None,
+    seed_run_ids: tuple[uuid.UUID, ...] = (),
 ) -> None:
     """Guarded active→terminal CAS — a terminal row is never mutated again
     (a force-cancel that already resolved the job must not be overwritten by
@@ -284,6 +297,13 @@ def _finish(
             (ResearchJob.cancel_requested.is_(True), ResearchJobStatus.CANCELLED.value),
             else_=status.value,
         )
+    # A job whose recording is hidden by now resolves CANCELLED with the
+    # stored reason, whatever stopped it (#903).
+    # ``seed_run_ids``: the recordings the job's seed came from.
+    hidden = or_(run_hidden(ResearchJob.pipeline_run_id), runs_hidden(seed_run_ids))
+    resolved = case((hidden, ResearchJobStatus.CANCELLED.value), else_=resolved)
+    message: Any = error[:MAX_ERROR_CHARS] if error else None
+    message = case((hidden, JOB_MEDIA_HIDDEN_REASON), else_=message)
     session.execute(
         update(ResearchJob)
         .where(
@@ -294,7 +314,7 @@ def _finish(
         )
         .values(
             status=resolved,
-            error=error[:MAX_ERROR_CHARS] if error else None,
+            error=message,
             finished_at=func.now(),
         )
     )
@@ -323,6 +343,7 @@ def execute_job(
         job = claim_job(session, job_id)
         if job is None:
             return
+        run_id = job.pipeline_run_id
         if not research_gates_open(settings, get_app_settings(session)):
             _finish(
                 session,
@@ -337,13 +358,20 @@ def execute_job(
         except WebResearcherError as exc:
             _finish(session, job_id, status=ResearchJobStatus.FAILED, error=str(exc))
             return
+        # The job stops when its own recording, or any recording its seed
+        # came from, is trashed after enqueue (#903): the seed's titles and
+        # heard names go to the LLM and into searches on every round.
+        watched = (*seed.source_run_ids,)
 
         def should_cancel() -> bool:
             return bool(
                 session.execute(
                     select(ResearchJob.cancel_requested).where(ResearchJob.id == job_id)
                 ).scalar_one()
-            )
+            ) or any_run_hidden(session, (run_id, *watched))
+
+        def finish(status: ResearchJobStatus, error: str | None = None) -> None:
+            _finish(session, job_id, status=status, error=error, seed_run_ids=watched)
 
         def on_progress(counters: ProgressCounters) -> None:
             session.execute(
@@ -407,9 +435,7 @@ def execute_job(
                 # try below — so this broad catch cannot relabel a loop error as
                 # "endpoint misconfigured". Closed-vocabulary message, no key.
                 logger.exception("research job %s LLM client init failed", job_id)
-                _finish(
-                    session,
-                    job_id,
+                finish(
                     status=ResearchJobStatus.FAILED,
                     error="LLM endpoint could not be initialized"
                     " (check the LLM endpoint setting or LLM_BASE_URL)",
@@ -432,10 +458,10 @@ def execute_job(
                 read_resolver=read_resolver,
             )
         except ResearchCancelled:
-            _finish(session, job_id, status=ResearchJobStatus.CANCELLED)
+            finish(status=ResearchJobStatus.CANCELLED)
             return
         except (ResearchAgentError, WebResearcherError) as exc:
-            _finish(session, job_id, status=ResearchJobStatus.FAILED, error=str(exc))
+            finish(status=ResearchJobStatus.FAILED, error=str(exc))
             return
         except Exception as exc:
             # Last-resort honesty: an unexpected failure must never leave the
@@ -443,9 +469,7 @@ def execute_job(
             # exception text is not persist-safe; detail goes to the log.
             logger.exception("research job %s failed unexpectedly", job_id)
             session.rollback()
-            _finish(
-                session,
-                job_id,
+            finish(
                 status=ResearchJobStatus.FAILED,
                 error=f"unexpected error ({type(exc).__name__}) — see worker logs",
             )
@@ -468,7 +492,7 @@ def execute_job(
             # before persisting anything (the loop's between-round checks
             # cannot see a flag set after its last read).
             if should_cancel():
-                _finish(session, job_id, status=ResearchJobStatus.CANCELLED)
+                finish(status=ResearchJobStatus.CANCELLED)
                 return
             producer_run = record_research_outcome(
                 session,
@@ -487,6 +511,9 @@ def execute_job(
                         ResearchJob.id == job_id,
                         ResearchJob.status == ResearchJobStatus.RUNNING.value,
                         ResearchJob.cancel_requested.is_(False),
+                        # A trash after the last check still drops the result.
+                        ~run_hidden(ResearchJob.pipeline_run_id),
+                        ~runs_hidden(watched),
                     )
                     .values(
                         status=ResearchJobStatus.SUCCEEDED.value,
@@ -502,18 +529,16 @@ def execute_job(
                 # Cancel won the race; the drafts roll back with us and the
                 # cooperative flag (if the row is still RUNNING) resolves.
                 session.rollback()
-                _finish(session, job_id, status=ResearchJobStatus.CANCELLED)
+                finish(status=ResearchJobStatus.CANCELLED)
                 return
             session.commit()
         except WebResearcherError as exc:
             session.rollback()
-            _finish(session, job_id, status=ResearchJobStatus.FAILED, error=str(exc))
+            finish(status=ResearchJobStatus.FAILED, error=str(exc))
         except Exception as exc:
             logger.exception("research job %s failed during finalization", job_id)
             session.rollback()
-            _finish(
-                session,
-                job_id,
+            finish(
                 status=ResearchJobStatus.FAILED,
                 error=f"unexpected error ({type(exc).__name__}) — see worker logs",
             )
