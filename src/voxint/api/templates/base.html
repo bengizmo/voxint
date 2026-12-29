@@ -1532,6 +1532,11 @@
     .upload-summary { margin: var(--space-4) 0 0; color: var(--ink-2); }
     .notice.success { border-color: var(--accent); background: var(--accent-soft); }
     .notice.error { border-color: var(--danger); background: var(--danger-soft); }
+    /* The editor's no-JS notice waits out the island's mount (#901 item 9):
+       hidden, not faded, so reduced motion is unaffected. */
+    :root.js .readonly-fallback-notice { visibility: hidden;
+            animation: readonly-fallback-show 0s linear 2s forwards; }
+    @keyframes readonly-fallback-show { to { visibility: visible; } }
 
     .lib-folders { list-style: none; padding: 0; display: grid; gap: .4rem; }
     .lib-folders li { display: flex; gap: .8rem; align-items: baseline;
