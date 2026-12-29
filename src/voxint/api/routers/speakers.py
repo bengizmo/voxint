@@ -38,6 +38,7 @@ from voxint.api.csrf import (
     CSRF_RESEARCH_START,
     CSRF_ROSTER_ARCHIVE,
     CSRF_ROSTER_CREATE,
+    CSRF_ROSTER_DELETE,
     CSRF_ROSTER_EMBEDDING_DELETE,
     CSRF_ROSTER_MERGE,
     CSRF_ROSTER_RENAME,
@@ -87,15 +88,21 @@ from voxint.enrichment.queries import (
 )
 from voxint.enrichment.research_jobs import (
     ResearchJobError,
+    ResearchSpeakerGoneError,
     budget_snapshot,
     create_job,
     request_cancel,
     research_gates_open,
 )
 from voxint.enrichment.review import ConflictingReplayError as EnrichmentReplayError
-from voxint.enrichment.review import StaleCandidateError, record_profile_decision
+from voxint.enrichment.review import (
+    SpeakerGoneError,
+    StaleCandidateError,
+    record_profile_decision,
+)
 from voxint.enrichment.triage import TriageScore, parse_authority_domains
 from voxint.speakers.aggregate import aggregate_for_speaker, enrollment_count
+from voxint.speakers.deletion import delete_speaker, speaker_deletion
 from voxint.speakers.matching import gates_from_settings
 from voxint.speakers.profile import (
     ProfileFieldError,
@@ -262,6 +269,17 @@ def _research_response(
     )
 
 
+# Fixed roster notices, chosen by key from the query string (never reflected).
+_ROSTER_NOTICES = {
+    "deleted": "Speaker deleted.",
+    "already-deleted": "That speaker was already deleted.",
+}
+
+
+def _roster_notice(request: Request) -> str | None:
+    return _ROSTER_NOTICES.get(request.query_params.get("notice") or "")
+
+
 def _roster_context(request: Request, session: Session, error: str | None = None) -> dict[str, Any]:
     """Template context for the roster page and its htmx fragment."""
     overview = roster_overview(session)
@@ -274,6 +292,7 @@ def _roster_context(request: Request, session: Session, error: str | None = None
             entry.speaker.id: voiceprint_bars(entry.embeddings) for entry in overview.active
         },
         "roster_error": error,
+        "roster_notice": _roster_notice(request),
         "active_nav": "speakers",
         "csrf_rename": mint_csrf_token(secret, CSRF_ROSTER_RENAME),
         "csrf_merge": mint_csrf_token(secret, CSRF_ROSTER_MERGE),
@@ -326,6 +345,7 @@ def _overview_context(
         "show_unused": show_unused,
         "unused_count": unused_count,
         "roster_error": error,
+        "roster_notice": _roster_notice(request),
         "active_nav": "speakers",
         "now": datetime.now(UTC),
         "csrf_create": mint_csrf_token(secret, CSRF_ROSTER_CREATE),
@@ -336,7 +356,9 @@ def _overview_context(
     }
 
 
-def _roster_response(request: Request, session: Session, error: str | None = None) -> Response:
+def _roster_response(
+    request: Request, session: Session, error: str | None = None, notice: str | None = None
+) -> Response:
     """Post-mutation response, mirroring ``_labels_response``: htmx gets the
     refreshed roster fragment (operator errors rendered inline), a plain form
     POST gets a 303 back to the page — or the full page when it carries an
@@ -347,6 +369,9 @@ def _roster_response(request: Request, session: Session, error: str | None = Non
     normalized ``?sort``/``?view`` the mutating form carried; off, the legacy
     roster renders exactly as it always has.
     """
+    # Only the redirects carry a notice: an htmx render reads the POST's own
+    # query string, so a notice passed here is dropped there (review D4).
+    notice_qs = f"notice={notice}" if notice in _ROSTER_NOTICES else ""
     if not _speakers_flag_on(request):
         if request.headers.get("HX-Request"):
             return templates.TemplateResponse(
@@ -356,7 +381,9 @@ def _roster_response(request: Request, session: Session, error: str | None = Non
             return templates.TemplateResponse(
                 request, "speakers/speakers.html", _roster_context(request, session, error)
             )
-        return RedirectResponse("/speakers", status_code=303)
+        return RedirectResponse(
+            f"/speakers?{notice_qs}" if notice_qs else "/speakers", status_code=303
+        )
     if request.headers.get("HX-Request"):
         return templates.TemplateResponse(
             request,
@@ -370,7 +397,10 @@ def _roster_response(request: Request, session: Session, error: str | None = Non
     sort = normalize_sort(request.query_params.get("sort"))
     view = normalize_view(request.query_params.get("view"))
     unused = "&unused=1" if request.query_params.get("unused") == "1" else ""
-    return RedirectResponse(f"/speakers?sort={sort}&view={view}{unused}", status_code=303)
+    extra = f"&{notice_qs}" if notice_qs else ""
+    return RedirectResponse(
+        f"/speakers?sort={sort}&view={view}{unused}{extra}", status_code=303
+    )
 
 
 # ---- Speaker roster curation (issue #7) ------------------------------------
@@ -646,6 +676,30 @@ def speaker_restore(
     return _roster_response(request, session)
 
 
+@router.post("/speakers/{speaker_id}/delete")
+def speaker_delete(
+    speaker_id: uuid.UUID,
+    request: Request,
+    operator: OperatorDep,
+    session: SessionDep,
+    csrf_token: Annotated[str | None, Form()] = None,
+) -> Response:
+    """Permanently delete a speaker no recording uses (#901). Refusals (the
+    speaker is still named somewhere) re-render the roster with the reason."""
+    _require_csrf(request, CSRF_ROSTER_DELETE, csrf_token)
+    try:
+        delete_speaker(session, speaker_id)
+    except RosterNotFoundError:
+        # A double submit, a second tab, or a refresh of the POST.
+        session.rollback()
+        return _roster_response(request, session, notice="already-deleted")
+    except RosterError as exc:
+        session.rollback()
+        return _roster_response(request, session, error=str(exc))
+    session.commit()
+    return _roster_response(request, session, notice="deleted")
+
+
 @router.post("/speakers/{speaker_id}/embeddings/{embedding_id}/delete")
 def speaker_embedding_delete(
     speaker_id: uuid.UUID,
@@ -670,6 +724,17 @@ def speaker_embedding_delete(
 # All research mutations answer with the per-speaker fragment; the fragment
 # re-polls itself (hx-trigger="every 3s") only while its job is active, so
 # polling stops the moment a terminal render goes out.
+
+
+def _speaker_gone(request: Request, exc: Exception) -> Response:
+    """The speaker was deleted (#901) while this request waited for its lock.
+    htmx does not swap an error, so an htmx form is sent to the roster with a
+    notice; a plain request gets the 404."""
+    if request.headers.get("HX-Request"):
+        return Response(
+            status_code=200, headers={"HX-Redirect": "/speakers?notice=already-deleted"}
+        )
+    raise HTTPException(status_code=404, detail="no such speaker") from exc
 
 
 def _speaker_or_404(session: Session, speaker_id: uuid.UUID) -> Speaker:
@@ -732,6 +797,9 @@ def research_start(
             settings=settings,
             operator_note=operator_note,
         )
+    except ResearchSpeakerGoneError as exc:
+        session.rollback()
+        return _speaker_gone(request, exc)
     except ResearchJobError as exc:
         session.rollback()
         return _research_response(request, session, speaker, error=str(exc))
@@ -921,6 +989,8 @@ def _profile_context(
         "active_nav": "speakers",
         "now": datetime.now(UTC),
         "csrf_archive": mint_csrf_token(request.app.state.csrf_secret, CSRF_ROSTER_ARCHIVE),
+        "csrf_delete": mint_csrf_token(request.app.state.csrf_secret, CSRF_ROSTER_DELETE),
+        "deletion": speaker_deletion(session, speaker),
         "csrf_rename": mint_csrf_token(request.app.state.csrf_secret, CSRF_ROSTER_RENAME),
         "rename_nonce": str(uuid.uuid4()),
         **_profile_panel_context(request, session, speaker, error),
@@ -1066,6 +1136,10 @@ def speaker_profile_edit(
     except ProfileFieldError as exc:
         session.rollback()
         return _profile_edit_response(request, session, speaker, error=str(exc))
+    except SpeakerGoneError as exc:
+        # Deleted (#901) while this edit waited for the speaker lock.
+        session.rollback()
+        return _speaker_gone(request, exc)
     return _profile_edit_response(request, session, speaker)
 
 

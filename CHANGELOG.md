@@ -6,6 +6,35 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Added
+- **Delete a speaker that no recording uses** (#901). A speaker's "..." menu
+  now has **Delete speaker**, for an active or an archived speaker. It is
+  offered only when nothing keeps the speaker: no ruling names it on any
+  recording (one in the trash counts until you empty the trash), Voxint's
+  voice matching on no recording points at it, it has never been renamed, it
+  has no web research findings, no research job is running, and it is not
+  part of a merge. Otherwise the item is disabled and says why. The confirm
+  lists what goes with it: its voice samples, profile details, notes and past
+  research attempts. A speaker left behind after its recordings were emptied
+  from the trash can now be deleted. Matching and auto-enrollment now skip a
+  speaker deleted while they run instead of failing, and a profile edit or
+  research start for one answers "not found".
+
+- **Clear my ruling** (#901). Once a ruling's undo had run out, nothing put a
+  voice back the way Voxint had it: a settled card's **Change** offered only
+  Reassign, Not a person and Can't tell. It now also offers **Clear my
+  ruling**, which takes back your rulings on the voice after a confirm. A
+  voice Voxint saved automatically goes back to that saved voice, and the
+  confirm names it. Any other voice reads as if you had never ruled on it: a
+  strong voice match shows again, otherwise the voice needs you. The editor,
+  Media, Runs, the queue, downloads and Explore all agree. Lines you
+  reassigned one at a time keep their speaker. A clear has no undo. It is
+  refused, with the reason on the card, when one of those rulings saved the
+  voice as a new person, came from a merge (undo or redo the merge instead) or
+  came with a rename. A cleared voice may be saved automatically again when
+  its recording is processed again. New route: `POST
+  /review/{run}/labels/{label}/clear`; no migration.
+
 ### Changed
 - **Emptying the trash now deletes everything of a recording** (#901). Before,
   it deleted the audio and kept the transcripts hidden in the database. Now it
@@ -47,6 +76,51 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   are they?**, and its confirm reads **Keep as Voice N**. When the recording
   has no saved unnamed voice to offer, the panel says an unnamed voice can't
   be kept as it is yet, so name the person or choose someone already named.
+- **A recording moved to the trash is no longer sent to the language model**
+  (#903). Before, a clean-up, translation, summary, topic list, mentions
+  list or synthetic-voice check queued before you trashed a recording still
+  ran and sent its transcript or audio to the model, even when that model is
+  a remote service. So did web research that used the recording. Now each
+  job checks the recording when it starts, before every request to the model
+  (retries included), and before every web search or page read. If the
+  recording is in the trash, the job stops as cancelled, sends nothing more,
+  and keeps no result. Web research stops the same way when any recording it
+  took its starting points from is trashed. After you restore the recording,
+  the job's status reads "The recording was in the trash when this ran.
+  Start it again." A request already on its way when you trash the recording
+  still finishes, but its answer is thrown away.
+
+- The Former speakers list put a long dash between a speaker's name and
+  "archived". It now reads "Audit Person (archived)", and a merged speaker
+  "(merged into ...)" (#901).
+
+- **Small fixes from the review-console audit** (#901).
+  - Opening the upload panel, from Home's button or the Add media menu, puts
+    keyboard focus on "Choose files". When an upload ends, focus moves to its
+    result line, which a screen reader reads out. The server and link panels
+    focus their first field the same way.
+  - The note under the folder picker said "The file stays where it is". It now
+    says where the recording goes: an upload or a download is saved in Voxint's
+    incoming folder, not in the folder you pick.
+  - The link panel no longer names a developer file. It says to ask whoever set
+    up Voxint to turn on the restricted download setup, and points to the
+    operations guide.
+  - A voice with no line of its own said "the first of its 2 turns". It now
+    says "the first of the 2 times it talks", in the editor's own words.
+  - The merge list no longer repeats a voice's number: "Voice 2 (not a person)
+    (0 lines)" instead of "Voice 2 (not a person) (Voice 2, 0 lines)".
+  - Trash rows no longer ask for review: no "needs review" chip and no Review
+    link, since a trashed recording counts nowhere else either.
+  - Save edit now says "Saved." once the edit is saved, and a screen reader
+    reads it out.
+
+- **Web research no longer uses a recording you took back or deleted**
+  (#901). When you undo naming a voice, or later change it to someone else or
+  to Not a person, that voice's heard names stop being used as starting points
+  when you research that person on the web, and so do the recording's title
+  and links unless another voice in it still names them. A recording in the
+  trash, or emptied from it, is no longer used either.
+
 - **An edited line keeps the subtitle limits** (#901). Changing even one
   word on a line meant its words no longer matched the recording's word
   times, so the `.srt` and `.vtt` files printed it as one caption that could
@@ -67,7 +141,12 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   spaces and line breaks from both ends. Saving the original text with only
   that space removed counts as no edit, and saving the same edit again, with
   or without the space, changes nothing and keeps the line verified.
-
+- **Web research no longer uses a recording you took back or deleted**
+  (#901). When you undo naming a voice, or later change it to someone else or
+  to Not a person, that voice's heard names stop being used as starting points
+  when you research that person on the web, and so do the recording's title
+  and links unless another voice in it still names them. A recording in the
+  trash, or emptied from it, is no longer used either.
 - **Splitting a line no longer gives both pieces to the wrong speaker** (#901).
   When a line held two people, the downloads and the editor's note gave each
   person their own words, but after a split both pieces went to the voice detected for the

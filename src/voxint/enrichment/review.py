@@ -59,6 +59,14 @@ class ConflictingReplayError(Exception):
         self.idempotency_key = idempotency_key
 
 
+class SpeakerGoneError(LookupError):
+    """The speaker row was deleted (#901) before its lock was granted."""
+
+    def __init__(self, speaker_id: uuid.UUID) -> None:
+        super().__init__(f"speaker {speaker_id} not found")
+        self.speaker_id = speaker_id
+
+
 class StaleCandidateError(Exception):
     """The candidate is superseded or already carries a decision."""
 
@@ -105,16 +113,22 @@ def lock_canonical_speaker(session: Session, speaker_id: uuid.UUID) -> uuid.UUID
     concurrent accepts, manual edits, and merges cannot deadlock or interleave
     on one speaker's profile. ``populate_existing`` refreshes an already-cached
     identity so post-lock reads see committed state, not a stale map entry.
+
+    Raises :class:`SpeakerGoneError` when the row is gone once the lock is
+    granted: a concurrent ``speakers.deletion.delete_speaker`` won, and the
+    caller's write must not reach the foreign key.
     """
     current = speaker_id
     while True:
         canonical = canonicalize(current, merge_map(session))
-        session.execute(
+        locked = session.execute(
             select(Speaker)
             .where(Speaker.id == canonical)
             .with_for_update()
             .execution_options(populate_existing=True)
         ).scalar_one_or_none()
+        if locked is None:
+            raise SpeakerGoneError(canonical)
         # Re-check AFTER holding the lock: a merge committed between the map
         # read and the lock acquisition would have tombstoned this row — chase
         # the new target so a profile write never lands on a tombstone.

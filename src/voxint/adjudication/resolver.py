@@ -113,6 +113,17 @@ def active_label_ruling(row: type[AdjudicationDecision]) -> ColumnElement[bool]:
     )
 
 
+def effective_label_ruling(row: type[AdjudicationDecision]) -> ColumnElement[bool]:
+    """True when ``row`` is THE effective ruling of its own (run, label).
+
+    The per-row SQL form of :func:`effective_decisions` for a query that walks
+    ledger rows directly instead of one run's labels: an undone ruling (and its
+    REVOKE) never matches, and neither does one a newer active ruling of the
+    same label superseded. Label scope only.
+    """
+    return _effective_label_ruling(row.pipeline_run_id, row.diarization_label, row)
+
+
 def _effective_label_ruling(
     run_id: RunIdRef,
     label: ColumnExpressionArgument[str],

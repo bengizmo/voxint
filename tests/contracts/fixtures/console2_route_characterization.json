@@ -734,6 +734,14 @@
     true
   ],
   [
+    "/review/{run_id}/labels/{label}/clear",
+    [
+      "POST"
+    ],
+    "onboarding",
+    true
+  ],
+  [
     "/review/{run_id}/labels/{label}/decision",
     [
       "POST"
@@ -1557,6 +1565,14 @@
   ],
   [
     "/speakers/{speaker_id}/archive",
+    [
+      "POST"
+    ],
+    "onboarding",
+    true
+  ],
+  [
+    "/speakers/{speaker_id}/delete",
     [
       "POST"
     ],

@@ -14,6 +14,7 @@ from sqlalchemy import case, func, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 
+from voxint.adjudication.review_scope import JOB_MEDIA_HIDDEN_REASON, any_run_hidden, run_hidden
 from voxint.app_settings import (
     get_app_settings,
     resolve_effective_synthdetect_enabled,
@@ -251,6 +252,13 @@ def _finish(
             else_=status.value,
         )
 
+    # A job whose recording is hidden by now resolves CANCELLED with the
+    # stored reason, whatever stopped it (#903).
+    hidden = run_hidden(SynthdetectJob.pipeline_run_id)
+    resolved = case((hidden, SynthdetectJobStatus.CANCELLED.value), else_=resolved)
+    message: Any = error[:500] if error else None
+    message = case((hidden, JOB_MEDIA_HIDDEN_REASON), else_=message)
+
     with session_factory() as session:
         finished = cast(
             CursorResult[Any],
@@ -267,7 +275,7 @@ def _finish(
                 )
                 .values(
                     status=resolved,
-                    error=error[:500] if error else None,
+                    error=message,
                     finished_at=case(
                         (SynthdetectJob.started_at.isnot(None), func.now()),
                         else_=None,
@@ -292,21 +300,32 @@ def _finish(
 
 def claim_job(session: Session, job_id: uuid.UUID) -> SynthdetectJob | None:
     """queued -> running, exactly once (duplicate delivery no-ops)."""
-    claimed = cast(
-        CursorResult[Any],
-        session.execute(
-            update(SynthdetectJob)
-            .where(
-                SynthdetectJob.id == job_id,
-                SynthdetectJob.status == SynthdetectJobStatus.QUEUED.value,
-                SynthdetectJob.cancel_requested.is_(False),
-            )
-            .values(status=SynthdetectJobStatus.RUNNING.value, started_at=func.now())
-        ),
-    )
-    if claimed.rowcount != 1:
-        return None
+    hidden = run_hidden(SynthdetectJob.pipeline_run_id)
+    status = session.execute(
+        update(SynthdetectJob)
+        .where(
+            SynthdetectJob.id == job_id,
+            SynthdetectJob.status == SynthdetectJobStatus.QUEUED.value,
+            SynthdetectJob.cancel_requested.is_(False),
+        )
+        .values(
+            # A recording trashed after enqueue is cancelled in the claim
+            # itself, with the stored reason (#903). DB clock for started_at,
+            # like created_at: an app-clock value could trip the
+            # started_at >= created_at CHECK under clock skew.
+            status=case(
+                (hidden, SynthdetectJobStatus.CANCELLED.value),
+                else_=SynthdetectJobStatus.RUNNING.value,
+            ),
+            error=case((hidden, JOB_MEDIA_HIDDEN_REASON), else_=None),
+            started_at=func.now(),
+            finished_at=case((hidden, func.now()), else_=None),
+        )
+        .returning(SynthdetectJob.status)
+    ).scalar_one_or_none()
     session.commit()
+    if status != SynthdetectJobStatus.RUNNING.value:
+        return None
     return session.get(SynthdetectJob, job_id)
 
 
@@ -395,6 +414,16 @@ def execute_job(
             )
             return
 
+        # Re-checked right before the model call (#903): a cancel or a trash
+        # that landed while the turns loaded still sends nothing.
+        with session_factory() as session:
+            stop = _cancel_pending(session, job_id) or any_run_hidden(
+                session, [job.pipeline_run_id]
+            )
+        if stop:
+            _finish(session_factory, job_id, status=SynthdetectJobStatus.CANCELLED)
+            return
+
         client = HttpSynthdetectClient(
             settings.synthdetect_url,
             timeout=settings.synthdetect_http_timeout_seconds,
@@ -453,14 +482,14 @@ def execute_job(
                 )
             )
 
+        # A cancel or a trash (#903) that landed during scoring keeps nothing.
         with session_factory() as session:
-            if _cancel_pending(session, job_id):
-                _finish(
-                    session_factory,
-                    job_id,
-                    status=SynthdetectJobStatus.CANCELLED,
-                )
-                return
+            stop = _cancel_pending(session, job_id) or any_run_hidden(
+                session, [job.pipeline_run_id]
+            )
+        if stop:
+            _finish(session_factory, job_id, status=SynthdetectJobStatus.CANCELLED)
+            return
 
         fresh_hash = None
         with session_factory() as session:
@@ -476,6 +505,8 @@ def execute_job(
                         SynthdetectJob.id == job_id,
                         SynthdetectJob.status == SynthdetectJobStatus.RUNNING.value,
                         SynthdetectJob.cancel_requested.is_(False),
+                        # A trash after the last check still drops the scores.
+                        ~run_hidden(SynthdetectJob.pipeline_run_id),
                     )
                     .values(
                         status=SynthdetectJobStatus.SUCCEEDED.value,

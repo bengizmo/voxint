@@ -17,6 +17,7 @@ from voxint.adjudication.ledger import record_decision
 from voxint.api.app import create_app
 from voxint.config import Settings
 from voxint.db.models import (
+    AdjudicationDecision,
     ArtifactKind,
     AudioArtifact,
     Decision,
@@ -263,6 +264,7 @@ def test_exact_frames_and_no_leak(
         "short",
         "unknown",
         "archived_run",
+        "revoked",
     ],
 )
 def test_ineligible_and_gone(
@@ -304,6 +306,25 @@ def test_ineligible_and_gone(
             run = session.get(PipelineRun, source.run_id)
             assert run is not None
             run.archived_at = datetime.now(UTC)
+        elif state == "revoked":
+            # An undone naming is no confirmation: it must not serve a sample.
+            from sqlalchemy import select
+
+            from voxint.adjudication.undo import undo_decision, undo_key
+
+            ruling = session.scalars(
+                select(AdjudicationDecision).where(
+                    AdjudicationDecision.pipeline_run_id == source.run_id
+                )
+            ).one()
+            undo_decision(
+                session,
+                source.run_id,
+                ruling.id,
+                CREDS[0],
+                undo_key(ruling.id),
+                grace_seconds=300,
+            )
         session.commit()
     response = client.get(url(current, speaker))
     gone = state in {"reclaim", "gate", "missing", "duplicate"}

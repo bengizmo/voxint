@@ -45,6 +45,17 @@ export interface LabelStateShape {
   // Why the voice can't be saved as a new person (no voice sample), as a
   // code, or null when it can (#880). See lib/sample-problems.ts.
   sampleProblem?: string | null;
+  // Whether "Clear my ruling" applies (#901): null unless the voice's
+  // ruling is yours. decisionId is that ruling, sent back so a voice changed
+  // since is refused; blocked is why the server would refuse, else null.
+  // autoSaved: the clear returns the voice to the voice Voxint saved
+  // automatically, named returnsTo (null while that voice is unnamed).
+  clearRuling?: {
+    decisionId: string;
+    blocked: string | null;
+    autoSaved?: boolean;
+    returnsTo?: string | null;
+  } | null;
 }
 
 export interface HeardQuote {

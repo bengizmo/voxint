@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, apiFetch } from "../lib/api-client";
-import { SpeakerRail, type LabelsResult } from "./SpeakerRail";
+import { namesOtherVoice, ordinal, SpeakerRail, type LabelsResult } from "./SpeakerRail";
 import type { SilentVoice } from "../lib/silent-voices";
 import type { HeardNameView } from "../lib/heard-name";
 import type { LabelStateShape } from "../lib/speaker-bands";
@@ -378,7 +378,7 @@ describe("a voice with no line of its own (audit B3)", () => {
   it("drops the split offer when the line is already split", () => {
     renderSilent({ status: "unassigned", hostSplittable: false, turnCount: 2 });
     expect(screen.getByText(
-      "This voice talks from 0:00 to 0:03, inside Voice 1's line. That line is already split: choose a speaker for the piece where this voice talks. That is the first of its 2 turns.",
+      "This voice talks from 0:00 to 0:03, inside Voice 1's line. That line is already split: choose a speaker for the piece where this voice talks. That is the first of the 2 times it talks.",
     )).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Split that line" })).toBeNull();
   });
@@ -395,7 +395,7 @@ describe("a voice with no line of its own (audit B3)", () => {
   it("names a later turn once the earlier ones are done", () => {
     renderSilent({ turnCount: 3, turnNumber: 2, start: 62, end: 64 });
     expect(screen.getByText(
-      "This voice talks from 1:02 to 1:04, inside Voice 1's line. Split the line to give it its own text. That is turn 2 of 3.",
+      "This voice talks from 1:02 to 1:04, inside Voice 1's line. Split the line to give it its own text. That is the second of the 3 times it talks.",
     )).toBeTruthy();
   });
 
@@ -409,6 +409,42 @@ describe("a voice with no line of its own (audit B3)", () => {
     expect(screen.getByText(/That line cannot be split here\./)).toBeTruthy();
     expect(screen.queryByText(/already split/)).toBeNull();
   });
+});
+
+it("does not repeat a voice's own name in the merge list (#901)", () => {
+  const ruled = labels.map((s) =>
+    s.label === "SPEAKER_01" ? { ...s, displayName: "Voice 2 (not a person)", resolution: "human_exclude" } : s);
+  const writeGuard = { busy: false, busyRef: { current: false }, setBusy: vi.fn() };
+  render(
+    <SpeakerRail
+      runId="run" reviewToken="token" writable lineOwners={new Set<string>()} labelStates={ruled}
+      speakers={[]} onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} writeGuard={writeGuard}
+      lineCounts={new Map([["SPEAKER_00", 2]])}
+    />,
+  );
+  fireEvent.click(screen.getByText("Are two of these voices the same person?"));
+  const box = screen.getByRole("checkbox", { name: /Voice 2 \(not a person\)/ });
+  const row = box.closest("label")!.textContent!.replace(/\s+/g, " ").trim();
+  expect(row).toBe("Voice 2 (not a person) (0 lines)");
+});
+
+it.each([
+  [1, "first"], [2, "second"], [10, "tenth"], [11, "11th"], [12, "12th"], [13, "13th"],
+  [21, "21st"], [22, "22nd"], [23, "23rd"], [24, "24th"], [111, "111th"],
+])("ordinal(%i) is %s", (n, word) => {
+  expect(ordinal(n)).toBe(word);
+});
+
+it.each([
+  ["Voice 2", "Voice 2", false],
+  ["Voice 2 (not a person)", "Voice 2", false],
+  ["Voice 2 (can't tell)", "Voice 2", false],
+  ["Priya", "Voice 1", true],
+  // A placeholder shown by another label's number still says which voice it is.
+  ["Voice 3", "Voice 2", true],
+  ["Voice 21 (not a person)", "Voice 2", true],
+])("namesOtherVoice(%j, %j) is %s", (name, voice, expected) => {
+  expect(namesOtherVoice(name, voice)).toBe(expected);
 });
 
 it("names voices in the merge tool by this recording's names, never raw labels", async () => {
@@ -1387,5 +1423,169 @@ describe("the merge preview and an unnamed voice (#901)", () => {
     const body = new URLSearchParams(vi.mocked(apiFetch).mock.calls[1][1]?.body as string);
     expect(body.get("speaker_id")).toBe("v1");
     expect(body.get("display_name")).toBeNull();
+  });
+});
+
+describe("clearing a settled voice's ruling (#901)", () => {
+  const settled = (overrides: Partial<LabelStateShape> = {}): LabelStateShape[] => [
+    {
+      ...labels[0],
+      resolution: "human_exclude",
+      clearRuling: { decisionId: "d-1", blocked: null },
+      ...overrides,
+    },
+    labels[1],
+  ];
+  function renderSettled(
+    states: LabelStateShape[],
+    extra: Partial<ComponentProps<typeof SpeakerRail>> = {},
+  ) {
+    const props: ComponentProps<typeof SpeakerRail> = {
+      runId: "run", reviewToken: "token", writable: true, labelStates: states,
+      lineOwners: new Set<string>(), speakers: [{ id: "alice", displayName: "Alice" }],
+      onClaimLost: vi.fn(), claimCsrf: "csrf", onLabelsChanged: vi.fn(), ...extra,
+    };
+    render(<SpeakerRail {...props} />);
+    fireEvent.click(screen.getByText(/Voices you settled/));
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    return props;
+  }
+  function confirmClear() {
+    fireEvent.click(screen.getByRole("button", { name: "Clear my ruling" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear ruling" }));
+  }
+  const sentNonces = () =>
+    vi.mocked(apiFetch).mock.calls.map(([, init]) => new URLSearchParams(String(init?.body)).get("nonce"));
+
+  it("asks first, then clears with the ruling it showed and no undo", async () => {
+    const props = renderSettled(settled());
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse(data));
+    fireEvent.click(screen.getByRole("button", { name: "Clear my ruling" }));
+    expect(apiFetch).not.toHaveBeenCalled();
+    expect(screen.getByText(
+      "Clear your ruling on Voice 1? It goes back to unreviewed, and you can choose again any time.",
+    )).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Keep it" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear ruling" }));
+    await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalled());
+    const [url, init] = vi.mocked(apiFetch).mock.calls[0];
+    expect(url).toBe("/review/run/labels/SPEAKER_00/clear");
+    const body = new URLSearchParams(String(init?.body));
+    expect(body.get("decision_id")).toBe("d-1");
+    expect(body.get("csrf_token")).toBe("csrf");
+    expect(body.get("token")).toBe("token");
+    expect(vi.mocked(props.onLabelsChanged).mock.calls[0][0].undo).toBeUndefined();
+  });
+
+  it("says the voice goes back to its machine match when it has one", () => {
+    renderSettled(settled({ cosineGrounded: true, cosineSpeakerId: "alice", cosineSpeakerName: "Alice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear my ruling" }));
+    expect(screen.getByText(/It goes back to how Voxint matched it, and you can choose again/)).toBeTruthy();
+  });
+
+  it("names the auto-saved voice it goes back to", () => {
+    renderSettled(settled({
+      clearRuling: { decisionId: "d-1", blocked: null, autoSaved: true, returnsTo: "Ada Roster" },
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear my ruling" }));
+    expect(screen.getByText(
+      "Clear your ruling on Voice 1? It goes back to Voxint's match, Ada Roster, and you can choose again any time.",
+    )).toBeTruthy();
+  });
+
+  it("says it goes back to the saved voice when that voice has no name yet", () => {
+    renderSettled(settled({
+      clearRuling: { decisionId: "d-1", blocked: null, autoSaved: true, returnsTo: null },
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear my ruling" }));
+    expect(screen.getByText(/It goes back to the voice Voxint saved automatically, and/)).toBeTruthy();
+  });
+
+  it("writes nothing when the operator keeps the ruling", () => {
+    renderSettled(settled());
+    fireEvent.click(screen.getByRole("button", { name: "Clear my ruling" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
+    expect(screen.queryByRole("button", { name: "Clear ruling" })).toBeNull();
+    expect(apiFetch).not.toHaveBeenCalled();
+  });
+
+  it("shows the item off, with the reason, when the server would refuse", () => {
+    const reason = "Can't clear this ruling. Your ruling came from merging voices.";
+    renderSettled(settled({
+      resolution: "human_assign", speakerId: "alice", speakerName: "Alice",
+      clearRuling: { decisionId: "d-1", blocked: reason },
+    }));
+    const button = screen.getByRole("button", { name: "Clear my ruling" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(screen.getByText(reason)).toBeTruthy();
+    expect(button.getAttribute("aria-describedby")).toBe("clear-reason-SPEAKER_00");
+  });
+
+  it("offers no clear on a voice without a ruling of yours", () => {
+    renderSettled(settled({ clearRuling: null }));
+    expect(screen.queryByRole("button", { name: "Clear my ruling" })).toBeNull();
+  });
+
+  it("shows the server's refusal in the card", async () => {
+    renderSettled(settled());
+    vi.mocked(apiFetch).mockRejectedValueOnce(
+      new ApiError(409, "This voice was changed since the page showed it. Reload the page and try again."),
+    );
+    confirmClear();
+    expect(await screen.findByText(/This voice was changed since the page showed it/)).toBeTruthy();
+  });
+
+  it("keeps focus on the cleared voice, wherever its card lands", async () => {
+    renderSettled(settled());
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse(data));
+    confirmClear();
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-voice-heading")).toBe("SPEAKER_00"),
+    );
+  });
+
+  it("does not play another voice when a review is running", async () => {
+    const onHearVoice = vi.fn();
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
+    renderSettled(settled(), {
+      onHearVoice, hearableLabels: new Set(["SPEAKER_00", "SPEAKER_01"]),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Review voices" }));
+    expect(onHearVoice.mock.calls).toEqual([["SPEAKER_01"]]);
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse(data));
+    confirmClear();
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-voice-heading")).toBe("SPEAKER_00"),
+    );
+    expect(onHearVoice.mock.calls).toEqual([["SPEAKER_01"]]);
+    // The review stays on Voice 2, now second in the list.
+    expect(screen.getByText(/Reviewing · 2 remaining/)).toBeTruthy();
+    const reviewed = document.querySelector(".rail-review-focus");
+    expect(reviewed?.getAttribute("id")).toContain("SPEAKER_01");
+  });
+
+  it("sends a fresh nonce after the server refused the clear", async () => {
+    renderSettled(settled());
+    vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(409, "This voice was changed since."));
+    confirmClear();
+    expect(await screen.findByText("This voice was changed since.")).toBeTruthy();
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse(data));
+    confirmClear();
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+    const [first, second] = sentNonces();
+    expect(second).not.toBe(first);
+  });
+
+  it("retries a clear whose response was lost with the same nonce", async () => {
+    const props = renderSettled(settled());
+    vi.mocked(apiFetch).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    confirmClear();
+    expect(await screen.findByText("Could not clear this ruling.")).toBeTruthy();
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse(data));
+    confirmClear();
+    await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalled());
+    const [first, second] = sentNonces();
+    expect(first).toBeTruthy();
+    expect(second).toBe(first);
   });
 });

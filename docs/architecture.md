@@ -252,6 +252,24 @@ ever writes the decision ledger:
   assignments: stale machine grounding must not outlive the operator's verdict.
   Embeddings and human decisions are preserved; restore does not resurrect the
   purged proposals (matching re-proposes on future runs).
+- **Delete** (`speakers.deletion`, #901) hard-deletes a speaker that appears
+  in no append-only table: no `adjudication_decisions` row (revoked ones
+  count, on any run still in the database), no `speaker_name_events`, no
+  `enrichment_candidates` or `enrichment_producer_runs`. No existing run,
+  trashed ones included, may still use it for matching (`speaker_assignments`,
+  or `match_candidates`/`auto_enroll_evidence` naming it as top candidate), so
+  a run's match diagnostics are never trimmed. It also needs no queued or
+  running research job, no voice sample whose source run exists, and no merge
+  on either side. These are the purge's `_SPEAKER_REFERENCES`, split into what
+  blocks and what goes. Plain DELETEs on unguarded tables then remove its
+  embeddings, profile rows, research jobs, its speaker summary and the corpus
+  summary cache. It holds the speaker row `FOR UPDATE` and re-checks under it.
+  Every writer that can add a reference locks the row first and re-reads it:
+  rulings and research starts `FOR SHARE`, profile edits `FOR UPDATE`, match
+  diagnostics and auto-enroll evidence `FOR KEY SHARE` in id order
+  (`roster.lock_existing_speakers`). A reference that commits first makes the
+  delete refuse; a writer that waited finds the speaker gone and skips it or
+  answers not found.
 
 A speaker's current profile (bio, affiliation, link) lives in
 `speaker_profiles` (issue #159): one row per field, carrying provenance
