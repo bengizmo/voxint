@@ -202,7 +202,11 @@ recordings the new name reaches.
 From that point on, the enrolled voice becomes a **match candidate**: on later
 recordings, Voxint compares each voice against your roster. A strong match is
 shown as that speaker automatically. Use **Change** in the speaker rail if it is
-wrong.
+wrong. **Change** can also clear your own ruling on a voice, which puts it back
+the way Voxint had it: its automatically saved voice, its voice match, or
+unreviewed. A ruling that added the person to the roster can't be cleared,
+because their voice sample would stay behind: reassign that voice instead. A
+voice from a merge changes by undoing the merge or merging again.
 
 For the full walkthrough of assigning, adding, and confirming speakers on a
 recording, see **[Reviewing and adjudicating](reviewing-and-adjudicating.md)**.

@@ -905,6 +905,66 @@ it.each([
   expect(screen.queryByText(/This line changed while you were editing/)).toBeNull();
 });
 
+function savedStatus(): HTMLElement {
+  // The always-mounted status line Save edit writes to (#901).
+  const status = screen.getAllByRole("status").find((el) => el.tagName === "P" && el.textContent === "");
+  expect(status).toBeTruthy();
+  return status!;
+}
+
+function saveTyped(text: string) {
+  fireEvent.change(editBox(), { target: { value: text } });
+  fireEvent.click(screen.getByRole("button", { name: /^Save edit/ }));
+}
+
+function savedResponse(text: string) {
+  vi.mocked(apiFetch).mockResolvedValueOnce({
+    json: async () => ({
+      verified: false, corrected: true, text,
+      progress: { verified: 0, total: 2 },
+    }),
+  } as unknown as Response);
+}
+
+it("says Saved. in a polite status after Save edit, until the box changes (#901)", async () => {
+  setup();
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+  // The region is there before the save, so a screen reader hears the first one.
+  const status = savedStatus();
+  savedResponse("Saved wording");
+  saveTyped("Saved wording");
+
+  const notice = await screen.findByText("Saved.");
+  expect(notice).toBe(status);
+  expect(notice.closest(".visually-hidden")).toBeNull();
+  fireEvent.change(editBox(), { target: { value: "Saved wording, and more" } });
+  expect(screen.queryByText("Saved.")).toBeNull();
+});
+
+it("drops Saved. when the line's text changes by other means (#901 M1)", async () => {
+  setup();
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+  savedResponse("Saved wording");
+  saveTyped("Saved wording");
+  await screen.findByText("Saved.");
+
+  // An undo or a refetch adopts other text for the same line.
+  adopt({ segments: serverEdited });
+
+  expect(editBox().value).toBe("Text 0 from elsewhere");
+  expect(screen.queryByText("Saved.")).toBeNull();
+});
+
+it("says nothing is saved when the save fails (#901)", async () => {
+  setup();
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+  vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(500, "the server could not save"));
+  saveTyped("Saved wording");
+
+  expect((await screen.findByRole("alert")).textContent).toMatch(/could not save/);
+  expect(screen.queryByText("Saved.")).toBeNull();
+});
+
 it("highlights only the labels each adopted result changed", () => {
   const twoLabels = [
     { ...defaultLabelStates[0], label: "VOICE/A" },

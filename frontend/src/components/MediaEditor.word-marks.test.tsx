@@ -366,7 +366,7 @@ it("shows marksCleared from a text save and refreshes after whole-run adoption",
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "Edited words." } });
   const beforeSave = focusedAndUnfocusedGets().length;
   fireEvent.click(screen.getByRole("button", { name: /Save edit/ }));
-  await screen.findByText("2 clean-up marks were cleared because the text changed.");
+  await screen.findByText("Saved. 2 clean-up marks were cleared because the text changed.");
   await waitFor(() => expect(focusedAndUnfocusedGets().length).toBe(beforeSave + 1));
   expect(focusedAndUnfocusedGets().at(-1)?.[0]).toBe("/review/run/word-marks");
   const before = vi.mocked(apiFetch).mock.calls.filter(([url]) => url.includes("/word-marks")).length;
@@ -379,7 +379,7 @@ it("clears the text-save marks notice when the cursor moves to another segment",
   await screen.findByDisplayValue(segments[0].text);
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "Edited words." } });
   fireEvent.click(screen.getByRole("button", { name: /Save edit/ }));
-  const notice = "2 clean-up marks were cleared because the text changed.";
+  const notice = "Saved. 2 clean-up marks were cleared because the text changed.";
   await screen.findByText(notice);
   key("j");
   await screen.findByDisplayValue(segments[1].text);

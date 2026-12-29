@@ -11,6 +11,7 @@ real Postgres test DB, so skipped without VOXINT_TEST_DATABASE_URL.
 
 import hashlib
 import io
+import re
 import uuid
 import wave
 from pathlib import Path
@@ -231,13 +232,59 @@ def test_media_upload_choose_button_markup(client: TestClient) -> None:
     is the file input's label, since a label may not also contain the button."""
     body = client.get("/media?add=upload").text
     assert (
-        '<button type="button" class="dropzone-button" data-dropzone-button hidden>'
-        "Choose files</button>"
+        '<button type="button" class="dropzone-button" data-dropzone-button '
+        'data-panel-focus hidden>Choose files</button>'
     ) in body
     assert (
         '<div class="dropzone" data-dropzone><label for="upload-file" data-dropzone-label>'
     ) in body
-    assert '<input id="upload-file" type="file" name="file" required>' in body
+    assert (
+        '<input id="upload-file" type="file" name="file" required data-panel-focus autofocus>'
+    ) in body
+
+
+def _panel_html(body: str, panel_id: str) -> str:
+    """One Add-media panel's markup: they render in order, the fetch panel last."""
+    start = body.index(f'<div id="{panel_id}"')
+    following = {"upload-panel": '<div id="server-panel"', "server-panel": '<div id="fetch-panel"'}
+    end = body.index(following[panel_id], start) if panel_id in following else body.index(
+        "</form>", start
+    )
+    return body[start:end]
+
+
+def _focus_targets(html: str) -> list[str]:
+    """The tags a panel marks as where keyboard focus lands (#901)."""
+    return re.findall(r"<[a-z]+ [^>]*\bdata-panel-focus\b[^>]*>", html)
+
+
+# The control each panel focuses, with and without JavaScript (#901). The upload
+# panel's script-made button takes focus when the script runs; the file input
+# it hides takes it without JavaScript.
+_PANEL_FOCUS = {
+    "upload": ['data-dropzone-button', 'id="upload-file"'],
+    "server": ['id="register-folder-path"'],
+    "fetch": ['type="url"'],
+}
+
+
+@pytest.mark.parametrize("add", ["upload", "server", "fetch"])
+def test_media_panels_mark_where_focus_lands(client: TestClient, add: str) -> None:
+    """#901: each panel marks its own control, and the panel ?add= opens also
+    autofocuses it, so focus lands there without JavaScript too."""
+    body = client.get(f"/media?add={add}").text
+    for panel, expected in _PANEL_FOCUS.items():
+        targets = _focus_targets(_panel_html(body, f"{panel}-panel"))
+        assert len(targets) == len(expected), targets
+        for tag, marker in zip(targets, expected, strict=True):
+            assert marker in tag
+        # Only the open panel's native control autofocuses: never the button
+        # the script reveals, and never a closed panel's control.
+        autofocused = [tag for tag in targets if re.search(r"\bautofocus\b", tag)]
+        assert len(autofocused) == (1 if panel == add else 0), autofocused
+        if autofocused:
+            assert expected[-1] in autofocused[0]
+    assert len(re.findall(r"<[a-z]+ [^>]*\bautofocus\b[^>]*>", body)) == 1
 
 
 def test_media_library_region_wraps_empty_state(client: TestClient) -> None:
@@ -253,10 +300,15 @@ def test_media_forms_render_with_picker(client: TestClient) -> None:
     body = client.get("/media").text
     assert 'action="/media/submit"' in body
     assert 'action="/media/fetch"' in body
-    # The settings-folder picker and its honest "the file is not moved" copy
-    # render (worded "The file stays where it is." since #872).
+    # The settings-folder picker says where each mode saves the recording:
+    # both land in Voxint's incoming folder, never in the folder picked (#901).
     assert 'name="media_folder_id"' in body
-    assert "The file stays where it is." in body
+    assert "The file stays where it is." not in body
+    upload = body[body.index('id="upload-panel"') : body.index('id="server-panel"')]
+    fetch = body[body.index('id="fetch-panel"') :]
+    assert "The upload is saved in Voxint's incoming folder, not in the folder you pick." in upload
+    assert "The download is saved in Voxint's incoming folder" in fetch
+    assert "The upload is saved" not in fetch
 
 
 def test_media_upload_json_success(

@@ -20,6 +20,21 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   speaker deleted while they run instead of failing, and a profile edit or
   research start for one answers "not found".
 
+- **Clear my ruling** (#901). Once a ruling's undo had run out, nothing put a
+  voice back the way Voxint had it: a settled card's **Change** offered only
+  Reassign, Not a person and Can't tell. It now also offers **Clear my
+  ruling**, which takes back your rulings on the voice after a confirm. A
+  voice Voxint saved automatically goes back to that saved voice, and the
+  confirm names it. Any other voice reads as if you had never ruled on it: a
+  strong voice match shows again, otherwise the voice needs you. The editor,
+  Media, Runs, the queue, downloads and Explore all agree. Lines you
+  reassigned one at a time keep their speaker. A clear has no undo. It is
+  refused, with the reason on the card, when one of those rulings saved the
+  voice as a new person, came from a merge (undo or redo the merge instead) or
+  came with a rename. A cleared voice may be saved automatically again when
+  its recording is processed again. New route: `POST
+  /review/{run}/labels/{label}/clear`; no migration.
+
 ### Changed
 - **Emptying the trash now deletes everything of a recording** (#901). Before,
   it deleted the audio and kept the transcripts hidden in the database. Now it
@@ -52,6 +67,27 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 - The Former speakers list put a long dash between a speaker's name and
   "archived". It now reads "Audit Person (archived)", and a merged speaker
   "(merged into ...)" (#901).
+
+- **Small fixes from the review-console audit** (#901).
+  - Opening the upload panel, from Home's button or the Add media menu, puts
+    keyboard focus on "Choose files". When an upload ends, focus moves to its
+    result line, which a screen reader reads out. The server and link panels
+    focus their first field the same way.
+  - The note under the folder picker said "The file stays where it is". It now
+    says where the recording goes: an upload or a download is saved in Voxint's
+    incoming folder, not in the folder you pick.
+  - The link panel no longer names a developer file. It says to ask whoever set
+    up Voxint to turn on the restricted download setup, and points to the
+    operations guide.
+  - A voice with no line of its own said "the first of its 2 turns". It now
+    says "the first of the 2 times it talks", in the editor's own words.
+  - The merge list no longer repeats a voice's number: "Voice 2 (not a person)
+    (0 lines)" instead of "Voice 2 (not a person) (Voice 2, 0 lines)".
+  - Trash rows no longer ask for review: no "needs review" chip and no Review
+    link, since a trashed recording counts nowhere else either.
+  - Save edit now says "Saved." once the edit is saved, and a screen reader
+    reads it out.
+
 - **Web research no longer uses a recording you took back or deleted**
   (#901). When you undo naming a voice, or later change it to someone else or
   to Not a person, that voice's heard names stop being used as starting points
@@ -79,7 +115,12 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   spaces and line breaks from both ends. Saving the original text with only
   that space removed counts as no edit, and saving the same edit again, with
   or without the space, changes nothing and keeps the line verified.
-
+- **Web research no longer uses a recording you took back or deleted**
+  (#901). When you undo naming a voice, or later change it to someone else or
+  to Not a person, that voice's heard names stop being used as starting points
+  when you research that person on the web, and so do the recording's title
+  and links unless another voice in it still names them. A recording in the
+  trash, or emptied from it, is no longer used either.
 - **Splitting a line no longer gives both pieces to the wrong speaker** (#901).
   When a line held two people, the downloads and the editor's note gave each
   person their own words, but after a split both pieces went to the voice detected for the

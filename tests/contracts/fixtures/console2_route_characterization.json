@@ -734,6 +734,14 @@
     true
   ],
   [
+    "/review/{run_id}/labels/{label}/clear",
+    [
+      "POST"
+    ],
+    "onboarding",
+    true
+  ],
+  [
     "/review/{run_id}/labels/{label}/decision",
     [
       "POST"

@@ -550,6 +550,12 @@
     ]
   ],
   [
+    "/review/{run_id}/labels/{label}/clear",
+    [
+      "POST"
+    ]
+  ],
+  [
     "/review/{run_id}/labels/{label}/decision",
     [
       "POST"

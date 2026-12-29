@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session
 
+from voxint.adjudication.clear_ruling import clear_ruling_shape, clear_views
 from voxint.adjudication.resolver import label_states
 from voxint.adjudication.review_scope import media_gone, media_gone_text
 from voxint.adjudication.review_state import verified_progress
@@ -290,6 +291,7 @@ def media_detail_page(
             sample_problems = voice_sample_problems(
                 session, run_id, gates_from_settings(settings)
             )
+            clears = clear_views(session, run_id)
             island_props["labelStates"] = [
                 {
                     "label": s.label,
@@ -330,6 +332,9 @@ def media_detail_page(
                     # Why the voice can't be saved as a new person, or None
                     # (#880): the card says so before a name is typed.
                     "sampleProblem": sample_problems.get(s.label),
+                    # Whether "Clear my ruling" applies, and why it would be
+                    # refused (#901).
+                    "clearRuling": clear_ruling_shape(clears.get(s.label)),
                 }
                 for s in states
             ]
