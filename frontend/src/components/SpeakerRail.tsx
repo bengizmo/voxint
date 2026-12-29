@@ -506,7 +506,7 @@ function SpeakerCard({
       ref={cardRef}
       className={`label-card${state.paletteIndex != null ? ` spk-${state.paletteIndex}` : ""}`}
     >
-      <h3>
+      <h3 data-voice-heading={state.label} tabIndex={-1}>
         <span id={voiceCardNameId(state.label)}>{humanizeLabel(state.label)}</span>{" "}
         <span className={`pill ${pill.className}`}>{pill.text}</span>
       </h3>
@@ -667,6 +667,100 @@ export function readsLikeAnotherVoice(
   );
 }
 
+/** The confirm for "Clear my ruling" (#901): where the voice goes back to. */
+export function clearConfirmText(state: LabelStateShape): string {
+  const clear = state.clearRuling;
+  const back = clear?.autoSaved
+    ? clear.returnsTo
+      ? `It goes back to Voxint's match, ${clear.returnsTo}`
+      : "It goes back to the voice Voxint saved automatically"
+    : state.cosineGrounded && state.cosineSpeakerId
+      ? "It goes back to how Voxint matched it"
+      : "It goes back to unreviewed";
+  return `Clear your ruling on ${humanizeLabel(state.label)}? ${back}, and you can choose again any time.`;
+}
+
+/** "Clear my ruling" in a settled card's Change menu (#901). A clear has no
+ * undo, so it asks first. When the server would refuse, the button is off and
+ * the reason sits beside it. */
+function ClearRuling({
+  state,
+  busy,
+  onClear,
+}: {
+  state: LabelStateShape;
+  busy: boolean;
+  onClear: (label: string, decisionId: string) => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (confirming) cancelRef.current?.focus();
+  }, [confirming]);
+  const clear = state.clearRuling;
+  if (!clear) return null;
+  const reasonId = `clear-reason-${state.label}`;
+  if (clear.blocked) {
+    return (
+      <div className="card-actions my-1">
+        <button type="button" className="text-sm secondary" disabled aria-describedby={reasonId}>
+          Clear my ruling
+        </button>
+        <span id={reasonId} className="muted text-sm">
+          {clear.blocked}
+        </span>
+      </div>
+    );
+  }
+  if (!confirming) {
+    return (
+      <div className="card-actions my-1">
+        <button
+          type="button"
+          className="text-sm secondary"
+          disabled={busy}
+          onClick={() => setConfirming(true)}
+        >
+          Clear my ruling
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div
+      className="card-actions my-1"
+      role="group"
+      aria-labelledby={reasonId}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") setConfirming(false);
+      }}
+    >
+      <span id={reasonId} className="text-sm">
+        {clearConfirmText(state)}
+      </span>
+      <button
+        type="button"
+        className="text-sm"
+        disabled={busy}
+        onClick={() => {
+          setConfirming(false);
+          onClear(state.label, clear.decisionId);
+        }}
+      >
+        Clear ruling
+      </button>
+      <button
+        ref={cancelRef}
+        type="button"
+        className="text-sm secondary"
+        onClick={() => setConfirming(false)}
+      >
+        Keep it
+      </button>
+    </div>
+  );
+}
+
 function ResolvedRow({
   state,
   listedHint = false,
@@ -683,6 +777,7 @@ function ResolvedRow({
   notice,
   resetKey = 0,
   onChooseTaken,
+  onClear,
 }: {
   state: LabelStateShape;
   listedHint?: boolean;
@@ -699,6 +794,8 @@ function ResolvedRow({
   notice?: CardNotice;
   resetKey?: number;
   onChooseTaken?: (notice: CardNotice) => void;
+  // Clears the voice's ruling (#901); absent, the menu doesn't offer it.
+  onClear?: (label: string, decisionId: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const copy = headline(state);
@@ -715,7 +812,7 @@ function ResolvedRow({
       ref={cardRef}
       className={`label-card rail-row${state.paletteIndex != null ? ` spk-${state.paletteIndex}` : ""}`}
     >
-      <h3>
+      <h3 data-voice-heading={state.label} tabIndex={-1}>
         {humanizeLabel(state.label)}{" "}
         <span className={`pill ${isHumanRuling(state) ? "human" : "grounded"}`}>
           {pill}
@@ -774,6 +871,9 @@ function ResolvedRow({
           canCreate={canCreate}
           resetKey={resetKey}
         />
+      )}
+      {expanded && writable && reviewToken && onClear && (
+        <ClearRuling state={state} busy={busy} onClear={onClear} />
       )}
       {notice && onChooseTaken && (
         <div className="rail-row-notice" style={{ gridColumn: "1 / -1" }}>
@@ -1161,6 +1261,15 @@ export function SpeakerRail({
   // `pointer`: the action came from a mouse or touch, so focus moves without
   // scrolling (#893; #880 review L5 kept the rail still under the pointer).
   const refocusAfterRef = useRef<{ index: number; pointer: boolean } | null>(null);
+  // Set by a clear (#901): the voice whose heading takes focus once the
+  // result lands, wherever its card moved to.
+  const clearFocusRef = useRef<{ label: string; pointer: boolean } | null>(null);
+  // The pending clear's nonce per (voice, ruling), kept for a retry.
+  const clearNonces = useRef(new Map<string, string>());
+  // The voice the review last played, so a list that grows under it (a
+  // clear) does not play it again or jump to another voice.
+  const lastHeardRef = useRef<string | null>(null);
+  const railRef = useRef<HTMLDivElement>(null);
   const summaryRef = useRef<HTMLParagraphElement>(null);
   // Whether the last action in the rail came from a pointer, not a key.
   const pointerActionRef = useRef(false);
@@ -1317,6 +1426,74 @@ export function SpeakerRail({
     [reviewToken, claimCsrf, naming, onClaimLost, adoptResult, busyRef, writeGuard, refuse, markRefocus],
   );
 
+  // Clear a voice's ruling (#901). No undo comes back: a clear can't be
+  // undone, so the card asked first.
+  const clearRuling = useCallback(
+    async (label: string, decisionId: string) => {
+      if (!reviewToken || busyRef.current) return;
+      if (!claimCsrf) {
+        refuse(label, "Could not clear this ruling: reload the page to refresh the security token.");
+        return;
+      }
+      busyRef.current = true;
+      setBusy(true);
+      writeGuard?.setBusy(true);
+      setNotice(null);
+      // One nonce per (voice, ruling) until it succeeds: a retry after a lost
+      // response then replays the clear that landed instead of being refused.
+      const nonceKey = `${label}\u0000${decisionId}`;
+      const nonce = clearNonces.current.get(nonceKey) ?? makeNonce();
+      clearNonces.current.set(nonceKey, nonce);
+      try {
+        const res = await apiFetch(
+          `/review/${runId}/labels/${encodeURIComponent(label)}/clear`,
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/x-www-form-urlencoded",
+              accept: "application/json",
+            },
+            body: new URLSearchParams({
+              token: reviewToken,
+              csrf_token: claimCsrf,
+              decision_id: decisionId,
+              nonce,
+            }).toString(),
+          },
+        );
+        const result = (await res.json()) as LabelsResult;
+        clearNonces.current.delete(nonceKey);
+        // Focus stays on the cleared voice, wherever its card lands, and a
+        // review keeps the voice it was on (#901 review M1).
+        clearFocusRef.current = { label, pointer: pointerActionRef.current };
+        if (reviewMode) {
+          const current = partition(labelStates, lineOwners).needsYou[reviewIndex]?.label;
+          const nextGroups = partition(applyPalette(result.labels), lineOwners);
+          const kept = nextGroups.needsYou.findIndex((s) => s.label === current);
+          if (kept >= 0) setReviewIndex(kept);
+        }
+        adoptResult(result);
+      } catch (err) {
+        // The server answered (a refusal, a stale voice, a lost claim): a
+        // retry is a new request. Only a lost response keeps the nonce.
+        if (err instanceof ApiError) clearNonces.current.delete(nonceKey);
+        if (err instanceof ApiError && err.conflictKind === "claim") {
+          onClaimLost();
+        } else {
+          refuse(label, err instanceof ApiError ? err.detail : "Could not clear this ruling.");
+        }
+      } finally {
+        busyRef.current = false;
+        setBusy(false);
+        writeGuard?.setBusy(false);
+      }
+    },
+    [
+      reviewToken, claimCsrf, runId, onClaimLost, adoptResult, busyRef, writeGuard, refuse,
+      reviewMode, reviewIndex, labelStates, lineOwners, applyPalette,
+    ],
+  );
+
   const groups = partition(labelStates, lineOwners);
   const anyNameable = labelStates.some(nameableVoice);
   // Stacked, the cards come before the lines: show one card that needs you
@@ -1329,6 +1506,22 @@ export function SpeakerRail({
   // moves to the voice now in its place under "Needs you", else to the
   // summary line: the keyboard user keeps their place (#880 item 14).
   useEffect(() => {
+    const cleared = clearFocusRef.current;
+    if (cleared) {
+      clearFocusRef.current = null;
+      const heading = railRef.current?.querySelector<HTMLElement>(
+        `[data-voice-heading="${CSS.escape(cleared.label)}"]`,
+      );
+      if (heading) {
+        const group = heading.closest("details");
+        if (group && !group.open) group.open = true;
+        heading.focus({ preventScroll: cleared.pointer });
+      } else {
+        // Folded away on a phone: the summary keeps the place.
+        summaryRef.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
     const pending = refocusAfterRef.current;
     if (!pending) return;
     refocusAfterRef.current = null;
@@ -1384,6 +1577,7 @@ export function SpeakerRail({
       onHearVoice: hearVoice,
     } = reviewContext.current;
     if (needsYou.length === 0) {
+      lastHeardRef.current = null;
       setReviewMode(false);
       setReviewIndex(0);
       setReviewComplete(true);
@@ -1391,8 +1585,17 @@ export function SpeakerRail({
     }
     const nextIndex: number = Math.max(0, Math.min(index, needsYou.length - 1));
     setReviewIndex(nextIndex);
-    hearVoice?.(needsYou[nextIndex].label);
+    const next = needsYou[nextIndex].label;
+    // Still on the voice it played (a cleared voice joined the list): play
+    // nothing, or the operator hears a voice they did not move to.
+    if (next === lastHeardRef.current) return;
+    lastHeardRef.current = next;
+    hearVoice?.(next);
   }, [groups.needsYou.length, reviewMode]);
+
+  useEffect(() => {
+    if (!reviewMode) lastHeardRef.current = null;
+  }, [reviewMode]);
 
   const focusedLabel: string | undefined = groups.needsYou[reviewIndex]?.label;
   useEffect(() => {
@@ -1402,7 +1605,9 @@ export function SpeakerRail({
       behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
       block: "nearest",
     });
-  }, [reviewMode, reviewIndex, focusedLabel]);
+    // Keyed on the voice, not its index: a clear that files a voice ahead of
+    // it moves the index, and must not pull focus off the cleared voice.
+  }, [reviewMode, focusedLabel]);
 
   useEffect(() => {
     if (!reviewComplete) return;
@@ -1442,6 +1647,7 @@ export function SpeakerRail({
 
   return (
     <div
+      ref={railRef}
       className="lib-sidebar"
       role="complementary"
       aria-label="Speaker rail"
@@ -1624,6 +1830,7 @@ export function SpeakerRail({
               notice={notice?.label === state.label ? notice : undefined}
               resetKey={resetKeys[state.label] ?? 0}
               onChooseTaken={chooseTaken}
+              onClear={(label, decisionId) => void clearRuling(label, decisionId)}
             />
           ))}
         </details>
