@@ -11,8 +11,11 @@
 {% macro media_status(row) %}
   {#- The review count comes from the file's current run (its newest finished
       one). When a newer run failed, is still working, or was cancelled, show
-      that state first, then the earlier run's count, so neither is hidden. -#}
-  {%- if row.latest_run_id -%}
+      that state first, then the earlier run's count, so neither is hidden.
+      A trashed recording asks for no review (#901): its runs are left out of
+      every review count until it is restored, so the trash shows no state. -#}
+  {%- if trashed -%}<span class="oc-muted">—</span>
+  {%- elif row.latest_run_id -%}
     {%- if row.latest_run_status == "failed" and row.unresolved_count -%}
     <span class="chip chip-danger" data-latest-failed>Latest run failed</span>
     <span title="From the earlier finished run, which is still the one to review">{{ needs_review_chip(row.unresolved_count) }}</span>
@@ -40,7 +43,10 @@
 
 {% macro row_action(row) %}
   {%- if row.latest_run_id -%}
-    {%- if row.latest_run_status == "awaiting_adjudication" -%}
+    {#- The trash asks for nothing (#901): every row there just opens. -#}
+    {%- if trashed -%}
+    <a href="/media/{{ row.id }}/editor">Open →</a>
+    {%- elif row.latest_run_status == "awaiting_adjudication" -%}
     <a href="/media/{{ row.id }}/editor">Review →</a>
     {%- elif row.latest_run_status == "failed" -%}
     <a href="/media/{{ row.id }}/editor">Retry →</a>
@@ -109,7 +115,10 @@
       <span class="num" data-label="Items">{{ group.item_count }}</span>
       <span class="num">{{ format_compact_duration(group.total_duration_seconds) }}</span>
       <span>
-        {% if group.failed_count %}
+        {# The trash asks for no review (#901). #}
+        {% if trashed %}
+        <span class="chip chip-neutral">—</span>
+        {% elif group.failed_count %}
         <span class="chip chip-danger">{{ group.failed_count }} failed</span>
         {% elif group.running_count %}
         {{ chip("transcribing") }}
@@ -218,7 +227,10 @@
           </p>
           <div class="mfc-chips">
             {% if not archived and not trashed %}{{ chip("watched") }}{% endif %}
-            {% if group.failed_count %}
+            {# The trash asks for no review (#901). #}
+            {% if trashed %}
+            <span class="chip chip-neutral">—</span>
+            {% elif group.failed_count %}
             <span class="chip chip-danger">{{ group.failed_count }} failed</span>
             {% elif group.running_count %}
             {{ chip("transcribing") }}

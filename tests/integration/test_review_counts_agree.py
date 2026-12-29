@@ -32,7 +32,7 @@ from voxint.adjudication.review_scope import (
 )
 from voxint.api.app import create_app
 from voxint.api.editor_query import media_detail
-from voxint.api.media_query import media_library_count
+from voxint.api.media_query import media_library, media_library_count
 from voxint.api.speakers_query import OverviewRow, is_unused_voice, speakers_overview
 from voxint.config import Settings
 from voxint.db.models import (
@@ -366,6 +366,30 @@ def test_every_page_counts_the_same_review_work(
             assert detail is not None and detail.selected_run is not None
             assert detail.selected_run.id == expected
     assert "Benchmark" in _row_html(every.text, lib.benchmark_run)
+
+
+@pytest.mark.parametrize("view", ["table", "cards"])
+def test_the_trash_asks_for_no_review(
+    session_factory: sessionmaker[Session], client: TestClient, settings: Settings, view: str
+) -> None:
+    """A trashed recording is left out of every review count (#901), so its
+    trash row shows no review chip and no Review link, though its run still
+    has an open voice."""
+    lib = seed_library(session_factory)
+    with session_factory() as session:
+        trash = media_library(
+            session, trashed=True, limit=50, gates=gates_from_settings(settings)
+        )
+        trashed_media = session.get_one(PipelineRun, lib.trashed_run).media_item_id
+    (row,) = [r for r in trash.items if r.id == trashed_media]
+    assert row.unresolved_count > 0  # the data still has the open voice
+
+    page = client.get(f"/media?trashed=1&view={view}")
+    assert page.status_code == 200
+    assert "trashed.wav" in page.text
+    assert not re.search(r"needs? review", page.text, re.IGNORECASE)
+    assert "Review →" not in page.text
+    assert "all reviewed" not in page.text
 
 
 def _media_row_html(html: str, media_id: uuid.UUID | None) -> str:

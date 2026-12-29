@@ -51,6 +51,33 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   read-only transcript does. It opened at the first line before.
 
 ### Fixed
+- **Small fixes from the review-console audit** (#901).
+  - Opening the upload panel, from Home's button or the Add media menu, puts
+    keyboard focus on "Choose files". When an upload ends, focus moves to its
+    result line, which a screen reader reads out. The server and link panels
+    focus their first field the same way.
+  - The note under the folder picker said "The file stays where it is". It now
+    says where the recording goes: an upload or a download is saved in Voxint's
+    incoming folder, not in the folder you pick.
+  - The link panel no longer names a developer file. It says to ask whoever set
+    up Voxint to turn on the restricted download setup, and points to the
+    operations guide.
+  - A voice with no line of its own said "the first of its 2 turns". It now
+    says "the first of the 2 times it talks", in the editor's own words.
+  - The merge list no longer repeats a voice's number: "Voice 2 (not a person)
+    (0 lines)" instead of "Voice 2 (not a person) (Voice 2, 0 lines)".
+  - Trash rows no longer ask for review: no "needs review" chip and no Review
+    link, since a trashed recording counts nowhere else either.
+  - Save edit now says "Saved." once the edit is saved, and a screen reader
+    reads it out.
+
+- **Web research no longer uses a recording you took back or deleted**
+  (#901). When you undo naming a voice, or later change it to someone else or
+  to Not a person, that voice's heard names stop being used as starting points
+  when you research that person on the web, and so do the recording's title
+  and links unless another voice in it still names them. A recording in the
+  trash, or emptied from it, is no longer used either.
+
 - **An edited line keeps the subtitle limits** (#901). Changing even one
   word on a line meant its words no longer matched the recording's word
   times, so the `.srt` and `.vtt` files printed it as one caption that could

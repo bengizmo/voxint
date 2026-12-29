@@ -46,8 +46,11 @@
 {% macro media_status(row) %}
   {#- The review count comes from the file's current run (its newest finished
       one). When a newer run failed, is still working, or was cancelled, show
-      that state first, then the earlier run's count, so neither is hidden. -#}
-  {%- if row.latest_run_id -%}
+      that state first, then the earlier run's count, so neither is hidden.
+      A trashed recording asks for no review (#901): its runs are left out of
+      every review count until it is restored, so the trash shows no state. -#}
+  {%- if trashed -%}<span class="oc-muted">—</span>
+  {%- elif row.latest_run_id -%}
     {%- if row.latest_run_status == "failed" and row.unresolved_count -%}
     <span class="chip chip-danger" data-latest-failed>Latest run failed</span>
     <span title="From the earlier finished run, which is still the one to review">{{ needs_review_chip(row.unresolved_count) }}</span>
@@ -77,7 +80,10 @@
 {# Row action verb — state-dependent to tell the operator what they will do. #}
 {% macro row_action(row) %}
   {%- if row.latest_run_id -%}
-    {%- if row.latest_run_status == "awaiting_adjudication" -%}
+    {#- The trash asks for nothing (#901): every row there just opens. -#}
+    {%- if trashed -%}
+    <a href="/media/{{ row.id }}/editor">Open →</a>
+    {%- elif row.latest_run_status == "awaiting_adjudication" -%}
     <a href="/media/{{ row.id }}/editor">Review →</a>
     {%- elif row.latest_run_status == "failed" -%}
     <a href="/media/{{ row.id }}/editor">Retry →</a>
@@ -111,8 +117,10 @@
   </li>
 {% endmacro %}
 
-{# The settings-folder picker is shared by the upload and URL forms. #}
-{% macro folder_picker(select_id) %}
+{# The settings-folder picker is shared by the upload and URL forms. Both save
+   the recording under Voxint's incoming folder, never in the folder picked, so
+   ``kept`` names what is saved there: "upload" or "download" (#901). #}
+{% macro folder_picker(select_id, kept) %}
 <label for="{{ select_id }}">Use a folder's settings (optional)
   <select id="{{ select_id }}" name="media_folder_id">
     <option value="">No folder: use your main settings</option>
@@ -120,7 +128,7 @@
     <option value="{{ opt.id }}">{{ folder_display_name(opt.path) }}{% if shell.projects_enabled and opt.project_name %}, {{ opt.project_name }}{% if opt.project_archived %} (archived){% endif %}{% endif %}</option>
     {% endfor %}
   </select>
-  <small class="oc-muted">Transcribes this recording with that folder's vocabulary and corrections. The file stays where it is.</small>
+  <small class="oc-muted">Transcribes this recording with that folder's vocabulary and corrections. The {{ kept }} is saved in Voxint's incoming folder, not in the folder you pick.</small>
 </label>
 {% endmacro %}
 
@@ -163,10 +171,10 @@
          chosen files instead. Without JavaScript the native control stays
          visible. Only the text is the input's label: a label may not contain a
          second labelable element such as this button. #}
-      <button type="button" class="dropzone-button" data-dropzone-button hidden>Choose files</button>
-      <input id="upload-file" type="file" name="file" required>
+      <button type="button" class="dropzone-button" data-dropzone-button data-panel-focus hidden>Choose files</button>
+      <input id="upload-file" type="file" name="file" required data-panel-focus{% if open_panel == "upload" %} autofocus{% endif %}>
     </div>
-    {{ folder_picker("submit-folder") }}
+    {{ folder_picker("submit-folder", "upload") }}
     <div id="upload-queue" hidden></div>
     <button type="submit" class="primary" data-upload-submit>Submit for transcription</button>
   </form>
@@ -205,7 +213,7 @@
       {% if search %}<input type="hidden" name="q" value="{{ search }}">{% endif %}
       {% if status %}<input type="hidden" name="filter_status" value="{{ status }}">{% endif %}
       <label for="register-folder-path">Folder path (under the media root)
-        <input id="register-folder-path" type="text" name="folder" placeholder="interviews/2026" required>
+        <input id="register-folder-path" type="text" name="folder" placeholder="interviews/2026" required data-panel-focus{% if open_panel == "server" %} autofocus{% endif %}>
       </label>
       <button type="submit">Register folder</button>
     </form>
@@ -217,17 +225,18 @@
     <input type="hidden" name="submission_id" value="{{ fetch_submission_id }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_media_fetch }}">
     <label>Media URL
-      <input type="url" name="url" placeholder="https://…" required{% if not ytdlp_enabled %} disabled{% endif %}>
+      <input type="url" name="url" placeholder="https://…" data-panel-focus required{% if not ytdlp_enabled %} disabled{% elif open_panel == "fetch" %} autofocus{% endif %}>
     </label>
-    {{ folder_picker("fetch-folder") }}
+    {{ folder_picker("fetch-folder", "download") }}
     <button type="submit"{% if not ytdlp_enabled %} disabled{% endif %}>Fetch and transcribe</button>
     {% if ytdlp_enabled %}
-    <p class="oc-muted">Fetching a URL lets the downloader contact other sites, including
-    ones a link redirects to. If you fetch links you don't fully trust, run the
-    restricted URL-download overlay (<code>compose.ytdlp-egress.yaml</code>). See the
-    operations guide, &ldquo;URL ingestion &amp; egress security&rdquo;.</p>
+    <p class="oc-muted">Fetching a link lets Voxint's downloader contact other sites,
+    including ones the link sends it on to. If you fetch links you don't fully
+    trust, ask whoever set up Voxint to turn on the restricted download setup
+    first. The operations guide explains it under
+    &ldquo;URL ingestion &amp; egress security&rdquo;.</p>
     {% else %}
-    <p class="oc-muted">Fetching from a URL is turned off. Turn it on in <a href="/settings">Settings</a>.</p>
+    <p class="oc-muted">Fetching from a URL is turned off. Turn it on in <a href="/settings" data-panel-focus{% if open_panel == "fetch" %} autofocus{% endif %}>Settings</a>.</p>
     {% endif %}
   </form>
 </div>
@@ -424,6 +433,19 @@
     });
   }
 
+  // Move keyboard focus into a panel that just opened, so keyboard and screen
+  // reader users start at its control, not at the top of the page (#901). The
+  // upload panel's script-made button comes first; the file input it hides
+  // leaves the tab order, so it is skipped. Without JavaScript, a panel opened
+  // by ?add= focuses the same control through its autofocus attribute. A
+  // disabled link field is skipped too, for the Settings link that says how
+  // to turn fetching on.
+  function focusPanel(panel) {
+    var target = panel.querySelector('[data-panel-focus]:not([hidden]):not([disabled]):not([tabindex="-1"])') ||
+      panel.querySelector('select:not([disabled])');
+    if (target) target.focus();
+  }
+
   // Delegated, so a button inside the library region still works after the upload
   // panel re-fetches that region.
   document.addEventListener('click', function (e) {
@@ -434,6 +456,7 @@
     var wasHidden = panel.hidden;
     for (var p of document.querySelectorAll('.add-media-panel')) { p.hidden = true; }
     panel.hidden = !wasHidden;
+    if (!panel.hidden && panel.id !== 'assign-panel-inline') focusPanel(panel);
     var ddMenu = document.querySelector('[data-dropdown-menu]');
     if (ddMenu) ddMenu.hidden = true;
     var ddBtn = document.querySelector('[data-dropdown-toggle]');
@@ -529,6 +552,9 @@
     var summary = document.createElement('p');
     summary.className = 'upload-summary';
     summary.setAttribute('role', 'status');
+    // Focus lands here when a batch ends: the button that started it is disabled
+    // during the upload, so focus would otherwise drop to the page (#901).
+    summary.tabIndex = -1;
     container.appendChild(summary);
     var stopButton = document.createElement('button');
     stopButton.type = 'button';
@@ -751,6 +777,12 @@
           (forbidden ? '. Uploads stopped: authorization failed. Reload before retrying.' :
             stopping ? '. Stopped; remaining files are pending.' : '.');
         summary.textContent = summaryBase;
+        // Bring focus to the result only if it was left in the panel or fell
+        // to the page; a user who moved on to other work keeps their place.
+        var active = document.activeElement;
+        if (!active || active === document.body || active === stopButton || uploadPanel.contains(active)) {
+          summary.focus();
+        }
         if (queued > 0) refreshLibrary(false);
         renderQueue();
       }
@@ -873,6 +905,13 @@
     });
     renderQueue();
   })();
+
+  // ?add=upload|server|fetch renders that panel open: start keyboard focus in
+  // it, after the upload script above has swapped in its button (#901).
+  ['upload-panel', 'server-panel', 'fetch-panel'].forEach(function (id) {
+    var panel = document.getElementById(id);
+    if (panel && !panel.hidden) focusPanel(panel);
+  });
 
   // Looked up on every bind: the upload panel can replace the whole library
   // region, bulk form included (or add one to an empty library).
