@@ -202,6 +202,7 @@ def build_seed(
         context_lines=context_lines,
         seed_urls=seed_urls,
         operator_note=note,
+        source_run_ids=tuple(run_ids),
     )
 
 

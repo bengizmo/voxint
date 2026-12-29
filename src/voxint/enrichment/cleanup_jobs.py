@@ -40,6 +40,7 @@ from sqlalchemy import CursorResult, case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from voxint.adjudication.review_scope import JOB_MEDIA_HIDDEN_REASON, any_run_hidden, run_hidden
 from voxint.api.languages import language_label
 from voxint.app_settings import (
     get_app_settings,
@@ -254,22 +255,31 @@ def _db_now(session: Session) -> datetime:
 
 def claim_job(session: Session, job_id: uuid.UUID) -> CleanupJob | None:
     """queued to running, exactly once; a job already flagged for cancel is
-    refused, so a cancel landing between enqueue and delivery wins."""
-    claimed = cast(
-        CursorResult[Any],
-        session.execute(
-            update(CleanupJob)
-            .where(
-                CleanupJob.id == job_id,
-                CleanupJob.status == CleanupJobStatus.QUEUED.value,
-                CleanupJob.cancel_requested.is_(False),
-            )
-            .values(status=CleanupJobStatus.RUNNING.value, started_at=func.now())
-        ),
-    )
-    if claimed.rowcount != 1:
-        return None
+    refused, so a cancel landing between enqueue and delivery wins. A job whose
+    recording was trashed after enqueue is cancelled in the same statement,
+    with the stored reason (#903)."""
+    hidden = run_hidden(CleanupJob.pipeline_run_id)
+    status = session.execute(
+        update(CleanupJob)
+        .where(
+            CleanupJob.id == job_id,
+            CleanupJob.status == CleanupJobStatus.QUEUED.value,
+            CleanupJob.cancel_requested.is_(False),
+        )
+        .values(
+            status=case(
+                (hidden, CleanupJobStatus.CANCELLED.value),
+                else_=CleanupJobStatus.RUNNING.value,
+            ),
+            error=case((hidden, JOB_MEDIA_HIDDEN_REASON), else_=None),
+            started_at=func.now(),
+            finished_at=case((hidden, func.now()), else_=None),
+        )
+        .returning(CleanupJob.status)
+    ).scalar_one_or_none()
     session.commit()
+    if status != CleanupJobStatus.RUNNING.value:
+        return None
     return session.get(CleanupJob, job_id)
 
 
@@ -325,13 +335,18 @@ def _finish(
     session: Session, job_id: uuid.UUID, *, status: CleanupJobStatus, error: str | None = None
 ) -> None:
     """Guarded active-to-terminal CAS; a FAILED verdict racing an operator
-    cancel resolves to CANCELLED, without the failure text."""
+    cancel resolves to CANCELLED, without the failure text. A job whose
+    recording is hidden by now resolves CANCELLED with the stored reason,
+    whatever stopped it (#903)."""
     resolved: Any = status.value
     message: Any = error[:MAX_ERROR_CHARS] if error else None
     if status is CleanupJobStatus.FAILED:
         cancelled = CleanupJob.cancel_requested.is_(True)
         resolved = case((cancelled, CleanupJobStatus.CANCELLED.value), else_=status.value)
         message = case((cancelled, None), else_=message)
+    hidden = run_hidden(CleanupJob.pipeline_run_id)
+    resolved = case((hidden, CleanupJobStatus.CANCELLED.value), else_=resolved)
+    message = case((hidden, JOB_MEDIA_HIDDEN_REASON), else_=message)
     session.execute(
         update(CleanupJob)
         .where(CleanupJob.id == job_id, CleanupJob.status.in_(_ACTIVE))
@@ -348,6 +363,12 @@ def _cancel_flag(session: Session, job_id: uuid.UUID) -> bool:
             select(CleanupJob.cancel_requested).where(CleanupJob.id == job_id)
         ).scalar_one()
     )
+
+
+def _stop_requested(session: Session, job_id: uuid.UUID, run_id: uuid.UUID) -> bool:
+    """Stop before the next LLM call: the operator cancelled, or the recording
+    was trashed after the job was queued (#903). ``_finish`` names the reason."""
+    return _cancel_flag(session, job_id) or any_run_hidden(session, [run_id])
 
 
 def execute_job(
@@ -368,6 +389,7 @@ def execute_job(
         job = claim_job(session, job_id)
         if job is None:
             return
+        run_id = job.pipeline_run_id
         app_row = get_app_settings(session)
         if not cleanup_gates_open(settings, app_row):
             _finish(
@@ -434,7 +456,7 @@ def execute_job(
                 hint_words=[*fillers["words"], *fillers["phrases"]],
                 kept=fillers["kept"],
                 settings=exec_settings,
-                should_cancel=lambda: _cancel_flag(session, job_id),
+                should_cancel=lambda: _stop_requested(session, job_id, run_id),
             )
         except CleanupCancelled:
             _finish(session, job_id, status=CleanupJobStatus.CANCELLED)
@@ -457,7 +479,7 @@ def execute_job(
                 owned_client.close()
 
         try:
-            if _cancel_flag(session, job_id):
+            if _stop_requested(session, job_id, run_id):
                 _finish(session, job_id, status=CleanupJobStatus.CANCELLED)
                 return
             # The race guard compares against the hash of the source this
@@ -493,6 +515,8 @@ def execute_job(
                         CleanupJob.id == job_id,
                         CleanupJob.status == CleanupJobStatus.RUNNING.value,
                         CleanupJob.cancel_requested.is_(False),
+                        # A trash after the last check still drops the result.
+                        ~run_hidden(CleanupJob.pipeline_run_id),
                     )
                     .values(
                         status=CleanupJobStatus.SUCCEEDED.value,
@@ -502,7 +526,7 @@ def execute_job(
                 ),
             )
             if stamped.rowcount != 1:
-                # Cancel won the race; the generation rolls back with us.
+                # Cancel (or a trash) won the race; the generation rolls back.
                 session.rollback()
                 _finish(session, job_id, status=CleanupJobStatus.CANCELLED)
                 return

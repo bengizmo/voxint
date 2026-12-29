@@ -163,6 +163,9 @@ class ResearchSeed:
     context_lines: tuple[str, ...] = ()
     seed_urls: tuple[str, ...] = ()
     operator_note: str | None = None
+    # The runs the seed was built from; never shown to the model. The job
+    # stops when any of their recordings is hidden (#903).
+    source_run_ids: tuple[uuid.UUID, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -529,6 +532,9 @@ def run_research_loop(
     def _round_reply(*, conclude_only: bool) -> "list[_Action] | dict[str, object]":
         """One validated model turn, with the single repair attempt."""
         for attempt in (1, 2):
+            if attempt == 2 and should_cancel():
+                # The repair is a full-conversation request: check first.
+                raise ResearchCancelled("operator requested cancellation")
             reply = _chat()
             raw = json.dumps(reply)[:20_000]
             try:
@@ -674,7 +680,12 @@ def run_research_loop(
         counters = ProgressCounters(
             counters.searches_used, counters.reads_used, counters.rounds_used + 1
         )
-        results = [_execute(action) for action in parsed]
+        results: list[dict[str, object]] = []
+        for action in parsed:
+            # Each action may reach a search provider or a page: check first.
+            if should_cancel():
+                raise ResearchCancelled("operator requested cancellation")
+            results.append(_execute(action))
         messages.append(
             ChatMessage(
                 role="user",

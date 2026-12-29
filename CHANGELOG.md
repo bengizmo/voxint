@@ -64,6 +64,20 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   read-only transcript does. It opened at the first line before.
 
 ### Fixed
+- **A recording moved to the trash is no longer sent to the language model**
+  (#903). Before, a clean-up, translation, summary, topic list, mentions
+  list or synthetic-voice check queued before you trashed a recording still
+  ran and sent its transcript or audio to the model, even when that model is
+  a remote service. So did web research that used the recording. Now each
+  job checks the recording when it starts, before every request to the model
+  (retries included), and before every web search or page read. If the
+  recording is in the trash, the job stops as cancelled, sends nothing more,
+  and keeps no result. Web research stops the same way when any recording it
+  took its starting points from is trashed. After you restore the recording,
+  the job's status reads "The recording was in the trash when this ran.
+  Start it again." A request already on its way when you trash the recording
+  still finishes, but its answer is thrown away.
+
 - The Former speakers list put a long dash between a speaker's name and
   "archived". It now reads "Audit Person (archived)", and a merged speaker
   "(merged into ...)" (#901).
