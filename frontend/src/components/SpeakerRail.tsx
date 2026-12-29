@@ -155,14 +155,29 @@ function clock(seconds: number): string {
   return formatTime(Math.round(seconds));
 }
 
+/** Whether a merge row should repeat the voice's own "Voice N" after its name:
+ * only when the name does not already start with it, so "Voice 2 (not a
+ * person)" is not followed by "(Voice 2, ...)" (#901). */
+export function namesOtherVoice(displayName: string, voice: string): boolean {
+  return displayName !== voice && !displayName.startsWith(`${voice} (`);
+}
+
+const ORDINAL_WORDS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+
+/** "second" for 2, in words up to ten, then digits: "11th", "22nd" (#901). */
+export function ordinal(n: number): string {
+  if (n >= 1 && n <= ORDINAL_WORDS.length) return ORDINAL_WORDS[n - 1];
+  const teen = n % 100 >= 11 && n % 100 <= 13;
+  const suffix = teen ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th";
+  return `${n}${suffix}`;
+}
+
 /** The plain-words card note for a voice with no line of its own (audit B3). */
 export function silentVoiceText(silent: SilentVoice): string {
   const when = `from ${clock(silent.start)} to ${clock(silent.end)}`;
   const which =
     silent.turnCount > 1
-      ? silent.turnNumber === 1
-        ? ` That is the first of its ${silent.turnCount} turns.`
-        : ` That is turn ${silent.turnNumber} of ${silent.turnCount}.`
+      ? ` That is the ${ordinal(silent.turnNumber)} of the ${silent.turnCount} times it talks.`
       : "";
   if (silent.status === "gap" || silent.hostSpeaker == null) {
     return `This voice talks ${when}, where the transcript has no line.${which}`;
@@ -991,7 +1006,7 @@ function MergePanel({
                 {s.displayName}
                 <span className="muted">
                   {" "}
-                  ({s.displayName !== humanizeLabel(s.label)
+                  ({namesOtherVoice(s.displayName, humanizeLabel(s.label))
                     ? `${humanizeLabel(s.label)}, `
                     : ""}
                   {lineCounts

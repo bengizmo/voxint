@@ -319,16 +319,32 @@ def test_media_page_disables_fetch_form_when_disabled(
     assert re.search(r'<input type="url" name="url"[^>]*\brequired disabled>', body)
     assert re.search(r'<button type="submit" disabled>Fetch and transcribe</button>', body)
     assert "Fetching from a URL is turned off." in body
-    assert "compose.ytdlp-egress.yaml" not in body
+    assert "restricted download setup" not in body
+
+
+def test_media_fetch_panel_focuses_settings_when_fetching_is_off(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """#901: with fetching off the link field is disabled, so the panel's focus
+    goes to the Settings link that says how to turn it on."""
+    body = make_client(session_factory, tmp_path, ytdlp_enabled=False).get("/media?add=fetch").text
+    panel = body[body.index('<div id="fetch-panel"') :]
+    panel = panel[: panel.index("</form>")]
+    targets = re.findall(r"<[a-z]+ [^>]*\bdata-panel-focus\b[^>]*>", panel)
+    assert len(targets) == 2, targets
+    assert "disabled" in targets[0] and "autofocus" not in targets[0]
+    assert targets[1].startswith('<a href="/settings"') and "autofocus" in targets[1]
 
 
 def test_media_page_points_at_the_egress_overlay_when_enabled(
     session_factory: sessionmaker[Session], tmp_path: Path
 ) -> None:
     """The fetch panel carries the egress warning the legacy /runs form had
-    (#682): fetching untrusted links needs the restricted overlay."""
+    (#682): fetching untrusted links needs the restricted overlay. It points
+    at the operations guide in plain words, with no developer file name (#901)."""
     body = make_client(session_factory, tmp_path, ytdlp_enabled=True).get("/media").text
-    assert "compose.ytdlp-egress.yaml" in body
+    assert "compose.ytdlp-egress.yaml" not in body
+    assert "ask whoever set up Voxint to turn on the restricted download setup" in body
     assert "URL ingestion &amp; egress security" in body
     assert "Fetching from a URL is turned off." not in body
 
