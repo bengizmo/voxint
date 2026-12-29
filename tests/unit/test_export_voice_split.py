@@ -191,3 +191,44 @@ def test_a_part_left_with_only_whitespace_drops() -> None:
     assert all(p.text for p in out.voice_parts)
     assert out.voice_parts == ()  # only Alex is left, so it is an ordinary line
     assert [w.text for w in out.words] == [" Hi", " bye"]
+
+
+def _same_name_line(*, word_start: int | None) -> TranscriptLine:
+    """Two different voices that both show as "Alex", then Sam (#901 review M2)."""
+    a, b, c = (
+        TimedWord(t, i, i + 1.0, (i, i + 1)) for i, t in enumerate((" one", " two", " three"))
+    )
+    return TranscriptLine(
+        start_seconds=0.0, end_seconds=3.0, speaker="Alex", text=" one two three",
+        words=(a, b, c), word_start=word_start, identity=("speaker", "1"),
+        voice_parts=(
+            VoicePart(0.0, 1.0, "Alex", "one", (a,), ("speaker", "1")),
+            VoicePart(1.0, 2.0, "Alex", "two", (b,), ("speaker", "2")),
+            VoicePart(2.0, 3.0, "Sam", "three", (c,), ("speaker", "3")),
+        ),
+    )
+
+
+def test_voices_with_one_name_stay_apart_by_identity() -> None:
+    from voxint.adjudication.turns import filter_export_line
+
+    # The other "Alex" is a different voice: it neither merges into the first
+    # part nor lets the line pass for its own speaker once Sam is omitted.
+    out = filter_export_line(
+        replace(_same_name_line(word_start=None), text=" one two"), omitted={(2, 3)},
+    )
+    assert [(p.speaker, p.text, p.identity) for p in out.voice_parts] == [
+        ("Alex", "one", ("speaker", "1")), ("Alex", "two", ("speaker", "2")),
+    ]
+    # Only the line's own voice left: an ordinary line again.
+    out = filter_export_line(
+        replace(_same_name_line(word_start=None), text=" one"), omitted={(1, 2), (2, 3)},
+    )
+    assert out.voice_parts == () and out.voiced_by is None
+    # On a split piece, the same-named other voice alone prints the piece as an
+    # ordinary line under that voice, and records that it moved.
+    out = filter_export_line(
+        replace(_same_name_line(word_start=0), text=" two"), omitted={(0, 1), (2, 3)},
+    )
+    assert out.voice_parts == () and out.voiced_by == ("speaker", "2")
+    assert out.speaker == "Alex"

@@ -32,7 +32,12 @@ from voxint.adjudication.review_state import verified_progress
 from voxint.adjudication.split_join import split_revisions
 from voxint.adjudication.splits import ACTIVE_CUT, child_ranges
 from voxint.adjudication.transcript import TranscriptLine, TranscriptText, attributed_transcript
-from voxint.adjudication.turns import SegmentTurnSlice, attributed_turns, segment_turn_slices
+from voxint.adjudication.turns import (
+    LineKey,
+    SegmentTurnSlice,
+    attributed_turns,
+    segment_turn_slices,
+)
 from voxint.api.missed_speech import island_windows, run_missed_speech
 from voxint.api.playback import PlaybackCapability
 from voxint.api.speaker_colors import run_label_universe, speaker_palette
@@ -86,11 +91,11 @@ def speaker_choices(session: Session) -> list[dict[str, Any]]:
     ]
 
 
-ExportTurns = Mapping[uuid.UUID, tuple[SegmentTurnSlice, ...]]
+ExportTurns = Mapping[LineKey, tuple[SegmentTurnSlice, ...]]
 
 
 def export_turn_slices(session: Session, run_id: uuid.UUID) -> ExportTurns:
-    """Where the export's speaker turns split a whole segment (#742).
+    """Where the export's speaker turns give a line to other voices (#742, #901).
 
     The same word-level projection the exports and read mode use, over the
     corrected text the editor shows, so the editor can say what an export of
@@ -233,21 +238,24 @@ def _island_segment(
     the editor has no raw compare, and the raw variant stays available in the
     reading view and the export menu.
 
-    ``exportTurns`` (#742) lists each speaker's share of a whole segment that
-    the export's speaker turns split, or is None. A split child is already one
-    speaker's line, so it never carries one.
+    ``exportTurns`` (#742) lists each speaker's share of a line that the
+    export's speaker turns give to other voices, or is None. A whole line
+    carries it when its words hold two or more voices. A split piece with no
+    speaker ruling of its own and none on its line is projected over its own
+    words (#901), so it carries it when those words hold any voice other than
+    the line's, even just one.
 
-    On a split piece (issue #833), ``lineSpeaker`` is the speaker the piece
-    follows when it has no speaker of its own (what the picker names in plain
-    words), and ``splitRevision`` is the line's revision a join sends back.
-    ``splitRevision`` is also set on a whole line that still has an active cut
+    On a split piece (issue #833), ``lineSpeaker`` is the line's speaker: the
+    whole-line ruling's when there is one (what the picker names then), else
+    the line's diarization voice. ``splitRevision`` is the line's revision a
+    join sends back. ``splitRevision`` is also set on a whole line that still has an active cut
     (re-enhanced since the split, so it renders whole); both are None on a line
     that was never split or has been joined.
     """
     is_split_child = ln.word_start is not None
     slices = (
-        export_turns.get(ln.segment_id)
-        if export_turns is not None and ln.segment_id is not None and not is_split_child
+        export_turns.get((ln.segment_id, ln.word_start))
+        if export_turns is not None and ln.segment_id is not None
         else None
     )
     # Operator edit supersedes pipeline provenance (#83): once the operator saves

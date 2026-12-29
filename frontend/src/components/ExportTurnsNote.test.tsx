@@ -38,3 +38,27 @@ it.each([null, undefined, [], [{ speaker: "Alex", text: "Hello", start: 0 }]])(
     expect(container.innerHTML).toBe("");
   },
 );
+
+// #901: an unruled split piece follows who spoke its own words, so it can go to
+// one voice other than its line's; only a piece says so.
+it("names the one voice a split piece goes to", () => {
+  render(<ExportTurnsNote turns={[TURNS[1]]} piece />);
+  expect(screen.getByRole("note").textContent).toBe(
+    "Transcript downloads give this piece to Sam, who spoke its words.",
+  );
+});
+
+it("tells the reviewer to choose a piece's own speaker", () => {
+  render(<ExportTurnsNote turns={[TURNS[1]]} piece advice />);
+  expect(screen.getByRole("note").textContent).toBe(
+    "Transcript downloads give this piece to Sam, who spoke its words. " +
+      "To give it to someone else, choose a speaker for this piece.",
+  );
+  cleanup();
+  render(<ExportTurnsNote turns={TURNS} piece advice />);
+  expect(screen.getByRole("note").textContent).toBe(
+    "Transcript downloads split this piece: Alex, then Sam from “thanks” (0:01.8). " +
+      "Translations and highlights keep it whole. To keep it whole everywhere, choose a " +
+      "speaker for this piece.",
+  );
+});

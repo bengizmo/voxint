@@ -35,6 +35,19 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   read-only transcript does. It opened at the first line before.
 
 ### Fixed
+- **Splitting a line no longer gives both pieces to the wrong speaker** (#901).
+  When a line held two people, the downloads and the editor's note gave each
+  person their own words, but after a split both pieces went to the voice detected for the
+  line as a whole and the note disappeared. Each piece now goes to whoever
+  spoke its words, in every download, until you choose a speaker for the piece
+  or for the whole line, and the piece's note and picker say so ("Automatic,
+  from who spoke each word"). A piece whose words all belong to one person
+  prints as an ordinary line under that person, so the `.json` file's
+  `speaker` names them and has no `voices` list. A piece holding two people is
+  divided the way a whole line is: `speaker` stays the line's voice and
+  `voices` gives each person their words. Downloads of lines you already split change on
+  upgrade to give each piece to the right speaker; pieces you gave a speaker
+  yourself keep it.
 - A recording in the trash, or one whose trash was emptied, no longer shows
   anywhere (#901). Explore's word and meaning search, "more like this", the
   map, the term and tag counts, the quote board and its CSV, the Runs list,

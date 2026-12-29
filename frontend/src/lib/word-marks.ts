@@ -42,7 +42,8 @@ export interface WordMarksPayload {
   stale: StaleWordMark[];
   // Where the editor's downloads (reviewed text, marks applied) split a whole
   // segment between voices, by segment id; absent means they print it whole.
-  exportTurns: Record<string, ExportTurn[]>;
+  // Absent from a payload an older server sent.
+  exportTurns?: Record<string, ExportTurn[]>;
   version: string;
 }
 export interface WordMarksResult extends WordMarksPayload {
@@ -67,16 +68,23 @@ export function wordMarksByLine(segments: Segment[], payload: WordMarksPayload):
   });
   return lines;
 }
+// word_marks_view.py keys a whole line by its segment id and a split piece by
+// "<segment id>:<first word>" (#901).
+export function exportTurnsKey(segmentId: string, wordStart: number | null): string {
+  return wordStart === null ? segmentId : `${segmentId}:${wordStart}`;
+}
 // The split note for one line as the editor's own downloads give it (#872):
 // they apply the Omit marks, so a mark that removes every word of one voice
 // prints the line whole. Until the marks load, the line keeps the note it came
 // with; the marks never add a note the line does not carry (a text save or a
 // ruling the marks have not caught up with yet drops it).
 export function markedExportTurns(
-  seg: Pick<Segment, "sourceSegmentId" | "exportTurns">, payload: WordMarksPayload | undefined,
+  seg: Pick<Segment, "sourceSegmentId" | "wordStart" | "exportTurns">, payload: WordMarksPayload | undefined,
 ): ExportTurn[] | null | undefined {
-  if (!payload || !seg.exportTurns || seg.sourceSegmentId === null) return seg.exportTurns;
-  return payload.exportTurns[seg.sourceSegmentId] ?? null;
+  // A payload without the map at all (an older server) says nothing about the
+  // note, so the line keeps its own; a missing key means the marks removed it.
+  if (!payload?.exportTurns || !seg.exportTurns || seg.sourceSegmentId === null) return seg.exportTurns;
+  return payload.exportTurns[exportTurnsKey(seg.sourceSegmentId, seg.wordStart)] ?? null;
 }
 export function markedExportTurnsByLine(
   segments: Segment[], payload: WordMarksPayload,

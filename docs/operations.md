@@ -1992,15 +1992,27 @@ inline editing, splitting needs the browser island: with JavaScript off the
 transcript still lists any already-derived child lines, but no new split can be
 made.
 
-**Reassign a split child to the right speaker.** A split's two halves start out
-sharing the parent segment's single resolved speaker, which is rarely what you
-want. The point of splitting a mis-merged segment is to give each half its own
-speaker. After a split, each derived child line shows a small picker that reads
-"Same as the line: <name>" (the island's `lineSpeaker`) until the child has a
-speaker of its own; pick a speaker to reassign just that child, or pick
-**Follow the line's speaker** (an `inherit` ruling) to clear that child's own
-speaker so it follows the segment again (a whole-segment reassignment if one exists,
-otherwise the diarization label). The choice is scoped to that child's exact
+**Reassign a split child to the right speaker.** A split writes only the cut,
+never a speaker ruling. A child with no word-range ruling of its own and no
+whole-segment ruling on its parent is projected like a whole line, over its own
+words only (#901, `voxint.adjudication.turns.project_turns`): every export
+gives each of its words to the voice of the diarization turn it overlaps most,
+and the island's `exportTurns` for that child (keyed per child, and in the
+word-marks payload as `"<segment id>:<word_start>"`) lists those voices
+whenever any differs from the parent's own label, even a single one. A child
+whose words all belong to one such voice is exported as an ordinary line under
+that voice (json `speaker` is that voice, with no `voices`); a child holding two
+or more voices keeps the parent's `speaker` plus `voices`, as a whole line
+does. The
+child's picker then reads "Automatic, from who spoke each word: <names>". With
+a whole-segment ruling on the parent the child stays one coarse piece under
+that ruling and the picker reads "Same as the line: <name>" (the island's
+`lineSpeaker`). Pick a speaker to reassign just that child, or pick the
+picker's reset option (an `inherit` ruling: **Automatic, from who spoke each
+word**, or **Follow the line's speaker** under a whole-segment ruling) to
+clear that child's own speaker so it follows the projection or the
+whole-segment reassignment again. A ruled child is also a barrier to the
+projection's gap inference; an unruled one is not. The choice is scoped to that child's exact
 word-range and stored as an append-only ruling on the immutable parent. It
 survives a later whole-label decision and, because it is append-only, an
 `inherit` reset tracks later rulings live rather than freezing a copy. A

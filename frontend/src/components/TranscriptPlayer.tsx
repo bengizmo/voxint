@@ -114,12 +114,15 @@ export interface Segment {
   // no rule materially fired (keyed off the persisted trace, never a text diff) or
   // on a split child (spans are parent-scoped, never a child slice).
   corrections: SegmentCorrections | null;
-  // Projected speaker turns (issue #742): each speaker's share of this whole
-  // segment when the export's word-level turns split it between speakers;
-  // null or absent otherwise (always on a split child). Read-only.
+  // Projected speaker turns (issue #742): each speaker's share of this line
+  // when the export's word-level turns give it to other voices; null or absent
+  // otherwise. A whole line carries it for two or more voices. A split piece
+  // with no speaker ruling (its own or the line's) follows who spoke its words
+  // (#901), so it carries it for any voice other than the line's, even one.
+  // Read-only.
   exportTurns?: ExportTurn[] | null;
-  // On a split piece (issue #833): the name of the line's speaker, which the
-  // piece follows while it has no speaker of its own, and the line's revision a
+  // On a split piece (issue #833): the name of the line's speaker (the
+  // whole-line ruling's, else the line's own voice), and the line's revision a
   // join sends back. Null or absent on a whole line.
   lineSpeaker?: string | null;
   splitRevision?: string | null;
@@ -630,7 +633,7 @@ const TranscriptRow = memo(function TranscriptRow({
         {onClearStaleMark && <button type="button" disabled={wordMarksBusy}
           onClick={(event) => { event.stopPropagation(); onClearStaleMark(mark); }}>Clear</button>}
       </span>)}
-      <ExportTurnsNote turns={exportTurns} />
+      <ExportTurnsNote turns={exportTurns} piece={seg.wordStart != null} />
       {translationLine ? (
         // Interleaved translated line (issue #133): same texts the
         // JS-off fallback renders, so hydration changes nothing.
@@ -660,6 +663,7 @@ const TranscriptRow = memo(function TranscriptRow({
             {" · "}
             <PiecePicker
               seg={seg}
+              exportTurns={exportTurns}
               speakers={reassignSpeakers}
               groups={reassignGroups}
               busy={reassignBusy ?? false}

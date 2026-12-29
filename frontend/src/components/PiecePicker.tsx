@@ -3,10 +3,14 @@ import { useEffect, useRef, useState } from "react";
 import { unnamedVoiceLabel, unnamedVoiceName, type SpeakerGroup } from "../lib/speaker-groups";
 import { NameVoiceForm } from "./NameVoiceForm";
 import { SpeakerCombobox, type Speaker } from "./SpeakerCombobox";
-import type { Segment } from "./TranscriptPlayer";
+import type { ExportTurn, Segment } from "./TranscriptPlayer";
 
 interface PiecePickerProps {
   seg: Segment;
+  // The piece's note turns as the editor's downloads give them (Omit marks
+  // applied), so the picker names the same voices as the note. Absent: the
+  // piece's own `exportTurns`.
+  exportTurns?: ExportTurn[] | null;
   // The active roster, for the picker's lookups.
   speakers: readonly Speaker[];
   // The choices under headings; may hold this recording's unnamed voices.
@@ -18,12 +22,35 @@ interface PiecePickerProps {
   onNameVoice?: (seg: Segment, label: string, name: string) => Promise<boolean>;
 }
 
+const AUTOMATIC = "Automatic, from who spoke each word";
+
+/**
+ * What a piece with no speaker of its own goes to, in plain words. Under a
+ * whole-line ruling it follows that ruling. Without one it follows who spoke
+ * each of its words (#901), so the picker says so and names the voices the
+ * downloads currently give it, which a later change to those voices moves.
+ */
+export function pieceDefault(
+  seg: Pick<Segment, "segmentSpeakerId" | "lineSpeaker" | "speaker" | "exportTurns">,
+  turns: ExportTurn[] | null | undefined = seg.exportTurns,
+): string {
+  if (seg.segmentSpeakerId) return `Same as the line: ${seg.lineSpeaker?.trim() || seg.speaker}`;
+  const names: string[] = [];
+  for (const turn of turns ?? []) {
+    if (!names.includes(turn.speaker)) names.push(turn.speaker);
+  }
+  if (names.length === 0) names.push(seg.speaker);
+  const listed =
+    names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `${AUTOMATIC}: ${listed}`;
+}
+
 /**
  * The speaker picker on one piece of a split line (issue #59 slice 3). A
  * piece can only go to a roster speaker, so choosing one of this recording's
  * unnamed voices asks for its name first, inline (#872).
  */
-export function PiecePicker({ seg, speakers, groups, busy, onReassign, onNameVoice }: PiecePickerProps) {
+export function PiecePicker({ seg, exportTurns, speakers, groups, busy, onReassign, onNameVoice }: PiecePickerProps) {
   const [naming, setNaming] = useState<{ label: string; voice: string } | null>(null);
   const wrapRef = useRef<HTMLSpanElement>(null);
   // Set when the name box closes, so focus goes back to the picker instead of
@@ -94,8 +121,8 @@ export function PiecePicker({ seg, speakers, groups, busy, onReassign, onNameVoi
         mode="controlled"
         value={seg.wordRangeSpeakerId ?? ""}
         label={`Speaker for "${seg.text}"`}
-        placeholder={`Same as the line: ${seg.lineSpeaker?.trim() || seg.speaker}`}
-        inheritLabel="Follow the line's speaker"
+        placeholder={pieceDefault(seg, exportTurns === undefined ? seg.exportTurns : exportTurns)}
+        inheritLabel={seg.segmentSpeakerId ? "Follow the line's speaker" : AUTOMATIC}
         disabled={busy}
         onSelect={choose}
         onInherit={() => onReassign(seg, null)}
