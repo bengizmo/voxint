@@ -11,6 +11,7 @@ start of each turn).
 import json
 import uuid
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -236,7 +237,7 @@ def test_a_long_ruled_line_is_cut_into_captions(session_factory: sessionmaker[Se
     assert client.get(f"/review/{run_id}/export.txt").text.count("\n") == 1
 
 
-def test_reworded_text_keeps_the_caption_whole(session_factory: sessionmaker[Session]) -> None:
+def test_reworded_text_is_cut_by_characters(session_factory: sessionmaker[Session]) -> None:
     run_id, segment_id = _seed_long(session_factory)
     reworded = "We walked the whole perimeter first, and nobody had warned us that the" \
         " north fence was down."
@@ -245,16 +246,68 @@ def test_reworded_text_keeps_the_caption_whole(session_factory: sessionmaker[Ses
                                        corrected_text=reworded, corrected_at=datetime.now(UTC)))
         session.commit()
     client = _build_client(session_factory)
-    # No word lines up with the timings, so nothing is cut: one caption with
-    # the line's own times, wrapped into as many rows as the text needs.
+    # No word lines up with the timings (#901): the text is cut at word
+    # boundaries into captions that fit, the line's time shared by characters.
     assert client.get(f"/review/{run_id}/export.srt").text == (
-        "1\n00:00:01,000 --> 00:00:12,600\n"
-        "Alex: We walked the whole perimeter first,\n"
-        "and nobody had warned us that the north\n"
-        "fence was down.\n"
+        "1\n00:00:01,000 --> 00:00:06,991\n"
+        "Alex: We walked the whole\nperimeter first, and nobody\n"
+        "\n"
+        "2\n00:00:06,991 --> 00:00:12,600\n"
+        "had warned us that the\nnorth fence was down.\n"
     )
     # The original (raw) text still lines up and is cut as before.
     assert client.get(f"/review/{run_id}/export.srt", params={"text": "raw"}).text == LONG_SRT
+
+
+def _clock(stamp: str) -> float:
+    hours, minutes, seconds = stamp.replace(",", ".").split(":")
+    return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
+
+def _cues(body: str) -> list[tuple[float, float, list[str]]]:
+    """(start, end, rows) per cue of an SRT or WebVTT body."""
+    cues = []
+    for block in body.strip().split("\n\n"):
+        rows = block.split("\n")
+        timing = next(i for i, row in enumerate(rows) if " --> " in row)
+        start, end = rows[timing].split(" --> ")
+        cues.append((_clock(start), _clock(end), rows[timing + 1:]))
+    return cues
+
+
+def test_one_edited_word_keeps_the_subtitle_limits(
+    session_factory: sessionmaker[Session],
+) -> None:
+    # #901 item 4, the audit: changing one word on a long timed line dropped
+    # its word timings (the edit no longer maps onto them), and the .srt then
+    # printed one 11.6 s caption over four rows. The editor box opens on the
+    # pipeline text with Whisper's leading space; the save trims it.
+    from voxint.adjudication.review_state import set_correction
+
+    run_id, segment_id = _seed_long(session_factory)
+    edited = " " + LONG_TEXT.replace("north", "northern")
+    with session_factory() as session:
+        segment = session.get(TranscriptSegment, segment_id)
+        assert segment is not None
+        set_correction(session, segment=segment, text=edited)
+        session.commit()
+        stored = session.get(SegmentReviewState, segment_id)
+        assert stored is not None and stored.corrected_text == edited.strip()
+    client = _build_client(session_factory)
+    for fmt in ("srt", "vtt"):
+        cues = _cues(client.get(f"/review/{run_id}/export.{fmt}").text.removeprefix("WEBVTT"))
+        assert len(cues) > 1, fmt
+        assert cues[0][0] == 1.0 and cues[-1][1] == 12.6  # the cues cover the line
+        for start, end, rows in cues:
+            assert len(rows) <= 2 and all(len(row) <= 42 for row in rows), (fmt, rows)
+            assert 0 < end - start <= 7.0, (fmt, start, end)
+        for before, after in pairwise(cues):
+            assert before[1] == after[0]  # monotonic, no gap, no overlap
+        words = " ".join(row for _, _, rows in cues for row in rows).split(" ")
+        assert words == ["Alex:", *edited.split()]
+    assert client.get(f"/review/{run_id}/export.json").json()[0]["text"] == (
+        edited.strip()
+    )
 
 
 def test_export_lines_carry_word_evidence(session_factory: sessionmaker[Session]) -> None:

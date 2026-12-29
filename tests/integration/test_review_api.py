@@ -31,6 +31,7 @@ from voxint.db.models import (
     PipelineRun,
     Project,
     RunStatus,
+    SegmentReviewState,
     Speaker,
     SpeakerAssignment,
     SpeakerEmbedding,
@@ -855,6 +856,57 @@ def test_correct_segment_precedence_and_clears_verification(
     assert "hello THERE (fixed)" not in client.get(
         f"/runs/{run_id}/transcript", params={"read": "1"}
     ).text
+
+
+def test_correct_segment_trims_outer_whitespace(
+    client: TestClient, session_factory: sessionmaker[Session], media_root: Path
+) -> None:
+    # #901: the edit box opens on Whisper's text with its leading space, and
+    # that space used to be saved with the edit (the .json text then read
+    # " At the ..."). The server trims what it stores.
+    with session_factory() as session:
+        run_id = seed_run(session, media_root)  # segment 0 raw = "hello there"
+    segs = _segment_ids(session_factory, run_id)
+    token = claim_token(client, run_id)
+    url = f"/review/{run_id}/segments/{segs[0]}/text"
+
+    saved = client.post(url, data={"token": token, "text": " hello there, friend \n"})
+    assert saved.json()["text"] == "hello there, friend"
+    with session_factory() as session:
+        row = session.get(SegmentReviewState, segs[0])
+        assert row is not None and row.corrected_text == "hello there, friend"
+
+    # The pipeline text with stray outer whitespace is a revert, not an edit.
+    reverted = client.post(url, data={"token": token, "text": "  hello there  "})
+    assert reverted.json()["corrected"] is False
+
+    # A correction stored with a leading space before the trim is left as it
+    # was by a save that differs only in outer whitespace: no unverify.
+    with session_factory() as session:
+        row = session.get(SegmentReviewState, segs[0])
+        assert row is not None
+        row.corrected_text, row.corrected_at = " hello again", datetime.now(UTC)
+        session.commit()
+    client.post(f"/review/{run_id}/segments/{segs[0]}/verify", data={"token": token})
+    replay = client.post(url, data={"token": token, "text": "hello again"})
+    assert replay.json()["verified"] is True
+    with session_factory() as session:
+        row = session.get(SegmentReviewState, segs[0])
+        assert row is not None and row.corrected_text == " hello again"
+
+    # Review L4: a pre-trim correction that only removed or added outer
+    # whitespace around the pipeline text, saved again, is also left alone.
+    with session_factory() as session:
+        row = session.get(SegmentReviewState, segs[0])
+        assert row is not None
+        row.corrected_text = "hello there "
+        session.commit()
+    client.post(f"/review/{run_id}/segments/{segs[0]}/verify", data={"token": token})
+    legacy = client.post(url, data={"token": token, "text": "hello there"})
+    assert legacy.json()["verified"] is True
+    with session_factory() as session:
+        row = session.get(SegmentReviewState, segs[0])
+        assert row is not None and row.corrected_text == "hello there "
 
 
 def test_segment_review_writes_are_claim_gated(
