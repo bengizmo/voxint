@@ -495,3 +495,19 @@ def test_cut_starts_under_a_second_apart_never_survive() -> None:
         _assert_playable(cues)
         assert all(b.start_seconds - a.start_seconds >= MIN_CAPTION_SECONDS - 1e-9
                    for a, b in itertools.pairwise(cues))
+
+
+@pytest.mark.parametrize(
+    "emoji",
+    [
+        "\U0001f44d\U0001f3fd",  # thumbs up, medium skin tone
+        "\U0001f1e8\U0001f1e6",  # a two-letter flag
+        "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f",  # tag flag
+        "\U0001f469\u200d\U0001f4bb",  # a ZWJ sequence
+    ],
+)
+def test_breaking_between_characters_keeps_emoji_whole(emoji: str) -> None:
+    from voxint.export.captions import _clusters
+
+    pieces = _clusters(emoji * 30)
+    assert pieces == [emoji] * 30

@@ -353,11 +353,34 @@ def _clusters(word: str) -> list[str]:
             unicodedata.category(char).startswith("M")
             or char == _ZWJ
             or pieces[-1].endswith(_ZWJ)
+            or _SKIN_TONES[0] <= char <= _SKIN_TONES[1]
+            or _TAGS[0] <= char <= _TAGS[1]
+            or (_is_regional(char) and _ends_with_lone_regional(pieces[-1]))
         ):
             pieces[-1] += char
         else:
             pieces.append(char)
     return pieces
+
+
+# Emoji parts that never start a piece: skin-tone modifiers, the tag characters
+# of subdivision flags, and the second letter of a two-letter flag.
+_SKIN_TONES = ("\U0001f3fb", "\U0001f3ff")
+_TAGS = ("\U000e0020", "\U000e007f")
+_REGIONAL = ("\U0001f1e6", "\U0001f1ff")
+
+
+def _is_regional(char: str) -> bool:
+    return _REGIONAL[0] <= char <= _REGIONAL[1]
+
+
+def _ends_with_lone_regional(piece: str) -> bool:
+    """The piece ends in an odd run of regional indicators: half a flag."""
+    run = len(piece) - len(piece.rstrip(_REGIONAL_CHARS))
+    return run % 2 == 1
+
+
+_REGIONAL_CHARS = "".join(chr(c) for c in range(0x1F1E6, 0x1F200))
 
 
 def _units(text: str) -> list[str]:
