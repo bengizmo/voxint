@@ -267,8 +267,9 @@ def is_unused_voice(row: OverviewRow) -> bool:
         # or benchmark) attributes speech to it.
         and row.aggregate.review_files == 0
         # Still unnamed, or heard only on recordings now in the trash or
-        # benchmark ones (restoring the recording brings it back).
-        and (row.unnamed or row.aggregate.files > 0)
+        # benchmark ones (restoring the recording brings it back). ``files``
+        # leaves trashed recordings out (#903), so ``hidden_files`` counts them.
+        and (row.unnamed or row.aggregate.files > 0 or row.aggregate.hidden_files > 0)
     )
 
 

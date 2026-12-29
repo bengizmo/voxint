@@ -64,6 +64,13 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   read-only transcript does. It opened at the first line before.
 
 ### Fixed
+- **A speaker's numbers leave out recordings in the trash** (#903). The
+  profile's recordings, talk time, lines, first and last heard, the voice
+  match counts and the Heard in list now count only recordings you can see,
+  and so do the Speakers page's files, talk time and last heard and the
+  classic roster's machine proposals and last seen. Restoring a recording
+  from the trash brings its numbers back. A person you confirmed on a
+  trashed recording stays verified.
 - **A recording moved to the trash is no longer sent to the language model**
   (#903). Before, a clean-up, translation, summary, topic list, mentions
   list or synthetic-voice check queued before you trashed a recording still

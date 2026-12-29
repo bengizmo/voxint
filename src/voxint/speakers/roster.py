@@ -28,11 +28,14 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 import numpy as np
-from sqlalchemy import ColumnElement, CursorResult, and_, delete, func, select, update
+from sqlalchemy import ColumnElement, CursorResult, and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, object_session
 
+from voxint.adjudication.review_scope import media_shown, run_media_shown
 from voxint.db.models import (
+    MediaItem,
+    PipelineRun,
     Speaker,
     SpeakerAssignment,
     SpeakerEmbedding,
@@ -308,6 +311,10 @@ def roster_overview(session: Session) -> RosterOverview:
         )
     }
     embeddings: dict[uuid.UUID, list[EmbeddingInfo]] = {}
+    # Voiceprints whose source recording is shown (or that have no source
+    # run): only these date "last seen", so a recording in the trash adds
+    # nothing to it (#903). The voiceprint itself still lists and matches.
+    seen_from: set[uuid.UUID] = set()
     for row in session.execute(
         select(
             SpeakerEmbedding.id,
@@ -316,8 +323,14 @@ def roster_overview(session: Session) -> RosterOverview:
             SpeakerEmbedding.created_at,
             SpeakerEmbedding.source_pipeline_run_id,
             SpeakerEmbedding.source_diarization_label,
-        ).order_by(SpeakerEmbedding.created_at)
+            or_(MediaItem.id.is_(None), media_shown(MediaItem)).label("shown"),
+        )
+        .outerjoin(PipelineRun, PipelineRun.id == SpeakerEmbedding.source_pipeline_run_id)
+        .outerjoin(MediaItem, MediaItem.id == PipelineRun.media_item_id)
+        .order_by(SpeakerEmbedding.created_at)
     ):
+        if row.shown:
+            seen_from.add(row.id)
         embeddings.setdefault(row.speaker_id, []).append(
             EmbeddingInfo(
                 id=row.id,
@@ -329,6 +342,8 @@ def roster_overview(session: Session) -> RosterOverview:
             )
         )
 
+    # Machine proposals on shown recordings only: a recording in the trash
+    # (or purged) adds nothing to the count or "last seen" (#903).
     assignment_stats = {
         speaker_id: (int(count), last_seen)
         for speaker_id, count, last_seen in session.execute(
@@ -337,7 +352,8 @@ def roster_overview(session: Session) -> RosterOverview:
                 func.count(),
                 func.max(SpeakerAssignment.created_at),
             )
-            .where(SpeakerAssignment.speaker_id.is_not(None))
+            .join(PipelineRun, PipelineRun.id == SpeakerAssignment.pipeline_run_id)
+            .where(SpeakerAssignment.speaker_id.is_not(None), run_media_shown(PipelineRun))
             .group_by(SpeakerAssignment.speaker_id)
         )
     }
@@ -347,7 +363,9 @@ def roster_overview(session: Session) -> RosterOverview:
     for speaker in speakers:
         count, assignment_seen = assignment_stats.get(speaker.id, (0, None))
         own_embeddings = tuple(embeddings.get(speaker.id, ()))
-        seen_candidates = [assignment_seen] + [e.created_at for e in own_embeddings]
+        seen_candidates = [assignment_seen] + [
+            e.created_at for e in own_embeddings if e.id in seen_from
+        ]
         seen = [t for t in seen_candidates if t is not None]
         target = by_id.get(speaker.merged_into_id) if speaker.merged_into_id else None
         entry = RosterEntry(

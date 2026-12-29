@@ -679,6 +679,159 @@ def test_speaker_profile_heard_in_leaves_out_a_trashed_recording(
     assert heard()
 
 
+@pytest.mark.parametrize("how", ["trashed", "purged"])
+def test_speaker_numbers_leave_out_a_hidden_recording(
+    client: TestClient, session_factory: sessionmaker[Session], how: str
+) -> None:
+    """#903: a speaker heard in two recordings, one hidden. The profile, the
+    overview and the roster count only the shown one; restoring brings the
+    other back."""
+    from tests.integration.test_review_counts_agree import _ground
+    from tests.integration.test_review_counts_agree import _media as _dated_media
+    from tests.integration.test_review_counts_agree import _run as _labelled_run
+    from voxint.api.speakers_query import speakers_overview
+    from voxint.db.models import EMBEDDING_DIM, Speaker, SpeakerAssignment, SpeakerEmbedding
+    from voxint.speakers.aggregate import aggregate_for_speaker
+    from voxint.speakers.roster import roster_overview
+
+    older_at, newer_at = BASE, BASE + timedelta(days=3)
+    with session_factory() as session:
+        speaker = Speaker(display_name=f"Counted Person {uuid.uuid4().hex[:6]}")
+        session.add(speaker)
+        session.flush()
+        kept_media = _dated_media(session, f"kept-{uuid.uuid4().hex}", at=older_at)
+        hidden_media = _dated_media(session, f"hidden-{uuid.uuid4().hex}", at=newer_at)
+        kept_run = _labelled_run(session, kept_media, at=older_at, labels=("S0",))
+        hidden_run = _labelled_run(session, hidden_media, at=newer_at, labels=("S0",))
+        _ground(session, kept_run, "S0", speaker.id)
+        _ground(session, hidden_run, "S0", speaker.id)
+        # A voiceprint saved from the hidden recording, a day after its machine
+        # proposal: "last seen" must not take its date either.
+        session.add(
+            SpeakerEmbedding(
+                speaker_id=speaker.id,
+                embedding_space="titanet-large-v2",
+                embedding=[1.0] + [0.0] * (EMBEDDING_DIM - 1),
+                source_pipeline_run_id=hidden_run,
+                source_diarization_label="S0",
+                created_at=newer_at + timedelta(days=1),
+            )
+        )
+        session.flush()
+        for row in session.scalars(
+            select(SpeakerAssignment).where(SpeakerAssignment.speaker_id == speaker.id)
+        ):
+            row.created_at = older_at if row.pipeline_run_id == kept_run else newer_at
+        session.commit()
+        speaker_id = speaker.id
+
+    def numbers() -> dict[str, object]:
+        with session_factory() as session:
+            agg = aggregate_for_speaker(session, speaker_id)
+            overview = speakers_overview(session, GATES)
+            (row,) = [r for r in overview.rows if r.entry.speaker.id == speaker_id]
+            (entry,) = [e for e in roster_overview(session).active if e.speaker.id == speaker_id]
+        page = client.get(f"/speakers/{speaker_id}")
+        assert page.status_code == 200
+        tiles = re.findall(r'class="tile-value">([^<]*)<', page.text)
+        return {
+            "files": agg.files,
+            "segments": agg.segments,
+            "seconds": agg.seconds,
+            "first": agg.first_seen,
+            "last": agg.last_seen,
+            "runs": [a.run_id for a in agg.appearances],
+            "evidence_runs": sorted({run for run, _label in agg.grounded_keys}, key=str),
+            "overview": (row.aggregate.files, row.aggregate.seconds, row.aggregate.last_seen),
+            "roster": (entry.assignment_count, entry.last_seen_at),
+            "tiles": tiles[:3],
+            "links": [run for run in (kept_run, hidden_run) if f"editor?run={run}" in page.text],
+        }
+
+    both = numbers()
+    assert both["files"] == 2 and both["segments"] == 2 and both["seconds"] == 16.0
+    assert (both["first"], both["last"]) == (older_at, newer_at)
+    assert both["runs"] == [hidden_run, kept_run]
+    assert both["evidence_runs"] == sorted([kept_run, hidden_run], key=str)
+    assert both["overview"] == (2, 16.0, newer_at)
+    assert both["roster"] == (2, newer_at + timedelta(days=1))
+    assert both["tiles"][0] == "2" and both["tiles"][2] == "2"
+    assert both["links"] == [kept_run, hidden_run]
+
+    _hide(session_factory, hidden_media, how)
+    shown = numbers()
+    assert shown["files"] == 1 and shown["segments"] == 1 and shown["seconds"] == 8.0
+    assert (shown["first"], shown["last"]) == (older_at, older_at)
+    assert shown["runs"] == [kept_run]
+    assert shown["evidence_runs"] == [kept_run]
+    assert shown["overview"] == (1, 8.0, older_at)
+    assert shown["roster"] == (1, older_at)
+    assert shown["tiles"][0] == "1" and shown["tiles"][2] == "1"
+    assert shown["links"] == [kept_run]
+
+    _restore(session_factory, hidden_media)
+    assert numbers() == both
+
+
+def test_auto_enrolled_chip_follows_the_shown_recordings(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    """#903, deliberate: a voice saved automatically on a recording that goes
+    to the trash, and matched by voice on a shown one, reads "matched
+    automatically" instead of "needs review" while the recording is in the
+    trash, as the editor does for the shown run. Restoring puts it back."""
+    from tests.integration.test_review_counts_agree import _ground
+    from tests.integration.test_review_counts_agree import _media as _dated_media
+    from tests.integration.test_review_counts_agree import _run as _labelled_run
+    from voxint.adjudication.ledger import record_decision
+    from voxint.db.models import Decision, Speaker
+    from voxint.speakers.auto_enroll import auto_enroll_key
+
+    with session_factory() as session:
+        speaker = Speaker(display_name=f"Saved Person {uuid.uuid4().hex[:6]}")
+        session.add(speaker)
+        session.flush()
+        enrolled_media = _dated_media(session, f"enrolled-{uuid.uuid4().hex}", at=BASE)
+        matched_media = _dated_media(
+            session, f"matched-{uuid.uuid4().hex}", at=BASE + timedelta(days=1)
+        )
+        enrolled_run = _labelled_run(session, enrolled_media, at=BASE, labels=("S0",))
+        matched_run = _labelled_run(
+            session, matched_media, at=BASE + timedelta(days=1), labels=("S0",)
+        )
+        record_decision(
+            session,
+            pipeline_run_id=enrolled_run,
+            diarization_label="S0",
+            speaker_id=speaker.id,
+            decision=Decision.AUTO_ENROLL,
+            operator="system:auto_enroll",
+            idempotency_key=auto_enroll_key(enrolled_run, "S0", 1),
+        )
+        _ground(session, matched_run, "S0", speaker.id)
+        session.commit()
+        speaker_id, name = speaker.id, speaker.display_name
+
+    def chip() -> str:
+        page = client.get("/speakers?view=cards")
+        assert page.status_code == 200
+        # The card's name link is followed by its status chip; the strip
+        # above the cards names the speaker without one.
+        chips = re.findall(
+            re.escape(f'href="/speakers/{speaker_id}">{name}</a>')
+            + r'\s*<span class="chip [^"]*">([^<]+)<',
+            page.text,
+        )
+        assert len(chips) == 1, chips
+        return str(chips[0])
+
+    assert chip() == "Needs review"
+    _hide(session_factory, enrolled_media, "trashed")
+    assert chip() == "Matched automatically"
+    _restore(session_factory, enrolled_media)
+    assert chip() == "Needs review"
+
+
 def test_tag_counts_and_meaning_search_read_the_current_run_only(
     session_factory: sessionmaker[Session],
 ) -> None:
