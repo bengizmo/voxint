@@ -57,6 +57,17 @@ from voxint.adjudication.annotations import (
     update_annotation,
     update_tag,
 )
+from voxint.adjudication.clear_ruling import (
+    NONCE_PATTERN as CLEAR_NONCE_PATTERN,
+)
+from voxint.adjudication.clear_ruling import (
+    ClearRulingError,
+    ClearStaleError,
+    ClearView,
+    clear_label_ruling,
+    clear_ruling_shape,
+    clear_views,
+)
 from voxint.adjudication.enrollment import EnrollmentError, enroll_new_speaker
 from voxint.adjudication.learned_corrections import observe_segment_edit
 from voxint.adjudication.ledger import (
@@ -448,6 +459,7 @@ def _label_state_shape(
     heard_name: dict[str, Any] | None = None,
     suggestion_from: str | None = None,
     sample_problem: str | None = None,
+    clear: ClearView | None = None,
 ) -> dict[str, Any]:
     """One label's island/JSON shape (camelCase, matching the frontend SpeakerRail).
 
@@ -458,7 +470,8 @@ def _label_state_shape(
     ``suggestion_from`` names the recording an unnamed suggested match was
     saved from (#872, :func:`unnamed_suggestion_sources`). ``sample_problem``
     is why the voice has no voice sample to save as a new person, or None
-    when it has one (#880, :func:`voice_sample_problems`).
+    when it has one (#880, :func:`voice_sample_problems`). ``clear`` is
+    whether "Clear my ruling" applies (#901, :func:`clear_views`).
     """
     return {
         "label": s.label,
@@ -489,6 +502,7 @@ def _label_state_shape(
         "displayQualifier": names.label_qualifier(s),
         "savedAsName": names.saved_as(s),
         "sampleProblem": sample_problem,
+        "clearRuling": clear_ruling_shape(clear),
     }
 
 
@@ -513,12 +527,14 @@ def _labels_response(
     heard = heard_name_payloads(session, run, states, settings, lines, names)
     sources = unnamed_suggestion_sources(session, run, states)
     problems = voice_sample_problems(session, run.id, gates_from_settings(settings))
+    clears = clear_views(session, run.id)
     payload: dict[str, Any] = {
         "labels": [
             _label_state_shape(
                 s, names, heard.get(s.label),
                 sources.get(s.candidate_speaker_id) if s.candidate_speaker_id else None,
                 problems.get(s.label),
+                clears.get(s.label),
             )
             for s in states
         ],
@@ -3680,6 +3696,54 @@ def undo_decide(
     except ConflictingReplayError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except UndoError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    session.commit()
+    return _labels_response(request, session, run)
+
+
+@router.post("/review/{run_id}/labels/{label}/clear")
+def clear_label(
+    run_id: uuid.UUID,
+    label: str,
+    request: Request,
+    identity: CurrentUserDep,
+    operator: OperatorDep,
+    session: SessionDep,
+    token: Annotated[uuid.UUID, Form()],
+    csrf_token: Annotated[str, Form()],
+    decision_id: Annotated[uuid.UUID, Form()],
+    nonce: Annotated[str, Form(pattern=CLEAR_NONCE_PATTERN)],
+) -> Response:
+    """Return a voice to "no ruling" (issue #901 item 7).
+
+    Revokes every live label ruling of the voice when each is safe to take
+    back (see :mod:`voxint.adjudication.clear_ruling`), else refuses with why.
+    Claim- and CSRF-gated like every undo; the claim's row lock serializes it
+    with other rulings on the run. ``decision_id`` is the voice's effective
+    ruling as the console showed it: anything newer is a 409. A clear cannot
+    be undone, so the response carries no undo."""
+    try:
+        run = verify_claim(session, run_id, token, for_update=True)
+    except ClaimMismatchError as exc:
+        raise HTTPException(
+            status_code=409, detail=str(exc), headers=_CLAIM_CONFLICT_HEADERS
+        ) from exc
+    _require_csrf(request, CSRF_CLAIM, csrf_token)
+    if label not in {s.label for s in label_states(session, run_id)}:
+        raise HTTPException(status_code=404, detail=f"no label {label!r} in run")
+    try:
+        clear_label_ruling(
+            session,
+            run_id,
+            label,
+            expected_decision_id=decision_id,
+            operator=operator,
+            nonce=nonce,
+            user_id=identity.user_id,
+        )
+    except (ClearStaleError, ConflictingReplayError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ClearRulingError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     session.commit()
     return _labels_response(request, session, run)

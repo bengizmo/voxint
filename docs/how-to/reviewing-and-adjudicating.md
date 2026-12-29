@@ -294,7 +294,7 @@ Use the actions on the card:
 | **Confirm Jordan** | Records your ruling that this voice is the suggested known person. It does not add a voice sample. |
 | **Someone else…** or **Name this voice…** | This voice is a different person from your roster: a searchable speaker picker opens where you can type to filter by name, use arrow keys to navigate, and press Enter to select. Type a name that does not exist yet and choose **Create "[name]"** to add them to your roster on the fly; that keeps this voice as their sample. A note such as "Named Priya." confirms it, with **Undo** beside it. Press **Escape** to close the picker. |
 | **Not a person** | This "voice" is background noise, music, a TV, or someone you do not want in the results. Leaves it out. |
-| **Can't tell** | You genuinely cannot tell who this is. An honest ruling that settles the voice; you can change it later. |
+| **Can't tell** | You genuinely cannot tell who this is. An honest ruling that settles the voice; you can change it later, or take it back with **Clear my ruling** (see [Clear a ruling](#clear-a-ruling)). |
 
 Saving a voice as a new person keeps a voice sample of it. When Voxint has no
 usable sample of a voice, the card says why before you type, for example
@@ -392,6 +392,32 @@ person.**, or **Could not tell** with **Your ruling.**
 
 Each row has **Change**. Press it to reveal the same actions with a **Reassign
 to…** picker. Press **Hide** to close the actions again.
+
+### Clear a ruling
+
+**Change** also offers **Clear my ruling**. It takes back your rulings on that
+voice and puts it back the way Voxint had it before you ruled:
+
+- If Voxint saved the voice automatically, it goes back to that saved voice,
+  under its name or its **Voice N** placeholder.
+- Otherwise a strong voice match shows again. Without one, the voice goes back
+  under **Needs you**.
+
+Lines you gave to someone else one at a time keep that speaker. Downloads,
+Explore and the Media and Runs counts all follow. Voxint asks before it clears,
+because a clear has no **Undo**. To rule on the voice again, use its card as
+before. Voxint may match it again on a later run, for example when its
+recording is processed again, and save it automatically.
+
+Some rulings can't be cleared this way. The button is then greyed out, with the
+reason beside it:
+
+- A ruling that saved the voice as a new person: clearing it would leave their
+  voice sample behind. Use **Reassign to…** or **Not a person** instead.
+- A ruling that came from merging voices. A merged voice changes only by
+  undoing the merge or merging again, not by **Clear my ruling**.
+- A ruling that came with renaming a person. Use **Reassign to…** or **Not a
+  person** instead.
 
 ### Hear a voice before assigning (popover preview)
 
@@ -897,6 +923,8 @@ A few deliberate rules:
 A recording drops out of the **Needs review** filter on the Media page once
 every voice has your ruling or a strong voice match. A voice with very little
 speech still needs a ruling; **Not a person** and **Can't tell** both settle it.
+If you settled a voice by mistake, **Clear my ruling** under **Change** puts it
+back the way Voxint had it (see [Clear a ruling](#clear-a-ruling)).
 Its **REVIEW** chip then reads **Reviewed**. Checking the words in Step 2 is how
 you get a transcript you can fully trust, but it does not affect this chip: a
 recording can show as reviewed with some lines still unchecked. To keep checking

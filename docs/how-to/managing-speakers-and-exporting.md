@@ -147,6 +147,29 @@ into active matching. (A merged speaker is listed there for the record but is no
 restored individually; its voice samples now live with the speaker you merged it
 into.)
 
+### Delete a speaker nothing uses
+
+Archive keeps a speaker. To remove one for good, open the speaker's page, click
+**...** and choose **Delete speaker**. This works for an active or an archived
+speaker, but only when no recording uses them. That happens when you added a
+speaker by hand and never used them, or when every recording they were in has
+been emptied from the trash.
+
+The confirm lists what is deleted with the speaker: their voice samples,
+profile details (bio, affiliation, link), notes and past web research
+attempts. Deleting cannot be undone. Backups you already made keep their
+copies.
+
+**Delete speaker** is greyed out, with the reason under it, when:
+
+- a recording names the speaker (archive them instead), or a recording in the
+  trash does (empty the trash first),
+- Voxint's voice matching on a recording still points at the speaker, even as
+  a near miss (archive them instead, or empty those recordings from the trash),
+- the speaker was renamed, since Voxint keeps every name change,
+- web research found anything about them, or a research job is still running,
+- other speakers were merged into them.
+
 ### Remove a bad voice sample
 
 Open a speaker's detail page to see the individual voice samples Voxint holds
@@ -179,7 +202,11 @@ recordings the new name reaches.
 From that point on, the enrolled voice becomes a **match candidate**: on later
 recordings, Voxint compares each voice against your roster. A strong match is
 shown as that speaker automatically. Use **Change** in the speaker rail if it is
-wrong.
+wrong. **Change** can also clear your own ruling on a voice, which puts it back
+the way Voxint had it: its automatically saved voice, its voice match, or
+unreviewed. A ruling that added the person to the roster can't be cleared,
+because their voice sample would stay behind: reassign that voice instead. A
+voice from a merge changes by undoing the merge or merging again.
 
 For the full walkthrough of assigning, adding, and confirming speakers on a
 recording, see **[Reviewing and adjudicating](reviewing-and-adjudicating.md)**.

@@ -1246,10 +1246,11 @@ class MatchCandidate(Base):
     reason: Mapped[str] = mapped_column(Text)
     embedding_space: Mapped[str | None] = mapped_column(Text)
     # The top roster candidate at match time. NULL only for an ineligible label
-    # (no candidate). Speakers are soft-archived/merged (the row persists), never
-    # hard-deleted, so this plain FK never blocks in practice; it refuses a stray
-    # hard delete rather than silently nulling recorded evidence (which would also
-    # break the ineligible-speaker coherence CHECK).
+    # (no candidate). A plain FK, never SET NULL: nulling recorded evidence would
+    # break the ineligible-speaker coherence CHECK. A speaker can be hard-deleted
+    # (speakers.deletion, #901) only while no row here names it, so this FK
+    # refuses any other delete; the writer locks the speaker FOR KEY SHARE and
+    # leaves out a label whose speaker a concurrent delete removed.
     top_speaker_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("speakers.id"))
     similarity: Mapped[float | None] = mapped_column(Float)  # raw cosine, [-1, 1]
     margin: Mapped[float | None] = mapped_column(Float)  # top-1 vs top-2; NULL if 1 speaker

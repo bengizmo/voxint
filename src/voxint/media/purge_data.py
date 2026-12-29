@@ -166,7 +166,12 @@ _DELETES: tuple[tuple[str, str], ...] = (
 )
 
 # Every table that can name a speaker. A placeholder still named by any of
-# these after the deletes is used elsewhere and stays.
+# these after the deletes is used elsewhere and stays. Deleting a speaker by
+# hand (speakers.deletion, #901) follows the same list: the rows a recording
+# or a ledger owns (rulings, assignments, match diagnostics, research findings,
+# merges) block it, and the speaker's own rows (profile, research jobs, voice
+# samples of no recording) go with it. A table added here needs a decision
+# there too.
 _SPEAKER_REFERENCES: tuple[tuple[str, str], ...] = (
     ("speaker_embeddings", "speaker_id"),
     ("speaker_assignments", "speaker_id"),

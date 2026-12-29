@@ -31,14 +31,33 @@
     </p>
   </div>
 </details>
+{% endif %}
+{% if shell.can_write %}
 <details class="cb-overflow">
   <summary class="cb-btn cb-btn-secondary" aria-label="More actions">…</summary>
   <div class="cb-overflow-menu">
+    {% if not archived %}
     <form method="post" action="/speakers/{{ speaker.id }}/archive?sort={{ sort|default('name') }}&view={{ view|default('table') }}"
           style="padding: var(--space-2) var(--space-3);">
       <input type="hidden" name="csrf_token" value="{{ csrf_archive }}">
       <button type="submit" class="danger" style="width:100%">Archive speaker</button>
     </form>
+    {% endif %}
+    {% if deletion.allowed %}
+    <form method="post" action="/speakers/{{ speaker.id }}/delete" data-speaker-delete
+          style="padding: var(--space-2) var(--space-3);"
+          onsubmit='return confirm({{ deletion.confirm_text()|tojson }})'>
+      <input type="hidden" name="csrf_token" value="{{ csrf_delete }}">
+      <button type="submit" class="danger" style="width:100%">Delete speaker</button>
+    </form>
+    {% else %}
+    <div style="padding: var(--space-2) var(--space-3);" data-speaker-delete-disabled>
+      <button type="button" class="danger" style="width:100%" disabled
+              aria-describedby="speaker-delete-reason">Delete speaker</button>
+      <p id="speaker-delete-reason" class="oc-muted" style="font-size: var(--t-xs); margin: var(--space-1) 0 0;">
+        {{ deletion.reason }}</p>
+    </div>
+    {% endif %}
   </div>
 </details>
 {% endif %}

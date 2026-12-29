@@ -792,6 +792,12 @@
     ]
   ],
   [
+    "/review/{run_id}/labels/{label}/clear",
+    [
+      "POST"
+    ]
+  ],
+  [
     "/review/{run_id}/undo/relabel",
     [
       "POST"
@@ -1087,6 +1093,12 @@
   ],
   [
     "/speakers/{speaker_id}/restore",
+    [
+      "POST"
+    ]
+  ],
+  [
+    "/speakers/{speaker_id}/delete",
     [
       "POST"
     ]
