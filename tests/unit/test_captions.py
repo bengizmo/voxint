@@ -177,15 +177,71 @@ def test_a_short_last_caption_takes_words_from_the_one_before() -> None:
     ]
 
 
-def test_without_word_timings_the_line_stays_whole() -> None:
+def _assert_covers(cues: list[Caption], start: float, end: float) -> None:
+    """The cues tile the line: they start and end with it, each where the last ended."""
+    assert cues[0].start_seconds == start and cues[-1].end_seconds == end
+    for before, after in itertools.pairwise(cues):
+        assert before.end_seconds == after.start_seconds
+    assert all(cue.end_seconds > cue.start_seconds for cue in cues)
+
+
+def test_without_word_timings_the_line_is_cut_by_characters() -> None:
+    # #901: a line with no usable word timings used to stay one caption of
+    # many rows. It is cut at word boundaries into captions that each fit the
+    # limits, its time shared in proportion to their characters.
     cues = captions([line(LONG, 3.0, 21.5)])
+    assert len(cues) > 1
+    assert_within_limits(cues)
+    _assert_covers(cues, 3.0, 21.5)
+    assert cues[0].lines[0].startswith("Alex: ")
+    assert not any(row.startswith("Alex:") for cue in cues[1:] for row in cue.lines)
+    texts = [" ".join(cue.lines) for cue in cues]
+    assert " ".join(texts) == f"Alex: {LONG}"  # no word lost, none split
+    # Each caption's time is its share of the characters (the name excluded).
+    spoken = [len(texts[0]) - len("Alex: "), *(len(t) for t in texts[1:])]
+    for cue, chars in zip(cues, spoken, strict=True):
+        share = 18.5 * chars / sum(spoken)
+        assert cue.end_seconds - cue.start_seconds == pytest.approx(share)
+
+
+def test_a_long_untimed_line_gets_more_captions_to_stay_under_7_s() -> None:
+    # Text that fits three captions, over 60 s: the time limit adds captions.
+    cues = captions([line(LONG, 0.0, 60.0)])
+    assert len(cues) >= 60.0 / MAX_CAPTION_SECONDS
+    assert_within_limits(cues)
+    _assert_covers(cues, 0.0, 60.0)
+
+
+def test_a_short_untimed_line_stays_whole_whatever_its_span() -> None:
+    # Without word times there is no honest place to cut a short phrase.
+    cues = captions([line(" Yes, okay then.", 0.0, 20.0)])
+    assert [(c.start_seconds, c.end_seconds, c.lines) for c in cues] == [
+        (0.0, 20.0, ("Alex: Yes, okay then.",)),
+    ]
+
+
+def test_an_untimed_over_long_word_stands_alone() -> None:
+    giant = "x" * 60
+    text = f"before it {giant} and after it there are a few more words to read"
+    cues = captions([line(text, 0.0, 6.0)])
+    _assert_covers(cues, 0.0, 6.0)
+    assert any(cue.lines == (giant,) for cue in cues)
+    assert " ".join(" ".join(c.lines) for c in cues) == f"Alex: {text}"
+
+
+def test_an_untimed_line_with_no_length_stays_whole() -> None:
+    cues = captions([line(LONG, 5.0, 5.0)])
     assert len(cues) == 1
-    cue = cues[0]
-    assert (cue.start_seconds, cue.end_seconds) == (3.0, 21.5)
-    # Wrapped at word boundaries into as many rows as it needs.
-    assert len(cue.lines) > MAX_CAPTION_LINES
-    assert all(len(row) <= MAX_LINE_CHARS for row in cue.lines)
-    assert " ".join(cue.lines) == f"Alex: {LONG}"
+    _assert_playable(cues)
+
+
+def test_untimed_cut_is_the_same_in_srt_and_vtt() -> None:
+    lines = [line(LONG, 3.0, 21.5)]
+    srt_blocks = to_srt(lines).strip().split("\n\n")
+    vtt_blocks = to_vtt(lines).strip().split("\n\n")[1:]  # drop the WEBVTT header
+    assert len(srt_blocks) == len(vtt_blocks) == len(captions(lines))
+    for srt_block, vtt_block in zip(srt_blocks, vtt_blocks, strict=True):
+        assert srt_block.split("\n", 2)[2] == vtt_block.split("\n", 1)[1]
 
 
 def test_a_speaker_change_always_starts_a_caption() -> None:

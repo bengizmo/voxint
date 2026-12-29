@@ -37,11 +37,16 @@ Rules, in order:
 * **Minimum length.** A last caption shorter than :data:`MIN_CAPTION_SECONDS`
   takes words from the caption before it while they still fit.
 * **No word timings.** When a line's text does not line up with the recorded
-  words (heavily reworded text, a translation, a line with no word timings),
-  there is nothing honest to cut at: the line stays one caption with its own
-  timing, its text wrapped at word boundaries into as many lines as it needs.
-  Splitting it in proportion to character counts would print times that are
-  not in the recording.
+  words (an edited or reworded line, a translation, a line with no word
+  timings), there are no word times to cut at (#901). Text that fits one
+  caption stays whole with the line's own times. Longer text is cut by
+  characters instead: into the fewest captions that each fit the row limits
+  and get at most :data:`MAX_CAPTION_SECONDS` of the line's time, cut at the
+  word boundaries nearest an even share of the characters. The line's time is
+  shared among its captions in proportion to their characters, so the first
+  starts at the line's start, the last ends at its end, and each starts where
+  the one before ends. These times are an estimate, not word timings; only a
+  single word too long for its rows or its share of time breaks a limit.
 * **Speaker names.** A turn is a run of captions by one speaker, across lines.
   Its first caption opens with ``Name: `` inline, counted inside the first
   row's characters, so the name never adds a row; the turn's later captions
@@ -58,7 +63,8 @@ Rules, in order:
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from itertools import combinations, pairwise
+from itertools import accumulate, combinations, pairwise
+from math import ceil
 
 from voxint.adjudication.transcript import TimedWord, TranscriptLine
 from voxint.export.voices import lines_by_voice
@@ -277,9 +283,64 @@ def _join_brief(
             return None
 
 
+def _even_groups(words: Sequence[str], count: int) -> list[list[str]]:
+    """``count`` runs of words, each cut at the word boundary nearest an even
+    share of the characters."""
+    offsets = list(accumulate((len(word) + 1 for word in words[:-1]), initial=0))
+    total = len(" ".join(words))
+    cuts: list[int] = []
+    for k in range(1, count):
+        lo = (cuts[-1] if cuts else 0) + 1
+        hi = len(words) - (count - k)
+        target = k * total / count
+        cuts.append(min(range(lo, hi + 1), key=lambda b: (abs(offsets[b] - target), b)))
+    return [list(words[a:b]) for a, b in pairwise((0, *cuts, len(words)))]
+
+
+def _by_characters(line: TranscriptLine, text: str, lead: str) -> list[Caption]:
+    """Cut a line without word timings by characters (#901).
+
+    Text that fits one caption keeps the line whole. Longer text gets the
+    fewest captions whose text each fits the row limits and whose share of the
+    line's time, in proportion to its characters, is at most
+    :data:`MAX_CAPTION_SECONDS`. Cuts fall at word boundaries near even
+    character shares. Only a single word too long for its time or its rows
+    can break a limit, standing alone.
+    """
+    words = text.split(" ") if text else []
+    span = line.end_seconds - line.start_seconds
+    # Text that fits one caption stays whole, whatever its span: with no word
+    # times, cutting a short phrase by the clock would only scatter its words.
+    if len(words) < 2 or _fits(text, lead):
+        return _whole(line, text, lead)
+    groups = [[word] for word in words]
+    for count in range(max(2, ceil(span / MAX_CAPTION_SECONDS)), len(words) + 1):
+        candidate = _even_groups(words, count)
+        total = sum(len(" ".join(group)) for group in candidate)
+        if all(
+            len(group) == 1 or (
+                _fits(" ".join(group), lead if index == 0 else "")
+                and span * len(" ".join(group)) / total <= MAX_CAPTION_SECONDS + 1e-9
+            )
+            for index, group in enumerate(candidate)
+        ):
+            groups = candidate
+            break
+    texts = [" ".join(group) for group in groups]
+    shares = list(accumulate((len(part) for part in texts), initial=0))
+    bounds = [line.start_seconds + span * share / shares[-1] for share in shares[:-1]]
+    bounds.append(line.end_seconds)
+    return [
+        Caption(start, end, line.speaker, break_lines(part, lead if index == 0 else ""))
+        for index, (part, (start, end)) in enumerate(zip(texts, pairwise(bounds), strict=True))
+    ]
+
+
 def _cut(line: TranscriptLine, lead: str) -> list[Caption]:
     text = clean_caption_text(line.text)
     span = line.end_seconds - line.start_seconds
+    if (not line.words or not _text(line.words)) and span > 0:
+        return _by_characters(line, text, lead)
     if not line.words or not _text(line.words) or (
         _fits(text, lead) and span <= MAX_CAPTION_SECONDS
     ):

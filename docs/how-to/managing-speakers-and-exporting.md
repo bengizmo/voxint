@@ -373,12 +373,16 @@ are ready to drop into a video editor.
   shortened with `…` if it is longer than 42 characters. The
   captions that follow while the same person keeps talking have no name, and
   the name comes back whenever the speaker changes.
-- If you reworded a line so much that its words no longer match the
-  recording, Voxint cannot tell when each word was said. That line stays one
-  caption with its original start and end, wrapped onto as many lines as it
-  needs. Voxint does not guess times that are not in the recording. A
-  translated subtitle file works the same way, and so does a line whose
-  recorded word times are bunched on one instant.
+- If you edited a line, even one word, its words may no longer match the
+  recording, so Voxint cannot tell when each word was said. A line like that
+  still keeps to two lines of 42 characters per caption, cut between words.
+  Its time is shared out among its captions by how much text each holds, and
+  a long line gets more captions so each stays up for at most about 7
+  seconds. These times are an estimate: a caption may show a little before or
+  after its words are spoken. A short line that fits one caption keeps its
+  original start and end. A translated subtitle file works the same way.
+- A line whose recorded word times are bunched on one instant stays one
+  caption with its original start and end.
 
 ### What a Markdown export looks like
 

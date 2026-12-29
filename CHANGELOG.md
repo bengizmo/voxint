@@ -35,6 +35,21 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   read-only transcript does. It opened at the first line before.
 
 ### Fixed
+- **An edited line keeps the subtitle limits** (#901). Changing even one
+  word on a line meant its words no longer matched the recording's word
+  times, so the `.srt` and `.vtt` files printed it as one caption that could
+  run four lines and over 9 seconds. Such a line is now cut between words
+  into captions of at most two lines of 42 characters, and its time is shared
+  out among them by how much text each holds, with more captions for a long
+  line so each stays up for at most about 7 seconds. These times are an
+  estimate. A short line that fits one caption keeps its own start and end,
+  and lines whose words still match the recording are cut exactly as before.
+  Translated subtitle files get the same cut.
+- **A saved edit no longer keeps a stray space** (#901). The edit box opens
+  on the transcriber's text, which starts with a space, and that space was
+  saved with the edit and showed up in the `.json` export. Saving now trims
+  spaces and line breaks from both ends. Saving the original text with only
+  that space removed counts as no edit.
 - A recording in the trash, or one whose trash was emptied, no longer shows
   anywhere (#901). Explore's word and meaning search, "more like this", the
   map, the term and tag counts, the quote board and its CSV, the Runs list,

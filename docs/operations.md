@@ -1205,11 +1205,17 @@ Rules:
   start. Every cue therefore has a positive, non-decreasing interval.
 - A last caption shorter than 1 s takes words from the one before while they
   still fit.
-- A line without words that map onto its text (reworded corrections,
-  translations, the LLM clean-up variant, no stored word timings) stays one
-  caption with its own timing, wrapped greedily into as many 42-character rows
-  as it needs. Proportional splitting would print times that are not in the
-  recording.
+- A line without words that map onto its text (any correction that changes a
+  word, translations, the LLM clean-up variant, no stored word timings) is cut
+  by characters (#901). Text that fits one caption stays whole with the line's
+  own times. Longer text goes into the fewest captions that each fit 2 rows of
+  42 characters and get at most 7 s, cut at the word boundaries nearest an even
+  share of the characters. The line's span is shared among them in proportion
+  to their characters (the inline name excluded): the first starts at the
+  line's start, the last ends at its end, and each starts where the one before
+  ends. These times are estimates, not word timings. Only a single word too
+  long for its rows or its share of time breaks a limit, standing alone. A
+  zero-length line stays one caption.
 - Speaker names: a turn is a run of captions by one speaker, across lines. Its
   first caption opens with `Name: ` inline, counted inside the first row and
   glued to the first word so it never breaks across rows; later captions of the

@@ -43,11 +43,13 @@ def set_correction(
 ) -> SegmentReviewState | None:
     """Set or clear the operator correction for a segment.
 
-    Whitespace-only text, or text identical to what the pipeline already renders
-    (``enhanced`` or ``raw``), means *no correction* (NULL) — a revert, never a
-    badge on unchanged text. Otherwise the submission is stored **verbatim**
-    (Whisper emits leading spaces; stripping meaningful input would both lose that
-    whitespace and badge an unchanged segment).
+    The submission is stored with its outer whitespace trimmed (#901): the
+    editor box opens on the pipeline text, whose leading space Whisper emits,
+    and that space is not part of what the operator wrote. Whitespace-only
+    text, or text equal to what the pipeline already renders (``enhanced`` or
+    ``raw``) once both are trimmed, means *no correction* (NULL): a revert,
+    never a badge on unchanged text. A stored correction that differs from the
+    submission only in outer whitespace (saved before trimming) is kept as is.
 
     Only a genuine *change* to the effective correction clears the verified mark
     and rewrites ``corrected_at`` — replaying the same text (a retry, or a second
@@ -55,13 +57,13 @@ def set_correction(
     segment. When it does change, verification is cleared in the same transaction,
     so "verified" never sits on since-changed text.
     """
-    submitted = text or ""
-    # A revert if empty/whitespace-only, or verbatim-equal to the pipeline text.
-    is_revert = not submitted.strip() or submitted == effective_text(segment, None)
+    submitted = (text or "").strip()
+    # A revert if empty/whitespace-only, or equal to the trimmed pipeline text.
+    is_revert = not submitted or submitted == effective_text(segment, None).strip()
     desired = None if is_revert else submitted
     row = session.get(SegmentReviewState, segment.id)
     current = row.corrected_text if row is not None else None
-    if desired == current:
+    if desired == (current.strip() if current is not None else None):
         return row  # no change → leave verification (and corrected_at) untouched
     row = _get_or_create(session, segment)
     now = datetime.now(UTC)
