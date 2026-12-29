@@ -238,21 +238,53 @@ def test_media_upload_choose_button_markup(client: TestClient) -> None:
     assert (
         '<div class="dropzone" data-dropzone><label for="upload-file" data-dropzone-label>'
     ) in body
-    assert '<input id="upload-file" type="file" name="file" required data-panel-focus>' in body
+    assert (
+        '<input id="upload-file" type="file" name="file" required data-panel-focus autofocus>'
+    ) in body
 
 
-def test_media_panels_mark_where_focus_lands(client: TestClient) -> None:
-    """#901: a panel opened from the menu or by ?add= takes keyboard focus on its
-    marked control, and an upload batch ends with focus on its status line."""
-    body = client.get("/media?add=upload").text
-    assert re.search(r'<input id="register-folder-path"[^>]*\bdata-panel-focus>', body)
-    assert re.search(r'<input type="url" name="url"[^>]*\bdata-panel-focus\b', body)
-    # The page-load pass and the menu handler both route through focusPanel,
-    # and the batch summary is focusable and focused when a batch finishes.
-    assert "function focusPanel(panel)" in body
-    assert "if (panel && !panel.hidden) focusPanel(panel);" in body
-    assert "summary.tabIndex = -1;" in body
-    assert "summary.textContent = summaryBase;\n        summary.focus();" in body
+def _panel_html(body: str, panel_id: str) -> str:
+    """One Add-media panel's markup: they render in order, the fetch panel last."""
+    start = body.index(f'<div id="{panel_id}"')
+    following = {"upload-panel": '<div id="server-panel"', "server-panel": '<div id="fetch-panel"'}
+    end = body.index(following[panel_id], start) if panel_id in following else body.index(
+        "</form>", start
+    )
+    return body[start:end]
+
+
+def _focus_targets(html: str) -> list[str]:
+    """The tags a panel marks as where keyboard focus lands (#901)."""
+    return re.findall(r"<[a-z]+ [^>]*\bdata-panel-focus\b[^>]*>", html)
+
+
+# The control each panel focuses, with and without JavaScript (#901). The upload
+# panel's script-made button takes focus when the script runs; the file input
+# it hides takes it without JavaScript.
+_PANEL_FOCUS = {
+    "upload": ['data-dropzone-button', 'id="upload-file"'],
+    "server": ['id="register-folder-path"'],
+    "fetch": ['type="url"'],
+}
+
+
+@pytest.mark.parametrize("add", ["upload", "server", "fetch"])
+def test_media_panels_mark_where_focus_lands(client: TestClient, add: str) -> None:
+    """#901: each panel marks its own control, and the panel ?add= opens also
+    autofocuses it, so focus lands there without JavaScript too."""
+    body = client.get(f"/media?add={add}").text
+    for panel, expected in _PANEL_FOCUS.items():
+        targets = _focus_targets(_panel_html(body, f"{panel}-panel"))
+        assert len(targets) == len(expected), targets
+        for tag, marker in zip(targets, expected, strict=True):
+            assert marker in tag
+        # Only the open panel's native control autofocuses: never the button
+        # the script reveals, and never a closed panel's control.
+        autofocused = [tag for tag in targets if re.search(r"\bautofocus\b", tag)]
+        assert len(autofocused) == (1 if panel == add else 0), autofocused
+        if autofocused:
+            assert expected[-1] in autofocused[0]
+    assert len(re.findall(r"<[a-z]+ [^>]*\bautofocus\b[^>]*>", body)) == 1
 
 
 def test_media_library_region_wraps_empty_state(client: TestClient) -> None:

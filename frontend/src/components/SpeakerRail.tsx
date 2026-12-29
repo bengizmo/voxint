@@ -162,14 +162,22 @@ export function namesOtherVoice(displayName: string, voice: string): boolean {
   return displayName !== voice && !displayName.startsWith(`${voice} (`);
 }
 
+const ORDINAL_WORDS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+
+/** "second" for 2, in words up to ten, then digits: "11th", "22nd" (#901). */
+export function ordinal(n: number): string {
+  if (n >= 1 && n <= ORDINAL_WORDS.length) return ORDINAL_WORDS[n - 1];
+  const teen = n % 100 >= 11 && n % 100 <= 13;
+  const suffix = teen ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th";
+  return `${n}${suffix}`;
+}
+
 /** The plain-words card note for a voice with no line of its own (audit B3). */
 export function silentVoiceText(silent: SilentVoice): string {
   const when = `from ${clock(silent.start)} to ${clock(silent.end)}`;
   const which =
     silent.turnCount > 1
-      ? silent.turnNumber === 1
-        ? ` That is the first of the ${silent.turnCount} times it talks.`
-        : ` That is time ${silent.turnNumber} of the ${silent.turnCount} times it talks.`
+      ? ` That is the ${ordinal(silent.turnNumber)} of the ${silent.turnCount} times it talks.`
       : "";
   if (silent.status === "gap" || silent.hostSpeaker == null) {
     return `This voice talks ${when}, where the transcript has no line.${which}`;

@@ -80,7 +80,10 @@
 {# Row action verb — state-dependent to tell the operator what they will do. #}
 {% macro row_action(row) %}
   {%- if row.latest_run_id -%}
-    {%- if row.latest_run_status == "awaiting_adjudication" and not trashed -%}
+    {#- The trash asks for nothing (#901): every row there just opens. -#}
+    {%- if trashed -%}
+    <a href="/media/{{ row.id }}/editor">Open →</a>
+    {%- elif row.latest_run_status == "awaiting_adjudication" -%}
     <a href="/media/{{ row.id }}/editor">Review →</a>
     {%- elif row.latest_run_status == "failed" -%}
     <a href="/media/{{ row.id }}/editor">Retry →</a>
@@ -169,7 +172,7 @@
          visible. Only the text is the input's label: a label may not contain a
          second labelable element such as this button. #}
       <button type="button" class="dropzone-button" data-dropzone-button data-panel-focus hidden>Choose files</button>
-      <input id="upload-file" type="file" name="file" required data-panel-focus>
+      <input id="upload-file" type="file" name="file" required data-panel-focus{% if open_panel == "upload" %} autofocus{% endif %}>
     </div>
     {{ folder_picker("submit-folder", "upload") }}
     <div id="upload-queue" hidden></div>
@@ -210,7 +213,7 @@
       {% if search %}<input type="hidden" name="q" value="{{ search }}">{% endif %}
       {% if status %}<input type="hidden" name="filter_status" value="{{ status }}">{% endif %}
       <label for="register-folder-path">Folder path (under the media root)
-        <input id="register-folder-path" type="text" name="folder" placeholder="interviews/2026" required data-panel-focus>
+        <input id="register-folder-path" type="text" name="folder" placeholder="interviews/2026" required data-panel-focus{% if open_panel == "server" %} autofocus{% endif %}>
       </label>
       <button type="submit">Register folder</button>
     </form>
@@ -222,7 +225,7 @@
     <input type="hidden" name="submission_id" value="{{ fetch_submission_id }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_media_fetch }}">
     <label>Media URL
-      <input type="url" name="url" placeholder="https://…" data-panel-focus required{% if not ytdlp_enabled %} disabled{% endif %}>
+      <input type="url" name="url" placeholder="https://…" data-panel-focus required{% if not ytdlp_enabled %} disabled{% elif open_panel == "fetch" %} autofocus{% endif %}>
     </label>
     {{ folder_picker("fetch-folder", "download") }}
     <button type="submit"{% if not ytdlp_enabled %} disabled{% endif %}>Fetch and transcribe</button>
@@ -233,7 +236,7 @@
     first. The operations guide explains it under
     &ldquo;URL ingestion &amp; egress security&rdquo;.</p>
     {% else %}
-    <p class="oc-muted">Fetching from a URL is turned off. Turn it on in <a href="/settings">Settings</a>.</p>
+    <p class="oc-muted">Fetching from a URL is turned off. Turn it on in <a href="/settings" data-panel-focus{% if open_panel == "fetch" %} autofocus{% endif %}>Settings</a>.</p>
     {% endif %}
   </form>
 </div>
@@ -432,8 +435,11 @@
 
   // Move keyboard focus into a panel that just opened, so keyboard and screen
   // reader users start at its control, not at the top of the page (#901). The
-  // upload panel's script-made button comes first; the native file input is
-  // the target only without JavaScript, when that button stays hidden.
+  // upload panel's script-made button comes first; the file input it hides
+  // leaves the tab order, so it is skipped. Without JavaScript, a panel opened
+  // by ?add= focuses the same control through its autofocus attribute. A
+  // disabled link field is skipped too, for the Settings link that says how
+  // to turn fetching on.
   function focusPanel(panel) {
     var target = panel.querySelector('[data-panel-focus]:not([hidden]):not([disabled]):not([tabindex="-1"])') ||
       panel.querySelector('select:not([disabled])');
@@ -771,7 +777,12 @@
           (forbidden ? '. Uploads stopped: authorization failed. Reload before retrying.' :
             stopping ? '. Stopped; remaining files are pending.' : '.');
         summary.textContent = summaryBase;
-        summary.focus();
+        // Bring focus to the result only if it was left in the panel or fell
+        // to the page; a user who moved on to other work keeps their place.
+        var active = document.activeElement;
+        if (!active || active === document.body || active === stopButton || uploadPanel.contains(active)) {
+          summary.focus();
+        }
         if (queued > 0) refreshLibrary(false);
         renderQueue();
       }

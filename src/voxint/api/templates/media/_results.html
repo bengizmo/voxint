@@ -43,7 +43,10 @@
 
 {% macro row_action(row) %}
   {%- if row.latest_run_id -%}
-    {%- if row.latest_run_status == "awaiting_adjudication" and not trashed -%}
+    {#- The trash asks for nothing (#901): every row there just opens. -#}
+    {%- if trashed -%}
+    <a href="/media/{{ row.id }}/editor">Open →</a>
+    {%- elif row.latest_run_status == "awaiting_adjudication" -%}
     <a href="/media/{{ row.id }}/editor">Review →</a>
     {%- elif row.latest_run_status == "failed" -%}
     <a href="/media/{{ row.id }}/editor">Retry →</a>

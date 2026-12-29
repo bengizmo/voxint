@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, apiFetch } from "../lib/api-client";
-import { namesOtherVoice, SpeakerRail, type LabelsResult } from "./SpeakerRail";
+import { namesOtherVoice, ordinal, SpeakerRail, type LabelsResult } from "./SpeakerRail";
 import type { SilentVoice } from "../lib/silent-voices";
 import type { HeardNameView } from "../lib/heard-name";
 import type { LabelStateShape } from "../lib/speaker-bands";
@@ -394,7 +394,7 @@ describe("a voice with no line of its own (audit B3)", () => {
   it("names a later turn once the earlier ones are done", () => {
     renderSilent({ turnCount: 3, turnNumber: 2, start: 62, end: 64 });
     expect(screen.getByText(
-      "This voice talks from 1:02 to 1:04, inside Voice 1's line. Split the line to give it its own text. That is time 2 of the 3 times it talks.",
+      "This voice talks from 1:02 to 1:04, inside Voice 1's line. Split the line to give it its own text. That is the second of the 3 times it talks.",
     )).toBeTruthy();
   });
 
@@ -425,6 +425,13 @@ it("does not repeat a voice's own name in the merge list (#901)", () => {
   const box = screen.getByRole("checkbox", { name: /Voice 2 \(not a person\)/ });
   const row = box.closest("label")!.textContent!.replace(/\s+/g, " ").trim();
   expect(row).toBe("Voice 2 (not a person) (0 lines)");
+});
+
+it.each([
+  [1, "first"], [2, "second"], [10, "tenth"], [11, "11th"], [12, "12th"], [13, "13th"],
+  [21, "21st"], [22, "22nd"], [23, "23rd"], [24, "24th"], [111, "111th"],
+])("ordinal(%i) is %s", (n, word) => {
+  expect(ordinal(n)).toBe(word);
 });
 
 it.each([

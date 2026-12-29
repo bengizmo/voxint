@@ -1050,7 +1050,12 @@ export function MediaEditor({
       setEditOvertaken(true);
       return;
     }
-    if (!ownSave) setEditText(text);
+    if (!ownSave) {
+      setEditText(text);
+      // An undo, a refetch or another tab changed the text: "Saved." no longer
+      // describes what the line shows.
+      setSaveNotice(null);
+    }
     setEditOvertaken(false);
     setConfirmDiscard(false);
     setAssignStatus(lineStatusRef.current);

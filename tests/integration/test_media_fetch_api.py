@@ -322,6 +322,20 @@ def test_media_page_disables_fetch_form_when_disabled(
     assert "restricted download setup" not in body
 
 
+def test_media_fetch_panel_focuses_settings_when_fetching_is_off(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """#901: with fetching off the link field is disabled, so the panel's focus
+    goes to the Settings link that says how to turn it on."""
+    body = make_client(session_factory, tmp_path, ytdlp_enabled=False).get("/media?add=fetch").text
+    panel = body[body.index('<div id="fetch-panel"') :]
+    panel = panel[: panel.index("</form>")]
+    targets = re.findall(r"<[a-z]+ [^>]*\bdata-panel-focus\b[^>]*>", panel)
+    assert len(targets) == 2, targets
+    assert "disabled" in targets[0] and "autofocus" not in targets[0]
+    assert targets[1].startswith('<a href="/settings"') and "autofocus" in targets[1]
+
+
 def test_media_page_points_at_the_egress_overlay_when_enabled(
     session_factory: sessionmaker[Session], tmp_path: Path
 ) -> None:

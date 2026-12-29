@@ -833,6 +833,28 @@ def test_trash_rows_label_their_age_on_phones(
     assert 'data-label="Trashed"' in body
 
 
+@pytest.mark.parametrize("view", ["table", "cards"])
+def test_trash_rows_only_open(
+    client: TestClient, session_factory: sessionmaker[Session], view: str
+) -> None:
+    """#901: the trash asks for nothing, so a failed or unreviewed run there
+    offers neither Retry nor Review, only Open."""
+    with session_factory() as session:
+        for name, status in (
+            ("failed", RunStatus.FAILED),
+            ("review", RunStatus.AWAITING_ADJUDICATION),
+        ):
+            media = _add_media(session, source_path=f"incoming/{name}.wav")
+            _add_run(session, media, status=status)
+            media.trashed_at = datetime.now(UTC)
+        session.commit()
+    body = client.get(f"/media?view={view}&trashed=1").text
+
+    assert "Retry →" not in body and "Review →" not in body
+    if view == "table":
+        assert body.count("Open →</a>") == 2
+
+
 def test_folder_rows_label_their_item_count_on_phones(
     client: TestClient, _seeded_folders: tuple[uuid.UUID, uuid.UUID]
 ) -> None:
