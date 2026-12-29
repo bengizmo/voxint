@@ -1683,6 +1683,76 @@ def _media_backfill_hashes(args: argparse.Namespace) -> int:
     return 0
 
 
+def _media_finish_purges(args: argparse.Namespace) -> int:
+    """Finish recordings deleted before "Empty trash" deleted everything (#901).
+
+    Until this release, emptying the trash deleted a recording's audio only and
+    kept its transcripts, rulings and voice samples hidden in the database.
+    This deletes those rows too, the same way "Empty trash" now does. Each
+    recording is its own transaction, so one still in use (reported) does not
+    stop the rest. Exit 0 when every one finished, 1 when any was left, 2 on a
+    settings error or a refused prompt."""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from voxint.db.session import build_session_factory
+    from voxint.media.purge_data import (
+        PurgeBlocked,
+        delete_recording_data,
+        stop_running_jobs,
+        unfinished_purges,
+    )
+
+    engine, code = _engine_or_report()
+    if engine is None:
+        return code
+    try:
+        factory = build_session_factory(engine)
+        with factory() as session:
+            pending = unfinished_purges(session)
+        if not pending:
+            print("nothing to finish: every deleted recording is already fully deleted")
+            return 0
+        print(
+            f"{len(pending)} deleted recording(s) still have transcripts, rulings or"
+            " voice samples in the database."
+        )
+        print(
+            "This deletes them for good. Backups you already made keep their copies;"
+            " run `voxint backup` first if you may want them back."
+        )
+        if not args.yes:
+            if not sys.stdin.isatty():
+                print("error: no terminal to confirm in; pass --yes to go ahead")
+                return 2
+            if input("Delete them now? [y/N] ").strip().lower() not in {"y", "yes"}:
+                print("nothing deleted")
+                return 2
+        left = 0
+        for media_id in pending:
+            with factory() as session:
+                try:
+                    # Its jobs first, so a dead worker's cannot block it.
+                    stop_running_jobs(session, media_id)
+                    session.commit()
+                    delete_recording_data(session, media_id)
+                    session.commit()
+                except PurgeBlocked as exc:
+                    session.rollback()
+                    left += 1
+                    print(f"{media_id}: left for now ({exc})")
+                    continue
+                except SQLAlchemyError as exc:
+                    session.rollback()
+                    left += 1
+                    print(f"{media_id}: failed, nothing deleted ({type(exc).__name__})")
+                    continue
+            print(f"{media_id}: deleted")
+        print(f"finished {len(pending) - left} of {len(pending)}")
+        return 1 if left else 0
+    finally:
+        engine.dispose()
+
+
 def _media_backfill_recorded_dates(args: argparse.Namespace) -> int:
     """Fill recording dates from source metadata for rows missing them."""
     from datetime import date
@@ -3911,6 +3981,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     media_dates_p.add_argument("--dry-run", action="store_true")
     media_dates_p.set_defaults(fn=_media_backfill_recorded_dates)
+    media_finish_p = media_sub.add_parser(
+        "finish-purges",
+        help=(
+            "delete the transcripts and other data still kept for recordings deleted"
+            " from the trash when that removed the audio only (asks first)"
+        ),
+    )
+    media_finish_p.add_argument("--yes", action="store_true", help="skip the prompt")
+    media_finish_p.set_defaults(fn=_media_finish_purges)
     speakers_p = sub.add_parser("speakers", help="speaker roster maintenance")
     speakers_sub = speakers_p.add_subparsers(dest="speakers_command", required=True)
     name_p = speakers_sub.add_parser(

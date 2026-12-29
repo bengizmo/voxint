@@ -18,8 +18,13 @@
   <p><a href="/media?trashed=1">Go to the trash</a></p>
 {% else %}
   <h1>This recording was permanently deleted</h1>
+  {% if fully_deleted %}
+  <p>Its audio, transcript, rulings and quotes were deleted when the trash
+  was emptied.</p>
+  {% else %}
   <p>Its audio files were deleted when the trash was emptied. Its transcript
   is hidden and is not shown anywhere.</p>
+  {% endif %}
   <p><a href="/media">Go to Media</a></p>
 {% endif %}
 </section>

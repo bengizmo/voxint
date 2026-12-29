@@ -7,8 +7,20 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 ## [Unreleased]
 
 ### Changed
-- Emptying the trash now says what it does: the audio files are deleted, and
-  the transcripts stay hidden and are not shown anywhere (#901).
+- **Emptying the trash now deletes everything of a recording** (#901). Before,
+  it deleted the audio and kept the transcripts hidden in the database. Now it
+  also deletes the recording's runs, transcripts, rulings, quotes, run assets,
+  translations, clean-ups, search indexes and the voice samples taken from it,
+  and clears the summaries that could quote it. Named speakers, their samples
+  from other recordings, accepted profile values and name history stay; an
+  unnamed "Voice N" only that recording used is archived. A recording still
+  processing, open in the editor, or running a job is left in the trash. The
+  confirm and the notice say all this, and that backups you already made keep
+  their copies. Migration 0076 lets the purge, and only the purge, delete that
+  recording's rows from the tables that otherwise refuse deletes.
+- `voxint media finish-purges` deletes the same data for recordings emptied
+  from the trash before this change, after a prompt and a reminder to run
+  `voxint backup` first (#901).
 
 - **A voice with too little speech to identify no longer keeps a recording in
   review** (#901). The editor lists such a voice under "Too little speech to
