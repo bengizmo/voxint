@@ -41,6 +41,28 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   when you research that person on the web, and so do the recording's title
   and links unless another voice in it still names them. A recording in the
   trash, or emptied from it, is no longer used either.
+
+- **An edited line keeps the subtitle limits** (#901). Changing even one
+  word on a line meant its words no longer matched the recording's word
+  times, so the `.srt` and `.vtt` files printed it as one caption that could
+  run four lines and over 9 seconds. Such a line is now cut between words
+  into captions of at most two lines of 42 characters, and its time is shared
+  out among them by how much text each holds, with more captions for a long
+  line so each stays up for 1 to about 7 seconds. These
+  times are an estimate. A short line that fits one caption keeps its own
+  start and end, and so does a line with too much text to give each caption
+  a second. A caption of a single word can still run past 7 seconds. Lines
+  whose words still match the recording are cut exactly as before.
+  Translated subtitle files get the same cut. Text written without spaces,
+  such as Chinese, Japanese or Thai, is cut between characters; each
+  character counts as one of the 42, so wide characters can look longer.
+- **A saved edit no longer keeps a stray space** (#901). The edit box opens
+  on the transcriber's text, which starts with a space, and that space was
+  saved with the edit and showed up in the `.json` export. Saving now trims
+  spaces and line breaks from both ends. Saving the original text with only
+  that space removed counts as no edit, and saving the same edit again, with
+  or without the space, changes nothing and keeps the line verified.
+
 - **Splitting a line no longer gives both pieces to the wrong speaker** (#901).
   When a line held two people, the downloads and the editor's note gave each
   person their own words, but after a split both pieces went to the voice detected for the

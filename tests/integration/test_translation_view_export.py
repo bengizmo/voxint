@@ -210,7 +210,10 @@ class TestExports:
     def test_srt_cue_timing_unchanged(
         self, session_factory: sessionmaker[Session]
     ) -> None:
-        # Substitution, no reflow: translated cues keep the original timing.
+        # These seed lines each fit one caption, so a translated line is one
+        # cue with its line's own times, as the original is. A longer
+        # translated line has no word timings and is cut by characters
+        # (#901), so its cue times can differ from the original's word cuts.
         with session_factory() as session:
             run_id = seed_run(session)
         _translate(session_factory, run_id)
