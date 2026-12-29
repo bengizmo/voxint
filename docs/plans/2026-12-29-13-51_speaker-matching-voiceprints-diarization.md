@@ -278,6 +278,23 @@ Deferred:
 - **Open: removing the `undo.py` sample deletion** (decided in slice 2).
 - **Exemplar growth.** Each confirmed recording adds one sample. Cap or sample later if it is measured to matter.
 
+## Measurements
+
+Slices 1 to 4, harness replay (fidelity gate 0 mismatches on AMI shipped 155
+labels, AMI upstream 92, LibriSpeech clean 167), 30 random processing orders,
+means, before -> after:
+
+| Set | Duplicates | Wrong identities | Precision by time | Speech left for review |
+|---|---|---|---|---|
+| AMI, shipped clustering | 3.7 -> 0.2 | 3.3 -> 3.0 | 0.948 -> 0.947 | 2.3% -> 14.5% |
+| AMI, upstream clustering | 0.4 -> 0.0 | 0 -> 0 | 1.000 -> 1.000 | 1.9% -> 1.9% |
+| LibriSpeech clean (upstream) | 0 -> 0 | 0 -> 0 | 1.000 -> 1.000 | 0.2% -> 0.2% |
+| LibriSpeech mixed channels (upstream) | 10.3 -> 4.5 | 14.4 -> 9.4 | 0.875 -> 0.914 | 0.4% -> 6.9% |
+
+Duplicates mostly become labels left for review. Wrong identities on AMI with
+the shipped clustering stay high (22 of 30 orders have one): that is the
+clustering override, slice 6.
+
 ## Review notes
 
 Plan consult (High): codex `gpt-6.2-sol` and glm `z-ai/glm-5.3`, 2 of 2 voices.

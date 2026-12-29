@@ -7,6 +7,20 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 ## [Unreleased]
 
 ### Added
+- **Speaker-matching evaluation harness** (maintainer tool, not shipped).
+  `uv run python -m tools.speaker_eval` fetches the AMI test meetings and
+  LibriSpeech test-clean by script (never committed), synthesises the
+  LibriSpeech conversation sets, runs diarization and embedding through model
+  services given by URL, and scores DER (strict and with a 0.25 s collar),
+  cross-recording precision and recall, wrong identities, false identities
+  per attributed hour, duplicates, unresolved labels and operator actions.
+  The replay calls the production matcher and auto-enrollment decision; a
+  `fidelity` subcommand checks it label for label against the real
+  `evaluate_run` and `auto_enroll_run` on a disposable test database. To
+  make that possible, `voxint.speakers.matching` gains pure cores with no
+  change in behaviour: `eligible_vectors_from_turns`, `decide_label` and
+  `speaker_centroid`. See `docs/speaker-eval.md`.
+
 - **Delete a speaker that no recording uses** (#901). A speaker's "..." menu
   now has **Delete speaker**, for an active or an archived speaker. It is
   offered only when nothing keeps the speaker: no ruling names it on any
