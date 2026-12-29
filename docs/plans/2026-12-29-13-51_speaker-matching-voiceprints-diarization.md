@@ -230,7 +230,7 @@ none (no living spec declared)
 0. **Eval harness**, ported with its fidelity gate. It runs in parallel with slice 1; until it lands, slices 1 to 4 are measured with the analysis replay, which matched production on every one of 155 and 92 AMI labels.
 1. **Validity filter**: effective ruling, trash, the legacy-link trust rule and dedup per source label. Measure the query on a 500-speaker by 20-sample roster before finalising.
 2. **Explicit enrollment provenance, then a sample on human assign or confirm.** Undo and clear route on provenance.
-3. **An ambiguous match is unresolved, not a new "Voice N"**; the roster advisory lock.
+3. **An ambiguous match is unresolved, not a new "Voice N"**; the roster advisory lock. (Lock deferred: auto-enroll already holds its pass lock, and taking it from the assign route would invert the lock order against the run row and risk deadlocks. The slice 1+2 re-check of each winner's samples before a write covers the stale-read race.) Known interim gap until slice 9: a label left ambiguous against a voice created earlier in the same pass shows no candidate in the rail, because match candidates are computed before auto-enroll and a recording's own voices are never cross-recording candidates. A same-pass near-match (cosine 0.60 to 0.69) is left for review rather than made a new voice; on AMI, different people in one recording never exceeded 0.56, so such a pair is almost always an over-split.
 4. **Reconcile self-evidence exclusion.**
 5. **A Diarize restart voids label rulings and samples.**
 6. **Clustering defaults and the segmentation step** (High numerics, measured, Ben's go).

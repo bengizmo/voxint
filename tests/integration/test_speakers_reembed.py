@@ -190,11 +190,14 @@ def test_migration_updates_in_place_rederives_enrollment_and_refreshes_proposals
             select(MatchCandidate).where(MatchCandidate.pipeline_run_id == run_id)
         )
         assert candidate is not None and candidate.embedding_space == NEW
+        # The only enrolled speaker's sample came from this very run, so it no
+        # longer proposes itself back to the run (speaker-matching plan,
+        # slice 4: a recording is never scored against its own voices).
         assert session.scalar(
             select(func.count(SpeakerAssignment.id)).where(
                 SpeakerAssignment.pipeline_run_id == run_id
             )
-        ) == 1
+        ) == 0
         assert build_plan(session, NEW).run_ids == ()
 
 

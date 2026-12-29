@@ -285,22 +285,35 @@ def test_cosine_match_singleton_guard_requires_grounded_cosine() -> None:
     """With only one roster speaker, the cosine bar rises to grounded (0.70)."""
     import numpy as np
 
-    from voxint.speakers.auto_enroll import AE_REASON_BELOW_COSINE, _cosine_match
+    from voxint.speakers.auto_enroll import (
+        AE_REASON_BELOW_COSINE,
+        AE_REASON_BELOW_MARGIN,
+        AutoEnrollMatchResult,
+        _cosine_match,
+    )
     from voxint.speakers.matching import MatchingGates
 
     a = np.array([1.0, 0.0, 0.0])
     b = np.array([0.0, 1.0, 0.0])
-    # cos = 0.669 < grounded_min_cosine (0.70) => rejected for singleton
-    centroid = 0.669 * a + np.sqrt(1 - 0.669**2) * b
-    centroid = centroid / np.linalg.norm(centroid)
-
     sid = uuid.uuid4()
     roster = {sid: a}
-    entries = [(centroid, 5.0)] * 5
-    result = _cosine_match(centroid, roster, entries, MatchingGates())
+
+    def match(cos: float) -> AutoEnrollMatchResult:
+        centroid = cos * a + np.sqrt(1 - cos**2) * b
+        centroid = centroid / np.linalg.norm(centroid)
+        return _cosine_match(centroid, roster, [(centroid, 5.0)] * 5, MatchingGates())
+
+    # 0.60 <= cos 0.669 < grounded 0.70: like the one known speaker but no
+    # margin to measure, so ambiguous (left for review, no new voice).
+    result = match(0.669)
+    assert result.matched_speaker_id is None
+    assert result.reason == AE_REASON_BELOW_MARGIN
+    assert result.top_speaker_id == sid and result.margin is None
+    assert result.roster_size == 1
+    # Under the proposal cosine: unlike anyone, so a new voice is created.
+    result = match(0.55)
     assert result.matched_speaker_id is None
     assert result.reason == AE_REASON_BELOW_COSINE
-    assert result.roster_size == 1
 
 
 def test_cosine_match_singleton_above_grounded_accepts() -> None:

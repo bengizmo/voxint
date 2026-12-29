@@ -2679,18 +2679,23 @@ this over raising the timeout.
 
 ## Auto-enrollment
 
-When a pipeline run completes and its diarization labels have no matching
-enrolled speaker, auto-enrollment creates unnamed speaker profiles ("Voice 1",
-"Voice 2", ...) and resolves those labels automatically. Labels that match an
+When a pipeline run completes and a diarization label sounds like no one on
+the roster (no speaker reaches the proposal-tier cosine), auto-enrollment
+creates an unnamed speaker profile ("Voice 1", "Voice 2", ...) and resolves the
+label automatically. A label that resembles someone but not distinctly (it
+passes the cosine bar but misses the margin or vote agreement, or, when
+only one speaker is known, falls short of the grounded cosine) creates no
+profile: it is left for review, with its closest speaker kept in the
+auto-enroll evidence, because a new "Voice N" there would usually duplicate a
+person you already have. Labels that match an
 existing enrolled speaker at the **proposal-tier** thresholds (cosine >= 0.60,
 see [quality-gates.md](quality-gates.md)) are linked to that speaker and shown
 under their name. A link that also meets the grounded tier joins the speaker's
 voiceprint straight away; a weaker one waits for a person's confirm (an unnamed
 "Voice N" whose first recording was restarted keeps its links, so the restarted
 recording links back to it rather than creating a duplicate). A person's assign or confirm of a
-label to an existing speaker adds that label's sample to their voiceprint. Labels that do not meet the proposal-tier
-quality gates (minimum turns, duration, cosine similarity, margin, vote
-agreement) are skipped and left for manual review.
+label to an existing speaker adds that label's sample to their voiceprint. Labels with too little speech to compare (minimum
+turns or duration) are skipped and left for manual review.
 
 Auto-enrollment is on by default (`AUTO_ENROLL=true` in `.env`). Set
 `AUTO_ENROLL=false` to disable it and leave all labels for human adjudication.
@@ -2934,6 +2939,12 @@ reports a semantic before/after diff for each affected run (added, removed, and
 changed speaker assignments) without writing anything. Without `--dry-run`, each
 run's proposals are replaced in a per-run transaction (safe to interrupt; runs
 reconcile independently).
+
+Scoring a run, here, after `voxint speakers reembed`, or when a run is restarted
+from its matching stage, leaves out the voice samples taken from that run. A
+"Voice N" saved from one of the run's own labels would otherwise match that
+label perfectly and confirm itself. The roster count that cold-start detection
+records still counts every speaker.
 
 Run this after a large batch ingest or after merging duplicates with `dedup`,
 when the roster has stabilized enough that earlier runs would benefit from the
