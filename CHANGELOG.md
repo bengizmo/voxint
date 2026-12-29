@@ -35,6 +35,13 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   read-only transcript does. It opened at the first line before.
 
 ### Fixed
+- **Web research no longer uses a recording you took back or deleted**
+  (#901). When you undo naming a voice, or later change it to someone else or
+  to Not a person, that voice's heard names stop being used as starting points
+  when you research that person on the web, and so do the recording's title
+  and links unless another voice in it still names them. A recording in the
+  trash, or emptied from it, is no longer used either.
+
 - **An edited line keeps the subtitle limits** (#901). Changing even one
   word on a line meant its words no longer matched the recording's word
   times, so the `.srt` and `.vtt` files printed it as one caption that could
