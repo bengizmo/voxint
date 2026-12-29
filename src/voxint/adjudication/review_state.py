@@ -48,8 +48,10 @@ def set_correction(
     and that space is not part of what the operator wrote. Whitespace-only
     text, or text equal to what the pipeline already renders (``enhanced`` or
     ``raw``) once both are trimmed, means *no correction* (NULL): a revert,
-    never a badge on unchanged text. A stored correction that differs from the
-    submission only in outer whitespace (saved before trimming) is kept as is.
+    never a badge on unchanged text. A submission equal to the stored
+    correction once both are trimmed changes nothing, even when that stored
+    correction (saved before trimming) only differs from the pipeline text in
+    outer whitespace.
 
     Only a genuine *change* to the effective correction clears the verified mark
     and rewrites ``corrected_at`` — replaying the same text (a retry, or a second
@@ -58,12 +60,16 @@ def set_correction(
     so "verified" never sits on since-changed text.
     """
     submitted = (text or "").strip()
+    row = session.get(SegmentReviewState, segment.id)
+    current = row.corrected_text if row is not None else None
+    if current is not None and submitted == current.strip():
+        # The stored correction again, maybe saved untrimmed before #901, even
+        # one equal to the pipeline text: no change, so verification stays.
+        return row
     # A revert if empty/whitespace-only, or equal to the trimmed pipeline text.
     is_revert = not submitted or submitted == effective_text(segment, None).strip()
     desired = None if is_revert else submitted
-    row = session.get(SegmentReviewState, segment.id)
-    current = row.corrected_text if row is not None else None
-    if desired == (current.strip() if current is not None else None):
+    if desired == current:
         return row  # no change → leave verification (and corrected_at) untouched
     row = _get_or_create(session, segment)
     now = datetime.now(UTC)

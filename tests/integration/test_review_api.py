@@ -894,6 +894,20 @@ def test_correct_segment_trims_outer_whitespace(
         row = session.get(SegmentReviewState, segs[0])
         assert row is not None and row.corrected_text == " hello again"
 
+    # Review L4: a pre-trim correction that only removed or added outer
+    # whitespace around the pipeline text, saved again, is also left alone.
+    with session_factory() as session:
+        row = session.get(SegmentReviewState, segs[0])
+        assert row is not None
+        row.corrected_text = "hello there "
+        session.commit()
+    client.post(f"/review/{run_id}/segments/{segs[0]}/verify", data={"token": token})
+    legacy = client.post(url, data={"token": token, "text": "hello there"})
+    assert legacy.json()["verified"] is True
+    with session_factory() as session:
+        row = session.get(SegmentReviewState, segs[0])
+        assert row is not None and row.corrected_text == "hello there "
+
 
 def test_segment_review_writes_are_claim_gated(
     client: TestClient, session_factory: sessionmaker[Session], media_root: Path

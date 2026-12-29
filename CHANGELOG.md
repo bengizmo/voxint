@@ -41,15 +41,20 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   run four lines and over 9 seconds. Such a line is now cut between words
   into captions of at most two lines of 42 characters, and its time is shared
   out among them by how much text each holds, with more captions for a long
-  line so each stays up for at most about 7 seconds. These times are an
-  estimate. A short line that fits one caption keeps its own start and end,
-  and lines whose words still match the recording are cut exactly as before.
-  Translated subtitle files get the same cut.
+  line so each stays up for 1 to about 7 seconds. These
+  times are an estimate. A short line that fits one caption keeps its own
+  start and end, and so does a line with too much text to give each caption
+  a second. A caption of a single word can still run past 7 seconds. Lines
+  whose words still match the recording are cut exactly as before.
+  Translated subtitle files get the same cut. Text written without spaces,
+  such as Chinese, Japanese or Thai, is cut between characters; each
+  character counts as one of the 42, so wide characters can look longer.
 - **A saved edit no longer keeps a stray space** (#901). The edit box opens
   on the transcriber's text, which starts with a space, and that space was
   saved with the edit and showed up in the `.json` export. Saving now trims
   spaces and line breaks from both ends. Saving the original text with only
-  that space removed counts as no edit.
+  that space removed counts as no edit, and saving the same edit again, with
+  or without the space, changes nothing and keeps the line verified.
 - A recording in the trash, or one whose trash was emptied, no longer shows
   anywhere (#901). Explore's word and meaning search, "more like this", the
   map, the term and tag counts, the quote board and its CSV, the Runs list,

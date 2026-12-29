@@ -1,6 +1,8 @@
 """Subtitle captions cut to readable size (#872): pure, no DB."""
 
 import itertools
+import time
+import unicodedata
 
 import pytest
 
@@ -220,13 +222,92 @@ def test_a_short_untimed_line_stays_whole_whatever_its_span() -> None:
     ]
 
 
-def test_an_untimed_over_long_word_stands_alone() -> None:
+def test_an_untimed_over_long_word_is_broken_across_rows() -> None:
+    # Review (#901): a word too long for one row is broken into characters,
+    # so no row passes 42 and no character is lost.
     giant = "x" * 60
     text = f"before it {giant} and after it there are a few more words to read"
     cues = captions([line(text, 0.0, 6.0)])
+    assert_within_limits(cues)
     _assert_covers(cues, 0.0, 6.0)
-    assert any(cue.lines == (giant,) for cue in cues)
-    assert " ".join(" ".join(c.lines) for c in cues) == f"Alex: {text}"
+    rows = [row for cue in cues for row in cue.lines]
+    assert "".join(rows).replace(" ", "") == f"Alex:{text}".replace(" ", "")
+
+
+ZH = (
+    "我们今天早上很早就出发了，先去了城市北边的公园散步，然后在湖边的小咖啡馆里吃了早饭，"  # noqa: RUF001
+    "下午又去博物馆看了一个关于古代丝绸之路的展览，晚上回家的时候大家都已经非常累了。"  # noqa: RUF001
+)
+JA = (
+    "私たちは今朝とても早く出発して、まず町の北にある公園を散歩しました。それから湖のそばの"
+    "小さな喫茶店で朝ご飯を食べて、午後は博物館で古いシルクロードの展示を見ました。"
+)
+
+
+@pytest.mark.parametrize("text", [ZH * 2, JA * 2], ids=["chinese", "japanese"])
+def test_an_untimed_line_without_spaces_is_cut_by_characters(text: str) -> None:
+    # Review (#901): a translation in a script written without spaces is one
+    # "word"; it is now cut between characters, never with a space added.
+    assert " " not in text and len(text) > 2 * MAX_LINE_CHARS
+    cues = captions([line(text, 2.0, 14.0)])
+    assert len(cues) > 1
+    assert_within_limits(cues)
+    _assert_covers(cues, 2.0, 14.0)
+    rows = [row for cue in cues for row in cue.lines]
+    assert rows[0].startswith("Alex: ")
+    assert "".join(rows).removeprefix("Alex: ") == text
+
+
+def test_a_broken_word_keeps_its_combining_marks() -> None:
+    # Thai vowel signs are combining marks: a piece never starts with one.
+    thai = "\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35\u0e04\u0e23\u0e31\u0e1a" * 12
+    cues = captions([line(thai, 0.0, 10.0)])
+    assert len(cues) > 1
+    assert_within_limits(cues)
+    pieces = [row for cue in cues for row in cue.lines]
+    assert "".join(pieces).removeprefix("Alex: ") == thai
+    assert not any(
+        unicodedata.category(piece.removeprefix("Alex: ")[0]).startswith("M") for piece in pieces
+    )
+
+
+def test_an_untimed_line_too_fast_to_read_stays_whole() -> None:
+    # Review M2 (#901): like a timed line whose cuts come too fast, a span
+    # that would give a caption under a second keeps the line whole.
+    for span in (0.5, 0.001, 3.0):
+        cues = captions([line(LONG, 10.0, 10.0 + span)])
+        assert len(cues) == 1, span
+        assert (cues[0].start_seconds, cues[0].end_seconds) == (10.0, 10.0 + span)
+
+
+def test_every_untimed_caption_gets_at_least_a_second() -> None:
+    for span in (4.0, 5.0, 7.0, 9.0, 18.5):
+        cues = captions([line(LONG, 0.0, span)])
+        if len(cues) > 1:
+            assert all(c.end_seconds - c.start_seconds >= MIN_CAPTION_SECONDS for c in cues)
+
+
+def test_few_long_untimed_words_each_get_a_caption() -> None:
+    # Review L2 (#901): the span asks for more captions than there are words,
+    # so each word is a caption of its own, past 7 s since it cannot be cut.
+    words = ["a" * 30, "b" * 30, "c" * 30]
+    cues = captions([line(" ".join(words), 0.0, 100.0)])
+    assert [cue.lines for cue in cues] == [("Alex: " + words[0],), (words[1],), (words[2],)]
+    _assert_covers(cues, 0.0, 100.0)
+
+
+def test_a_20k_character_untimed_line_is_quick() -> None:
+    # Review M1 (#901): the caption count starts at what the text needs, and
+    # grows 2% at a time past 50, so the longest correction the editor takes
+    # exports in well under a second (generous bound for slow CI runners).
+    prose = " ".join(LONG.split() * 1000)[:20_000]
+    letters = " ".join("a" * 10_000)[:20_000]
+    for text, span in ((prose, 3000.0), (ZH * 250, 3000.0), (letters, 30_000.0)):
+        began = time.perf_counter()
+        cues = captions([line(text, 0.0, span)])
+        assert time.perf_counter() - began < 5.0
+        assert len(cues) > 100
+        assert_within_limits(cues)
 
 
 def test_an_untimed_line_with_no_length_stays_whole() -> None:

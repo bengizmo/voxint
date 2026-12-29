@@ -1208,14 +1208,24 @@ Rules:
 - A line without words that map onto its text (any correction that changes a
   word, translations, the LLM clean-up variant, no stored word timings) is cut
   by characters (#901). Text that fits one caption stays whole with the line's
-  own times. Longer text goes into the fewest captions that each fit 2 rows of
-  42 characters and get at most 7 s, cut at the word boundaries nearest an even
-  share of the characters. The line's span is shared among them in proportion
-  to their characters (the inline name excluded): the first starts at the
-  line's start, the last ends at its end, and each starts where the one before
-  ends. These times are estimates, not word timings. Only a single word too
-  long for its rows or its share of time breaks a limit, standing alone. A
-  zero-length line stays one caption.
+  own times. Longer text is cut at the word boundaries nearest even shares of
+  its characters. A word longer than one row (a sentence in Chinese, Japanese,
+  Thai or another script written without spaces) is broken between its
+  characters with no space added; a combining mark stays with the character
+  before it. Each character counts as one column, so a row of wide CJK
+  characters can print wider than 42 Latin ones. The caption count starts at
+  `max(2, ceil(span / 7), ceil((name + text) / 86))` and grows (by 1 up to 50,
+  then by 2%) until every caption fits 2 rows of 42 characters and gets 1 to
+  7 s. Even shares are not the tightest packing, so a line can get a caption
+  or two more than the fewest possible (up to 2% more past 50). The line's
+  span is shared in proportion to the captions' characters (the inline name
+  excluded): the first starts at the line's start, the last ends at its end,
+  and each starts where the one before ends. These times are estimates, not
+  word timings. When no count gives every caption at least 1 s (the text is
+  too long for the span), the line stays one caption with its own times,
+  wrapped onto as many rows as it needs, as with a timed line whose cuts come
+  too fast. A caption of one word may run past 7 s. A zero-length line stays
+  one caption.
 - Speaker names: a turn is a run of captions by one speaker, across lines. Its
   first caption opens with `Name: ` inline, counted inside the first row and
   glued to the first word so it never breaks across rows; later captions of the

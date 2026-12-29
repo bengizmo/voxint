@@ -375,12 +375,16 @@ are ready to drop into a video editor.
   the name comes back whenever the speaker changes.
 - If you edited a line, even one word, its words may no longer match the
   recording, so Voxint cannot tell when each word was said. A line like that
-  still keeps to two lines of 42 characters per caption, cut between words.
-  Its time is shared out among its captions by how much text each holds, and
-  a long line gets more captions so each stays up for at most about 7
-  seconds. These times are an estimate: a caption may show a little before or
-  after its words are spoken. A short line that fits one caption keeps its
-  original start and end. A translated subtitle file works the same way.
+  is still cut into captions of up to two lines of 42 characters, between
+  words. Its time is shared out among its captions by how much text each
+  holds, and a long line gets more captions so each stays up for at most
+  about 7 seconds and at least a second. These times are an estimate: a
+  caption may show a little before or after its words are spoken. A short
+  line that fits one caption keeps its original start and end, and so does a
+  line with too much text to show a second per caption. A translated subtitle
+  file works the same way. Chinese, Japanese, Thai and other text written
+  without spaces is cut between characters, and each character counts as one
+  of the 42, so wide characters can make a line look longer.
 - A line whose recorded word times are bunched on one instant stays one
   caption with its original start and end.
 

@@ -40,13 +40,22 @@ Rules, in order:
   words (an edited or reworded line, a translation, a line with no word
   timings), there are no word times to cut at (#901). Text that fits one
   caption stays whole with the line's own times. Longer text is cut by
-  characters instead: into the fewest captions that each fit the row limits
-  and get at most :data:`MAX_CAPTION_SECONDS` of the line's time, cut at the
-  word boundaries nearest an even share of the characters. The line's time is
-  shared among its captions in proportion to their characters, so the first
-  starts at the line's start, the last ends at its end, and each starts where
-  the one before ends. These times are an estimate, not word timings; only a
-  single word too long for its rows or its share of time breaks a limit.
+  characters instead, at the word boundaries nearest even shares of its
+  characters. A word too long for one row (a sentence in a script written
+  without spaces, such as Chinese, Japanese or Thai) is broken between its
+  characters, a combining mark kept with the character before it, with no
+  space added. Every character counts as one column, wide ones included. The
+  number of captions starts at the least the text and the span need and grows
+  (one at a time up to 50, then 2% at a time) until every caption fits the
+  row limits and gets 1 to :data:`MAX_CAPTION_SECONDS` of the line's time, so
+  it can be a caption or two more than the tightest packing would need. The
+  line's time is shared among its captions in proportion to their
+  characters: the first starts at the line's start, the last ends at its
+  end, and each starts where the one before ends. These times are an
+  estimate, not word timings. When no count gives every caption at least
+  :data:`MIN_CAPTION_SECONDS`, the line stays one caption, wrapped onto as
+  many rows as it needs, as a timed line with cuts too fast to read does. A
+  caption of a single word may run past 7 s, since it cannot be cut.
 * **Speaker names.** A turn is a run of captions by one speaker, across lines.
   Its first caption opens with ``Name: `` inline, counted inside the first
   row's characters, so the name never adds a row; the turn's later captions
@@ -61,6 +70,8 @@ Rules, in order:
 """
 
 import re
+import unicodedata
+from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from itertools import accumulate, combinations, pairwise
@@ -74,6 +85,7 @@ MAX_CAPTION_LINES = 2
 MAX_CAPTION_SECONDS = 7.0
 MIN_CAPTION_SECONDS = 1.0
 
+_ZWJ = "\u200d"
 _CLOSERS = "[\"')\\]\u201d\u2019]*$"
 _SENTENCE_END = re.compile(r"[.?!]" + _CLOSERS)
 _CLAUSE_END = re.compile(r"[,;:]" + _CLOSERS)
@@ -98,12 +110,37 @@ def clean_caption_text(text: str) -> str:
     return " ".join(text.split())
 
 
+class _Glued(str):
+    """A piece of an over-long word, joined to the piece before it with no space.
+
+    Only the cut by characters (#901) makes these, so a word in a script
+    written without spaces (Chinese, Japanese, Thai) can be broken across rows
+    and captions. Every other word is a plain ``str``, joined with a space.
+    """
+
+    __slots__ = ()
+
+
+def _sep(word: str) -> str:
+    return "" if isinstance(word, _Glued) else " "
+
+
+def _join(words: Sequence[str]) -> str:
+    """The words as one row: a space between words, none before a glued piece."""
+    parts: list[str] = []
+    for word in words:
+        if parts and not isinstance(word, _Glued):
+            parts.append(" ")
+        parts.append(word)
+    return "".join(parts)
+
+
 def _fill(words: Sequence[str]) -> list[str]:
     """Greedy rows of at most :data:`MAX_LINE_CHARS`; an over-long word stands alone."""
     rows: list[str] = []
     for word in words:
-        if rows and len(rows[-1]) + 1 + len(word) <= MAX_LINE_CHARS:
-            rows[-1] += " " + word
+        if rows and len(rows[-1]) + len(_sep(word)) + len(word) <= MAX_LINE_CHARS:
+            rows[-1] += _sep(word) + word
         else:
             rows.append(word)
     return rows
@@ -114,7 +151,7 @@ def _balanced(words: Sequence[str], count: int) -> tuple[str, ...] | None:
     best: tuple[str, ...] | None = None
     best_key: tuple[int, tuple[int, ...]] | None = None
     for cuts in combinations(range(1, len(words)), count - 1):
-        rows = tuple(" ".join(words[a:b]) for a, b in pairwise((0, *cuts, len(words))))
+        rows = tuple(_join(words[a:b]) for a, b in pairwise((0, *cuts, len(words))))
         if any(len(row) > MAX_LINE_CHARS for row in rows):
             continue
         key = (max(len(row) for row in rows), tuple(len(row) for row in rows))
@@ -125,7 +162,7 @@ def _balanced(words: Sequence[str], count: int) -> tuple[str, ...] | None:
 
 def _wrap(words: Sequence[str], rows: int) -> tuple[str, ...]:
     """The balanced layout when the words fit in ``rows`` rows, else greedy rows."""
-    joined = " ".join(words)
+    joined = _join(words)
     if len(joined) <= MAX_LINE_CHARS:
         return (joined,)
     greedy = _fill(words)
@@ -155,7 +192,11 @@ def break_lines(text: str, lead: str = "") -> tuple[str, ...]:
     (only a caption without word timings, or one over-long word) keeps the
     greedy rows, however many there are.
     """
-    words = text.split(" ") if text else []
+    return _layout(text.split(" ") if text else [], lead)
+
+
+def _layout(words: Sequence[str], lead: str) -> tuple[str, ...]:
+    """:func:`break_lines` over words already split, glued pieces included."""
     if not lead:
         return _wrap(words or [""], MAX_CAPTION_LINES)
     if not words:
@@ -168,7 +209,23 @@ def break_lines(text: str, lead: str = "") -> tuple[str, ...]:
 
 def _fits(text: str, lead: str = "") -> bool:
     """Whether cleaned text fits the row limits with its name, if any."""
-    rows = break_lines(text, lead)
+    return _fits_words(text.split(" ") if text else [], lead)
+
+
+def _fits_words(words: Sequence[str], lead: str) -> bool:
+    """:func:`_fits` over split words, from the greedy rows alone.
+
+    The same answer as laying the words out: when the greedy rows fit, the
+    balanced layout (never more rows, its longest row never longer) fits too.
+    """
+    if not lead:
+        rows = _fill(words or [""])
+    elif not words:
+        return True
+    elif len(lead) + len(words[0]) <= MAX_LINE_CHARS:
+        rows = _fill([lead + words[0], *words[1:]])
+    else:
+        rows = [_label_row(lead), *_fill(words)]
     return len(rows) <= MAX_CAPTION_LINES and all(len(row) <= MAX_LINE_CHARS for row in rows)
 
 
@@ -283,56 +340,136 @@ def _join_brief(
             return None
 
 
-def _even_groups(words: Sequence[str], count: int) -> list[list[str]]:
-    """``count`` runs of words, each cut at the word boundary nearest an even
-    share of the characters."""
-    offsets = list(accumulate((len(word) + 1 for word in words[:-1]), initial=0))
-    total = len(" ".join(words))
+def _clusters(word: str) -> list[str]:
+    """The word's characters, each kept with the marks and joiners after it.
+
+    Code points, not full grapheme clusters: no grapheme library is a runtime
+    dependency. A combining mark (a Thai vowel sign, an accent) or a
+    zero-width joiner never starts a piece, so the common clusters stay whole.
+    """
+    pieces: list[str] = []
+    for char in word:
+        if pieces and (
+            unicodedata.category(char).startswith("M")
+            or char == _ZWJ
+            or pieces[-1].endswith(_ZWJ)
+        ):
+            pieces[-1] += char
+        else:
+            pieces.append(char)
+    return pieces
+
+
+def _units(text: str) -> list[str]:
+    """The text's words, a word too long for one row broken into glued characters.
+
+    Characters are counted as one column each, as everywhere in this module,
+    so a row of wide (CJK) characters may print wider than 42 Latin ones.
+    """
+    units: list[str] = []
+    for word in text.split(" ") if text else []:
+        if len(word) <= MAX_LINE_CHARS:
+            units.append(word)
+            continue
+        first, *rest = _clusters(word)
+        units.append(first)
+        units.extend(_Glued(piece) for piece in rest)
+    return units
+
+
+def _even_groups(units: Sequence[str], count: int) -> list[list[str]]:
+    """``count`` runs of units, each cut at the unit boundary nearest an even
+    share of the characters (the earlier boundary on a tie)."""
+    offsets: list[int] = []
+    position = 0
+    for index, unit in enumerate(units):
+        position += len(_sep(unit)) if index else 0
+        offsets.append(position)
+        position += len(unit)
     cuts: list[int] = []
     for k in range(1, count):
         lo = (cuts[-1] if cuts else 0) + 1
-        hi = len(words) - (count - k)
-        target = k * total / count
-        cuts.append(min(range(lo, hi + 1), key=lambda b: (abs(offsets[b] - target), b)))
-    return [list(words[a:b]) for a, b in pairwise((0, *cuts, len(words)))]
+        hi = len(units) - (count - k)
+        target = k * position / count
+        at = min(max(bisect_left(offsets, target, lo, hi + 1), lo), hi)
+        before = max(at - 1, lo)
+        cuts.append(before if abs(offsets[before] - target) <= abs(offsets[at] - target) else at)
+    return [list(units[a:b]) for a, b in pairwise((0, *cuts, len(units)))]
+
+
+def _shares_fit(
+    groups: Sequence[Sequence[str]], span: float, lead: str,
+) -> bool | None:
+    """Whether every caption fits its rows and gets 1 to 7 s of the line.
+
+    A caption of one unit cannot be cut further, so only the minimum binds it.
+    ``None`` when even an even share of the span is under the minimum: more
+    captions can only make that worse.
+    """
+    if span / len(groups) < MIN_CAPTION_SECONDS - 1e-9:
+        return None
+    lengths = [len(_join(group)) for group in groups]
+    total = sum(lengths)
+    for index, (group, length) in enumerate(zip(groups, lengths, strict=True)):
+        share = span * length / total
+        if share < MIN_CAPTION_SECONDS - 1e-9:
+            return False
+        name = lead if index == 0 else ""
+        if len(group) > 1 and (
+            share > MAX_CAPTION_SECONDS + 1e-9
+            # More than two full rows and the space between them never fits.
+            or len(name) + length > MAX_CAPTION_LINES * (MAX_LINE_CHARS + 1)
+            or not _fits_words(group, name)
+        ):
+            return False
+    return True
 
 
 def _by_characters(line: TranscriptLine, text: str, lead: str) -> list[Caption]:
     """Cut a line without word timings by characters (#901).
 
-    Text that fits one caption keeps the line whole. Longer text gets the
-    fewest captions whose text each fits the row limits and whose share of the
-    line's time, in proportion to its characters, is at most
-    :data:`MAX_CAPTION_SECONDS`. Cuts fall at word boundaries near even
-    character shares. Only a single word too long for its time or its rows
-    can break a limit, standing alone.
+    Text that fits one caption keeps the line whole. Longer text is cut at
+    the unit boundaries nearest even shares of its characters: words, or the
+    characters of a word too long for one row (a sentence in Chinese,
+    Japanese or Thai, which use no spaces). The number of captions starts at
+    the least the text and the span could need and grows until every caption
+    fits the row limits and gets 1 to :data:`MAX_CAPTION_SECONDS` of the
+    line's time, in proportion to its characters: one caption at a time up to
+    50, then 2% at a time. Even shares are not always the tightest packing,
+    so this can be a caption or two more than the fewest possible (up to 2%
+    more on a line that needs over 50). When no count gives every caption a second, the line
+    stays whole, as a timed line whose cuts come too fast does.
     """
-    words = text.split(" ") if text else []
+    units = _units(text)
     span = line.end_seconds - line.start_seconds
     # Text that fits one caption stays whole, whatever its span: with no word
     # times, cutting a short phrase by the clock would only scatter its words.
-    if len(words) < 2 or _fits(text, lead):
-        return _whole(line, text, lead)
-    groups = [[word] for word in words]
-    for count in range(max(2, ceil(span / MAX_CAPTION_SECONDS)), len(words) + 1):
-        candidate = _even_groups(words, count)
-        total = sum(len(" ".join(group)) for group in candidate)
-        if all(
-            len(group) == 1 or (
-                _fits(" ".join(group), lead if index == 0 else "")
-                and span * len(" ".join(group)) / total <= MAX_CAPTION_SECONDS + 1e-9
-            )
-            for index, group in enumerate(candidate)
-        ):
-            groups = candidate
+    whole = [Caption(line.start_seconds, line.end_seconds, line.speaker, _layout(units, lead))]
+    if len(units) < 2 or _fits_words(units, lead):
+        return whole
+    # No caption holds more than two rows and the space between them, so the
+    # text alone needs at least this many.
+    by_text = ceil((len(lead) + len(text)) / (MAX_CAPTION_LINES * (MAX_LINE_CHARS + 1)))
+    lowest = max(2, ceil(span / MAX_CAPTION_SECONDS), by_text)
+    count = min(lowest, len(units))
+    while True:
+        groups = _even_groups(units, count)
+        verdict = _shares_fit(groups, span, lead)
+        if verdict is not False or count == len(units):
             break
-    texts = [" ".join(group) for group in groups]
+        # One more caption at a time up to 50; past that, 2% more, so a very
+        # long line takes a few tries instead of thousands (a 2% bound on how
+        # far past the least even-share count this can land).
+        count = min(count + max(1, count // 50), len(units))
+    if not verdict:
+        return whole
+    texts = [_join(group) for group in groups]
     shares = list(accumulate((len(part) for part in texts), initial=0))
     bounds = [line.start_seconds + span * share / shares[-1] for share in shares[:-1]]
     bounds.append(line.end_seconds)
     return [
-        Caption(start, end, line.speaker, break_lines(part, lead if index == 0 else ""))
-        for index, (part, (start, end)) in enumerate(zip(texts, pairwise(bounds), strict=True))
+        Caption(start, end, line.speaker, _layout(group, lead if index == 0 else ""))
+        for index, (group, (start, end)) in enumerate(zip(groups, pairwise(bounds), strict=True))
     ]
 
 
