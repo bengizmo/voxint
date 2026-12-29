@@ -26,6 +26,7 @@ Reference & internals:
 | `timeouts-and-leases.md` | COMPUTE_TIER timing profiles: stage timeouts and worker leases per tier |
 | `harness.md` | Offline scoring harness: `voxint score` file contracts, verdict vocabularies, the cross-space invariant, feeding it from live runs (`voxint.harness_export` + the `export_match_evidence` driver), and the attribution evaluation layer (AMI recurrence, protocol manifests, gold-to-slot alignment, the `eval_attribution` CLI driver) |
 | [`benchmark.md`](benchmark.md) | Shipped benchmark corpus, CLI runner, WER scorer, and cross-run comparison |
+| [`speaker-eval.md`](speaker-eval.md) | Maintainer harness for speaker matching on public data: DER, cross-recording precision and recall, operator actions, and the fidelity gate against the database path |
 | `operations.md` | Deployment, migrations, pipeline operations, recovery, adjudication workflow, [multi-user authentication](operations.md#multi-user-authentication) |
 | [`gpu-sharing.md`](gpu-sharing.md) | Share one GPU between the model services and another service such as a local LLM: phases, the broker HTTP contract, the `compose.gpu-phase.yaml` overlay, settings, `voxint gpu-phase` commands, and failure recovery |
 | [`service-controls.md`](service-controls.md) | Enable model service restarts from Settings > Status, manual restart commands, and troubleshooting |

@@ -25,9 +25,10 @@ import itertools
 import logging
 import math
 import uuid
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from functools import partial
+from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
 from sqlalchemy import delete, select
@@ -170,6 +171,23 @@ def confidence_from_similarity(similarity: float) -> float:
     return min(1.0, max(0.0, (similarity + 1.0) / 2.0))
 
 
+class EligibilityTurn(Protocol):
+    """The turn fields eligibility reads; a ``DiarizationTurn`` row has them."""
+
+    @property
+    def label(self) -> str: ...
+    @property
+    def start_seconds(self) -> float: ...
+    @property
+    def end_seconds(self) -> float: ...
+    @property
+    def overlap_seconds(self) -> float: ...
+    @property
+    def embedding(self) -> Any: ...
+    @property
+    def embedding_space(self) -> str | None: ...
+
+
 def eligible_label_vectors(
     session: Session, run_id: uuid.UUID, gates: MatchingGates
 ) -> dict[str, tuple[str, list[tuple[np.ndarray, float]]]]:
@@ -188,11 +206,26 @@ def eligible_label_vectors(
         .scalars()
         .all()
     )
+    by_label, mixed_space_labels = eligible_vectors_from_turns(turns, gates)
+    for label in sorted(mixed_space_labels):
+        logger.error("run %s label %s spans embedding spaces; skipped", run_id, label)
+    return by_label
 
+
+def eligible_vectors_from_turns(
+    turns: Iterable[EligibilityTurn], gates: MatchingGates
+) -> tuple[dict[str, tuple[str, list[tuple[np.ndarray, float]]]], set[str]]:
+    """The pure core of :func:`eligible_label_vectors`, over turns in turn order.
+
+    Returns the per-label eligible vectors and the labels dropped for spanning
+    two embedding spaces. Turns without an embedding are skipped here too, so a
+    caller may pass a run's whole turn ledger (the speaker-eval replay does)."""
     # label -> (space, [(unit vector, usable non-overlap seconds)])
     by_label: dict[str, tuple[str, list[tuple[np.ndarray, float]]]] = {}
     mixed_space_labels: set[str] = set()
     for turn in turns:
+        if turn.embedding is None:
+            continue
         duration = turn.end_seconds - turn.start_seconds
         if duration <= 0 or turn.overlap_seconds / duration > gates.max_overlap_ratio:
             continue
@@ -210,9 +243,8 @@ def eligible_label_vectors(
             continue
         entry[1].append((vector, usable))
     for label in mixed_space_labels:
-        logger.error("run %s label %s spans embedding spaces; skipped", run_id, label)
         del by_label[label]
-    return by_label
+    return by_label, mixed_space_labels
 
 
 def label_centroid(
@@ -288,6 +320,15 @@ def evaluate_run(
     all_labels = _run_labels(session, run_id)
 
     rosters: dict[str, dict[uuid.UUID, np.ndarray]] = {}
+
+    def _roster(space: str) -> dict[uuid.UUID, np.ndarray]:
+        if space not in rosters:
+            # Leave out this recording's own samples: a "Voice N" created
+            # from one of its labels would otherwise match that label at
+            # cosine 1.0 and confirm itself.
+            rosters[space] = roster_centroids(session, space, gates, exclude_run_id=run_id)
+        return rosters[space]
+
     decisions: list[LabelDecision] = []
     for label in sorted(all_labels):
         if label not in by_label:
@@ -300,151 +341,149 @@ def evaluate_run(
             continue
 
         space, entries = by_label[label]
-        eligible_turns = len(entries)
-        eligible_seconds = sum(usable for _, usable in entries)
-        if eligible_turns < gates.min_turns:
-            decisions.append(
-                _ineligible(
-                    label,
-                    REASON_TOO_FEW_TURNS,
-                    space=space,
-                    roster_size=None,
-                    eligible_turns=eligible_turns,
-                    eligible_seconds=eligible_seconds,
-                )
+        decision = decide_label(label, space, entries, partial(_roster, space), gates)
+        if decision.similarity is not None:
+            # Near-misses matter for threshold calibration — keep the numbers.
+            logger.debug(
+                "run %s label %s: cosine=%.4f margin=%.4f agreement=%.4f -> %s",
+                run_id,
+                label,
+                decision.similarity,
+                math.inf if decision.margin is None else decision.margin,
+                decision.vote_agreement,
+                "proposed" if decision.proposal is not None else "rejected",
             )
-            continue
-        if eligible_seconds < gates.min_seconds:
-            decisions.append(
-                _ineligible(
-                    label,
-                    REASON_TOO_LITTLE_SPEECH,
-                    space=space,
-                    roster_size=None,
-                    eligible_turns=eligible_turns,
-                    eligible_seconds=eligible_seconds,
-                )
-            )
-            continue
-        if space not in rosters:
-            # Leave out this recording's own samples: a "Voice N" created
-            # from one of its labels would otherwise match that label at
-            # cosine 1.0 and confirm itself.
-            rosters[space] = roster_centroids(session, space, gates, exclude_run_id=run_id)
-        roster = rosters[space]
-        roster_size = len(roster)
-        if not roster:
-            decisions.append(
-                _ineligible(
-                    label,
-                    REASON_NO_ROSTER,
-                    space=space,
-                    roster_size=0,
-                    eligible_turns=eligible_turns,
-                    eligible_seconds=eligible_seconds,
-                )
-            )
-            continue
-
-        weighted = [
-            (v, min(usable, gates.turn_weight_cap_seconds)) for v, usable in entries
-        ]
-        centroid = label_centroid(entries, gates.turn_weight_cap_seconds)
-        if centroid is None:
-            decisions.append(
-                _ineligible(
-                    label,
-                    REASON_DEGENERATE_CENTROID,
-                    space=space,
-                    roster_size=roster_size,
-                    eligible_turns=eligible_turns,
-                    eligible_seconds=eligible_seconds,
-                )
-            )
-            continue
-
-        # Deterministic ordering: similarity desc, then speaker id.
-        ranked = sorted(
-            ((float(centroid @ c), sid) for sid, c in roster.items()),
-            key=lambda pair: (-pair[0], pair[1]),
-        )
-        top_sim, top_speaker = ranked[0]
-        top_sim = max(-1.0, min(1.0, top_sim))  # unit-vector dot, modulo float error
-        margin = top_sim - ranked[1][0] if len(ranked) > 1 else math.inf
-        # Stored margin is None with a single-speaker roster (top-1 vs top-2 is
-        # undefined); the proposal keeps math.inf, unchanged.
-        evidence_margin = None if len(ranked) < 2 else margin
-
-        agree_weight = sum(w for v, w in weighted if _nearest(v, roster) == top_speaker)
-        vote_agreement = agree_weight / sum(w for _, w in weighted)
-
-        accepted = (
-            top_sim >= gates.min_cosine
-            and margin >= gates.min_margin
-            and vote_agreement >= gates.min_vote_agreement
-        )
-        # Near-misses matter for threshold calibration — keep the numbers.
-        logger.debug(
-            "run %s label %s: cosine=%.4f margin=%.4f agreement=%.4f -> %s",
-            run_id,
-            label,
-            top_sim,
-            margin,
-            vote_agreement,
-            "proposed" if accepted else "rejected",
-        )
-        if not accepted:
-            decisions.append(
-                LabelDecision(
-                    diarization_label=label,
-                    decision=DECISION_REJECTED,
-                    reason=_rejection_reason(top_sim, margin, gates),
-                    embedding_space=space,
-                    top_speaker_id=top_speaker,
-                    similarity=top_sim,
-                    margin=evidence_margin,
-                    vote_agreement=vote_agreement,
-                    grounded=None,
-                    eligible_turns=eligible_turns,
-                    eligible_seconds=eligible_seconds,
-                    roster_size=roster_size,
-                    proposal=None,
-                )
-            )
-            continue
-        grounded = (
-            eligible_turns >= gates.grounded_min_turns
-            and eligible_seconds >= gates.grounded_min_seconds
-            and top_sim >= gates.grounded_min_cosine
-            and margin >= gates.grounded_min_margin
-            and vote_agreement >= gates.grounded_min_vote_agreement
-        )
-        proposal = CosineProposal(
-            diarization_label=label,
-            speaker_id=top_speaker,
-            similarity=top_sim,
-            margin=margin,
-            vote_agreement=vote_agreement,
-            grounded=grounded,
-        )
-        decisions.append(
-            LabelDecision(
-                diarization_label=label,
-                decision=DECISION_ACCEPTED,
-                reason=REASON_ACCEPTED,
-                embedding_space=space,
-                top_speaker_id=top_speaker,
-                similarity=top_sim,
-                margin=evidence_margin,
-                vote_agreement=vote_agreement,
-                grounded=grounded,
-                eligible_turns=eligible_turns,
-                eligible_seconds=eligible_seconds,
-                roster_size=roster_size,
-                proposal=proposal,
-            )
-        )
+        decisions.append(decision)
     return tuple(decisions)
+
+
+def decide_label(
+    label: str,
+    space: str,
+    entries: list[tuple[np.ndarray, float]],
+    roster_for_space: Callable[[], dict[uuid.UUID, np.ndarray]],
+    gates: MatchingGates,
+) -> LabelDecision:
+    """The pure per-label core of :func:`evaluate_run`, for a label with eligible turns.
+
+    ``entries`` are the label's eligible (unit vector, usable seconds) pairs from
+    :func:`eligible_label_vectors`. ``roster_for_space`` returns the roster
+    centroids of ``space``; it is called only once the label clears the
+    eligibility floors, so an ineligible label never loads a roster. The
+    speaker-eval replay (``tools/speaker_eval``) calls this directly.
+    """
+    eligible_turns = len(entries)
+    eligible_seconds = sum(usable for _, usable in entries)
+    if eligible_turns < gates.min_turns:
+        return _ineligible(
+            label,
+            REASON_TOO_FEW_TURNS,
+            space=space,
+            roster_size=None,
+            eligible_turns=eligible_turns,
+            eligible_seconds=eligible_seconds,
+        )
+    if eligible_seconds < gates.min_seconds:
+        return _ineligible(
+            label,
+            REASON_TOO_LITTLE_SPEECH,
+            space=space,
+            roster_size=None,
+            eligible_turns=eligible_turns,
+            eligible_seconds=eligible_seconds,
+        )
+    roster = roster_for_space()
+    roster_size = len(roster)
+    if not roster:
+        return _ineligible(
+            label,
+            REASON_NO_ROSTER,
+            space=space,
+            roster_size=0,
+            eligible_turns=eligible_turns,
+            eligible_seconds=eligible_seconds,
+        )
+
+    weighted = [
+        (v, min(usable, gates.turn_weight_cap_seconds)) for v, usable in entries
+    ]
+    centroid = label_centroid(entries, gates.turn_weight_cap_seconds)
+    if centroid is None:
+        return _ineligible(
+            label,
+            REASON_DEGENERATE_CENTROID,
+            space=space,
+            roster_size=roster_size,
+            eligible_turns=eligible_turns,
+            eligible_seconds=eligible_seconds,
+        )
+
+    # Deterministic ordering: similarity desc, then speaker id.
+    ranked = sorted(
+        ((float(centroid @ c), sid) for sid, c in roster.items()),
+        key=lambda pair: (-pair[0], pair[1]),
+    )
+    top_sim, top_speaker = ranked[0]
+    top_sim = max(-1.0, min(1.0, top_sim))  # unit-vector dot, modulo float error
+    margin = top_sim - ranked[1][0] if len(ranked) > 1 else math.inf
+    # Stored margin is None with a single-speaker roster (top-1 vs top-2 is
+    # undefined); the proposal keeps math.inf, unchanged.
+    evidence_margin = None if len(ranked) < 2 else margin
+
+    agree_weight = sum(w for v, w in weighted if _nearest(v, roster) == top_speaker)
+    vote_agreement = agree_weight / sum(w for _, w in weighted)
+
+    accepted = (
+        top_sim >= gates.min_cosine
+        and margin >= gates.min_margin
+        and vote_agreement >= gates.min_vote_agreement
+    )
+    if not accepted:
+        return LabelDecision(
+            diarization_label=label,
+            decision=DECISION_REJECTED,
+            reason=_rejection_reason(top_sim, margin, gates),
+            embedding_space=space,
+            top_speaker_id=top_speaker,
+            similarity=top_sim,
+            margin=evidence_margin,
+            vote_agreement=vote_agreement,
+            grounded=None,
+            eligible_turns=eligible_turns,
+            eligible_seconds=eligible_seconds,
+            roster_size=roster_size,
+            proposal=None,
+        )
+    grounded = (
+        eligible_turns >= gates.grounded_min_turns
+        and eligible_seconds >= gates.grounded_min_seconds
+        and top_sim >= gates.grounded_min_cosine
+        and margin >= gates.grounded_min_margin
+        and vote_agreement >= gates.grounded_min_vote_agreement
+    )
+    proposal = CosineProposal(
+        diarization_label=label,
+        speaker_id=top_speaker,
+        similarity=top_sim,
+        margin=margin,
+        vote_agreement=vote_agreement,
+        grounded=grounded,
+    )
+    return LabelDecision(
+        diarization_label=label,
+        decision=DECISION_ACCEPTED,
+        reason=REASON_ACCEPTED,
+        embedding_space=space,
+        top_speaker_id=top_speaker,
+        similarity=top_sim,
+        margin=evidence_margin,
+        vote_agreement=vote_agreement,
+        grounded=grounded,
+        eligible_turns=eligible_turns,
+        eligible_seconds=eligible_seconds,
+        roster_size=roster_size,
+        proposal=proposal,
+    )
 
 
 def _ineligible(
@@ -755,18 +794,30 @@ def roster_centroids(
 
 
 def centroids_from_samples(samples: Iterable[CountingSample]) -> dict[uuid.UUID, np.ndarray]:
-    """The unit mean of each speaker's counting unit vectors (zero vectors skipped)."""
+    """Each speaker's centroid (:func:`speaker_centroid`) over its counting samples."""
     grouped: dict[uuid.UUID, list[np.ndarray]] = {}
     for sample in samples:
-        vector = _unit(sample.embedding)
-        if vector is not None:
-            grouped.setdefault(sample.speaker_id, []).append(vector)
+        grouped.setdefault(sample.speaker_id, []).append(sample.embedding)
     centroids: dict[uuid.UUID, np.ndarray] = {}
-    for speaker_id, vectors in grouped.items():
-        centroid = _unit(np.mean(vectors, axis=0))
+    for speaker_id, embeddings in grouped.items():
+        centroid = speaker_centroid(embeddings)
         if centroid is not None:
             centroids[speaker_id] = centroid
     return centroids
+
+
+def speaker_centroid(embeddings: Iterable[Any]) -> np.ndarray | None:
+    """One speaker's roster centroid: the unweighted mean of its unit-normalised
+    enrollment embeddings, re-normalised. Zero vectors are left out; None when
+    nothing usable remains. The pure core of :func:`roster_centroids`."""
+    vectors = [
+        vector
+        for vector in (_unit(np.asarray(e, dtype=np.float64)) for e in embeddings)
+        if vector is not None
+    ]
+    if not vectors:
+        return None
+    return _unit(np.mean(vectors, axis=0))
 
 
 def _nearest(vector: np.ndarray, roster: dict[uuid.UUID, np.ndarray]) -> uuid.UUID:
