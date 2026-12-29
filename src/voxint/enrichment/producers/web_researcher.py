@@ -22,6 +22,8 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from voxint.adjudication.resolver import effective_label_ruling
+from voxint.adjudication.review_scope import run_media_shown
 from voxint.config import Settings
 from voxint.db.models import (
     AdjudicationDecision,
@@ -70,17 +72,23 @@ class WebResearcherError(Exception):
 
 
 def _assigned_run_ids(session: Session, speaker_id: uuid.UUID) -> list[uuid.UUID]:
-    """Runs with a human 'assign' ruling for this speaker (alias-chain aware),
-    newest ruling first."""
+    """Runs where a human 'assign' ruling for this speaker is still the label's
+    effective ruling (alias-chain aware), newest ruling first. An undone or
+    superseded assign no longer ties the speaker to that recording, and a
+    trashed or purged recording seeds nothing (#901). Every other seed input
+    (:func:`_seed_context`, :func:`_candidate_names`) is limited to these runs."""
     aliases = roster.alias_ids(session, speaker_id)
     rows = session.execute(
         select(AdjudicationDecision.pipeline_run_id, AdjudicationDecision.created_at)
+        .join(PipelineRun, PipelineRun.id == AdjudicationDecision.pipeline_run_id)
         .where(
+            run_media_shown(PipelineRun),
             AdjudicationDecision.decision == Decision.ASSIGN.value,
             AdjudicationDecision.speaker_id.in_(aliases),
-            # LABEL scope only (issue #54 Phase B): a per-segment override is not
-            # a whole-label attribution and must not seed run-level research.
-            AdjudicationDecision.transcript_segment_id.is_(None),
+            # LABEL scope only, enforced inside the helper (issue #54 Phase B):
+            # a per-segment override is not a whole-label attribution and must
+            # not seed run-level research.
+            effective_label_ruling(AdjudicationDecision),
         )
         .order_by(AdjudicationDecision.created_at.desc())
     ).all()
@@ -94,7 +102,7 @@ def _assigned_run_ids(session: Session, speaker_id: uuid.UUID) -> list[uuid.UUID
 def _candidate_names(
     session: Session, speaker_id: uuid.UUID, run_ids: list[uuid.UUID]
 ) -> tuple[str, ...]:
-    """Distinct NAME-claim values from the labels this speaker was ruled onto.
+    """Distinct NAME-claim values from the labels this speaker is still ruled onto.
 
     The #38 producers write run_label name candidates; the adjudication ledger
     ties (run, label) to the speaker. That join — not any web content — is
@@ -109,7 +117,7 @@ def _candidate_names(
             ).where(
                 AdjudicationDecision.decision == Decision.ASSIGN.value,
                 AdjudicationDecision.speaker_id.in_(aliases),
-                AdjudicationDecision.transcript_segment_id.is_(None),
+                effective_label_ruling(AdjudicationDecision),
             )
         ).all()
     )

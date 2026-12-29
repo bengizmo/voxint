@@ -50,6 +50,7 @@ from voxint.enrichment.research_jobs import (
     execute_job,
     request_cancel,
 )
+from voxint.research.agent import ResearchSeed
 
 CREDS = ("reviewer", "s3cret")
 _CSRF_KEY = "web-researcher-test-csrf-key"
@@ -952,3 +953,206 @@ def test_research_fragment_disabled_copy_when_gates_off(
     response = client.get(f"/speakers/{speaker_id}/research")
     assert response.status_code == 200
     assert "Web research is off" in response.text
+
+
+def _ruled_recording(
+    session: Session,
+    speaker_id: uuid.UUID,
+    title: str,
+    heard_names: dict[str, str],
+) -> tuple[uuid.UUID, dict[str, uuid.UUID]]:
+    """A recording with metadata and one voice per ``heard_names`` label, each
+    with a heard-name claim and an operator ruling naming ``speaker_id``.
+    Returns (run id, ruling id per label)."""
+    from datetime import UTC, datetime
+
+    from voxint.adjudication.ledger import record_decision
+    from voxint.db.models import (
+        ClaimField,
+        Decision,
+        DiarizationTurn,
+        MediaItem,
+        MediaSourceMetadata,
+        PipelineRun,
+        RunStatus,
+    )
+    from voxint.enrichment.drafts import (
+        CandidateDraft,
+        EnrichmentScope,
+        UrlEvidence,
+        record_producer_run,
+    )
+
+    media = MediaItem(source_path=f"incoming/{uuid.uuid4().hex}/source")
+    session.add(media)
+    session.flush()
+    session.add(
+        MediaSourceMetadata(
+            media_item_id=media.id,
+            source_kind="ytdlp",
+            title=title,
+            raw={},
+            raw_schema_version=1,
+            acquired_at=datetime(2026, 8, 1, 12, 0, tzinfo=UTC),
+        )
+    )
+    run = PipelineRun(media_item_id=media.id, status=RunStatus.COMPLETED.value)
+    session.add(run)
+    session.flush()
+    for index, label in enumerate(heard_names):
+        session.add(
+            DiarizationTurn(
+                pipeline_run_id=run.id,
+                turn_index=index,
+                start_seconds=index * 5.0,
+                end_seconds=index * 5.0 + 4.0,
+                label=label,
+                skip_reason="too_short",
+            )
+        )
+    session.flush()
+    now = datetime.now(UTC)
+    record_producer_run(
+        session,
+        producer="name_miner",
+        producer_version="1.0",
+        scope=EnrichmentScope.run(run.id),
+        covered_fields=(ClaimField.NAME,),
+        candidates=tuple(
+            CandidateDraft(
+                target=EnrichmentScope.run_label(run.id, label),
+                field=ClaimField.NAME,
+                value=heard,
+                evidence=(UrlEvidence(url="https://example.com/x"),),
+            )
+            for label, heard in heard_names.items()
+        ),
+        idempotency_key=f"names-{run.id}",
+        started_at=now,
+        completed_at=now,
+    )
+    rulings = {
+        label: record_decision(
+            session,
+            pipeline_run_id=run.id,
+            diarization_label=label,
+            decision=Decision.ASSIGN,
+            operator=CREDS[0],
+            idempotency_key=str(uuid.uuid4()),
+            speaker_id=speaker_id,
+        ).id
+        for label in heard_names
+    }
+    session.flush()
+    return run.id, rulings
+
+
+def _undo(session: Session, run_id: uuid.UUID, ruling_id: uuid.UUID) -> None:
+    from voxint.adjudication.undo import undo_decision, undo_key
+
+    undo_decision(session, run_id, ruling_id, CREDS[0], undo_key(ruling_id), grace_seconds=300)
+
+
+def _overrule(session: Session, run_id: uuid.UUID, label: str) -> None:
+    """Rule ``label`` "Not a person", strictly newer than its assign: rows of
+    one transaction share now(), so commit first, as a later request would."""
+    from voxint.adjudication.ledger import record_decision
+    from voxint.db.models import Decision
+
+    session.commit()
+    record_decision(
+        session,
+        pipeline_run_id=run_id,
+        diarization_label=label,
+        decision=Decision.EXCLUDE,
+        operator=CREDS[0],
+        idempotency_key=str(uuid.uuid4()),
+    )
+
+
+def _seed_for(session: Session, speaker_id: uuid.UUID) -> ResearchSeed:
+    from voxint.enrichment.producers.web_researcher import build_seed
+
+    speaker = session.get(Speaker, speaker_id)
+    assert speaker is not None
+    return build_seed(session, speaker=speaker, operator_note=None)
+
+
+def test_seed_ignores_undone_and_superseded_rulings(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Only a recording where the operator's naming still stands seeds research:
+    an undone (REVOKEd) or later-overruled assign must not leak its recording's
+    context or heard names into the job (#901)."""
+    speaker_id = seed_speaker(session_factory)
+    with session_factory() as session:
+        _ruled_recording(session, speaker_id, "Kept episode", {"SPEAKER_00": "Jane Kept"})
+        undone_run, undone = _ruled_recording(
+            session, speaker_id, "Undone episode", {"SPEAKER_00": "Janet Undone"}
+        )
+        _undo(session, undone_run, undone["SPEAKER_00"])
+        overruled_run, _ = _ruled_recording(
+            session, speaker_id, "Overruled episode", {"SPEAKER_00": "J. Overruled"}
+        )
+        _overrule(session, overruled_run, "SPEAKER_00")
+        session.commit()
+        seed = _seed_for(session, speaker_id)
+
+    assert seed.context_lines == ("title: Kept episode",)
+    assert seed.candidate_names == ("Jane Kept",)
+
+
+@pytest.mark.parametrize("taken_back", ["undone", "overruled"])
+def test_seed_names_only_the_voice_still_ruled_in_a_shared_recording(
+    session_factory: sessionmaker[Session], taken_back: str
+) -> None:
+    """One recording, two voices named the same person; the operator takes one
+    back. The recording still seeds research through the other voice, but the
+    taken-back voice's heard name must not (#901)."""
+    speaker_id = seed_speaker(session_factory)
+    with session_factory() as session:
+        run_id, rulings = _ruled_recording(
+            session,
+            speaker_id,
+            "Shared episode",
+            {"SPEAKER_00": "Jane Kept", "SPEAKER_01": "Janet Taken Back"},
+        )
+        if taken_back == "undone":
+            _undo(session, run_id, rulings["SPEAKER_01"])
+        else:
+            _overrule(session, run_id, "SPEAKER_01")
+        session.commit()
+        seed = _seed_for(session, speaker_id)
+
+    assert seed.context_lines == ("title: Shared episode",)
+    assert seed.candidate_names == ("Jane Kept",)
+
+
+@pytest.mark.parametrize("hidden", ["trashed", "purged"])
+def test_seed_skips_hidden_recordings(
+    session_factory: sessionmaker[Session], hidden: str
+) -> None:
+    """A recording in the trash (or emptied from it) is hidden everywhere, so
+    its title, links and heard names must not go to the web search (#901)."""
+    from datetime import UTC, datetime
+
+    from voxint.db.models import MediaItem, PipelineRun
+
+    speaker_id = seed_speaker(session_factory)
+    with session_factory() as session:
+        _ruled_recording(session, speaker_id, "Kept episode", {"SPEAKER_00": "Jane Kept"})
+        hidden_run, _ = _ruled_recording(
+            session, speaker_id, "Hidden episode", {"SPEAKER_00": "Janet Hidden"}
+        )
+        run = session.get(PipelineRun, hidden_run)
+        assert run is not None
+        media = session.get(MediaItem, run.media_item_id)
+        assert media is not None
+        media.trashed_at = datetime.now(UTC)
+        if hidden == "purged":
+            media.purged_at = datetime.now(UTC)
+        session.commit()
+        seed = _seed_for(session, speaker_id)
+
+    assert seed.context_lines == ("title: Kept episode",)
+    assert seed.candidate_names == ("Jane Kept",)
