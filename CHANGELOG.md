@@ -50,6 +50,29 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   /review/{run}/labels/{label}/clear`; no migration.
 
 ### Changed
+
+- Speaker separation now uses the clustering values pyannote tuned for its
+  speaker-diarization-3.1 model (threshold 0.7045654963945799, minimum cluster
+  size 12) instead of 0.55 and 10. On 16 AMI meetings this halves the
+  diarization error (38.2% to 19.4%), and one person is split into several
+  voices far less often (in a test of 120 single-speaker clips, 20 were split
+  before and 7 after). New and
+  restarted recordings usually show fewer, more consistent voices. Recordings
+  already processed keep their results. A quiet-audio check found no recording
+  left with no speakers at either setting. The diarizer's
+  `diarization_config_hash` changes to `2d480d61…`, and the committed CUDA
+  diarize reference was re-exported: two of the three synthetic voices in its
+  test clip now share one label (before, the same two shared a label and a
+  third voice was split across two). If you
+  set `PYANNOTE_CLUSTERING_THRESHOLD` or `PYANNOTE_CLUSTERING_MIN_SIZE`
+  yourself, the Settings models panel shows the diarizer as a config mismatch
+  until you remove them.
+- `PYANNOTE_SEGMENTATION_STEP` is no longer read. pyannote fixes the step when
+  it builds the pipeline, so the setting never had an effect; the step in use
+  is 0.1, which the config hash now records. The service logs a warning if the
+  variable is set. A custom local pipeline config that sets a different
+  `segmentation_step` now refuses to start, since the hash would misdescribe
+  it.
 - **Emptying the trash now deletes everything of a recording** (#901). Before,
   it deleted the audio and kept the transcripts hidden in the database. Now it
   also deletes the recording's runs, transcripts, rulings, quotes, run assets,

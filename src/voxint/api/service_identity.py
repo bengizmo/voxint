@@ -71,14 +71,15 @@ _VALIDATED_DIARIZER_CHECKPOINT = (
 
 # The validated diarization *config* hash (#129): the effective-clustering-config
 # identity, orthogonal to the weight checkpoint above. Derived from the runtime
-# env defaults (PYANNOTE_CLUSTERING_THRESHOLD=0.55 / MIN_SIZE=10 / SEGMENTATION_STEP
-# =0.5 / MIN_DURATION_OFF=0.6) plus the vendored config's static bits and the
+# env defaults (PYANNOTE_CLUSTERING_THRESHOLD=0.7045654963945799 / MIN_SIZE=12 /
+# MIN_DURATION_OFF=0.6), the fixed segmentation step (0.1), the vendored config's
+# static bits and the
 # pinned pyannote.audio version, composed by the service's
 # ``compute_diarization_config_hash``. Contract-tested against those sources, so a
 # validated clustering change re-pins here deliberately. A validated name + weights
 # but a different config hash reads as a config mismatch.
 _VALIDATED_DIARIZER_CONFIG_HASH = (
-    "9a31a4a4f1aaf4720b790bba8add7bd18f40968d428601e0ec80e3820556fca0"
+    "2d480d61af338eb042f207844bc0c895fbb6de7a33d2ee6b3088c23a23ba92f1"
 )
 
 # A well-formed checkpoint fingerprint is a sha256 hexdigest (64 lowercase hex).

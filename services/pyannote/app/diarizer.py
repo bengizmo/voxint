@@ -104,6 +104,18 @@ def _require_finite(value: float, env_name: str) -> float:
     return value
 
 
+def _tunable(name: str, default: str) -> str:
+    """A clustering tunable from the environment; blank means the default.
+    Compose forwards each one from ``.env`` as ``${NAME:-}``, so an operator
+    who leaves it unset passes an empty string."""
+    return os.getenv(name, "").strip() or default
+
+
+# pyannote 3.1.1's SpeakerDiarization default, which the vendored config keeps:
+# the sliding window moves by a tenth of its length. Recorded in the config hash.
+SEGMENTATION_STEP = 0.1
+
+
 def compute_diarization_config_hash(
     *,
     pipeline_class: str,
@@ -430,18 +442,20 @@ class Diarizer:
         # weight fingerprint above.
         self.diarization_config_hash: str | None = None
 
-        # Env-tunable hyperparameters. Threshold below the pyannote default
-        # (~0.70) is deliberate: the default under-clusters quiet recordings
-        # into 0-speaker results.
+        # Env-tunable hyperparameters. The defaults are speaker-diarization-3.1's
+        # own tuned values (the vendored config's): on AMI they halve the
+        # diarization error of the 0.55/10 used before, and a quiet-audio check
+        # on real recordings, as recorded and 35 dB down, found no 0-speaker
+        # result at either setting.
         self.clustering_threshold = _require_finite(
-            float(os.getenv("PYANNOTE_CLUSTERING_THRESHOLD", "0.55")),
+            float(_tunable("PYANNOTE_CLUSTERING_THRESHOLD", "0.7045654963945799")),
             "PYANNOTE_CLUSTERING_THRESHOLD",
         )
-        self.clustering_min_size = int(os.getenv("PYANNOTE_CLUSTERING_MIN_SIZE", "10"))
+        self.clustering_min_size = int(_tunable("PYANNOTE_CLUSTERING_MIN_SIZE", "12"))
         # Gap merged through in post-processing; prevents natural pauses from
         # fragmenting speakers.
         self.min_duration_off = _require_finite(
-            float(os.getenv("PYANNOTE_MIN_DURATION_OFF", "0.6")),
+            float(_tunable("PYANNOTE_MIN_DURATION_OFF", "0.6")),
             "PYANNOTE_MIN_DURATION_OFF",
         )
         self.segmentation_batch_size = int(os.getenv("PYANNOTE_SEGMENTATION_BATCH_SIZE", "8"))
@@ -453,12 +467,16 @@ class Diarizer:
         # length in four); a maximum of 7 or less can never produce 8-10. Batch size
         # stays throughput-only and out of the config hash.
         self.embedding_batch_size = int(os.getenv("PYANNOTE_EMBEDDING_BATCH_SIZE", "6"))
-        # Larger than the 0.1 default: fewer, larger chunks sustain GPU load
-        # instead of brief bursts.
-        self.segmentation_step = _require_finite(
-            float(os.getenv("PYANNOTE_SEGMENTATION_STEP", "0.5")),
-            "PYANNOTE_SEGMENTATION_STEP",
-        )
+        # The sliding-window step is not tunable: pyannote 3.1.1 reads it once
+        # when it builds the pipeline, so setting it afterwards never took
+        # effect. The removed PYANNOTE_SEGMENTATION_STEP is reported, not obeyed.
+        if os.getenv("PYANNOTE_SEGMENTATION_STEP"):
+            logger.warning(
+                "PYANNOTE_SEGMENTATION_STEP is no longer read: it never changed the "
+                "pipeline, which uses a step of %s. Remove it from your environment.",
+                SEGMENTATION_STEP,
+            )
+        self.segmentation_step = SEGMENTATION_STEP
 
         # The pipeline object is not concurrency-safe. A threading.Lock (not
         # asyncio.Lock) because diarize() runs synchronously in a worker
@@ -524,10 +542,10 @@ class Diarizer:
         else:
             logger.info("Pipeline on %s", self.device_name)
 
-        # Batch sizes/step are pipeline properties with setters.
+        # Batch sizes are pipeline properties with setters.
         self.model.segmentation_batch_size = self.segmentation_batch_size
         self.model.embedding_batch_size = self.embedding_batch_size
-        self.model.segmentation_step = self.segmentation_step
+        self._check_built_step()
 
         self._apply_clustering_overrides()
 
@@ -582,6 +600,18 @@ class Diarizer:
 
         self.model_loaded = True
         logger.info("Diarization pipeline loaded in %.2fs", time.time() - start)
+
+    def _check_built_step(self) -> None:
+        """The step is fixed when the pipeline is built and the config hash
+        records it, so a local pipeline built with another step (a config that
+        sets one) must not run under that hash. An HF override reports no hash."""
+        built_step = getattr(self.model, "segmentation_step", None)
+        if self.model_is_local and built_step != self.segmentation_step:
+            raise RuntimeError(
+                f"the diarization pipeline was built with segmentation step "
+                f"{built_step!r}, not {self.segmentation_step}; refusing to start so "
+                "the config hash describes what actually runs"
+            )
 
     def _apply_clustering_overrides(self) -> None:
         """Apply the tuned clustering hyperparameters through ``instantiate()``.

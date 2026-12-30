@@ -66,9 +66,11 @@ TURN_BOUNDARY_TOLERANCE_S = 0.10  # per matched boundary vs the CUDA reference
 FRAME_AGREEMENT_VS_REFERENCE = 0.97  # greedy-mapped label agreement
 FRAME_AGREEMENT_MPS_VS_CPU = 0.995  # cross-backend floor (not a repeat bound)
 FRAME_AGREEMENT_REPEAT = 0.999  # same-device repeats measured bit-stable
-# Brackets the service-default clustering threshold (0.55): counts must agree
-# between devices at every point, including wherever the flip happens.
-THRESHOLD_SWEEP = (0.50, 0.60)
+# Straddles the knife edge nearest the service default (0.7046, covered by the
+# main runs): at minimum cluster size 12 the corpus clip goes from 3 speakers at
+# 0.60 to 2 at 0.65 (measured on CUDA, 2026-12-30). Counts must agree between
+# devices on both sides of it.
+THRESHOLD_SWEEP = (0.60, 0.65)
 
 
 def _checkpoint_dir() -> Path | None:
@@ -295,8 +297,8 @@ class TestDecisionLevel:
         self, local_config: Path, threshold: float
     ) -> None:
         # The clustering threshold is where small numeric drift becomes a
-        # DIFFERENT ANSWER (wrong speaker count). Sweeping a bracket around
-        # the service default (0.55, covered by the main runs) checks that
+        # DIFFERENT ANSWER (wrong speaker count). Sweeping both sides of the
+        # edge below the service default (0.7046, covered by the main runs) checks that
         # MPS and CPU sit on the same side of every edge.
         mps = _run_diarize(local_config, "mps", threshold=threshold)
         cpu = _run_diarize(local_config, "cpu", threshold=threshold)

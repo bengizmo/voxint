@@ -524,6 +524,35 @@ class TestComposeEnvPropagation:
             assert "VOXINT_TELEMETRY_INTERVAL_SECONDS" in env, f"{overlay}:{svc}"
 
 
+class TestPyannoteTunablePassthrough:
+    """The clustering tunables .env.example documents reach the pyannote
+    container, empty by default so the service keeps its validated values
+    (the service reads blank as unset)."""
+
+    _KEYS = (
+        "PYANNOTE_CLUSTERING_THRESHOLD",
+        "PYANNOTE_CLUSTERING_MIN_SIZE",
+        "PYANNOTE_MIN_DURATION_OFF",
+    )
+
+    @pytest.mark.parametrize("overlay", _TELEMETRY_OVERLAYS)
+    def test_tunables_forwarded_empty_by_default(self, overlay: str) -> None:
+        import yaml
+
+        env = yaml.safe_load((REPO_ROOT / overlay).read_text())["services"]["pyannote"][
+            "environment"
+        ]
+        for key in self._KEYS:
+            assert env.get(key) == f"${{{key}:-}}", f"{overlay}:pyannote {key}"
+        assert "PYANNOTE_SEGMENTATION_STEP" not in env
+
+    def test_env_example_documents_exactly_these(self) -> None:
+        text = (REPO_ROOT / ".env.example").read_text()
+        for key in self._KEYS:
+            assert f"# {key}=" in text
+        assert "PYANNOTE_SEGMENTATION_STEP" not in text
+
+
 class TestWhisperOverridePassthrough:
     """Every whisper-bearing overlay forwards the model-override knobs and mounts
     the separate alternate-model cache (configurable models A2). HF_HUB_OFFLINE is

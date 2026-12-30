@@ -1604,9 +1604,9 @@ _CONFIG_HASH_FIELDS: dict[str, object] = dict(
     pipeline_class="pyannote.audio.pipelines.SpeakerDiarization",
     clustering="AgglomerativeClustering",
     clustering_method="centroid",
-    clustering_threshold=0.55,
-    clustering_min_cluster_size=10,
-    segmentation_step=0.5,
+    clustering_threshold=0.7045654963945799,
+    clustering_min_cluster_size=12,
+    segmentation_step=0.1,
     min_duration_off=0.6,
     embedding_exclude_overlap=True,
     engine_version="3.1.1",
@@ -1635,9 +1635,9 @@ class TestPyannoteDiarizationConfigHash:
     @pytest.mark.parametrize(
         "field, value",
         [
-            ("clustering_threshold", 0.7046),
-            ("clustering_min_cluster_size", 12),
-            ("segmentation_step", 0.1),
+            ("clustering_threshold", 0.55),
+            ("clustering_min_cluster_size", 10),
+            ("segmentation_step", 0.5),
             ("min_duration_off", 0.0),
             ("clustering_method", "average"),
             ("pipeline_class", "pyannote.audio.pipelines.Other"),
@@ -1827,6 +1827,18 @@ class TestDiarizerClusteringFailClosed:
     extracted ``_apply_clustering_overrides`` directly so the torch-free contract
     suite never touches the real load path."""
 
+    @pytest.fixture(autouse=True)
+    def _no_ambient_tunables(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # These tests compare against the code defaults: an operator's shell
+        # override must not leak in.
+        for key in (
+            "PYANNOTE_CLUSTERING_THRESHOLD",
+            "PYANNOTE_CLUSTERING_MIN_SIZE",
+            "PYANNOTE_MIN_DURATION_OFF",
+            "PYANNOTE_SEGMENTATION_STEP",
+        ):
+            monkeypatch.delenv(key, raising=False)
+
     class _FakePipeline:
         """Minimal stand-in for a loaded pyannote pipeline. ``reject_min_size``
         simulates a pipeline version that refuses the ``min_cluster_size`` param;
@@ -1889,6 +1901,58 @@ class TestDiarizerClusteringFailClosed:
         )
         return d
 
+    def test_defaults_are_speaker_diarization_3_1_tuned_values(self) -> None:
+        # The validated clustering is the vendored config's own tuned values.
+        import yaml
+
+        from tests.contracts.conftest import REPO_ROOT
+
+        vendored = yaml.safe_load(
+            (REPO_ROOT / "services" / "pyannote" / "models" / "config.vendored.yaml").read_text()
+        )["params"]["clustering"]
+        d = diarizer.Diarizer()
+        assert d.clustering_threshold == vendored["threshold"]
+        assert d.clustering_min_size == vendored["min_cluster_size"]
+
+    def test_a_blank_tunable_keeps_the_default(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Compose forwards each tunable as ${NAME:-}: unset in .env arrives blank.
+        for key in ("PYANNOTE_CLUSTERING_THRESHOLD", "PYANNOTE_CLUSTERING_MIN_SIZE",
+                    "PYANNOTE_MIN_DURATION_OFF"):
+            monkeypatch.setenv(key, "")
+        d = diarizer.Diarizer()
+        assert (d.clustering_threshold, d.clustering_min_size, d.min_duration_off) == (
+            0.7045654963945799, 12, 0.6
+        )
+
+    def test_the_removed_step_variable_is_reported_and_ignored(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        import logging
+
+        monkeypatch.setenv("PYANNOTE_SEGMENTATION_STEP", "0.5")
+        with caplog.at_level(logging.WARNING):
+            d = diarizer.Diarizer()
+        assert d.segmentation_step == diarizer.SEGMENTATION_STEP == 0.1
+        assert any("no longer read" in r.message for r in caplog.records)
+
+    @pytest.mark.parametrize("local, built, refuses", [
+        (True, 0.1, False),
+        (True, 0.5, True),
+        (True, None, True),
+        (False, 0.5, False),
+    ])
+    def test_a_local_pipeline_built_with_another_step_refuses_to_start(
+        self, local: bool, built: float | None, refuses: bool
+    ) -> None:
+        d = self._diarizer(local=local, reject_min_size=False)
+        if built is not None:
+            d.model.segmentation_step = built  # type: ignore[attr-defined]
+        if refuses:
+            with pytest.raises(RuntimeError, match="segmentation step"):
+                d._check_built_step()
+        else:
+            d._check_built_step()
+
     def test_local_pipeline_that_rejects_min_size_fails_closed(self) -> None:
         d = self._diarizer(local=True, reject_min_size=True)
         with pytest.raises(RuntimeError, match="rejected its clustering overrides"):
@@ -1910,7 +1974,7 @@ class TestDiarizerClusteringFailClosed:
         # would encode the requested value, so the boot must fail closed rather
         # than attribute a config the service never ran to the validated identity.
         d = self._diarizer(
-            local=True, reject_min_size=False, frozen_clustering={"threshold": 0.7045654963945799}
+            local=True, reject_min_size=False, frozen_clustering={"threshold": 0.55}
         )
         with pytest.raises(RuntimeError, match="effective clustering config differs"):
             d._apply_clustering_overrides()
@@ -1918,7 +1982,7 @@ class TestDiarizerClusteringFailClosed:
     def test_local_pipeline_that_freezes_min_cluster_size_fails_closed(self) -> None:
         # #131: the same guard on the other tunable folded into the config hash.
         d = self._diarizer(
-            local=True, reject_min_size=False, frozen_clustering={"min_cluster_size": 12}
+            local=True, reject_min_size=False, frozen_clustering={"min_cluster_size": 10}
         )
         with pytest.raises(RuntimeError, match="effective clustering config differs"):
             d._apply_clustering_overrides()
@@ -1970,7 +2034,6 @@ class TestDiarizerClusteringFailClosed:
         [
             "PYANNOTE_CLUSTERING_THRESHOLD",
             "PYANNOTE_MIN_DURATION_OFF",
-            "PYANNOTE_SEGMENTATION_STEP",
         ],
     )
     @pytest.mark.parametrize("bad_value", ["nan", "inf", "-inf"])
@@ -2397,7 +2460,7 @@ class TestCpuImageProvenance:
         src = (REPO_ROOT / "services" / "pyannote" / "app" / "diarizer.py").read_text()
 
         def _default(name: str) -> str:
-            match = re.search(rf'os\.getenv\("{name}",\s*"([^"]+)"\)', src)
+            match = re.search(rf'_tunable\("{name}",\s*"([^"]+)"\)', src)
             assert match is not None, f"diarizer.py lost its {name} getenv default"
             return match.group(1)
 
@@ -2407,7 +2470,7 @@ class TestCpuImageProvenance:
             clustering_method=static["clustering_method"],
             clustering_threshold=float(_default("PYANNOTE_CLUSTERING_THRESHOLD")),
             clustering_min_cluster_size=int(_default("PYANNOTE_CLUSTERING_MIN_SIZE")),
-            segmentation_step=float(_default("PYANNOTE_SEGMENTATION_STEP")),
+            segmentation_step=diarizer.SEGMENTATION_STEP,
             min_duration_off=float(_default("PYANNOTE_MIN_DURATION_OFF")),
             embedding_exclude_overlap=bool(static["embedding_exclude_overlap"]),
             engine_version=provenance["pyannote_audio_version"],
@@ -2418,6 +2481,24 @@ class TestCpuImageProvenance:
             "version) — recompute it"
         )
 
+    def test_committed_diarize_reference_is_the_validated_config(self) -> None:
+        # The CPU release smoke takes its expected answer from this reference, so
+        # pin it: it must come from the validated config, and a re-export that
+        # changes the answer must change this test too.
+        import json
+
+        from tests.contracts.conftest import REPO_ROOT
+        from voxint.api.service_identity import _VALIDATED_DIARIZER_CONFIG_HASH
+
+        ref = json.loads(
+            (REPO_ROOT / "tests/parity/fixtures/references/cuda/diarize.json").read_text()
+        )
+        healthz = ref["meta"]["service_healthz"]
+        assert healthz["diarization_config_hash"] == _VALIDATED_DIARIZER_CONFIG_HASH
+        assert healthz["device"] == "cuda"
+        assert ref["response"]["num_speakers"] == 2
+        assert len(ref["response"]["turns"]) == 7
+
     def test_config_hash_float_canonicalization_is_legible(self) -> None:
         # #129 review (Grok): the config hash's cross-platform stability rests on
         # CPython's shortest-round-trip float repr feeding json.dumps. The recipe
@@ -2427,12 +2508,17 @@ class TestCpuImageProvenance:
         import json
 
         canonical = json.dumps(
-            {"clustering_threshold": 0.55, "segmentation_step": 0.5, "min_duration_off": 0.6},
+            {
+                "clustering_threshold": 0.7045654963945799,
+                "segmentation_step": 0.1,
+                "min_duration_off": 0.6,
+            },
             sort_keys=True,
             separators=(",", ":"),
         )
         assert canonical == (
-            '{"clustering_threshold":0.55,"min_duration_off":0.6,"segmentation_step":0.5}'
+            '{"clustering_threshold":0.7045654963945799,"min_duration_off":0.6,'
+            '"segmentation_step":0.1}'
         ), "json.dumps float serialization drifted — the config hash recipe is no longer stable"
 
     def test_docs_config_hash_literal_matches_console(self) -> None:
