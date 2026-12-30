@@ -162,7 +162,9 @@ Dockerfile's `sha256sum -c` gate rejects any mismatch.
   response counts as failure, not success. The app image is booted too
   (`import voxint`). pyannote smokes unconditionally (its weights are
   vendored into the image, fetched from the `pyannote-models-v1` asset
-  release at build) and must produce a real 3-speaker diarization.
+  release at build) and must reproduce the committed CUDA diarize reference:
+  the same speaker count (2 on the three-voice clip at the validated
+  clustering) and the same turns given to the same speakers.
   `merge-multiarch` then tags only smoke-passed digests and verifies each
   manifest list exposes exactly `linux/amd64` + `linux/arm64`.
 - **`publish-whisper-rocm`** builds the AMD whisper image (`-rocm`, amd64

@@ -161,13 +161,18 @@ same contract.
     bits (`pipeline_class`, `clustering`, `clustering_method`,
     `embedding_exclude_overlap`) are read from the loaded pipeline config; the
     tunables (`clustering_threshold`, `clustering_min_cluster_size`,
-    `segmentation_step`, `min_duration_off`) are the effective env-driven values;
+    `min_duration_off`) are the effective env-driven values, and
+    `segmentation_step` is the fixed step the pipeline is built with (0.1,
+    pyannote's default; a local pipeline built with any other step refuses to
+    start);
     `engine_version` is `pyannote.audio.__version__`. Batch sizes are
     deliberately excluded: they are throughput-only, not numerics, and the
     hardware-aware profiles legitimately vary them per GPU, so hashing them would
     false-flag a tuned deployment. The vendored default's value is
-    `9a31a4a4f1aaf4720b790bba8add7bd18f40968d428601e0ec80e3820556fca0`, derived
-    from the runtime env defaults plus the vendored config and the pinned
+    `2d480d61af338eb042f207844bc0c895fbb6de7a33d2ee6b3088c23a23ba92f1`, derived
+    from the runtime env defaults (threshold 0.7045654963945799, min cluster
+    size 12, the vendored config's own tuned values; merge gap 0.6) plus the
+    vendored config and the pinned
     pyannote version (contract-tested). For the validated (local) pipeline the
     clustering overrides are applied **fail-closed**: if `instantiate()` rejects
     the tuned `{threshold, min_cluster_size}` the service refuses to start rather

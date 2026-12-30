@@ -23,7 +23,8 @@ This is deliberately stronger than a liveness check:
   numerical stack, and the embedding space provably held. (A skip_reason
   response would mean inference never ran; that is a failure at smoke level.)
 - pyannote (optional, needs HF-gated weights) must diarize the 3-speaker
-  clip to exactly 3 speakers.
+  clip to the committed CUDA reference's speaker count (2: two of the three
+  synthetic voices sit inside the validated clustering threshold).
 """
 
 import argparse
@@ -48,8 +49,15 @@ VENDORED_CHECKPOINT_FINGERPRINT = (
 # version and contract-tested to match the console constant; asserting it here
 # proves the live service runs the exact validated clustering config.
 VENDORED_DIARIZATION_CONFIG_HASH = (
-    "9a31a4a4f1aaf4720b790bba8add7bd18f40968d428601e0ec80e3820556fca0"
+    "2d480d61af338eb042f207844bc0c895fbb6de7a33d2ee6b3088c23a23ba92f1"
 )
+
+
+def _partition(turns: list[dict]) -> list[int]:
+    """Turn labels renumbered by first appearance, so two diarizations that
+    give the same turns to the same speakers compare equal."""
+    order: dict[str, int] = {}
+    return [order.setdefault(t["label"], len(order)) for t in turns]
 
 
 def _request(url: str, payload: dict | None = None, timeout: float = 600.0) -> dict:
@@ -157,13 +165,19 @@ def main() -> None:
                 "diarization_config_hash": VENDORED_DIARIZATION_CONFIG_HASH,
             },
         )
-        result = _request(
-            f"{args.pyannote}/v1/diarize",
-            {"path": "diarize-3speaker.wav", "min_speakers": 1, "max_speakers": 5},
-        )
-        if result.get("num_speakers") != 3:
-            fail(f"pyannote found {result.get('num_speakers')} speakers, expected 3")
-        print(f"ok: pyannote diarized 3 speakers, {len(result['turns'])} turns")
+        with open(f"{args.fixtures}/references/cuda/diarize.json") as fh:
+            reference = json.load(fh)
+        result = _request(f"{args.pyannote}/v1/diarize", reference["meta"]["request"])
+        expected = reference["response"]["num_speakers"]
+        if result.get("num_speakers") != expected:
+            fail(
+                f"pyannote found {result.get('num_speakers')} speakers, the CUDA "
+                f"reference has {expected}"
+            )
+        # Who speaks which turn, whatever the labels are called.
+        if _partition(result["turns"]) != _partition(reference["response"]["turns"]):
+            fail("pyannote split the turns between speakers differently from the CUDA reference")
+        print(f"ok: pyannote diarized {expected} speakers, {len(result['turns'])} turns")
 
     print("SMOKE PASS")
 

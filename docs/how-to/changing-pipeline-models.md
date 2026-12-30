@@ -138,12 +138,15 @@ into a single speaker, or one speaker split into several.
 
 | Key | Default | What it does |
 |---|---|---|
-| `PYANNOTE_CLUSTERING_THRESHOLD` | `0.55` | How close two voices must sound to be treated as the same person. Lower splits speakers more readily; higher merges them more. |
-| `PYANNOTE_CLUSTERING_MIN_SIZE` | `10` | The smallest group of segments that can become its own speaker. |
-| `PYANNOTE_SEGMENTATION_STEP` | `0.5` | How far the analysis window moves each step. |
+| `PYANNOTE_CLUSTERING_THRESHOLD` | `0.7045654963945799` | How different two voices must sound to be kept as separate people. Lower splits speakers more readily; higher merges them more. |
+| `PYANNOTE_CLUSTERING_MIN_SIZE` | `12` | The smallest group of segments that can become its own speaker. |
 | `PYANNOTE_MIN_DURATION_OFF` | `0.6` | How long a pause must be before it splits one speaker's turn in two. |
 
-These four change the numbers behind speaker separation, so they are part of the
+The first two defaults are the values pyannote tuned for this model.
+`PYANNOTE_SEGMENTATION_STEP` is no longer read: it never changed the results, and
+the service logs a warning if it is set.
+
+These three change the numbers behind speaker separation, so they are part of the
 diarizer's recorded configuration identity. If you change any of them, the
 console's **Pipeline models** panel shows the built-in pipeline as a
 configuration mismatch until you set them back. That is expected: it is the panel

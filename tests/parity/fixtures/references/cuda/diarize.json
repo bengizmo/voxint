@@ -1,8 +1,8 @@
 {
   "meta": {
-    "generated_on": "2026-08-14",
+    "generated_on": "2026-12-30",
     "tier": "cuda",
-    "image_tag": "0.9.0",
+    "image_tag": "0.55.0 image with services/pyannote/app from commit 984dba0f",
     "image_digest": null,
     "hardware": "maintainer NVIDIA hardware",
     "corpus_sha256": {
@@ -14,7 +14,7 @@
       "diarize-3speaker.wav": "70d34c80ffabfe393dc3e1e1bc92e8cf4b1d6c26fb21e08b7df894f3f4fe1795",
       "embed-corpus.wav": "4cd3dd6d8f074c43902ae5a395dd3f9d839a630424ed28a6d1d26d06d969a080",
       "embed-pairs.json": "7c0b9198c0f2a508b00ad8bcb049b4463cae7677d4b4ca4784fdcf154a1b6ea4",
-      "embed-windows.json": "348bad9b063649550325ec7f1c8fb0cbefeb163431dfea39dd2fac8d74d93568",
+      "embed-windows.json": "c4a53ef1153542dddddbb414fc97441eebce3dbecd3e777b8d38d889e3d6ea88",
       "manifest.json": "404f31e44c2f04f982b2436c67ede47de86fec102b7608d4a11cfcca785aa1dc",
       "provenance.json": "6e0803d1f3d8172f262b49f319573fa25ec9322785c7ac96d5a215e92a33d685",
       "transcribe-short.wav": "55001f48bd6965d7bad634384aaf9e833d93696d6cc6139b2d842238e182429f"
@@ -29,13 +29,21 @@
       "engine": "pyannote.audio",
       "engine_version": "3.1.1",
       "runtime": "torch",
-      "runtime_version": "2.5.0+cu118",
+      "runtime_version": "2.8.0+cu128",
+      "model_revision": null,
+      "checkpoint_fingerprint": "aa94a2d96a8f1eb5eb8fb80b863c6616417ff1e5c9a8dab91ce42914f836a0d2",
+      "diarization_config_hash": "2d480d61af338eb042f207844bc0c895fbb6de7a33d2ee6b3088c23a23ba92f1",
       "model_loaded": true
+    },
+    "request": {
+      "path": "diarize-3speaker.wav",
+      "min_speakers": 1,
+      "max_speakers": 10
     }
   },
   "response": {
     "duration_seconds": 39.2789375,
-    "num_speakers": 3,
+    "num_speakers": 2,
     "turns": [
       {
         "start_seconds": 0.008488964346349746,
@@ -68,7 +76,7 @@
       {
         "start_seconds": 20.46689303904924,
         "end_seconds": 24.354838709677423,
-        "label": "SPEAKER_02",
+        "label": "SPEAKER_01",
         "overlap": false,
         "overlap_seconds": 0.0
       },
@@ -82,7 +90,7 @@
       {
         "start_seconds": 35.0848896434635,
         "end_seconds": 38.59932088285229,
-        "label": "SPEAKER_02",
+        "label": "SPEAKER_01",
         "overlap": false,
         "overlap_seconds": 0.0
       }
@@ -94,14 +102,9 @@
         "num_turns": 4
       },
       {
-        "label": "SPEAKER_02",
-        "total_seconds": 7.402376910016976,
-        "num_turns": 2
-      },
-      {
         "label": "SPEAKER_01",
-        "total_seconds": 5.076400679117148,
-        "num_turns": 1
+        "total_seconds": 12.478777589134124,
+        "num_turns": 3
       }
     ]
   }

@@ -46,11 +46,12 @@
      clustering configuration does not match the validated one, so the results
      cannot be trusted. This happens when a
      <code>PYANNOTE_CLUSTERING_THRESHOLD</code>,
-     <code>PYANNOTE_CLUSTERING_MIN_SIZE</code>,
-     <code>PYANNOTE_SEGMENTATION_STEP</code>, or
+     <code>PYANNOTE_CLUSTERING_MIN_SIZE</code>, or
      <code>PYANNOTE_MIN_DURATION_OFF</code> value differs from the validated
-     default. Set those back to their built-in values (or remove them from your
-     <code>.env</code>) and restart the voice-separation service.</p>
+     default, or when the voice-separation service runs a different Voxint
+     version from the console. Set those back to their built-in values (or remove
+     them from your <code>.env</code>), make sure every service uses the same
+     image version, and restart the voice-separation service.</p>
   {% else %}
   <p class="notice" role="alert">⚠ This reports the validated model name, but the
      loaded model files do not match the validated ones. The results cannot be
