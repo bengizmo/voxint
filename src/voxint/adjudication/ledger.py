@@ -35,7 +35,8 @@ class ConflictingReplayError(Exception):
 # writer may store a key there.
 UNDO_KEY_PREFIX = "undo:"
 
-# The REVOKE rows a restart from transcription writes (``_void_run_decisions``)
+# The REVOKE rows a restart writes (``_void_run_decisions``: every ruling from
+# Transcribe or earlier, rulings on whole voices from Diarize)
 # are keyed ``restart-void:<run id>:<decision id>``. Auto-enrollment tells a
 # restart's void apart from an operator's undo by this prefix (issue #881): an
 # undone auto-save stays undone, a restart-voided one may be saved again.

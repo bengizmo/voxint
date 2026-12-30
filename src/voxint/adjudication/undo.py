@@ -107,6 +107,15 @@ def _archive_if_orphaned(
 ) -> bool:
     if speaker_id is None:
         return False
+    # Lock the speaker before judging it, without waiting: a speaker another
+    # transaction holds (auto-enroll keeps one FOR SHARE until it commits a
+    # link) is in use, so it is left alone rather than archived out from under
+    # that ruling, and never waiting means no lock-order deadlock either.
+    speaker = session.execute(
+        select(Speaker).where(Speaker.id == speaker_id).with_for_update(skip_locked=True)
+    ).scalar_one_or_none()
+    if speaker is None or speaker.merged_into_id is not None:
+        return False
     # A sample tied to a recording label counts only while a live ruling names
     # this speaker (voxint.speakers.exemplar_validity), so with no live
     # decision only a sample outside the ledger (a seed, a label-less row)
@@ -124,9 +133,6 @@ def _archive_if_orphaned(
         )
     ).scalar_one()
     if embedding_count or _has_live_decisions(session, speaker_id):
-        return False
-    speaker = session.get(Speaker, speaker_id)
-    if speaker is None or speaker.merged_into_id is not None:
         return False
     archive_speaker(session, speaker_id)
     return True

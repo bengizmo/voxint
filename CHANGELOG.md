@@ -78,6 +78,14 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   read-only transcript does. It opened at the first line before.
 
 ### Fixed
+- **Restarting from "separating voices" clears the voices' choices.** The new
+  pass can sort the voices differently, so a name you gave "Voice 2" could
+  land on someone else. Now the restart clears the choices made for the
+  recording's voices and the voice samples they gave, and Voxint matches the
+  new voices again. A speaker you picked for a single line stays, unless it
+  was an unnamed voice from this recording that the restart removes, and
+  people you named stay in your Speakers list. The restart
+  option reads "(clears voice choices)" and its warning says so.
 - **No duplicate voice when a match is unclear.** When a voice in a new
   recording sounds about as much like one person you know as another, or its
   turns split between two people, Voxint no longer saves it as a new

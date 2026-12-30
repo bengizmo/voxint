@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from tests.integration.test_auto_enroll import (
@@ -33,8 +33,10 @@ from voxint.db.models import (
     Decision,
     MediaItem,
     PipelineRun,
+    RunStatus,
     Speaker,
     SpeakerEmbedding,
+    Stage,
 )
 from voxint.speakers.auto_enroll import (
     AE_DECISION_CREATED,
@@ -793,3 +795,308 @@ def test_a_recordings_own_voices_do_not_flag_it_for_reconcile(
         reconcile_run(session, first, GATES)
         session.commit()
         assert first not in cold_start_affected_runs(session).affected_run_ids
+
+
+def _with_line(session: Session, run_id: uuid.UUID) -> uuid.UUID:
+    """One transcript line on S0, and every stage completed, so the run can
+    restart from Diarize."""
+    from voxint.db.models import STAGE_ORDER, StageRun, StageStatus, TranscriptSegment
+
+    for stage in STAGE_ORDER:
+        session.add(
+            StageRun(pipeline_run_id=run_id, stage=stage.value, status=StageStatus.COMPLETED.value)
+        )
+    segment = TranscriptSegment(
+        pipeline_run_id=run_id,
+        segment_index=0,
+        start_seconds=0.0,
+        end_seconds=8.0,
+        raw_text="hello there",
+        diarization_label="S0",
+    )
+    session.add(segment)
+    session.flush()
+    return segment.id
+
+
+def _label_rulings(session: Session, run_id: uuid.UUID) -> list[AdjudicationDecision]:
+    """Label-scope rulings not voided (label scope honours REVOKE)."""
+    return [d for d in _effective(session, run_id) if d.transcript_segment_id is None]
+
+
+def _effective(session: Session, run_id: uuid.UUID) -> list[AdjudicationDecision]:
+    revoked = select(AdjudicationDecision.voids_decision_id).where(
+        AdjudicationDecision.pipeline_run_id == run_id,
+        AdjudicationDecision.voids_decision_id.is_not(None),
+    )
+    return list(
+        session.scalars(
+            select(AdjudicationDecision).where(
+                AdjudicationDecision.pipeline_run_id == run_id,
+                AdjudicationDecision.decision != Decision.REVOKE.value,
+                AdjudicationDecision.id.not_in(revoked),
+            )
+        )
+    )
+
+
+def test_a_diarize_restart_clears_voice_rulings_and_samples_but_keeps_line_rulings(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Slice 5: a new diarization can hand S0 to someone else, so the label's
+    ruling and the sample it gave go; a ruling on one line stays."""
+    from voxint.ingest.service import restart_run
+
+    with session_factory() as session:
+        bob = _seed_speaker(session, "Bob", _unit(0))
+        session.commit()
+        run_id = _make_run(session)
+        _add_turns(session, run_id, "S0", vector=_unit(3))
+        segment_id = _with_line(session, run_id)
+        session.commit()
+        auto_enroll_run(session, run_id, GATES)
+        session.commit()
+        voice = _sample_for(session, run_id, "S0").speaker_id
+        record_decision(
+            session,
+            pipeline_run_id=run_id,
+            diarization_label="S0",
+            transcript_segment_id=segment_id,
+            decision=Decision.ASSIGN,
+            operator="ben",
+            idempotency_key=f"line-{uuid.uuid4()}",
+            speaker_id=bob,
+        )
+        session.commit()
+
+    with session_factory() as session:
+        restart_run(
+            session,
+            run_id,
+            from_stage=Stage.DIARIZE_EMBED,
+            acknowledge_label_risk=True,
+            acknowledge_editorial=True,
+        )
+        session.commit()
+
+    with session_factory() as session:
+        from voxint.adjudication.resolver import segment_states
+
+        assert _label_rulings(session, run_id) == []
+        assert {k: v.speaker_id for k, v in segment_states(session, run_id).items()} == {
+            segment_id: bob
+        }
+        assert not session.scalars(
+            select(SpeakerEmbedding).where(SpeakerEmbedding.source_pipeline_run_id == run_id)
+        ).all()
+        voice_row = session.get(Speaker, voice)
+        assert voice_row is not None and voice_row.deleted_at is not None
+        bob_row = session.get(Speaker, bob)
+        assert bob_row is not None and bob_row.deleted_at is None
+
+
+def test_a_diarize_restart_removes_what_an_assign_taught_but_keeps_the_person(
+    session_factory: sessionmaker[Session],
+) -> None:
+    from voxint.ingest.service import restart_run
+
+    with session_factory() as session:
+        bob = _seed_speaker(session, "Bob", _unit(0))
+        session.commit()
+        run_id = _make_run(session)
+        _add_turns(session, run_id, "S0", vector=_unit(3))
+        _with_line(session, run_id)
+        session.commit()
+        _assign_and_remember(session, run_id, "S0", bob)
+        assert _sample_for(session, run_id, "S0").speaker_id == bob
+
+    with session_factory() as session:
+        restart_run(
+            session,
+            run_id,
+            from_stage=Stage.DIARIZE_EMBED,
+            acknowledge_label_risk=True,
+            acknowledge_editorial=True,
+        )
+        session.commit()
+        assert _label_rulings(session, run_id) == []
+        rows = session.scalars(
+            select(SpeakerEmbedding).where(SpeakerEmbedding.speaker_id == bob)
+        ).all()
+        assert [r.source_pipeline_run_id for r in rows] == [None]
+        bob_row = session.get(Speaker, bob)
+        assert bob_row is not None and bob_row.deleted_at is None
+
+
+def _restart_from_diarize(session_factory: sessionmaker[Session], run_id: uuid.UUID) -> None:
+    from voxint.ingest.service import restart_run
+
+    with session_factory() as session:
+        restart_run(
+            session,
+            run_id,
+            from_stage=Stage.DIARIZE_EMBED,
+            acknowledge_label_risk=True,
+            acknowledge_editorial=True,
+        )
+        session.commit()
+
+
+def test_a_diarize_restart_clears_a_line_given_to_a_voice_it_created(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """A line given to the "Voice N" this recording created would keep that
+    voice with no sample, so the new pass would save the person again as
+    another "Voice N". The line ruling goes with the voice."""
+    with session_factory() as session:
+        _seed_speaker(session, "Bob", _unit(0))
+        session.commit()
+        run_id = _make_run(session)
+        _add_turns(session, run_id, "S0", vector=_unit(3))
+        segment_id = _with_line(session, run_id)
+        session.commit()
+        auto_enroll_run(session, run_id, GATES)
+        session.commit()
+        voice = _sample_for(session, run_id, "S0").speaker_id
+        record_decision(
+            session,
+            pipeline_run_id=run_id,
+            diarization_label="S0",
+            transcript_segment_id=segment_id,
+            decision=Decision.ASSIGN,
+            operator="ben",
+            idempotency_key=f"line-{uuid.uuid4()}",
+            speaker_id=voice,
+        )
+        session.commit()
+    _restart_from_diarize(session_factory, run_id)
+    with session_factory() as session:
+        from voxint.adjudication.resolver import segment_states
+
+        assert _label_rulings(session, run_id) == []
+        assert segment_states(session, run_id) == {}
+        voice_row = session.get(Speaker, voice)
+        assert voice_row is not None and voice_row.deleted_at is not None
+        # Restarting again (the run finished meanwhile) writes nothing more.
+        session.execute(
+            update(PipelineRun)
+            .where(PipelineRun.id == run_id)
+            .values(status=RunStatus.COMPLETED.value, current_stage=None)
+        )
+        session.commit()
+        before = session.scalar(
+            select(func.count()).select_from(AdjudicationDecision).where(
+                AdjudicationDecision.pipeline_run_id == run_id
+            )
+        )
+    _restart_from_diarize(session_factory, run_id)
+    with session_factory() as session:
+        assert session.scalar(
+            select(func.count()).select_from(AdjudicationDecision).where(
+                AdjudicationDecision.pipeline_run_id == run_id
+            )
+        ) == before
+
+
+def test_a_diarize_restart_keeps_a_line_given_to_a_voice_heard_elsewhere(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """The "Voice N" this recording created also has a sample from another
+    recording, so it stays matchable: the line given to it stays."""
+    from voxint.adjudication.resolver import segment_states
+
+    with session_factory() as session:
+        _seed_speaker(session, "Bob", _unit(0))
+        session.commit()
+        run_id = _make_run(session)
+        _add_turns(session, run_id, "S0", vector=_unit(3))
+        segment_id = _with_line(session, run_id)
+        session.commit()
+        auto_enroll_run(session, run_id, GATES)
+        session.commit()
+        voice = _sample_for(session, run_id, "S0").speaker_id
+        session.add(SpeakerEmbedding(speaker_id=voice, embedding_space=SPACE, embedding=_unit(3)))
+        record_decision(
+            session,
+            pipeline_run_id=run_id,
+            diarization_label="S0",
+            transcript_segment_id=segment_id,
+            decision=Decision.ASSIGN,
+            operator="ben",
+            idempotency_key=f"line-{uuid.uuid4()}",
+            speaker_id=voice,
+        )
+        session.commit()
+    _restart_from_diarize(session_factory, run_id)
+    with session_factory() as session:
+        assert {k: v.speaker_id for k, v in segment_states(session, run_id).items()} == {
+            segment_id: voice
+        }
+        voice_row = session.get(Speaker, voice)
+        assert voice_row is not None and voice_row.deleted_at is None
+
+
+def test_a_diarize_restart_keeps_a_person_named_from_this_recording(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Alice was created and named from this recording alone. Her ruling and
+    sample go, but she stays on the roster, so naming the new voice "Alice"
+    reuses her instead of being refused as archived."""
+    with session_factory() as session:
+        run_id = _make_run(session)
+        _add_turns(session, run_id, "S0", vector=_unit(3))
+        _with_line(session, run_id)
+        session.commit()
+        alice = enroll_new_speaker(
+            session,
+            run_id=run_id,
+            diarization_label="S0",
+            display_name="Alice",
+            operator="ben",
+            idempotency_key=f"k-{uuid.uuid4()}",
+            gates=GATES,
+        ).speaker_id
+        session.commit()
+    _restart_from_diarize(session_factory, run_id)
+    with session_factory() as session:
+        assert _label_rulings(session, run_id) == []
+        alice_row = session.get(Speaker, alice)
+        assert alice_row is not None and alice_row.deleted_at is None
+        assert not session.scalars(
+            select(SpeakerEmbedding).where(SpeakerEmbedding.speaker_id == alice)
+        ).all()
+
+
+def test_a_diarize_restart_keeps_a_line_given_to_a_voice_ruled_in_another_recording(
+    session_factory: sessionmaker[Session],
+) -> None:
+    from voxint.adjudication.resolver import segment_states
+
+    with session_factory() as session:
+        _seed_speaker(session, "Bob", _unit(0))
+        session.commit()
+        run_id = _make_run(session)
+        _add_turns(session, run_id, "S0", vector=_unit(3))
+        segment_id = _with_line(session, run_id)
+        session.commit()
+        auto_enroll_run(session, run_id, GATES)
+        session.commit()
+        voice = _sample_for(session, run_id, "S0").speaker_id
+        other = _make_run(session)
+        for target, label in ((run_id, "S0"), (other, "S9")):
+            record_decision(
+                session,
+                pipeline_run_id=target,
+                diarization_label=label,
+                transcript_segment_id=segment_id if target == run_id else None,
+                decision=Decision.ASSIGN,
+                operator="ben",
+                idempotency_key=f"k-{uuid.uuid4()}",
+                speaker_id=voice,
+            )
+        session.commit()
+    _restart_from_diarize(session_factory, run_id)
+    with session_factory() as session:
+        assert {k: v.speaker_id for k, v in segment_states(session, run_id).items()} == {
+            segment_id: voice
+        }

@@ -107,14 +107,15 @@ def test_void_text_with_no_speaker_choices_does_not_claim_any() -> None:
 @pytest.mark.parametrize(
     "count,fragment",
     [
-        (1, "the 1 speaker choice made for this recording's voices may end up on a different"),
-        (4, "the 4 speaker choices made for this recording's voices may end up on different"),
+        (1, "The 1 speaker choice made for this recording's voices will be cleared"),
+        (4, "The 4 speaker choices made for this recording's voices will be cleared"),
     ],
 )
 def test_label_risk_text(count: int, fragment: str) -> None:
     text = restart_label_risk_text(count)
     assert fragment in text
-    assert text.endswith("Check the names afterwards.")
+    assert text.endswith("You may need to name some voices again.")
+    assert "follows its voice again" in text
     _assert_plain(text)
 
 

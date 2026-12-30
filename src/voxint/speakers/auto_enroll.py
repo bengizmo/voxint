@@ -319,8 +319,9 @@ def auto_enroll_tombstone_exists(
     """EXISTS an undone auto-save of (run, label) that keeps it from being saved again.
 
     Undo restores "as if never decided", and auto-enrollment must not redo an
-    auto-save the operator undid. A restart from transcription is not an undo:
-    it voids every ruling and re-diarizes, so the label may be saved again
+    auto-save the operator undid. A restart (from Transcribe, or from Diarize
+    for rulings on whole voices) is not an undo: it voids those rulings and
+    re-diarizes, so the label may be saved again
     (issue #881). The label is blocked when either holds:
 
     (a) the current cycle's auto-enroll row (:func:`auto_enroll_key`) exists

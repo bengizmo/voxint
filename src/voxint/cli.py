@@ -689,7 +689,10 @@ def _restart_bulk_dry_run(
         elif (
             impact.label_scope_decisions > 0 and not acknowledge_void and not acknowledge_label_risk
         ):
-            print(f"{run_id}: label-risk ({impact.label_scope_decisions} label decisions)")
+            print(
+                f"{run_id}: label-risk ({impact.label_scope_decisions} label decisions"
+                " would be cleared)"
+            )
             counts["label_risk"] += 1
         elif impact.has_editorial_work and not acknowledge_editorial:
             if impact.review_lines_rewritten > 0:
@@ -769,7 +772,8 @@ def _restart_bulk_execute(
                 ):
                     label_risk_skipped += 1
                     print(
-                        f"{run_id}: skipped (label-risk, pass --acknowledge-label-risk)",
+                        f"{run_id}: skipped (label-risk: its voice rulings and their samples"
+                        " would be cleared; pass --acknowledge-label-risk)",
                         file=sys.stderr,
                     )
                     continue
@@ -3685,7 +3689,10 @@ def build_parser() -> argparse.ArgumentParser:
     restart_p.add_argument(
         "--acknowledge-label-risk",
         action="store_true",
-        help="acknowledge that label-scope rulings may apply to different voices",
+        help=(
+            "acknowledge clearing the run's rulings on whole voices and their voice"
+            " samples (a restart from diarize_embed)"
+        ),
     )
     restart_p.add_argument(
         "--acknowledge-void",
