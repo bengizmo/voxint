@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from voxint.clients.base import EmbedderClient, EmbeddingResult
 from voxint.db.models import (
     AssignmentMethod,
     DiarizationTurn,
+    MatchCandidate,
     PipelineRun,
     RunStatus,
     SpeakerAssignment,
@@ -20,8 +22,10 @@ from voxint.db.models import (
 )
 from voxint.pipeline.stages.context import StageDataError, normalized_audio_path
 from voxint.speakers.matching import (
+    LabelDecision,
     MatchingGates,
     NameHintProposal,
+    confidence_from_similarity,
     eligible_label_vectors,
     evaluate_run,
     label_centroid,
@@ -232,9 +236,20 @@ def reembed_run(
 
 
 def refresh_run_matches(
-    session: Session, run_id: uuid.UUID, gates: MatchingGates
-) -> None:
-    """Re-derive proposals and match candidates from the current roster."""
+    session: Session,
+    run_id: uuid.UUID,
+    gates: MatchingGates,
+    *,
+    only_labels: Collection[str] | None = None,
+    skip_unchanged: bool = False,
+) -> frozenset[str]:
+    """Re-derive proposals and match candidates from the current roster.
+
+    ``only_labels`` re-derives just those labels; the others keep their rows,
+    and name hints are never rewritten. With ``skip_unchanged`` a label whose
+    derived rows would come out the same is left alone, so its row ids and
+    timestamps stay put (the Speakers page's "last seen" and the insights
+    cache read them). Returns the labels rewritten."""
     hints = tuple(
         NameHintProposal(row.diarization_label, row.proposed_name)
         for row in session.scalars(
@@ -246,8 +261,103 @@ def refresh_run_matches(
         if row.proposed_name is not None
     )
     decisions = evaluate_run(session, run_id, gates)
+    if only_labels is not None:
+        # Lock only the speakers of the labels being re-derived.
+        keep = set(only_labels)
+        decisions = tuple(d for d in decisions if d.diarization_label in keep)
+        if skip_unchanged:
+            # Proposals and candidates are compared, and rewritten, apart: a
+            # candidate whose roster size moved need not mint a new proposal.
+            same_cos, same_mc = _unchanged_labels(session, run_id, decisions)
+            cos_labels = keep - same_cos
+            mc_labels = keep - same_mc
+            cos_decisions = tuple(d for d in decisions if d.diarization_label in cos_labels)
+            mc_decisions = tuple(d for d in decisions if d.diarization_label in mc_labels)
+            if cos_labels:
+                replace_run_proposals(
+                    session,
+                    run_id,
+                    tuple(d.proposal for d in cos_decisions if d.proposal is not None),
+                    (),
+                    candidate_speaker_ids=top_candidate_ids(cos_decisions + mc_decisions),
+                    only_labels=cos_labels,
+                )
+            if mc_labels:
+                replace_run_match_candidates(
+                    session, run_id, mc_decisions, only_labels=mc_labels
+                )
+            return frozenset(cos_labels | mc_labels)
     proposals = tuple(d.proposal for d in decisions if d.proposal is not None)
     replace_run_proposals(
-        session, run_id, proposals, hints, candidate_speaker_ids=top_candidate_ids(decisions)
+        session,
+        run_id,
+        proposals,
+        hints,
+        candidate_speaker_ids=top_candidate_ids(decisions),
+        only_labels=only_labels,
     )
-    replace_run_match_candidates(session, run_id, decisions)
+    replace_run_match_candidates(session, run_id, decisions, only_labels=only_labels)
+    return frozenset(only_labels) if only_labels is not None else frozenset(
+        d.diarization_label for d in decisions
+    )
+
+
+def _unchanged_labels(
+    session: Session, run_id: uuid.UUID, decisions: tuple[LabelDecision, ...]
+) -> tuple[set[str], set[str]]:
+    """Labels whose stored cosine proposal, and labels whose stored match
+    candidate, equal what *decisions* would write."""
+
+    def mc_key(row: MatchCandidate | LabelDecision) -> tuple[object, ...]:
+        return (
+            row.decision,
+            row.reason,
+            row.embedding_space,
+            row.top_speaker_id,
+            row.similarity,
+            row.margin,
+            row.vote_agreement,
+            row.grounded,
+            row.eligible_turns,
+            row.eligible_seconds,
+            row.roster_size,
+        )
+
+    labels = [d.diarization_label for d in decisions]
+    stored_mc: dict[str, list[tuple[object, ...]]] = {}
+    for mc in session.scalars(
+        select(MatchCandidate).where(
+            MatchCandidate.pipeline_run_id == run_id, MatchCandidate.diarization_label.in_(labels)
+        )
+    ):
+        stored_mc.setdefault(mc.diarization_label, []).append(mc_key(mc))
+    stored_cos: dict[str, list[tuple[object, ...]]] = {}
+    for a in session.scalars(
+        select(SpeakerAssignment).where(
+            SpeakerAssignment.pipeline_run_id == run_id,
+            SpeakerAssignment.method == AssignmentMethod.COSINE.value,
+            SpeakerAssignment.diarization_label.in_(labels),
+        )
+    ):
+        stored_cos.setdefault(a.diarization_label, []).append(
+            (a.speaker_id, a.confidence, a.grounded)
+        )
+    same_cos: set[str] = set()
+    same_mc: set[str] = set()
+    for d in decisions:
+        cos = (
+            [
+                (
+                    d.proposal.speaker_id,
+                    confidence_from_similarity(d.proposal.similarity),
+                    d.proposal.grounded,
+                )
+            ]
+            if d.proposal is not None
+            else []
+        )
+        if stored_cos.get(d.diarization_label, []) == cos:
+            same_cos.add(d.diarization_label)
+        if stored_mc.get(d.diarization_label) == [mc_key(d)]:
+            same_mc.add(d.diarization_label)
+    return same_cos, same_mc

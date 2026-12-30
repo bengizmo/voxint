@@ -2960,6 +2960,48 @@ Run this after a large batch ingest or after merging duplicates with `dedup`,
 when the roster has stabilized enough that earlier runs would benefit from the
 richer context.
 
+### Automatic re-matching after roster changes
+
+The beat task `voxint.speaker_propagate` re-matches earlier runs whenever the
+roster changes in a way matching can see: a new or removed voice sample, a
+ruling that makes a sample count or stop counting, an archive or a merge, or a
+change to the matching settings. It runs every 60 seconds on the post queue and
+handles at most 50 runs or 10 seconds per pass. On maintainer hardware a
+re-match took about 0.12 s per run with 60 named people, so each roster change
+reaches 300 recordings in about 6 minutes and 2,000 in about 40. A batch ingest
+changes the roster often, so expect the sweep to keep running in the background
+until the batch settles.
+
+Each run records the roster fingerprint it was last matched against
+(`pipeline_runs.matched_roster_fingerprint`), a digest of every counting
+sample's speaker, source run and vector, the matching gates and a matcher
+version. Renaming a speaker does not change it. A pass re-matches only the
+current run of each recording (not one a re-run replaced, and not an archived
+run), and skips runs that already match today's fingerprint, runs under a live
+review claim, recordings in the trash or purged, and the tutorial recording.
+
+A re-match re-derives unresolved and auto-enrolled labels, and a grounded label
+whose speaker was archived. A ruled label keeps its rows, so the harness export
+still reports what the machine showed when the operator ruled, and a grounded
+label keeps its speaker. A label whose derived rows come out unchanged is not
+rewritten. Revoking a label ruling (a clear or any undo), archiving or
+restoring a speaker and removing a sample each append a row to
+`speaker_roster_events`, whose row count is part of the fingerprint, so the
+next pass re-derives what they reopened or deleted even when no counting
+sample changed. Stamps never change a run's `updated_at`. A
+re-match writes no ruling and no voice sample, so it cannot feed back into the
+fingerprint. The fingerprint
+is read again after the write, with the speakers locked; if the roster changed
+meanwhile the run is rolled back and the pass ends. A lock conflict or deadlock
+(each re-match waits at most 5 seconds for a lock), a lost connection or a
+pool timeout is retried on the next pass. A recording trashed and restored
+within one re-match is not detected; the run catches up at the next roster
+change.
+Any other failure is logged and the run is stamped `failed:<fingerprint>` with
+the roster it was tried against, so it is retried after the next roster change
+instead of on every pass. `voxint speakers reconcile` remains for a manual,
+full re-derivation.
+
 ## Adjudication workflow
 
 The review console is served by the API at `http://127.0.0.1:8080/` (or your

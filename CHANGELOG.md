@@ -8,6 +8,14 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Added
 
+- **Naming a voice carries over to earlier recordings.** A background task
+  re-matches earlier recordings whenever the speakers list changes (a name, a
+  merge, an archive, a removed sample), so a voice still waiting for you
+  elsewhere is matched by voice without opening that recording. Rulings never
+  change, a voice already matched keeps its person, and a recording under
+  review waits until you close it. Adds migration 0077 (two bookkeeping
+  columns on `pipeline_runs` and a small `speaker_roster_events` table).
+
 - **"Same voice?" suggestions inside a recording.** When diarization splits one
   person into two voices, the card of the voice that still needs you says which
   other voice in the recording it sounds like (TitaNet centroid cosine 0.60 or

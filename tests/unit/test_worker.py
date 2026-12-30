@@ -45,6 +45,7 @@ def test_worker_reliability_settings() -> None:
         "voxint.compute_speaker_insights": {"queue": POST_QUEUE},
         "voxint.compute_term_stats": {"queue": POST_QUEUE},
         "voxint.media_reconcile": {"queue": POST_QUEUE},
+        "voxint.speaker_propagate": {"queue": POST_QUEUE},
         "voxint.plugin.synthdetect.score_run": {"queue": POST_QUEUE},
     }
 

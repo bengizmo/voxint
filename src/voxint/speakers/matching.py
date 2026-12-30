@@ -532,6 +532,7 @@ def replace_run_proposals(
     name_hints: tuple[NameHintProposal, ...],
     *,
     candidate_speaker_ids: Iterable[uuid.UUID] = (),
+    only_labels: Collection[str] | None = None,
 ) -> None:
     """The single choke point writing ``speaker_assignments`` — validates every
     proposal against the matching invariants, then delete-then-inserts the
@@ -542,7 +543,15 @@ def replace_run_proposals(
     They are locked together with the proposals' speakers, in one statement in
     id order, before the run's assignments are touched: the lock order every
     speaker writer uses (speaker rows first, child rows second), so a
-    concurrent merge or delete cannot deadlock with this run's re-match."""
+    concurrent merge or delete cannot deadlock with this run's re-match.
+
+    ``only_labels`` limits the rewrite to those labels' cosine rows (speaker
+    propagation): every other label keeps its rows, name hints are never
+    touched, and proposals for other labels are ignored."""
+    if only_labels is not None:
+        keep = set(only_labels)
+        cosine = tuple(cp for cp in cosine if cp.diarization_label in keep)
+        name_hints = ()
     known_labels = set(
         session.execute(
             select(DiarizationTurn.label).where(DiarizationTurn.pipeline_run_id == run_id)
@@ -612,9 +621,13 @@ def replace_run_proposals(
                 )
             cosine = tuple(cp for cp in cosine if cp.speaker_id in active_ids)
 
-    session.execute(
-        delete(SpeakerAssignment).where(SpeakerAssignment.pipeline_run_id == run_id)
-    )
+    assignments = delete(SpeakerAssignment).where(SpeakerAssignment.pipeline_run_id == run_id)
+    if only_labels is not None:
+        assignments = assignments.where(
+            SpeakerAssignment.diarization_label.in_(list(only_labels)),
+            SpeakerAssignment.method == AssignmentMethod.COSINE.value,
+        )
+    session.execute(assignments)
     for cp in cosine:
         session.add(
             SpeakerAssignment(
@@ -647,7 +660,11 @@ def top_candidate_ids(decisions: tuple[LabelDecision, ...]) -> set[uuid.UUID]:
 
 
 def replace_run_match_candidates(
-    session: Session, run_id: uuid.UUID, decisions: tuple[LabelDecision, ...]
+    session: Session,
+    run_id: uuid.UUID,
+    decisions: tuple[LabelDecision, ...],
+    *,
+    only_labels: Collection[str] | None = None,
 ) -> None:
     """Persist this run's observational match-candidate evidence (issue #113).
 
@@ -661,14 +678,21 @@ def replace_run_match_candidates(
     are locked ``FOR KEY SHARE`` first (:func:`lock_existing_speakers`), and a
     label whose top candidate was deleted since is left out rather than
     failing the stage on the foreign key (#901).
+
+    ``only_labels`` limits the rewrite to those labels, as for
+    :func:`replace_run_proposals`.
     """
+    if only_labels is not None:
+        keep = set(only_labels)
+        decisions = tuple(d for d in decisions if d.diarization_label in keep)
     # Already held FOR SHARE when the caller passed these to
     # replace_run_proposals; re-locking is a no-op then, and the lock a
     # caller that did not still needs.
     existing = lock_existing_speakers(session, top_candidate_ids(decisions))
-    session.execute(
-        delete(MatchCandidate).where(MatchCandidate.pipeline_run_id == run_id)
-    )
+    candidates = delete(MatchCandidate).where(MatchCandidate.pipeline_run_id == run_id)
+    if only_labels is not None:
+        candidates = candidates.where(MatchCandidate.diarization_label.in_(list(only_labels)))
+    session.execute(candidates)
     for decision in decisions:
         if decision.top_speaker_id is not None and decision.top_speaker_id not in existing:
             # Accepted gap (review D2): the label keeps no row until its next re-match.

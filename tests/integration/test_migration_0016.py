@@ -154,4 +154,4 @@ def test_single_alembic_head() -> None:
     # 0074 = split join tombstone on segment_split_boundaries, issue #833.
     # 0075 = speaker_name_events + speaker_voice_counter (shared naming path);
     # 0076 = purge-scoped delete guards, #901.
-    assert list(heads) == ["0076"]
+    assert list(heads) == ["0077"]
