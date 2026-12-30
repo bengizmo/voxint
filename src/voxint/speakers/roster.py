@@ -559,6 +559,22 @@ def merge_speakers(
     )
 
 
+def _delete_assignments(session: Session, speaker_id: uuid.UUID, reason: str) -> int:
+    """Delete a speaker's cosine assignments and tell speaker propagation,
+    which re-derives them: the counting samples may not move (a sample that
+    did not count, or an archive undone by a restore before the next tick)."""
+    from voxint.speakers.propagation import note_roster_event
+
+    deleted = cast(
+        CursorResult[Any],
+        session.execute(
+            delete(SpeakerAssignment).where(SpeakerAssignment.speaker_id == speaker_id)
+        ),
+    ).rowcount
+    note_roster_event(session, reason)
+    return deleted
+
+
 def archive_speaker(session: Session, speaker_id: uuid.UUID) -> int:
     """Reversibly archive a speaker and delete its cosine assignments (stale
     machine grounding must not survive). Returns assignments deleted."""
@@ -568,12 +584,7 @@ def archive_speaker(session: Session, speaker_id: uuid.UUID) -> int:
     if speaker.deleted_at is not None:
         return 0  # replayed archive — already done
     speaker.deleted_at = datetime.now(tz=UTC)
-    deleted = cast(
-        CursorResult[Any],
-        session.execute(
-            delete(SpeakerAssignment).where(SpeakerAssignment.speaker_id == speaker_id)
-        ),
-    ).rowcount
+    deleted = _delete_assignments(session, speaker_id, "speaker_archived")
     session.flush()
     logger.info(
         "archived speaker %s (%r): deleted %d machine assignments",
@@ -593,6 +604,9 @@ def restore_speaker(session: Session, speaker_id: uuid.UUID) -> Speaker:
     if speaker.deleted_at is None:
         return speaker  # replayed restore — already active
     speaker.deleted_at = None
+    from voxint.speakers.propagation import note_roster_event
+
+    note_roster_event(session, "speaker_restored")
     session.flush()
     return speaker
 
@@ -629,12 +643,7 @@ def delete_embedding(
         embedding.source_adjudication_decision_id,
     )
     session.delete(embedding)
-    assignments_deleted = cast(
-        CursorResult[Any],
-        session.execute(
-            delete(SpeakerAssignment).where(SpeakerAssignment.speaker_id == speaker_id)
-        ),
-    ).rowcount
+    assignments_deleted = _delete_assignments(session, speaker_id, "sample_removed")
     session.flush()
     remaining = int(session.execute(
         select(func.count())

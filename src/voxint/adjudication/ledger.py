@@ -192,6 +192,12 @@ def record_decision(
             voids_decision_id=voids_decision_id,
         )
         session.add(row)
+        if voids_decision_id is not None:
+            # A label ruling revoked (clear, any undo): its label may be open
+            # again, so speaker propagation must look at the run once more.
+            from voxint.speakers.propagation import note_roster_event
+
+            note_roster_event(session, "ruling_revoked")
         return row
 
     return savepoint_adopt_or_conflict(

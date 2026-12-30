@@ -22,13 +22,22 @@ def test_populated_migration_roundtrip(
     root = Path(__file__).resolve().parents[2]
     cfg = Config(str(root / "alembic.ini"))
     cfg.set_main_option("script_location", str(root / "alembic"))
+    # ORM work runs at head: the models carry columns later migrations add
+    # (0077's on pipeline_runs), which a 0071 or 0072 schema lacks. The
+    # 0071 <-> 0072 roundtrip still runs over populated rows.
     try:
-        command.downgrade(cfg, "0071")
-        assert "segment_word_marks" not in inspect(engine).get_table_names()
         with session_factory() as session:
             run_id, segment_id, _ = seed_splittable_segment(session)
             session.commit()
+        command.downgrade(cfg, "0071")
+        assert "segment_word_marks" not in inspect(engine).get_table_names()
         command.upgrade(cfg, "0072")
+        assert "segment_word_marks" in inspect(engine).get_table_names()
+        with engine.connect() as conn:
+            assert conn.scalar(
+                text("SELECT count(*) FROM transcript_segments WHERE id = :id"), {"id": segment_id}
+            ) == 1
+        command.upgrade(cfg, "head")
         with session_factory() as session:
             assert session.get(TranscriptSegment, segment_id) is not None
             original, _ = mark(session, run_id, segment_id)
@@ -47,7 +56,7 @@ def test_populated_migration_roundtrip(
                 )
                 == 0
             )
-        command.upgrade(cfg, "0072")
+        command.upgrade(cfg, "head")
         with session_factory() as session:
             assert session.get(TranscriptSegment, segment_id) is not None
             assert list(session.scalars(select(SegmentWordMark))) == []

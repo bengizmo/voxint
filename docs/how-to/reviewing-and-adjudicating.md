@@ -319,6 +319,15 @@ voice nobody has named yet reads the same way, with **Matched by voice to
 "Voice 1" in your speakers list**. The **Speakers page** link takes you to the
 roster.
 
+You don't need to go back through earlier recordings after you name someone.
+Within a few minutes Voxint compares them with your updated speakers list.
+Voices still waiting for you that clearly sound like the person you named show
+up as **Matched by voice**. Nothing you ruled on changes, and a voice already
+matched to someone keeps that person. A voice Voxint saved automatically can
+gain a **Possibly** suggestion, which you confirm or not as usual. A recording
+you have open for review waits until you close it, and recordings in the trash
+are left alone.
+
 ### Name a saved voice
 
 A voice Voxint saved automatically keeps its placeholder name, such as

@@ -44,6 +44,7 @@ _CORE_TASK_NAMES: frozenset[str] = frozenset(
         "voxint.recovery_sweep",
         "voxint.research_speaker",
         "voxint.run_pipeline",
+        "voxint.speaker_propagate",
         "voxint.translate_run",
         "voxint.watch_sweep",
     }
@@ -66,6 +67,10 @@ GPU_PHASE_QUEUE = "gpu_phase"
 # Fixed cadence for the activity-outbox retention prune (issue #162): hourly is
 # ample for a 500-row cap, and this earns no env knob (anti-bloat).
 _ACTIVITY_PRUNE_SECONDS = 3600
+# Speaker propagation (slice 7): a tick re-matches at most a few earlier
+# recordings, so a short fixed cadence keeps "name once, settled everywhere"
+# prompt without a tuning knob.
+_SPEAKER_PROPAGATE_SECONDS = 60
 
 
 def build_beat_schedule(settings: Settings) -> dict[str, dict[str, Any]]:
@@ -94,6 +99,10 @@ def build_beat_schedule(settings: Settings) -> dict[str, dict[str, Any]]:
         "media-reconcile": {
             "task": "voxint.media_reconcile",
             "schedule": settings.media_reconcile_sweep_seconds,
+        },
+        "speaker-propagate": {
+            "task": "voxint.speaker_propagate",
+            "schedule": _SPEAKER_PROPAGATE_SECONDS,
         },
     }
     if settings.media_retention_enabled:
@@ -165,6 +174,7 @@ app.conf.task_routes = {
     "voxint.compute_speaker_insights": {"queue": POST_QUEUE},
     "voxint.compute_term_stats": {"queue": POST_QUEUE},
     "voxint.media_reconcile": {"queue": POST_QUEUE},
+    "voxint.speaker_propagate": {"queue": POST_QUEUE},
     # Active plugins' post-queue routes (registry validates a plugin only routes a
     # task it declares). Empty ⇒ no extra keys, an equal dict.
     **_registry.task_routes(),

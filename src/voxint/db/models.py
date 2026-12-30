@@ -720,6 +720,11 @@ class PipelineRun(Base):
     # deliberately outside the CAS revision and orthogonal to status — like
     # operator_notes, last-write-wins, not pipeline state.
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Speaker propagation (slice 7, migration 0077): the roster fingerprint this
+    # run was last re-matched against ("failed:<fp>" after a failed attempt),
+    # and when. Derived bookkeeping, never pipeline state.
+    matched_roster_fingerprint: Mapped[str | None] = mapped_column(Text)
+    matched_roster_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Frozen domain-pack snapshot for this run (issues #11, #153): the resolved
     # manifest (name/vocabulary/name_seeds/prompt_fragments) as JSON, stamped
     # write-once at submit by per-field resolution off the media row's folder and
@@ -2074,6 +2079,21 @@ class SpeakerProfile(Base):
     operator: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SpeakerRosterEvent(Base):
+    """A change that matters to speaker propagation without moving which
+    samples count (migration 0077): a label ruling revoked, a speaker archived
+    or restored, a sample removed. Only the row count and newest id are read
+    (both are part of the roster fingerprint). Never deleted: a count that only
+    grows is what catches an event committing after a later one. Inserts never
+    block, and a row is visible only once its transaction commits."""
+
+    __tablename__ = "speaker_roster_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    reason: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class AppSettings(Base):

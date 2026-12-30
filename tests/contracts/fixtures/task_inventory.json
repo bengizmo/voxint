@@ -13,6 +13,7 @@
   "voxint.recovery_sweep",
   "voxint.research_speaker",
   "voxint.run_pipeline",
+  "voxint.speaker_propagate",
   "voxint.translate_run",
   "voxint.watch_sweep"
 ]
