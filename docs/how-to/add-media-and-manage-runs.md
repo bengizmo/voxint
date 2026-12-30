@@ -282,7 +282,12 @@ Each choice says where the restart begins, and it redoes that stage and every
 one after it: **From the start (redo everything)**, **From preparing audio**,
 **From transcribing**, **From separating voices**, **From the clean-up and
 speaker matching**, or **From the last step only**. A choice that would undo
-your review work says so and asks you to confirm first.
+your review work says so and asks you to confirm first. **From separating
+voices** clears the names and other choices you made for the recording's
+voices, because the new pass can sort the voices differently. Voxint then
+matches the voices again. A speaker you picked for a single line stays,
+unless it was an unnamed voice from this recording with nothing else to keep
+it, and people you named stay in your Speakers list.
 
 ![A run's detail page with a summary card showing status, current stage, and the primary action. Manage controls (restart, archive, delete derived audio) and a collapsed Technical details section follow. Content sections (notes, enrichments, speaker timeline, translation) live on the editor page.](../images/run-detail.png)
 

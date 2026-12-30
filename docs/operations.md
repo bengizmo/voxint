@@ -1734,7 +1734,7 @@ The same API serves a browser console (HTTP Basic, `VOXINT_USER` /
   | Restart from | Segment-scope blocked? | Enrichment blocked? | Label-scope risk? |
   |---|:---:|:---:|:---:|
   | ACQUIRE / PREPARE / TRANSCRIBE | yes | yes | yes |
-  | DIARIZE_EMBED | no (segments survive) | no | yes (labels shift) |
+  | DIARIZE_EMBED | no (segments survive) | no | yes (label rulings cleared) |
   | ENHANCE_MATCH / FINALIZE | no | no | no |
 
   The segment-scope column counts only overrides still in effect: a segment
@@ -1745,6 +1745,16 @@ The same API serves a browser console (HTTP Basic, `VOXINT_USER` /
   appends an `inherit` in each such range, so after a join they block nothing.
   The restart still voids those older rows before it deletes the segments,
   so the ledger keeps them as history.
+
+  A DIARIZE_EMBED restart voids the run's label-scope rulings (REVOKE rows
+  from `system:restart-void`, the same prefix a Transcribe restart uses) and
+  deletes the voice samples taken from its labels, because the new pass can
+  give a label to a different voice. Segment-scope rulings stay (the lines
+  survive), except those naming an unnamed "Voice N" this run's auto-enrollment
+  created, which lose their only sample here and would otherwise make the new
+  pass save the same person twice. Unnamed placeholders left with nothing are
+  archived; a person you named stays on the roster, so naming the new voice
+  again reuses them. Auto-enrollment then matches the new labels again.
 
   ENHANCE_MATCH and FINALIZE restarts are never blocked, including on runs
   with adjudication decisions. This is the common case ("I updated the roster,
@@ -1773,13 +1783,13 @@ The same API serves a browser console (HTTP Basic, `VOXINT_USER` /
   to the restart button; the editor has a **Run details** link to that page.
   Each option in the dropdown reflects the stage-aware
   impact: blocked stages are disabled with a "(blocked)" suffix, stages with
-  label-scope risk show "(names may move)" and require a checkbox
+  label-scope risk show "(clears voice choices)" and require a checkbox
   acknowledgment, stages that must void decisions show "(clears your speaker
   choices)", or "(suggestions lose their links)" when the run has no speaker
   choice and only suggestion links force the void, stages that delete corrections, verifications or clean-up marks
   show "(deletes your edits)", DIARIZE_EMBED and ENHANCE_MATCH over reviewed
-  lines show "(reviewed lines may change)" (with label risk too: "(names may
-  move, reviewed lines may change)") and require the editorial checkbox, and
+  lines show "(reviewed lines may change)" (with label risk too: "(clears voice
+  choices, reviewed lines may change)") and require the editorial checkbox, and
   ENHANCE_MATCH and FINALIZE are always available. The warning sentences
   beside each checkbox come from the same helpers in `voxint.ingest.service`
   as the 409 detail and the `voxint restart` warnings

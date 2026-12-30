@@ -420,7 +420,7 @@ def test_run_page_diarize_option_names_both_risks(
     parsed.feed(client.get(f"/runs/{run_id}").text)
     assert parsed.options["diarize_embed"]["data-label-risk"] == "true"
     assert parsed.options["diarize_embed"]["data-review-lines"] == "1"
-    assert "(names may move, reviewed lines may change)" in parsed.text["diarize_embed"]
+    assert "(clears voice choices, reviewed lines may change)" in parsed.text["diarize_embed"]
     assert "(reviewed lines may change)" in parsed.text["enhance_match"]
 
 

@@ -183,7 +183,7 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
         data-void-msg="{{ restart_void_text(restart_impact) }}"{% endif %}{% if full_label_risk %}
         data-label-msg="{{ restart_label_risk_text(restart_impact.label_scope_decisions) }}"{% endif %}{% if full_editorial %}
         data-editorial-msg="{{ restart_editorial_text(restart_impact.corrections, restart_impact.verifications, restart_impact.word_marks) }}"{% endif %}
-        >From the start (redo everything){% if full_requires_void %} {{ restart_void_suffix(restart_impact) }}{% elif full_label_risk %} (names may move){% elif full_editorial %} (deletes your edits){% endif %}</option>
+        >From the start (redo everything){% if full_requires_void %} {{ restart_void_suffix(restart_impact) }}{% elif full_label_risk %} (clears voice choices){% elif full_editorial %} (deletes your edits){% endif %}</option>
       {% if restart_stages %}
       {#- #893: restarting from getting the recording is the same restart as the
           start, so it is not offered twice. -#}
@@ -200,7 +200,7 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
         data-label-msg="{{ restart_label_risk_text(sp.label_count) }}"{% endif %}{% if sp_editorial %}
         data-editorial-msg="{{ restart_editorial_text(sp.corrections, sp.verifications, sp.word_marks) }}"{% elif sp.review_lines > 0 %}
         data-review-msg="{{ review_lines_text(sp.review_lines) }}"{% endif %}>
-        {{ sp.label }}{% if sp.requires_void %} {{ restart_void_suffix(restart_impact) }}{% elif sp.label_risk and sp.review_lines > 0 %} (names may move, reviewed lines may change){% elif sp.label_risk %} (names may move){% elif sp_editorial %} (deletes your edits){% elif sp.review_lines > 0 %} (reviewed lines may change){% endif %}
+        {{ sp.label }}{% if sp.requires_void %} {{ restart_void_suffix(restart_impact) }}{% elif sp.label_risk and sp.review_lines > 0 %} (clears voice choices, reviewed lines may change){% elif sp.label_risk %} (clears voice choices){% elif sp_editorial %} (deletes your edits){% elif sp.review_lines > 0 %} (reviewed lines may change){% endif %}
       </option>
       {% endfor %}
       {% endif %}

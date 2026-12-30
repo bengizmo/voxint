@@ -402,20 +402,26 @@ def restart_void_suffix(impact: RestartImpact) -> str:
 
 def restart_label_risk_text(count: int) -> str:
     """Plain warning for a restart that sorts the voices out again (#872):
-    Diarize + embed, or an earlier stage with no line-level choices. The
-    run's names and other choices for its voices are kept, but they are tied
-    to voice labels that the new pass can hand out differently.
+    Diarize + embed, or an earlier stage with no line-level choices. The new
+    pass can hand a voice label to a different person, so the run's choices
+    for its voices, and the voice samples they gave, are cleared (speaker
+    matching plan, slice 5); auto-enrollment then matches the new voices again.
     """
+    tail = (
+        " and Voxint will match the voices again. A line you gave to an unnamed"
+        " voice from this recording that is left with no voice sample follows its"
+        " voice again. You may need to name some voices again."
+    )
     if count == 1:
         return (
-            "Voxint will work out again who speaks when, so the 1 speaker choice made"
-            " for this recording's voices may end up on a different voice. Check the"
-            " names afterwards."
+            "Voxint will work out again who speaks when. The 1 speaker choice made"
+            " for this recording's voices will be cleared, with any voice sample it"
+            " gave," + tail
         )
     return (
-        f"Voxint will work out again who speaks when, so the {count} speaker choices"
-        " made for this recording's voices may end up on different voices. Check the"
-        " names afterwards."
+        f"Voxint will work out again who speaks when. The {count} speaker choices"
+        " made for this recording's voices will be cleared, with any voice samples"
+        " they gave," + tail
     )
 
 
@@ -1540,8 +1546,14 @@ def restart_stage_profiles(
     return profiles
 
 
-def _void_run_decisions(session: Session, run_id: uuid.UUID) -> int:
+def _void_run_decisions(
+    session: Session, run_id: uuid.UUID, *, label_scope_only: bool = False
+) -> int:
     """Bulk-insert REVOKE rows for all unvoided decisions in this run.
+
+    With *label_scope_only*, only rulings on a whole voice label (no
+    transcript segment) are voided: a restart from Diarize keeps the lines, so
+    a ruling on one line still holds, but a label can now be a different voice.
 
     Returns the count of newly voided decisions.  Idempotent: already-voided
     decisions (from prior undo or a retried restart) are skipped.
@@ -1554,15 +1566,14 @@ def _void_run_decisions(session: Session, run_id: uuid.UUID) -> int:
         AdjudicationDecision.decision == Decision.REVOKE.value,
         AdjudicationDecision.voids_decision_id.is_not(None),
     )
-    targets = list(
-        session.execute(
-            select(AdjudicationDecision).where(
-                AdjudicationDecision.pipeline_run_id == run_id,
-                AdjudicationDecision.decision != Decision.REVOKE.value,
-                AdjudicationDecision.id.not_in(voided_subq),
-            )
-        ).scalars()
+    query = select(AdjudicationDecision).where(
+        AdjudicationDecision.pipeline_run_id == run_id,
+        AdjudicationDecision.decision != Decision.REVOKE.value,
+        AdjudicationDecision.id.not_in(voided_subq),
     )
+    if label_scope_only:
+        query = query.where(AdjudicationDecision.transcript_segment_id.is_(None))
+    targets = list(session.execute(query).scalars())
     for target in targets:
         record_decision(
             session,
@@ -1577,20 +1588,121 @@ def _void_run_decisions(session: Session, run_id: uuid.UUID) -> int:
     return len(targets)
 
 
-def _invalidate_run_embeddings(session: Session, run_id: uuid.UUID) -> int:
+def _placeholder_ids(session: Session, speaker_ids: set[uuid.UUID]) -> frozenset[uuid.UUID]:
+    """Which of *speaker_ids* are unnamed auto-saved "Voice N" placeholders."""
+    from voxint.adjudication.voice_names import placeholder_name, unnamed_placeholder_ids
+    from voxint.db.models import Speaker
+
+    if not speaker_ids:
+        return frozenset()
+    shaped = {
+        speaker.id
+        for speaker in session.scalars(select(Speaker).where(Speaker.id.in_(list(speaker_ids))))
+        if placeholder_name(speaker.display_name)
+    }
+    return unnamed_placeholder_ids(session, shaped)
+
+
+def _emptied_placeholders(
+    session: Session, run_id: uuid.UUID, placeholder_ids: set[uuid.UUID]
+) -> set[uuid.UUID]:
+    """The placeholders this restart leaves with nothing: no voice sample at all
+    and no ruling in another recording. Each is locked first, skipping one that
+    another transaction holds (a link being written elsewhere): it may be about
+    to gain a sample, so its lines are left alone."""
+    from voxint.db.models import AdjudicationDecision, Decision, Speaker, SpeakerEmbedding
+
+    if not placeholder_ids:
+        return set()
+    locked = set(
+        session.scalars(
+            select(Speaker.id)
+            .where(Speaker.id.in_(list(placeholder_ids)))
+            .with_for_update(skip_locked=True)
+        )
+    )
+    with_samples = set(
+        session.scalars(
+            select(SpeakerEmbedding.speaker_id).where(
+                SpeakerEmbedding.speaker_id.in_(list(locked))
+            )
+        )
+    )
+    elsewhere = set(
+        session.scalars(
+            select(AdjudicationDecision.speaker_id).where(
+                AdjudicationDecision.speaker_id.in_(list(locked)),
+                AdjudicationDecision.pipeline_run_id != run_id,
+                AdjudicationDecision.decision != Decision.REVOKE.value,
+            )
+        )
+    )
+    return locked - with_samples - elsewhere
+
+
+def _reset_lines_naming(
+    session: Session, run_id: uuid.UUID, speaker_ids: set[uuid.UUID]
+) -> int:
+    """Append an ``inherit`` in every line or word-range scope of this run whose
+    effective ruling names one of *speaker_ids*, so those lines follow their
+    voice label again. Returns the number of resets."""
+    from voxint.adjudication.ledger import RESTART_VOID_KEY_PREFIX, record_decision
+    from voxint.adjudication.resolver import segment_states, word_range_states
+    from voxint.db.models import Decision
+
+    if not speaker_ids:
+        return 0
+    resets = 0
+    for segment_id, override in segment_states(session, run_id).items():
+        if override.speaker_id in speaker_ids:
+            record_decision(
+                session,
+                pipeline_run_id=run_id,
+                diarization_label=override.decision.diarization_label,
+                decision=Decision.INHERIT,
+                operator="system:restart-void",
+                idempotency_key=f"{RESTART_VOID_KEY_PREFIX}{run_id}:inherit:{override.decision.id}",
+                transcript_segment_id=segment_id,
+            )
+            resets += 1
+    for (segment_id, start, end), override in word_range_states(session, run_id).items():
+        if override.speaker_id in speaker_ids:
+            record_decision(
+                session,
+                pipeline_run_id=run_id,
+                diarization_label=override.decision.diarization_label,
+                decision=Decision.INHERIT,
+                operator="system:restart-void",
+                idempotency_key=f"{RESTART_VOID_KEY_PREFIX}{run_id}:inherit:{override.decision.id}",
+                transcript_segment_id=segment_id,
+                start_word_index=start,
+                end_word_index=end,
+                retires_existing_range=True,
+            )
+            resets += 1
+    session.flush()
+    return resets
+
+
+def _invalidate_run_embeddings(
+    session: Session, run_id: uuid.UUID, *, labelled_only: bool = False
+) -> int:
     """Delete speaker embeddings sourced from this run's decisions.
 
+    With *labelled_only*, only samples taken from one of the run's voice
+    labels go (a restart from Diarize replaces the labels, not the lines), and
+    only unnamed "Voice N" placeholders are archived: a person you named stays
+    on the roster, so naming the new voice again reuses them.
     Archive any speakers left with no embeddings and no live decisions.
     Returns the count of deleted embeddings.
     """
     from voxint.adjudication.undo import _archive_if_orphaned
     from voxint.db.models import AdjudicationDecision, Speaker, SpeakerEmbedding
 
-    embeddings = list(
-        session.execute(
-            select(SpeakerEmbedding).where(SpeakerEmbedding.source_pipeline_run_id == run_id)
-        ).scalars()
-    )
+    query = select(SpeakerEmbedding).where(SpeakerEmbedding.source_pipeline_run_id == run_id)
+    if labelled_only:
+        query = query.where(SpeakerEmbedding.source_diarization_label.is_not(None))
+    embeddings = list(session.execute(query).scalars())
     # Only the sample of the ruling that CREATED its speaker (an enrollment or
     # an auto-enroll creation: speaker and ruling share one transaction's
     # now()) can be what made the speaker. A learned sample or an auto-link to
@@ -1614,6 +1726,14 @@ def _invalidate_run_embeddings(session: Session, run_id: uuid.UUID) -> int:
     for e in embeddings:
         session.delete(e)
     session.flush()
+    if labelled_only:
+        affected_speaker_ids = set(_placeholder_ids(session, affected_speaker_ids))
+        # A "Voice N" left with no sample at all can't be matched again, so a
+        # line still given to it would keep it alive while the new pass saves
+        # the same person as another "Voice N". Those lines follow their voice
+        # again; a placeholder still heard elsewhere keeps its lines.
+        emptied = _emptied_placeholders(session, run_id, affected_speaker_ids)
+        _reset_lines_naming(session, run_id, emptied)
     for speaker_id in affected_speaker_ids:
         _archive_if_orphaned(session, speaker_id)
     return len(embeddings)
@@ -1669,6 +1789,12 @@ def _eager_invalidate_downstream(
                 .where(TranscriptSegment.pipeline_run_id == run_id)
                 .values(diarization_label=None)
             )
+            # The new pass can hand a label to a different voice, so rulings
+            # on whole labels, and the voice samples taken from them, go with
+            # the old labels. Rulings on single lines stay. (Before Transcribe
+            # everything is voided below.)
+            _void_run_decisions(session, run_id, label_scope_only=True)
+            _invalidate_run_embeddings(session, run_id, labelled_only=True)
 
     # TRANSCRIBE: void decisions, invalidate embeddings, then delete segments.
     # Voiding inserts REVOKEs so the append-only trigger allows the ON DELETE
