@@ -48,6 +48,7 @@ import {
   voiceCardNameId,
   whyExplanation,
   type LabelStateShape,
+  type SameVoiceShape,
 } from "../lib/speaker-bands";
 import type { Segment } from "./TranscriptPlayer";
 
@@ -453,6 +454,66 @@ function HeardNameNote({
   );
 }
 
+/** "Same voice?": diarization split one person in two, and this voice sounds
+ *  like another one here (slice 9). Settled partner: one click gives this
+ *  voice to the same person. Unsettled: point at the merge panel. */
+function SameVoiceNote({
+  state,
+  same,
+  busy,
+  onDecide,
+  onHearVoice,
+  mergeShown,
+}: {
+  state: LabelStateShape;
+  same: SameVoiceShape;
+  busy: boolean;
+  onDecide: Decide;
+  onHearVoice?: (label: string) => void;
+  mergeShown: boolean;
+}) {
+  // "Confirm X" already offers the same person: one button is enough.
+  const offer =
+    same.speakerId && !(isConfirmable(state) && state.candidateSpeakerId === same.speakerId);
+  return (
+    <div className="rail-same-voice text-sm" role="note">
+      <p>{sameVoiceText(same, mergeShown)}</p>
+      <div className="card-actions my-1">
+        {offer && same.speakerId && (
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            aria-label={`Same voice as ${same.displayName}: give ${humanizeLabel(state.label)} to ${same.displayName}`}
+            onClick={() => onDecide(state.label, "assign", same.speakerId!)}
+          >
+            Same voice as {same.displayName}
+          </button>
+        )}
+        {onHearVoice && (
+          <button
+            type="button"
+            className="text-sm secondary"
+            onClick={() => onHearVoice(same.label)}
+          >
+            Hear {same.displayName}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** What the "same voice?" note says. */
+export function sameVoiceText(same: SameVoiceShape, mergeShown = true): string {
+  const lead = `This sounds like ${same.displayName}, another voice in this recording. One person is sometimes split in two.`;
+  if (same.speakerId) return lead;
+  const panel = `choose both under "Are two of these voices the same person?" and name them together.`;
+  return mergeShown
+    ? `${lead} If they are the same person, ${panel}`
+    : `${lead} If they are the same person, choose "Show all voices", then ${panel}`;
+}
+
 function SpeakerCard({
   state,
   reviewToken,
@@ -463,6 +524,8 @@ function SpeakerCard({
   onDecide,
   onEnroll,
   onHearVoice,
+  onHearSameVoice,
+  mergeShown = true,
   silent,
   onSplitLine,
   heard,
@@ -484,6 +547,10 @@ function SpeakerCard({
   onDecide: Decide;
   onEnroll: Enroll;
   onHearVoice?: (label: string) => void;
+  // Plays the voice this one sounds like, when it can be heard (slice 9).
+  onHearSameVoice?: (label: string) => void;
+  // Whether the merge panel is on screen (the folded rail hides it).
+  mergeShown?: boolean;
   silent?: SilentVoice;
   onSplitLine?: (label: string) => void;
   heard?: HeardNameView;
@@ -594,6 +661,16 @@ function SpeakerCard({
             </details>
           )}
         </details>
+      )}
+      {writable && reviewToken && state.sameVoiceAs && (
+        <SameVoiceNote
+          state={state}
+          same={state.sameVoiceAs}
+          busy={busy}
+          onDecide={onDecide}
+          onHearVoice={onHearSameVoice}
+          mergeShown={mergeShown}
+        />
       )}
       {writable && reviewToken && (
         <RulingRow
@@ -1740,6 +1817,12 @@ export function SpeakerRail({
                     ? onHearVoice
                     : undefined
                 }
+                onHearSameVoice={
+                  onHearVoice && state.sameVoiceAs && hearableLabels?.has(state.sameVoiceAs.label)
+                    ? onHearVoice
+                    : undefined
+                }
+                mergeShown={!folded}
                 silent={silentVoices?.get(state.label)}
                 onSplitLine={onSplitVoiceLine}
                 heard={heardFor(state.label)}
@@ -1779,6 +1862,12 @@ export function SpeakerRail({
                   ? onHearVoice
                   : undefined
               }
+              onHearSameVoice={
+                onHearVoice && state.sameVoiceAs && hearableLabels?.has(state.sameVoiceAs.label)
+                  ? onHearVoice
+                  : undefined
+              }
+              mergeShown={!folded}
               silent={silentVoices?.get(state.label)}
               onSplitLine={onSplitVoiceLine}
               heard={heardFor(state.label)}

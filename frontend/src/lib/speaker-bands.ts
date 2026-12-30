@@ -1,5 +1,16 @@
 import { overrideSpeakerId, type LineSpeakerIds } from "./speaker-groups";
 
+/** Another voice in this recording that a voice sounds like (slice 9). */
+export interface SameVoiceShape {
+  label: string;
+  // That voice's name in this recording.
+  displayName: string;
+  // Who that voice already is, so this one can be given to them in one
+  // step; null when it is not settled either.
+  speakerId: string | null;
+  similarity: number;
+}
+
 export interface LabelStateShape {
   label: string;
   // This recording's name for the voice, by the server's transcript rule
@@ -38,6 +49,9 @@ export interface LabelStateShape {
   // recording's own Voice 3. Null for a named person or a voice saved from
   // this recording.
   candidateFromRecording?: string | null;
+  // Diarization can split one person into two voices: the voice here this
+  // one sounds like, or null (slice 9).
+  sameVoiceAs?: SameVoiceShape | null;
   // The speakers-list name of the unnamed auto-saved voice this one resolves
   // to, when this recording shows it by its own "Voice N" instead (#880):
   // "Voice 6" here may be saved as "Voice 1". Null otherwise.

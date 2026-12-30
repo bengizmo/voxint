@@ -291,9 +291,10 @@ from voxint.export.service import (
     render_run_rttm,
     render_run_transcript,
 )
-from voxint.speakers.matching import gates_from_settings
+from voxint.speakers.matching import eligible_label_vectors, gates_from_settings
 from voxint.speakers.roster import is_active as roster_is_active
 from voxint.speakers.roster import new_display_name
+from voxint.speakers.same_voice import same_voice_shapes
 from voxint.speakers.sample_problems import (
     naming_refusal_text,
     voice_sample_problems,
@@ -464,6 +465,7 @@ def _label_state_shape(
     suggestion_from: str | None = None,
     sample_problem: str | None = None,
     clear: ClearView | None = None,
+    same_voice: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """One label's island/JSON shape (camelCase, matching the frontend SpeakerRail).
 
@@ -476,6 +478,8 @@ def _label_state_shape(
     is why the voice has no voice sample to save as a new person, or None
     when it has one (#880, :func:`voice_sample_problems`). ``clear`` is
     whether "Clear my ruling" applies (#901, :func:`clear_views`).
+    ``same_voice`` is the voice in this recording it sounds like (slice 9,
+    :func:`same_voice_suggestions`).
     """
     return {
         "label": s.label,
@@ -507,6 +511,7 @@ def _label_state_shape(
         "savedAsName": names.saved_as(s),
         "sampleProblem": sample_problem,
         "clearRuling": clear_ruling_shape(clear),
+        "sameVoiceAs": same_voice,
     }
 
 
@@ -530,8 +535,11 @@ def _labels_response(
     names = run_voice_names(session, run.id, states=states)
     heard = heard_name_payloads(session, run, states, settings, lines, names)
     sources = unnamed_suggestion_sources(session, run, states)
-    problems = voice_sample_problems(session, run.id, gates_from_settings(settings))
+    gates = gates_from_settings(settings)
+    eligible = eligible_label_vectors(session, run.id, gates)
+    problems = voice_sample_problems(session, run.id, gates, eligible)
     clears = clear_views(session, run.id)
+    same = same_voice_shapes(session, states, names, eligible, gates)
     payload: dict[str, Any] = {
         "labels": [
             _label_state_shape(
@@ -539,6 +547,7 @@ def _labels_response(
                 sources.get(s.candidate_speaker_id) if s.candidate_speaker_id else None,
                 problems.get(s.label),
                 clears.get(s.label),
+                same.get(s.label),
             )
             for s in states
         ],

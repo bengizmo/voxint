@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, apiFetch } from "../lib/api-client";
-import { namesOtherVoice, ordinal, SpeakerRail, type LabelsResult } from "./SpeakerRail";
+import { namesOtherVoice, ordinal, sameVoiceText, SpeakerRail, type LabelsResult } from "./SpeakerRail";
 import type { SilentVoice } from "../lib/silent-voices";
 import type { HeardNameView } from "../lib/heard-name";
 import type { LabelStateShape } from "../lib/speaker-bands";
@@ -1587,5 +1587,84 @@ describe("clearing a settled voice's ruling (#901)", () => {
     const [first, second] = sentNonces();
     expect(first).toBeTruthy();
     expect(second).toBe(first);
+  });
+});
+
+describe("same voice? (slice 9)", () => {
+  const settled = {
+    ...labels[0], resolution: "auto_enroll", speakerId: "v1", speakerName: "Voice 1",
+  };
+  function renderWith(open: LabelStateShape) {
+    render(
+      <SpeakerRail
+        runId="run" reviewToken="token" writable lineOwners={new Set<string>()}
+        labelStates={[settled, open]} speakers={[]} onClaimLost={vi.fn()}
+        onLabelsChanged={vi.fn()} claimCsrf="csrf" onHearVoice={vi.fn()}
+        hearableLabels={new Set(["SPEAKER_00", "SPEAKER_01"])}
+      />,
+    );
+  }
+
+  it("gives the voice to the voice it sounds like in one click", async () => {
+    renderWith({
+      ...labels[1],
+      sameVoiceAs: { label: "SPEAKER_00", displayName: "Voice 1", speakerId: "v1", similarity: 0.67 },
+    });
+    expect(screen.getByText(/This sounds like Voice 1, another voice in this recording/)).toBeTruthy();
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse(data));
+    fireEvent.click(screen.getByRole("button", { name: /^Same voice as Voice 1/ }));
+    await waitFor(() => expect(apiFetch).toHaveBeenCalled());
+    const [url, init] = vi.mocked(apiFetch).mock.calls[0];
+    expect(url).toBe("/review/run/labels/SPEAKER_01/decision");
+    const sent = new URLSearchParams(String(init?.body));
+    expect(sent.get("action")).toBe("assign");
+    expect(sent.get("speaker_id")).toBe("v1");
+  });
+
+  it("points at the merge panel when neither voice is settled", () => {
+    renderWith({
+      ...labels[1],
+      sameVoiceAs: { label: "SPEAKER_00", displayName: "Voice 1", speakerId: null, similarity: 0.67 },
+    });
+    expect(screen.getByText(/name them together/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Same voice as/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Hear Voice 1" })).toBeTruthy();
+  });
+
+  it("offers no hear button when the partner can't be heard", () => {
+    render(
+      <SpeakerRail
+        runId="run" reviewToken="token" writable lineOwners={new Set<string>()}
+        labelStates={[settled, {
+          ...labels[1],
+          sameVoiceAs: { label: "SPEAKER_00", displayName: "Voice 1", speakerId: "v1", similarity: 0.67 },
+        }]} speakers={[]} onClaimLost={vi.fn()}
+        onLabelsChanged={vi.fn()} claimCsrf="csrf" onHearVoice={vi.fn()}
+        hearableLabels={new Set(["SPEAKER_01"])}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Hear Voice 1" })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Same voice as Voice 1/ })).toBeTruthy();
+  });
+
+  it("keeps one button when Confirm already offers the same person", () => {
+    renderWith({
+      ...labels[1], candidatePromptAllowed: true, band: "possible",
+      candidateSpeakerId: "v1", candidateSpeakerName: "Voice 1",
+      sameVoiceAs: { label: "SPEAKER_00", displayName: "Voice 1", speakerId: "v1", similarity: 0.67 },
+    });
+    expect(screen.getByText(/This sounds like Voice 1/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Same voice as/ })).toBeNull();
+  });
+
+  it("says where the panel is when the rail is folded", () => {
+    expect(sameVoiceText(
+      { label: "SPEAKER_00", displayName: "Voice 1", speakerId: null, similarity: 0.7 }, false,
+    )).toContain('choose "Show all voices", then choose both');
+  });
+
+  it("shows nothing without a suggestion", () => {
+    renderWith(labels[1]);
+    expect(screen.queryByText(/This sounds like/)).toBeNull();
   });
 });

@@ -34,6 +34,7 @@ same words, pinned by ``tests/contracts/test_sample_problem_copy.py``):
 import uuid
 from collections import defaultdict
 
+import numpy as np
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -93,13 +94,19 @@ def merge_refusal_text(codes: list[str]) -> str:
 
 
 def voice_sample_problems(
-    session: Session, run_id: uuid.UUID, gates: MatchingGates
+    session: Session,
+    run_id: uuid.UUID,
+    gates: MatchingGates,
+    eligible: dict[str, tuple[str, list[tuple[np.ndarray, float]]]] | None = None,
 ) -> dict[str, str]:
     """Each voice of the run that has no voice sample, with its code.
 
     A voice absent from the result has one: naming it as a new person can
-    store a sample. Same eligibility and centroid as the enrollment."""
-    eligible = eligible_label_vectors(session, run_id, gates)
+    store a sample. Same eligibility and centroid as the enrollment.
+    *eligible* is the run's :func:`eligible_label_vectors`, when the caller
+    already has it."""
+    if eligible is None:
+        eligible = eligible_label_vectors(session, run_id, gates)
     sampled = {
         label
         for label, (_space, entries) in eligible.items()
