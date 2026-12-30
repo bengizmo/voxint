@@ -26,7 +26,6 @@ Create Date: 2026-12-30 18:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision: str = "0077"
