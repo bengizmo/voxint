@@ -7,6 +7,18 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 ## [Unreleased]
 
 ### Added
+
+- **"Same voice?" suggestions inside a recording.** When diarization splits one
+  person into two voices, the card of the voice that still needs you says which
+  other voice in the recording it sounds like (TitaNet centroid cosine 0.60 or
+  more, the matching floor), with a button to hear it. If that voice is already
+  settled, **Same voice as Voice N** gives this one to the same person in one
+  click, with Undo; if not, the card points to the merge panel. Voices with too
+  little speech to match are never compared. The suggestion
+  is computed fresh on every load, so nothing is stored and no ruling, undo or
+  restart can leave a stale one. This also gives a voice left ambiguous against
+  a voice saved earlier in the same pass someone to offer: before, its card
+  showed no candidate. Labels payload: `sameVoiceAs` on each label.
 - **Speaker-matching evaluation harness** (maintainer tool, not shipped).
   `uv run python -m tools.speaker_eval` fetches the AMI test meetings and
   LibriSpeech test-clean by script (never committed), synthesises the

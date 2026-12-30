@@ -103,7 +103,8 @@ from voxint.media.clips import (
 from voxint.media.normalize import TARGET_SAMPLE_RATE
 from voxint.media.purge_data import TOMBSTONE_PREFIX
 from voxint.pipeline.enhancement_outcome import enhancement_summary
-from voxint.speakers.matching import gates_from_settings
+from voxint.speakers.matching import eligible_label_vectors, gates_from_settings
+from voxint.speakers.same_voice import same_voice_shapes
 from voxint.speakers.sample_problems import voice_sample_problems
 from voxint.speakers.voice_sample import (
     VOICE_SAMPLE_MAX_SECONDS,
@@ -288,10 +289,11 @@ def media_detail_page(
             names = run_voice_names(session, run_id, states=states)
             heard = heard_name_payloads(session, selected_run_obj, states, settings, lines, names)
             suggestion_sources = unnamed_suggestion_sources(session, selected_run_obj, states)
-            sample_problems = voice_sample_problems(
-                session, run_id, gates_from_settings(settings)
-            )
+            gates = gates_from_settings(settings)
+            eligible = eligible_label_vectors(session, run_id, gates)
+            sample_problems = voice_sample_problems(session, run_id, gates, eligible)
             clears = clear_views(session, run_id)
+            same_voice = same_voice_shapes(session, states, names, eligible, gates)
             island_props["labelStates"] = [
                 {
                     "label": s.label,
@@ -335,6 +337,8 @@ def media_detail_page(
                     # Whether "Clear my ruling" applies, and why it would be
                     # refused (#901).
                     "clearRuling": clear_ruling_shape(clears.get(s.label)),
+                    # The voice here it sounds like (slice 9), or None.
+                    "sameVoiceAs": same_voice.get(s.label),
                 }
                 for s in states
             ]

@@ -506,8 +506,21 @@ match, so it will not override your earlier decisions.
 ### One person split across two labels ("same speaker")
 
 Diarization sometimes splits **one** person into two voices: you'll see, say,
-**Voice 1** and **Voice 4** that are clearly the same person. Fix it right here
-with the **Are two of these voices the same person?** panel in the rail. It lists each voice
+**Voice 1** and **Voice 4** that are clearly the same person.
+
+Voxint looks for this itself. When a voice that still needs you sounds very
+like another voice in the same recording, its card says "This sounds like
+Voice 1, another voice in this recording", with **Hear Voice 1** to check.
+If Voice 1 is already settled (a name, or a voice Voxint saved), **Same voice
+as Voice 1** gives this voice to the same person in one click, and the toast
+offers **Undo**. If neither voice is settled yet, the card points you to the
+panel below so you can name them together, and so does a settled voice whose
+person you have since archived. Voices with too little speech to match (by default, under
+two clean turns or six seconds) are never compared. Voxint never merges voices
+on its own: it only suggests.
+
+To merge voices yourself, use the **Are two of these voices the same person?**
+panel in the rail. It lists each voice
 by the name the transcript shows, with its voice number when it has a name, for
 example "Priya (Voice 1, 4 lines)":
 
