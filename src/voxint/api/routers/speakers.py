@@ -36,6 +36,7 @@ from voxint.adjudication.naming import (
     undo_naming,
 )
 from voxint.adjudication.undo import UndoError
+from voxint.adjudication.voice_names import humanize_label
 from voxint.api.csrf import (
     CSRF_PROFILE_DECISION,
     CSRF_RESEARCH_CANCEL,
@@ -83,6 +84,7 @@ from voxint.db.models import (
     ResearchJob,
     ResearchJobStatus,
     Speaker,
+    SpeakerEmbedding,
     SpeakerNameEvent,
     UserRole,
 )
@@ -107,7 +109,7 @@ from voxint.enrichment.review import (
 from voxint.enrichment.triage import TriageScore, parse_authority_domains
 from voxint.speakers.aggregate import aggregate_for_speaker, enrollment_count
 from voxint.speakers.deletion import delete_speaker, speaker_deletion
-from voxint.speakers.matching import gates_from_settings
+from voxint.speakers.matching import counting_roster_samples, gates_from_settings
 from voxint.speakers.profile import (
     ProfileFieldError,
     clear_profile_field,
@@ -788,16 +790,86 @@ def speaker_embedding_delete(
     operator: OperatorDep,
     session: SessionDep,
     csrf_token: Annotated[str | None, Form()] = None,
+    return_: Annotated[str | None, Query(alias="return")] = None,
 ) -> Response:
     _require_csrf(request, CSRF_ROSTER_EMBEDDING_DELETE, csrf_token)
+    if return_ == "profile" and not _speakers_flag_on(request):
+        raise HTTPException(
+            status_code=409, detail="The speakers pages changed. Reload and try again."
+        )
+    # From a speaker's page (slice 10): back to that page, with a note.
+    return_profile = return_ == "profile"
+    if return_profile:
+        refused = _sample_remove_refusal(request, session, speaker_id, embedding_id)
+        if refused is not None:
+            return refused
     try:
         delete_embedding(session, speaker_id, embedding_id)
     except RosterNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except RosterError as exc:
         session.rollback()
+        if return_profile:
+            return _sample_refused(request, session, _speaker_or_404(session, speaker_id), str(exc))
         return _roster_response(request, session, error=str(exc))
+    if return_profile:
+        return RedirectResponse(
+            f"/speakers/{speaker_id}?sample_removed={embedding_id}#samples", status_code=303
+        )
     return _roster_response(request, session)
+
+
+def _sample_remove_refusal(
+    request: Request, session: Session, speaker_id: uuid.UUID, embedding_id: uuid.UUID
+) -> Response | None:
+    """Why a Remove posted from a speaker's page must not run, shown on the
+    page the operator should be on, or None to go ahead. Checked under the
+    speaker's row lock, the one delete_embedding takes again, so a tab left
+    open across an archive or a merge can't delete what it no longer shows."""
+    session.execute(select(Speaker.id).where(Speaker.id == speaker_id).with_for_update())
+    speaker = _speaker_or_404(session, speaker_id)
+    session.refresh(speaker)
+    if speaker.merged_into_id is not None:
+        survivor = session.get(Speaker, canonicalize(speaker.id, merge_map(session)))
+        if survivor is not None:
+            return _sample_refused(
+                request,
+                session,
+                survivor,
+                f"{speaker.display_name} was merged into {survivor.display_name}, so their "
+                "voice samples are listed here now. Nothing was removed.",
+            )
+        raise HTTPException(status_code=404, detail="no such speaker")
+    if speaker.deleted_at is not None:
+        return _sample_refused(
+            request,
+            session,
+            speaker,
+            f"{speaker.display_name} is archived, so their voice samples can't be changed. "
+            "Nothing was removed.",
+        )
+    sample = session.get(SpeakerEmbedding, embedding_id)
+    if sample is None:
+        return _sample_refused(request, session, speaker, "That voice sample was already removed.")
+    if sample.speaker_id != speaker.id:
+        return _sample_refused(
+            request,
+            session,
+            speaker,
+            f"That voice sample is not {speaker.display_name}'s. Nothing was removed.",
+        )
+    return None
+
+
+def _sample_refused(
+    request: Request, session: Session, speaker: Speaker, message: str
+) -> Response:
+    """A refused sample removal from a speaker's page: the page with the
+    reason and HTTP 409."""
+    session.rollback()
+    context = _profile_context(request, session, speaker)
+    context["sample_error"] = message
+    return templates.TemplateResponse(request, "speakers/profile.html", context, status_code=409)
 
 
 # ---- Web-research jobs + profile-draft review (issue #40) -----------------
@@ -1071,6 +1143,10 @@ def _profile_context(
         "deletion": speaker_deletion(session, speaker),
         "csrf_rename": mint_csrf_token(request.app.state.csrf_secret, CSRF_ROSTER_RENAME),
         "rename_nonce": str(uuid.uuid4()),
+        "voice_samples": _voice_samples(session, settings, speaker),
+        "csrf_embedding_delete": mint_csrf_token(
+            request.app.state.csrf_secret, CSRF_ROSTER_EMBEDDING_DELETE
+        ),
         "csrf_merge": mint_csrf_token(request.app.state.csrf_secret, CSRF_ROSTER_MERGE),
         "merge_targets": merge_targets,
         "merge_expected_source": _merge_expect(speaker, merge_source_unnamed),
@@ -1140,6 +1216,145 @@ def _merge_into(request: Request) -> uuid.UUID | None:
         return None
 
 
+@dataclass(frozen=True)
+class VoiceSample:
+    """One stored voice sample on a speaker's page (slice 10)."""
+
+    embedding_id: uuid.UUID
+    created_at: datetime
+    # The source recording's run, only while that recording is shown: one in
+    # the trash or deleted is never named or linked (#903).
+    run: PipelineRun | None
+    # Where it came from when that is not shown: "trash", "deleted", or None
+    # (shown, or saved outside any recording).
+    hidden: str | None
+    # The voice it was taken from in that recording ("S1"), so two samples
+    # from one recording can be told apart.
+    label: str | None
+    # Whether it counts toward matching now (exemplar_validity), and if not,
+    # why, in a sentence. None for a speaker that is not active.
+    counts: bool | None
+    why_not: str | None
+    # The only sample of its kind left that counts: removing it means Voxint
+    # stops recognising this person in new recordings.
+    last_counting: bool
+
+
+def _voice_samples(session: Session, settings: Settings, speaker: Speaker) -> list[VoiceSample]:
+    """The speaker's stored voice samples, newest first, each with whether it
+    counts toward matching now and, when it does not, why."""
+    rows = list(
+        session.execute(
+            select(SpeakerEmbedding)
+            .where(SpeakerEmbedding.speaker_id == speaker.id)
+            .order_by(SpeakerEmbedding.created_at.desc(), SpeakerEmbedding.id)
+        ).scalars()
+    )
+    if not rows:
+        return []
+    run_ids = {row.source_pipeline_run_id for row in rows if row.source_pipeline_run_id}
+    runs = (
+        {
+            run.id: run
+            for run in session.execute(
+                select(PipelineRun)
+                .where(PipelineRun.id.in_(run_ids))
+                .options(
+                    selectinload(PipelineRun.media_item).selectinload(MediaItem.source_metadata)
+                )
+            ).scalars()
+        }
+        if run_ids
+        else {}
+    )
+    active = speaker.merged_into_id is None and speaker.deleted_at is None
+    counting: set[uuid.UUID] = set()
+    if active:
+        gates = gates_from_settings(settings)
+        for space in {row.embedding_space for row in rows}:
+            counting.update(
+                sample.embedding_id
+                for sample in counting_roster_samples(
+                    session, space, gates=gates, speaker_ids=[speaker.id]
+                )
+            )
+    # "The last sample that counts" only when it is the last in every space,
+    # so two models' samples never both claim to be the last.
+    counting_total = sum(1 for row in rows if row.id in counting)
+    # A newer sample of the same voice in the same recording is the one that
+    # counts (exemplar_validity keeps the newest per recording and voice).
+    counted_voices = {
+        (row.embedding_space, row.source_pipeline_run_id, row.source_diarization_label)
+        for row in rows
+        if row.id in counting and row.source_pipeline_run_id is not None
+    }
+
+    def why_not(row: SpeakerEmbedding, run: PipelineRun | None) -> str | None:
+        if not active or row.id in counting:
+            return None
+        media = run.media_item if run is not None else None
+        if row.source_pipeline_run_id is not None and (
+            media is None or media.trashed_at is not None or media.purged_at is not None
+        ):
+            return "Not used: its recording is in the trash or was deleted."
+        voice = (row.embedding_space, row.source_pipeline_run_id, row.source_diarization_label)
+        if voice in counted_voices:
+            return "Not used: a newer sample of the same voice in that recording counts instead."
+        return (
+            f"Not used: in that recording, this voice is no longer {speaker.display_name}, "
+            "or its match is still waiting for you to confirm it."
+        )
+
+    def hidden(row: SpeakerEmbedding, run: PipelineRun | None) -> str | None:
+        if row.source_pipeline_run_id is None:
+            return None
+        media = run.media_item if run is not None else None
+        if media is None or media.purged_at is not None:
+            return "deleted"
+        return "trash" if media.trashed_at is not None else None
+
+    samples: list[VoiceSample] = []
+    for row in rows:
+        run = runs.get(row.source_pipeline_run_id) if row.source_pipeline_run_id else None
+        where = hidden(row, run)
+        counts = (row.id in counting) if active else None
+        samples.append(
+            VoiceSample(
+                embedding_id=row.id,
+                created_at=row.created_at,
+                run=run if where is None else None,
+                hidden=where,
+                label=(
+                    humanize_label(row.source_diarization_label)
+                    if row.source_diarization_label
+                    else None
+                ),
+                counts=counts,
+                why_not=why_not(row, run),
+                last_counting=bool(counts) and counting_total == 1,
+            )
+        )
+    return samples
+
+
+def _sample_notice(request: Request, session: Session, speaker: Speaker) -> str | None:
+    """The note after a sample was removed from this page
+    (``?sample_removed=<sample id>``): only while that sample is gone."""
+    raw = request.query_params.get("sample_removed")
+    if not raw:
+        return None
+    try:
+        removed = uuid.UUID(raw)
+    except ValueError:
+        return None
+    if session.get(SpeakerEmbedding, removed) is not None:
+        return None
+    return (
+        f"Removed the voice sample. Voxint is working out {speaker.display_name}'s "
+        "voice matches in your recordings again from the samples left."
+    )
+
+
 def _merge_notice(request: Request, session: Session, speaker: Speaker) -> str | None:
     """The note after a profile merge (``?merged_from=``): only when that
     speaker really was merged into this one."""
@@ -1173,6 +1388,7 @@ def speaker_profile_page(
     context = _profile_context(request, session, speaker)
     context["name_notice"] = _name_notice(request, session, speaker)
     context["merge_notice"] = _merge_notice(request, session, speaker)
+    context["sample_notice"] = _sample_notice(request, session, speaker)
     return templates.TemplateResponse(request, "speakers/profile.html", context)
 
 
