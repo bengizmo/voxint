@@ -182,11 +182,15 @@ copies.
 
 ### Remove a bad voice sample
 
-Open a speaker's detail page to see the individual voice samples Voxint holds
-for them, each with the date and the recording it came from. If one sample
-was captured from the wrong voice, click **Remove** next to it and confirm. That
-sample and any machine proposals that came from it are removed. The decision
-history on past recordings stays intact.
+Open a speaker's page and find **Voice samples**. It lists each sample Voxint
+holds for them, with the recording it came from, the date it was saved, and
+whether it is used for matching now. A sample that isn't used says why, for
+example because its recording is in the trash. If one sample was captured from
+the wrong voice, click **Remove** next to it and confirm. Voxint stops using
+it. The voice matches Voxint found for that person in your recordings are
+cleared and worked out again from the samples left. A voice already linked to
+them in a recording stays linked; to change it, open that recording and choose
+someone else for the voice. Your own choices stay as they are.
 
 You often don't need to: when you reassign a line's voice to someone else, or
 mark it as not a person, the sample taken from that voice stops counting toward
@@ -196,9 +200,10 @@ works the other way too: when you assign a voice to someone you already have,
 or confirm a suggested name, that recording's sample joins their voiceprint, so
 Voxint recognises the voice next time.
 
-One caution the page will show you: if you remove a speaker's **last** voice
-sample, Voxint has nothing left to match them by, so it can no longer suggest
-that speaker on future recordings until you enroll a new sample.
+One caution the confirm will show you: if you remove the **last** sample that
+is used for matching, Voxint has nothing left to match that person by, so it
+can't suggest them on new recordings until you choose them for a voice in a
+recording again.
 
 ## How a voice joins the roster
 
