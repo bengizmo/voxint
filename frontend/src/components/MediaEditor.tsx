@@ -201,6 +201,9 @@ export function MediaEditor({
   const [tagCsrf, setTagCsrf] = useState(initialTagCsrf);
   const [clipCsrf, setClipCsrf] = useState(initialClipCsrf);
   const [claimLost, setClaimLost] = useState(false);
+  // The heartbeat got 404: the recording (or this run) no longer exists, so
+  // nothing more can be saved and re-claiming cannot work.
+  const [recordingGone, setRecordingGone] = useState(false);
   const [speakers, setSpeakers] = useState(initialSpeakers);
   const [error, setError] = useState<string | null>(null);
   const { snapshot: marksSnapshot, refresh: refreshMarks, requestFocus: requestMarksFocus,
@@ -333,7 +336,14 @@ export function MediaEditor({
           body: body.toString(),
         });
       } catch (err) {
+        // 409: the claim is gone (taken over, expired, or ended when the
+        // recording went to the trash). 404: the run or its recording no
+        // longer exists, so re-claiming cannot work either. Either way this
+        // tab can no longer write; other errors are transient.
         if (err instanceof ApiError && err.status === 409) {
+          setClaimLost(true);
+        } else if (err instanceof ApiError && err.status === 404) {
+          setRecordingGone(true);
           setClaimLost(true);
         }
       }
@@ -2276,6 +2286,13 @@ export function MediaEditor({
       >
         {claimLost && (
           <div role="alert" className="notice text-sm">
+            {recordingGone ? (
+              <p>
+                This recording was permanently deleted, so nothing more can be
+                saved here.
+                {lostClaimEdit ? " Your unsaved edit is below if you want to copy it." : ""}
+              </p>
+            ) : (
             <p>
               Your claim expired or was taken over. Everything you already saved
               is safe.{" "}
@@ -2296,6 +2313,7 @@ export function MediaEditor({
               </button>
               .
             </p>
+            )}
             {lostClaimEdit && (
               // Read-only, not disabled, so the text can still be selected
               // and copied (issue #734).
