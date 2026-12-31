@@ -1,6 +1,6 @@
 # Automated speaker matching: voiceprint integrity, diarization defaults, word-level attribution
 
-Status: in-progress
+Status: done
 
 ## Goal
 
@@ -312,3 +312,38 @@ Plan consult (High): codex `gpt-6.2-sol` and glm `z-ai/glm-5.3`, 2 of 2 voices.
 - **Word storage.** Both prefer a derived table to JSONB; codex says keep the projection until profiling shows a need. Adopted: projection now, a table only if needed.
 - **Split on the `undo.py` deletion.** GLM says drop it, since read-time validity is reversible. Codex says keep the deletion on revoke. Held in slice 1, and decided in slice 2 once provenance no longer depends on samples.
 - **A matched Descript comparison is needed before claiming parity** (codex). Noted; this plan claims only measured improvements.
+
+## Completion notes
+
+2026-12-31. Verified against main after #931.
+
+- **Slices**: 0 to 10 merged (#915 to #918, #923 to #930). Slice 10 also
+  added voice samples with Remove on a speaker's page (#930).
+- **Scenarios**: 22 of 23 have passing tests. One rests on measured
+  evidence: the clustering defaults, now recorded in `docs/speaker-eval.md`.
+  The first close-out found one gap, a segment-scope confirm writing no
+  sample, and #931 added its test.
+- **Weaker coverage, accepted**:
+  - The restart warning's "and its sample" clause has no test.
+  - The line-by-total-time rule is tested at the function level, not
+    through the diarize stage's write.
+  - The merge-chain depth check is an integration test, not a contract test.
+  - The roster lock (slice 3) was deferred with its reason, so its planned
+    interleaving tests became the existing pass-lock tests.
+- **Changed from the plan, by maintainer decision**:
+  - Merge lives on a speaker's page, and the speakers list links to it.
+  - "Name the voices" is a rail group plus a phone banner, not a block above
+    the transcript.
+  - Overlapped words are computed but not shown.
+- **Drift, kept**:
+  - Migration 0077 and a 60 s propagation task (#925).
+  - A saved voice is no longer offered as its own match (#927).
+  - A preset merge target for an unnamed sound-alike (#928).
+  - Four word-doubt reasons (#926).
+  - `PYANNOTE_SEGMENTATION_STEP` is no longer read (#923).
+  - Voice samples on a speaker's page (#930).
+- **Found by the release browser lane, fixed in #933**: a recording opened
+  in the editor could not be emptied from the trash for up to 30 minutes.
+- **Spec files**: none (no living spec declared).
+- **Follow-ups**: segment and word-range purity (open question), exemplar
+  growth, and the deferred list above.
