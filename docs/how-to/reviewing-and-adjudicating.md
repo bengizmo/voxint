@@ -145,13 +145,25 @@ The rail puts voices into these groups:
 - **Needs you** is open. These voices need your decision. A voice that speaks
   a line is always here, even when it has too little speech for Voxint to
   compare, because its line downloads as "Voice N" until you name it.
+- **Name the voices** is open, and only shows when Voxint saved a voice by
+  itself and that voice has no name yet. That happens on your first
+  recordings, before you have named anyone. Each card has **Hear this voice**
+  and a name box: type a name, or pick someone already on your list. Naming
+  is optional, and these voices don't keep the recording in review. Until you
+  name one, its lines and downloads say "Voice 3" or similar. After you name a
+  voice, the next one's name box is ready. On a phone, where the rail sits
+  below the transcript, a line under the editor controls says how many saved
+  voices can be named, and **Name the voices** goes to the first one. Two
+  voices that Voxint matched to the same saved voice share one card, since
+  one name names both.
 - **Too little speech to identify** is closed at first. It holds only voices
   that have no line of their own and too little speech to compare. You can
   still name them or rule on them here, but you don't have to. These voices
   don't keep a recording in review: Home, Media, Runs and the trash count the
   recording as reviewed once every other voice is settled.
 - **Matched automatically** is closed while work remains. These voices are
-  settled by a strong voice match or an automatic save.
+  settled by a strong voice match or an automatic save, and already have a
+  name.
 - **Voices you settled** is also closed while work remains. It holds decisions
   you made during review.
 

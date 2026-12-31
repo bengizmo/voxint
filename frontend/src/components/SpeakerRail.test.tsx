@@ -1668,3 +1668,145 @@ describe("same voice? (slice 9)", () => {
     expect(screen.queryByText(/This sounds like/)).toBeNull();
   });
 });
+
+describe("Name the voices (slice 10)", () => {
+  // Two voices Voxint saved by itself as "Voice 3"/"Voice 4", plus one matched
+  // to Alice: nothing needs a ruling, but two still read "Voice N".
+  const saved = (label: string, id: string, name: string): LabelStateShape => ({
+    ...labels[0], label, displayName: name, resolution: "auto_enroll",
+    speakerId: id, speakerName: name,
+  });
+  const states: LabelStateShape[] = [
+    saved("SPEAKER_00", "v3", "Voice 3"),
+    saved("SPEAKER_01", "v4", "Voice 4"),
+    { ...labels[0], label: "SPEAKER_02", displayName: "Alice", resolution: "grounded_cosine",
+      speakerId: "alice", speakerName: "Alice" },
+  ];
+  const speakers = [
+    { id: "alice", displayName: "Alice" },
+    { id: "v3", displayName: "Voice 3", placeholder: true },
+    { id: "v4", displayName: "Voice 4", placeholder: true },
+  ];
+  function setupToName(over: Partial<ComponentProps<typeof SpeakerRail>> = {}) {
+    const onHearVoice = vi.fn();
+    const props: ComponentProps<typeof SpeakerRail> = {
+      runId: "run", reviewToken: "token", writable: true, labelStates: states,
+      lineOwners: new Set(["SPEAKER_00", "SPEAKER_01", "SPEAKER_02"]),
+      hearableLabels: new Set(["SPEAKER_00", "SPEAKER_01"]),
+      speakers, onClaimLost: vi.fn(), onLabelsChanged: vi.fn(), claimCsrf: "csrf",
+      onHearVoice,
+      ...over,
+    };
+    return { ...render(<SpeakerRail {...props} />), props, onHearVoice };
+  }
+  const group = () => screen.getByRole("region", { name: /Name the voices/ });
+
+  it("lists unnamed saved voices apart from the matched ones, open, and says so", () => {
+    setupToName();
+    expect(document.querySelector(".rail-summary")?.textContent).toBe(
+      "Every voice has a ruling. 2 saved voices can be named.",
+    );
+    expect(group().textContent).toContain("Name the voices (2)");
+    expect(group().textContent).toContain("This is optional.");
+    const inGroup = within(group());
+    expect(inGroup.getByRole("button", { name: "Name this voice (Voice 1)" })).toBeTruthy();
+    expect(inGroup.getByRole("button", { name: "Name this voice (Voice 2)" })).toBeTruthy();
+    // Alice stays under Matched automatically, alone.
+    expect(screen.getByText(/Matched automatically/).textContent).toContain("(1)");
+    expect(inGroup.queryByText("Alice")).toBeNull();
+    expect(inGroup.getByText("Saved as Voice 3")).toBeTruthy();
+  });
+
+  it("says a voice matched to an unnamed saved voice was matched, not saved", () => {
+    setupToName({
+      labelStates: [
+        { ...states[0], resolution: "grounded_cosine" },
+        states[2],
+      ],
+    });
+    expect(within(group()).getByText("Matched to Voice 3")).toBeTruthy();
+    expect(within(group()).getByText("voice match")).toBeTruthy();
+  });
+
+  it("shows one card for two voices on the same saved voice, and neither under Matched", () => {
+    setupToName({
+      labelStates: [states[0], { ...states[1], speakerId: "v3", speakerName: "Voice 3" }, states[2]],
+    });
+    expect(group().textContent).toContain("Name the voices (1)");
+    expect(screen.getByText(/Matched automatically/).textContent).toContain("(1)");
+  });
+
+  it("plays the voice from its card", () => {
+    const { onHearVoice } = setupToName();
+    fireEvent.click(within(group()).getAllByRole("button", { name: "Hear this voice" })[0]);
+    expect(onHearVoice).toHaveBeenCalledWith("SPEAKER_00");
+  });
+
+  it("names a voice through the shared rename, with its confirm", async () => {
+    const rename = {
+      runId: "run", label: "SPEAKER_00", name: "Priya", action: "rename", speakerId: "v3",
+      oldName: "Voice 3", placeholder: true, needsConfirmation: true, otherRecordings: [],
+      assetRecordings: 0, fingerprint: "fp-r", undoSeconds: 300,
+    };
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse(rename))
+      .mockResolvedValueOnce(jsonResponse(data));
+    const { props } = setupToName();
+    fireEvent.click(within(group()).getByRole("button", { name: "Name this voice (Voice 1)" }));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Priya" } });
+    fireEvent.click(screen.getByRole("option", { name: 'Create "Priya"' }));
+    await screen.findByRole("dialog");
+    expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe(
+      "/review/run/labels/SPEAKER_00/name-plan?token=token&display_name=Priya",
+    );
+    expect(props.onLabelsChanged).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Name it Priya/ }));
+    await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalledOnce());
+    const body = new URLSearchParams(String(vi.mocked(apiFetch).mock.calls[1][1]?.body));
+    expect(body.get("expected")).toBe("fp-r");
+  });
+
+  it("moves focus to the next voice to name once one is named", async () => {
+    const named: LabelStateShape[] = [
+      { ...states[0], displayName: "Priya", speakerName: "Priya" },
+      states[1],
+      states[2],
+    ];
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse({ ...enrollPlan, label: "SPEAKER_00", name: "Priya" }))
+      .mockResolvedValueOnce(jsonResponse({
+        ...data, labels: named,
+        speakers: [speakers[0], { id: "v3", displayName: "Priya", placeholder: false }, speakers[2]],
+      }));
+    const { rerender, props } = setupToName();
+    fireEvent.click(within(group()).getByRole("button", { name: "Name this voice (Voice 1)" }));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Priya" } });
+    fireEvent.click(screen.getByRole("option", { name: 'Create "Priya"' }));
+    await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalledOnce());
+    // The editor passes the fresh speakers back down, as MediaEditor does.
+    rerender(
+      <SpeakerRail
+        {...props}
+        speakers={[speakers[0], { id: "v3", displayName: "Priya" }, speakers[2]]}
+      />,
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(group()).getByRole("button", { name: "Name this voice (Voice 2)" }),
+      ),
+    );
+    expect(group().textContent).toContain("Name the voices (1)");
+  });
+
+  it("shows no group to a reader who can't write", () => {
+    setupToName({ writable: false, reviewToken: null });
+    expect(screen.queryByRole("region", { name: /Name the voices/ })).toBeNull();
+    expect(screen.getByText(/Matched automatically/).textContent).toContain("(3)");
+  });
+
+  it("leaves a voice no line shows under Matched automatically", () => {
+    setupToName({ lineOwners: new Set(["SPEAKER_01", "SPEAKER_02"]) });
+    expect(group().textContent).toContain("Name the voices (1)");
+    expect(within(group()).queryByRole("button", { name: "Name this voice (Voice 1)" })).toBeNull();
+  });
+});

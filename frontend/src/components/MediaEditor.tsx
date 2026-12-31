@@ -6,7 +6,7 @@ import {
   type AnnotationShape,
   type AnnotationTagShape,
 } from "../lib/annotations";
-import { isStackedEditor } from "../lib/stacked-layout";
+import { isStackedEditor, useStackedEditor } from "../lib/stacked-layout";
 import { parseJumpParam, resolveJumpIndex } from "../lib/jump";
 import { createVoiceSamplePlayer, type VoiceSamplePlayer } from "../lib/voice-sample";
 import { ApiError, apiFetch } from "../lib/api-client";
@@ -37,6 +37,8 @@ import {
   allLinesChecked,
   lineOwners,
   needsYouText,
+  noNameYetText,
+  voicesToName,
   partition,
   shownName,
   unfinishedVoices,
@@ -534,7 +536,7 @@ export function MediaEditor({
   // banner, the rail and the all-lines-checked message read this partition.
   // A voice a line shows is never filed under "Too little speech".
   const owners = useMemo(() => lineOwners(segments, labelStates), [segments, labelStates]);
-  const { needsYou, unfinished, ownedLineIndexes } = useMemo(() => {
+  const { needsYou, unfinished, ownedLineIndexes, matched } = useMemo(() => {
     const rail = partition(labelStates, owners);
     const { needsYou } = rail;
     const needsYouLabels = new Set(needsYou.map((state) => state.label));
@@ -548,7 +550,12 @@ export function MediaEditor({
         }
       }
     });
-    return { needsYou, unfinished: unfinishedVoices(rail, owners), ownedLineIndexes };
+    return {
+      needsYou,
+      unfinished: unfinishedVoices(rail, owners),
+      ownedLineIndexes,
+      matched: rail,
+    };
   }, [labelStates, owners, segments]);
   const unresolvedCount = needsYou.length;
   // Lines, not pieces: a split line counts once, as "N of M lines verified" does.
@@ -2246,6 +2253,14 @@ export function MediaEditor({
     () => new Set(speakers.filter((speaker) => speaker.placeholder).map((speaker) => speaker.id)),
     [speakers],
   );
+  // Voices matched or saved by themselves that still read "Voice N" (slice 10).
+  // On a phone the rail sits below the transcript once nothing needs you, so a
+  // line under the controls says they can be named and goes to the first one.
+  const stackedLayout = useStackedEditor();
+  const toName = useMemo(
+    () => voicesToName(matched, owners, placeholderIds),
+    [matched, owners, placeholderIds],
+  );
   // The finish line's jump: a voice a line still shows, and only where the
   // operator can act on its card.
   const jumpVoice = writable ? (unfinished[0] ?? null) : null;
@@ -2525,6 +2540,41 @@ export function MediaEditor({
               }}
             >
               Start reviewing
+            </button>
+          </div>
+        )}
+
+        {writable && stackedLayout && unresolvedCount === 0 && toName.length > 0 && (
+          <div
+            className="me-unresolved-banner"
+            role="region"
+            aria-label="Voices with no name"
+            style={{
+              padding: "0.5rem 0.75rem",
+              background: "var(--surface-2)",
+              color: "var(--ink-muted)",
+              fontSize: "0.875rem",
+            }}
+          >
+            <span>
+              {noNameYetText(toName.length)}. A name shows on {toName.length === 1 ? "its" : "their"}{" "}
+              lines and downloads, here and in later recordings.
+            </span>{" · "}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => showVoiceCard(toName[0].label)}
+              style={{
+                padding: 0,
+                border: 0,
+                background: "none",
+                color: "var(--accent)",
+                font: "inherit",
+                textDecoration: "underline",
+                cursor: "pointer",
+              }}
+            >
+              Name the voices
             </button>
           </div>
         )}

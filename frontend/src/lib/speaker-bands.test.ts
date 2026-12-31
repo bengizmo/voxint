@@ -10,12 +10,14 @@ import {
   isHumanRuling,
   lineOwners,
   needsYouText,
+  noNameYetText,
   partition,
   shownName,
   unfinishedVoices,
   suggestionName,
   summary,
   TOO_SHORT_REASONS,
+  voicesToName,
   whyExplanation,
   type LabelStateShape,
   type RailPartition,
@@ -795,5 +797,59 @@ describe("an auto-saved voice shown by this recording's own number (#880)", () =
     expect(
       headline(make({ resolution: "human_assign", speakerId: "spk-auto", speakerName: "Blair" })).title,
     ).toBe("Blair");
+  });
+});
+
+describe("voicesToName (slice 10)", () => {
+  const auto = make({ label: "S0", resolution: "auto_enroll", speakerId: "v3", speakerName: "Voice 3" });
+  const cosineToPlaceholder = make({
+    label: "S1", resolution: "grounded_cosine", speakerId: "v4", speakerName: "Voice 4",
+  });
+  const named = make({ label: "S2", resolution: "grounded_cosine", speakerId: "alice", speakerName: "Alice" });
+  const ruled = make({ label: "S3", resolution: "human_assign", speakerId: "v5", speakerName: "Voice 5" });
+  const placeholders = new Set(["v3", "v4", "v5"]);
+  const owners = new Set(["S0", "S1", "S2", "S3"]);
+
+  it("lists matched voices whose speaker is an unnamed saved voice and that a line shows", () => {
+    const rail = partition([auto, cosineToPlaceholder, named, ruled], owners);
+    expect(voicesToName(rail, owners, placeholders).map((s) => s.label)).toEqual(["S0", "S1"]);
+  });
+
+  it("leaves out a voice no line shows, a named speaker, and the operator's own rulings", () => {
+    const rail = partition([auto, named, ruled], new Set(["S2", "S3"]));
+    expect(voicesToName(rail, new Set(["S2", "S3"]), placeholders)).toEqual([]);
+  });
+
+  it("drops a voice once its speaker is named", () => {
+    const rail = partition([auto], owners);
+    expect(voicesToName(rail, owners, new Set())).toEqual([]);
+  });
+
+  it("lists two voices on the same saved voice once, since one name names both", () => {
+    const twin = make({ label: "S9", resolution: "grounded_cosine", speakerId: "v3", speakerName: "Voice 3" });
+    const both = new Set([...owners, "S9"]);
+    const rail = partition([auto, twin], both);
+    expect(voicesToName(rail, both, placeholders).map((s) => s.label)).toEqual(["S0"]);
+  });
+
+  it("counts in words", () => {
+    expect(noNameYetText(1)).toBe("1 saved voice can be named");
+    expect(noNameYetText(3)).toBe("3 saved voices can be named");
+  });
+});
+
+describe("summary with voices to name", () => {
+  it("says how many still have no name, apart from the matched ones", () => {
+    const rail = emptyPartition({ matchedAutomatically: [make(), make(), make()] });
+    expect(summary(rail, { kind: "ok" }, 2)).toBe("Every voice has a ruling. 2 saved voices can be named.");
+    const busy = emptyPartition({ needsYou: [make()], matchedAutomatically: [make(), make(), make()] });
+    expect(summary(busy, { kind: "ok" }, 1)).toBe(
+      "1 voice needs you. 2 matched automatically. 1 saved voice can be named.",
+    );
+  });
+
+  it("leaves out a matched count of zero when every matched voice is unnamed", () => {
+    const rail = emptyPartition({ needsYou: [make()], matchedAutomatically: [make()] });
+    expect(summary(rail, { kind: "ok" }, 1)).toBe("1 voice needs you. 1 saved voice can be named.");
   });
 });
