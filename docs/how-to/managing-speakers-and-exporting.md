@@ -119,13 +119,23 @@ Sometimes the same person gets enrolled twice under two different names, for
 example "Maria" on one recording and "Maria Chen" on another. Merging joins
 them back into one speaker.
 
-On the duplicate speaker's row, pick the speaker to merge it **into** from the
-drop-down, then click **Merge** and confirm. The duplicate's
-voice samples and its machine proposals move over to the speaker you kept. Merge
-**cannot be undone**, so check that the two are truly the same person first.
+Open the duplicate's page from the speakers list and click **Merge**. Under
+**Merge into**, choose the speaker to keep, then click **Merge** and confirm.
+The duplicate's recordings and voice samples move to the speaker you kept, and
+the duplicate leaves your speakers list. The speaker you kept keeps their name,
+and where both had the same profile detail, such as a bio, theirs wins. Voices
+Voxint saved by itself that nobody has named yet are listed apart, under
+**Saved automatically, no name yet**, so merge one of those into the named
+person, not the other way round; the confirm warns you if you pick one for a
+named person. You land on the kept speaker's page with a note saying what
+moved. Merge **cannot be undone**, so listen to both first.
 
-Merging does not rewrite the decisions on any past recording. It only changes
-which single speaker those voice samples now belong to going forward.
+When two voices sound alike and only one has a name, the **sound alike** list
+at the top of the Speakers page shows a **merge…** link beside the pair. It
+opens the unnamed voice's page with the named person already chosen.
+
+Merging does not rewrite the decisions on any past recording. Those
+recordings now show the speaker you kept wherever they showed the duplicate.
 
 ### Archive a mistake (kept as history, not destroyed)
 

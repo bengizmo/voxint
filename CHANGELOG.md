@@ -148,6 +148,17 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Fixed
 
+- **Merge two people from a speaker's page.** The default Speakers pages showed
+  a **Merge** menu that only said to merge "from their profile page", which is
+  where it was. It now holds a real form: choose who to merge into (unnamed
+  saved voices are listed apart), confirm with both names, and land on the kept
+  speaker's page with a note. A refused merge, for example into someone archived
+  meanwhile, shows on the page you came from, and if either name changed since
+  the page loaded, Voxint asks you to check the names again instead of
+  merging. The merge itself is unchanged and still cannot be undone. Merging a named person into an unnamed saved voice
+  warns that the name would be replaced. When a pair of voices sounds alike and
+  only one has a name, the pair gets a **merge…** link that opens this form on
+  the unnamed voice with the named person chosen.
 - **A saved voice is no longer suggested as a match for itself.** Once a voice
   Voxint saved as "Voice 3" picked up samples from other recordings, its own
   recording could ask **Possibly Voice 3** and wait for review over it. In the
