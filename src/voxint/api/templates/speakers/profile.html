@@ -274,6 +274,77 @@ and web research is off. Restore the speaker from the
   {% endif %}
 </section>
 
+<section class="oc-section" id="samples" aria-labelledby="samples-title">
+  <h2 class="oc-section-title" id="samples-title">VOICE SAMPLES</h2>
+  {% if sample_notice %}
+  <p class="notice success" role="status" data-sample-notice>{{ sample_notice }}</p>
+  {% endif %}
+  {% if sample_error %}
+  <p class="notice error" role="alert" data-sample-error>{{ sample_error }}</p>
+  {% endif %}
+  {% if voice_samples %}
+  {% if archived %}
+  <p class="oc-muted">
+    {{ speaker.display_name }} is archived, so Voxint does not use these samples
+    to recognise anyone. Restore {{ speaker.display_name }} to use them again.
+  </p>
+  {% else %}
+  <p class="oc-muted">
+    Voxint recognises {{ speaker.display_name }} in new recordings by comparing
+    voices with these samples.{% if shell.can_write %} Remove one that is not really
+    {{ speaker.display_name }}, for example a line of someone else's speech.{% endif %}
+  </p>
+  {% endif %}
+  <div class="grid-table" role="region" aria-label="Voice samples of {{ speaker.display_name }}" tabindex="0"
+       style="grid-template-columns: 1fr auto auto auto;">
+    <div class="gt-header">
+      <span>FROM</span>
+      <span>SAVED</span>
+      <span>USED FOR MATCHING</span>
+      <span></span>
+    </div>
+    {% for sample in voice_samples %}
+    {%- set title = run_source_title(sample.run) if sample.run else "" -%}
+    {%- set voice = (" (" ~ sample.label ~ ")") if sample.label else "" -%}
+    {%- set lead = ("Remove the voice sample from " ~ title ~ voice ~ "?") if sample.run else ("Remove the voice sample from a recording in the trash" ~ voice ~ "?") if sample.hidden == "trash" else ("Remove the voice sample from a deleted recording" ~ voice ~ "?") if sample.hidden == "deleted" else "Remove this voice sample?" -%}
+    <div class="gt-row" data-sample="{{ sample.embedding_id }}">
+      <span>
+        {% if sample.run and sample.run.media_item %}
+        <a href="/media/{{ sample.run.media_item.id }}/editor?run={{ sample.run.id }}">{{ title }}</a>
+        {% elif sample.run %}{{ title }}
+        {% elif sample.hidden == "trash" %}<span class="oc-muted">A recording in the trash</span>
+        {% elif sample.hidden == "deleted" %}<span class="oc-muted">A deleted recording</span>
+        {% else %}<span class="oc-muted">Not from a recording</span>{% endif %}
+        {% if sample.label %}<span class="oc-muted text-sm"> · {{ sample.label }}</span>{% endif %}
+      </span>
+      <span>{{ sample.created_at.strftime("%b %d, %Y") }}</span>
+      <span>
+        {%- if sample.counts is none -%}<span class="oc-muted">–</span>
+        {%- elif sample.counts -%}Yes
+        {%- else -%}<span class="oc-muted">No</span>{%- endif -%}
+        {% if sample.why_not %}<br><span class="oc-muted text-sm">{{ sample.why_not }}</span>{% endif %}
+      </span>
+      <span class="gt-action">
+        {% if shell.can_write and not archived %}
+        <form method="post"
+              action="/speakers/{{ speaker.id }}/embeddings/{{ sample.embedding_id }}/delete?return=profile"
+              onsubmit='return confirm({{ (lead ~ (" Voxint stops using it to recognise " ~ speaker.display_name ~ "." if sample.counts else "") ~ " Voice matches Voxint found for " ~ speaker.display_name ~ " in your recordings are cleared and worked out again from the samples left. Voices already linked to " ~ speaker.display_name ~ " in a recording stay linked; you can change them in that recording." ~ ((" This is the last sample that counts, so Voxint may stop recognising " ~ speaker.display_name ~ " in new recordings until you choose them for a voice in a recording again.") if sample.last_counting else "") ~ " This can’t be undone.")|tojson }});'>
+          <input type="hidden" name="csrf_token" value="{{ csrf_embedding_delete }}">
+          <button type="submit" class="cb-btn cb-btn-secondary text-sm">Remove</button>
+        </form>
+        {% endif %}
+      </span>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="oc-muted">
+    No voice samples yet. Voxint saves one when you name or confirm this
+    person in a recording.
+  </p>
+  {% endif %}
+</section>
+
 {% if tier.has_voice_evidence %}
 <details>
   <summary class="oc-muted">Voice match details</summary>
