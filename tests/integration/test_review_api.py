@@ -1204,6 +1204,51 @@ def test_two_runs_same_project_share_suggestion(
         assert ev_count == 2
 
 
+def test_segment_scope_assign_writes_no_voice_sample(
+    client: TestClient, session_factory: sessionmaker[Session], media_root: Path
+) -> None:
+    """Speaker-matching plan, "Human rulings teach the voiceprint": a
+    segment-scope ruling names one line, not the voice, so it writes no sample.
+    The label-scope assign afterwards proves this seed can write one."""
+    with session_factory() as session:
+        run_id = seed_run(session, media_root)
+        known_id = session.execute(select(Speaker)).scalars().one().id
+        before = session.execute(select(SpeakerEmbedding)).scalars().all()
+    segs = _segment_ids(session_factory, run_id)
+    token = claim_token(client, run_id)
+
+    relabel = client.post(
+        f"/review/{run_id}/segments/{segs[1]}/relabel",  # segment 1 is S1's line
+        data={
+            "token": token,
+            "nonce": uuid.uuid4().hex,
+            "action": "assign",
+            "speaker_id": str(known_id),
+        },
+        headers={"HX-Request": "true"},
+    )
+    assert relabel.status_code == 200, relabel.text
+    with session_factory() as session:
+        after = session.execute(select(SpeakerEmbedding)).scalars().all()
+        assert {r.id for r in after} == {r.id for r in before}
+
+    label = client.post(
+        f"/review/{run_id}/labels/S1/decision",
+        data={
+            "token": token,
+            "nonce": uuid.uuid4().hex,
+            "action": "assign",
+            "speaker_id": str(known_id),
+        },
+        headers={"HX-Request": "true"},
+    )
+    assert label.status_code == 200, label.text
+    with session_factory() as session:
+        rows = session.execute(select(SpeakerEmbedding)).scalars().all()
+        assert len(rows) == len(before) + 1
+        assert {r.speaker_id for r in rows if r.id not in {b.id for b in before}} == {known_id}
+
+
 def test_assign_replay_and_flip_flop_keep_one_sample_per_person(
     client: TestClient, session_factory: sessionmaker[Session], media_root: Path
 ) -> None:
