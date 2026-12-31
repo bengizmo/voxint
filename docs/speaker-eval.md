@@ -78,6 +78,21 @@ they are.
 
 Corpus DER sums error seconds over recordings; it is not a mean of rates.
 
+#### Clustering defaults: the measurement behind them
+
+Voxint 0.56.0 moved the diarizer's clustering from threshold 0.55 and minimum
+cluster size 10 to the values pyannote tuned for speaker-diarization-3.1
+(threshold 0.7045654963945799, minimum cluster size 12). Measured with this
+harness:
+
+| Check | 0.55 / 10 | 0.7046 / 12 |
+|---|---|---|
+| Corpus DER, 16 AMI meetings | 38.2% | 19.4% |
+| Single-speaker clips split into two or more voices (of 120) | 20 | 7 (5.8%) |
+| Quiet recordings left with no speaker | none | none |
+
+The committed CUDA diarize reference was re-exported with the new values.
+
 ### Cross-recording identification (`match`)
 
 Each label's reference speaker (its *gold*) is the one that dominates the

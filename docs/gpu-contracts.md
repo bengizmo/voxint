@@ -1421,6 +1421,39 @@ That triggers the browser acceptance lane and not the pipeline lane.
   browser-verified at the landing commit `af60c45`, which is the release
   content minus version pins, changelog, docs, and screenshots.
 
+#### Verdict: v0.56.0, Gate A run fresh for pyannote (PASS), Gate E pipeline, LLM and browser lanes run fresh (PASS), Gate M run fresh on the CI lane (PASS), Gates W and R carry (2026-12-31)
+
+v0.56.0 is the speaker-matching release:
+- voiceprints follow the effective ruling, leave out recordings in the trash and count one sample per recording (#915);
+- a human assign or confirm teaches the voiceprint, and an ambiguous match is left for review instead of becoming a new "Voice N" (#916);
+- the speaker eval harness (#917);
+- a restart from Diarize voids label rulings and their samples (#918);
+- upstream pyannote clustering defaults, threshold 0.7045654963945799 and minimum cluster size 12 (#923);
+- "same voice?" suggestions in the rail (#924);
+- naming a voice carries over to earlier recordings (#925);
+- a line's speaker by total time, and marks on words whose speaker is unclear (#926);
+- naming a voice from a line, merging two people from a speaker's page, the "Name the voices" rail group, and voice samples with Remove on a speaker's page (#927 to #930);
+- the fifth first-run audit's fixes (#902 to #914);
+- moving a recording to the trash ends its review claim, so Empty trash can delete it (#933, found by this release's browser lane).
+
+Migrations: 0076 (purge delete scope) and 0077 (run matched roster).
+
+`git diff v0.55.0..v0.56.0 -- services/` touches only `services/pyannote` (`app/diarizer.py` and its README). Whisper and titanet are unchanged.
+
+- **Gate A (CUDA), pyannote: run fresh, PASS.** On an RTX 3060 12 GB, the pyannote CUDA image built from `3103183a` (no `services/` change after it) gave a diarize response byte-identical to the committed reference re-exported in #923: 2 speakers, 7 turns. `/healthz`: `device: cuda`, pyannote.audio 3.1.1, torch 2.8.0+cu128, `diarization_config_hash` `2d480d61`, `contract_version` v1.
+- **Gate A, whisper and titanet: carry.** Their inputs are unchanged since 0.53.0's measured run.
+- **Gate W (prompt window): carries.** Whisper code and `WHISPER_HF_REVISION` are unchanged.
+- **Gate R (ROCm): carries, with its reason.** No AMD hardware is available, and `Dockerfile.rocm` and `requirements.rocm.txt` are unchanged. The ROCm tier runs the `-cpu` pyannote image, which `smoke-cpu` checks in CI.
+- **Gate E (whole-pipeline E2E).**
+  - **Pipeline lane: PASS** on `VOXINT_E2E_LANE=cuda`, RTX 3060 12 GB, serial, against a disposable database and a scratch media folder. It used the published 0.55.0 whisper and titanet images (unchanged inputs) and the pyannote image above. **2 passed** in 30.9 s, zero restarts, `device: cuda` on every `/healthz`. The card, shared with the running stack, peaked at 6226 MiB.
+  - **Real-LLM sub-lane: PASS**, against a 30B model on maintainer hardware (0.55.0 used a 27B model that is no longer served). The summary chain, the three malformed-reply cases and the clean-up chain all ran: **5 passed** in 17.1 s.
+  - **Browser review lane: PASS**, Chromium headless, against a disposable database, serial. **733 of 735** checks passed on `e62c6182`, with all 16 reconciles passing:
+    - 0.55.0's passes, 661 checks: review, media, rail, voices, clean-up, word marks, Join and its Undo, the new rail surfaces at 1280 and 390 px, assign status, download marks, the service-down banners, and the tour;
+    - this release's surfaces, 74 checks: words whose speaker is unclear, the "same voice?" note, naming a voice from a line, merging two people on a speaker's page, the "Name the voices" group, and voice samples with Remove.
+
+    The two failures were one bug: after you opened a recording in the editor, Empty trash refused it as "open in the editor" for up to 30 minutes. #933 fixed it. The recheck on `e0b3b563` (release content plus #933) ran the media pass 26 of 26, using #901's new deletion notice, and the review loop 64 of 64 with its reconcile passing, so the lane stands at **735 of 735**.
+- **Gate M (Metal): PASS**, run fresh on the release branch. `launcher-unit` and `metal-parity` were both green, and whisper 3 of 3, titanet 7 of 7 and pyannote 7 of 7 ran with none skipped: <https://github.com/bengizmo/voxint/actions/runs/52909039600>.
+
 #### Verdict: v0.55.0, Gate E pipeline, LLM, and browser lanes run fresh (PASS), Gate M run fresh on the CI lane (PASS), Gates A, W, and R carry (2026-12-28)
 
 v0.55.0 changes:
