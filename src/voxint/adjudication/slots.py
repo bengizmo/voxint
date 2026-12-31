@@ -19,7 +19,8 @@ from typing import Any, cast
 from sqlalchemy import CursorResult, select, update
 from sqlalchemy.orm import Session
 
-from voxint.db.models import PipelineRun, RunStatus
+from voxint.adjudication.review_scope import media_gone, media_gone_text, run_media_shown
+from voxint.db.models import MediaItem, PipelineRun, RunStatus
 
 
 class ClaimUnavailableError(Exception):
@@ -49,6 +50,22 @@ def claim_run(
     ).scalar_one_or_none()
     if run is None:
         raise ClaimUnavailableError(f"no run {run_id}")
+    # Share-lock the recording and read it fresh: moving it to the trash
+    # updates this row, so a trash in flight finishes first and is seen here,
+    # and a trash that starts later waits for this claim and then ends it
+    # (media.executor.end_review_claims). Without the lock a claim racing the
+    # trash of an unclaimed run (whose revision the trash does not touch)
+    # could land on the trashed recording and block Empty trash. The revision
+    # compare-and-set below still guards against a concurrent claim.
+    media = session.execute(
+        select(MediaItem)
+        .where(MediaItem.id == run.media_item_id)
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    gone = media_gone(media) if media is not None else "purged"
+    if gone is not None:
+        raise ClaimUnavailableError(media_gone_text(gone))
     now = datetime.now(tz=UTC)
     claim_live = (
         run.review_claim_token is not None
@@ -155,6 +172,10 @@ def refresh_run_claim(
                 PipelineRun.review_claim_token == token,
                 PipelineRun.review_claim_expires_at > now,
                 PipelineRun.status == RunStatus.COMPLETED.value,
+                # A tab left open on a recording that went to the trash (or
+                # a claim from before trashing ended claims) cannot keep its
+                # claim alive: it would block Empty trash indefinitely.
+                run_media_shown(PipelineRun),
             )
             .values(
                 review_claim_expires_at=now + timedelta(seconds=ttl_seconds),

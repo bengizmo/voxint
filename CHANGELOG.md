@@ -166,6 +166,16 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Fixed
 
+- **Empty trash no longer refuses a recording you opened earlier.** After you
+  opened a recording in the editor, then moved it to the trash and emptied
+  the trash, Voxint kept it, saying it was open in the editor, for up to 30
+  minutes. Moving a recording to the trash now ends its editing session, so
+  emptying the trash deletes it, and nobody can start editing a recording
+  while it is in the trash. Restoring it and opening it starts a new session
+  as usual. With several users, trashing a recording someone else is editing
+  ends their session too: their saved work stays, and the editor says it can
+  no longer save.
+
 - **Merge two people from a speaker's page.** The default Speakers pages showed
   a **Merge** menu that only said to merge "from their profile page", which is
   where it was. It now holds a real form: choose who to merge into (unnamed
