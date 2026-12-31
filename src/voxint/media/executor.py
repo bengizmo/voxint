@@ -16,7 +16,13 @@ from pathlib import Path, PurePosixPath
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from voxint.db.models import MediaItem, MediaOperation, OperationState, OperationType
+from voxint.db.models import (
+    MediaItem,
+    MediaOperation,
+    OperationState,
+    OperationType,
+    PipelineRun,
+)
 from voxint.media.integrity import sha256_file
 from voxint.media.operations import (
     TRASH_TREE,
@@ -251,6 +257,37 @@ def plan_move(
         current_path,
         destination_path,
         claim_token=claim_token,
+    )
+
+
+def end_review_claims(session: Session, media_id: uuid.UUID) -> None:
+    """End every review claim on a recording's runs; called as it moves to the
+    trash, in the same transaction that sets ``trashed_at``.
+
+    A trashed recording's editor shows only where it went, so a claim on it
+    guards nothing. A single operator's claim is never released on leaving the
+    editor (it lapses by TTL, #722), so a kept claim made Empty trash refuse
+    the recording as "open in the editor" for up to the claim TTL. This
+    matches what a restart does (ingest/service.py). ``revision`` is bumped so
+    a claim that read the run before this commit fails its compare-and-set
+    rather than landing on the trashed recording. Only claimed runs are
+    touched, and claims exist only on completed runs, so no pipeline stage's
+    stale-revision check sees the bump. Restoring needs nothing: opening the
+    editor claims afresh.
+    """
+    session.execute(
+        update(PipelineRun)
+        .where(
+            PipelineRun.media_item_id == media_id,
+            PipelineRun.review_claim_token.is_not(None),
+        )
+        .values(
+            review_claim_token=None,
+            review_claimed_by=None,
+            review_claimed_at=None,
+            review_claim_expires_at=None,
+            revision=PipelineRun.revision + 1,
+        )
     )
 
 
@@ -512,6 +549,7 @@ def _execute_move_like(
                 .where(MediaItem.id == operation.media_id)
                 .values(trashed_at=func.now())
             )
+            end_review_claims(session, operation.media_id)
         elif operation.operation_type == OperationType.RESTORE.value:
             session.execute(
                 update(MediaItem)

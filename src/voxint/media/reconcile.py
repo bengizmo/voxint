@@ -25,6 +25,7 @@ from voxint.media.executor import (
     _fsync_directory,
     _lease_still_held,
     _safe_unlink,
+    end_review_claims,
     execute_operation,
 )
 from voxint.media.integrity import sha256_file
@@ -215,6 +216,8 @@ def _complete(
             .where(MediaItem.id == operation.media_id)
             .values(**metadata)
         )
+    if operation.operation_type == OperationType.TRASH.value:
+        end_review_claims(session, operation.media_id)
     if not cas_transition(
         session,
         operation.id,

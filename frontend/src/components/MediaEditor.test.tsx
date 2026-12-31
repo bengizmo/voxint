@@ -1176,6 +1176,43 @@ it("clears the overtaken notice when the kept edit is saved as the line's text",
 });
 
 it.each([
+  ["a 409 (claim ended, e.g. the recording went to the trash)", 409, "lost"],
+  ["a 404 (the recording was deleted)", 404, "deleted"],
+  ["a 503 (transient)", 503, "kept"],
+] as const)("reads %s on the claim heartbeat", async (_name, status, outcome) => {
+  setup();
+  let rejected = false;
+  vi.mocked(apiFetch).mockImplementationOnce(async () => {
+    rejected = true;
+    throw new ApiError(status, "gone");
+  });
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  document.dispatchEvent(new Event("visibilitychange"));
+
+  await waitFor(() => expect(rejected).toBe(true));
+  const [url] = vi.mocked(apiFetch).mock.calls[0];
+  expect(String(url)).toMatch(/\/editor\/refresh$/);
+  // Let the rejection reach the heartbeat's catch before asserting.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const lost = screen.queryByText(/Your claim expired or was taken over/);
+  const deleted = screen.queryByText(/This recording was permanently deleted/);
+  if (outcome === "lost") {
+    expect(lost).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Re-claim/ })).toBeTruthy();
+  } else if (outcome === "deleted") {
+    expect(deleted).toBeTruthy();
+    expect(lost).toBeNull();
+    expect(screen.queryByRole("button", { name: /Re-claim/ })).toBeNull();
+  } else {
+    expect(lost).toBeNull();
+    expect(deleted).toBeNull();
+    expect(editBox().readOnly).toBe(false);
+  }
+});
+
+it.each([
   ["an unmarked 409 as a state conflict", new ApiError(409, "cannot correct a split segment; remove the split first"), false],
   ["a marked 409 as a lost claim", new ApiError(409, "Claim taken.", "claim"), true],
 ])("reads %s on a text save (#728)", async (_name, error, lost) => {
