@@ -453,3 +453,78 @@ def test_lines_union_label_breaks_ties_in_ledger_order() -> None:
 
     lookup = _TurnLookup([_Span(0, 1.0, 2.0, "A"), _Span(1, 0.0, 1.0, "B")])
     assert _union_label(lookup, _Unit(0.0, 2.0, " word", 0, 1)) == "A"
+
+
+# ---------------------------------------------------------------- per-speaker lines (#935)
+
+
+def test_cuts_score_per_speaker_lines_against_the_reference() -> None:
+    from tools.speaker_eval import cuts
+    from tools.speaker_eval.lines import TurnResult
+
+    # One 6-word segment: A says three words, B a one-word reply, A two more.
+    words = [{"word": f" w{i}", "start": float(i), "end": i + 0.9} for i in range(6)]
+    segments = [
+        {
+            "start_seconds": 0.0,
+            "end_seconds": 6.0,
+            "text": "".join(w["word"] for w in words),
+            "words": words,
+        }
+    ]
+    turns = (TurnResult(0.0, 3.0, "L0"), TurnResult(3.0, 4.0, "L1"), TurnResult(4.0, 6.0, "L0"))
+    reference = [(0.0, 3.0, "ann"), (3.0, 4.0, "bob"), (4.0, 6.0, "ann")]
+    scores = cuts.score_recording(turns, segments, reference, None)
+    parent, shipped, smooth = scores["parent"], scores["shipped"], scores["smooth"]
+    assert (parent.words, parent.wrong, parent.lines, parent.mixed_lines) == (6, 1, 1, 1)
+    assert (shipped.wrong, shipped.lines, shipped.mixed_lines) == (0, 3, 0)
+    assert (shipped.cuts, shipped.cuts_matched, shipped.changes, shipped.changes_found) == (
+        2,
+        2,
+        2,
+        2,
+    )
+    assert (shipped.replies, shipped.replies_owned, parent.replies_owned) == (1, 1, 0)
+    assert shipped.summary()["speaker_recall"] == {"ann": 1.0, "bob": 1.0}
+    assert parent.summary()["speaker_recall"]["bob"] == 0.0
+    # Smoothing folds the one-word reply back into the line before it.
+    assert (smooth.lines, smooth.wrong, smooth.replies_owned) == (2, 1, 0)
+
+
+def test_cut_matching_is_one_to_one() -> None:
+    from tools.speaker_eval.cuts import match_one_to_one
+
+    # Two cuts beside one real change: only one of them matches.
+    assert match_one_to_one([3, 4], [(2, 3)], slack=1) == 1
+    # One cut beside two changes (a one-word reply): it finds only one.
+    assert match_one_to_one([3], [(2, 3), (3, 4)], slack=1) == 1
+    # Each cut is left free for its own change.
+    assert match_one_to_one([3, 5], [(2, 3), (4, 5)], slack=1) == 2
+    assert match_one_to_one([6], [(2, 3)], slack=1) == 0
+
+
+def test_cut_matching_is_maximum() -> None:
+    import itertools
+    import random
+
+    from tools.speaker_eval.cuts import match_one_to_one
+
+    rng = random.Random(7)
+    for _ in range(2000):
+        cuts = sorted(rng.sample(range(1, 12), rng.randint(0, 4)))
+        lefts = sorted(rng.sample(range(0, 11), rng.randint(0, 4)))
+        changes = [(left, left + 1) for left in lefts]
+
+        def reach(k: int, c: tuple[int, int]) -> bool:
+            return c[0] - 1 < k <= c[1] + 1
+
+        best = 0
+        for n in range(min(len(cuts), len(changes)), 0, -1):
+            if any(
+                all(reach(k, c) for k, c in zip(chosen, perm, strict=True))
+                for chosen in itertools.combinations(cuts, n)
+                for perm in itertools.permutations(changes, n)
+            ):
+                best = n
+                break
+        assert match_one_to_one(cuts, changes, slack=1) == best

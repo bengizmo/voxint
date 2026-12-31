@@ -225,6 +225,54 @@ def cmd_lines(args: argparse.Namespace, workdir: Path) -> int:
     return 0
 
 
+def cmd_cuts(args: argparse.Namespace, workdir: Path) -> int:
+    from tools.speaker_eval import cuts, lines
+
+    tag = args.tag
+    subset = data.subset_of(tag)
+    totals = {name: cuts.PolicyScore() for name in cuts.POLICIES}
+    per_meeting: list[dict[str, Any]] = []
+    for rec in _recordings(workdir, tag):
+        segments = lines.load_transcript(workdir, subset, rec)
+        if segments is None:
+            print(f"{rec}: no transcript, skipped")
+            continue
+        run = data.load_run(workdir, tag, rec)
+        ref, uem = data.load_reference(workdir, subset, rec)
+        turns = tuple(lines.TurnResult(t.start_seconds, t.end_seconds, t.label) for t in run.turns)
+        scores = cuts.score_recording(turns, segments, ref, uem, slack=args.slack)
+        row: dict[str, Any] = {"recording": rec}
+        for name, score in scores.items():
+            totals[name].add(score)
+            row[name] = score.summary()
+        per_meeting.append(row)
+        print(
+            f"{rec:10s} "
+            + " ".join(
+                f"{name}: err {_pct(row[name]['error_rate'])} lines {row[name]['lines']}"
+                for name in cuts.POLICIES
+            ),
+            flush=True,
+        )
+    out: dict[str, Any] = {"per_meeting": per_meeting}
+    print()
+    for name in cuts.POLICIES:
+        s = totals[name].summary()
+        out[name] = s
+        print(
+            f"{name:7s} words {s['words']} wrong {_pct(s['error_rate'])} "
+            f"worst speaker recall {_pct(s['worst_speaker_recall'])} | lines {s['lines']} "
+            f"({s['lines_per_minute']:.1f}/min, mixed {_pct(s['mixed_line_share'])}) | "
+            f"replies owned {_pct(s['reply_owned_share'])} of {s['replies']} | cuts {s['cuts']} "
+            f"precision {_pct(s['cut_precision'])} recall {_pct(s['change_recall'])} "
+            f"of {s['changes_inside_lines']} | unmapped side {s['cuts_unmapped_side']} | "
+            f"no line: labels {s['material_labels_without_line']} "
+            f"speakers {s['material_speakers_without_line']}"
+        )
+    _write_json(args.json, out)
+    return 0
+
+
 def _recordings(workdir: Path, tag: str) -> list[str]:
     recs = data.recordings(workdir, tag)
     if not recs:
@@ -482,6 +530,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--grid", action="store_true", help="sweep the two thresholds")
     p.add_argument("--json", help="write the numbers to this file")
     p.set_defaults(func=cmd_lines)
+
+    p = sub.add_parser("cuts", help="score automatic per-speaker lines against the reference")
+    p.add_argument("--tag", required=True)
+    p.add_argument("--slack", type=int, default=1, help="cut-matching slack, words")
+    p.add_argument("--json", help="write the full result here")
+    p.set_defaults(func=cmd_cuts)
 
     p = sub.add_parser("der", help="score within-recording diarization")
     p.add_argument("--tag", required=True)
