@@ -23,14 +23,45 @@
     </form>
   </div>
 </details>
-<details class="cb-overflow">
+{% if merge_targets %}
+{#- Bug C: merge two people from here. The roster merge has no undo, so the
+    confirm names both people and says so. -#}
+{% set merge_into_known = merge_into and (merge_targets|rejectattr("unnamed")|selectattr("speaker_id", "equalto", merge_into)|list) %}
+<details class="cb-overflow" id="merge" data-merge{% if merge_into_known or merge_error %} open{% endif %}>
   <summary class="cb-btn cb-btn-secondary">Merge ▾</summary>
   <div class="cb-overflow-menu">
-    <p class="oc-muted" style="padding: var(--space-2) var(--space-3); font-size: var(--t-xs);">
-      Merge this speaker into another from their profile page.
-    </p>
+    <form method="post" action="/speakers/{{ speaker.id }}/merge?return=profile"
+          style="padding: var(--space-2) var(--space-3); display: grid; gap: var(--space-2); max-width: 22rem;"
+          onsubmit='try { var o = this.target_id.options[this.target_id.selectedIndex]; this.expected_target.value = o.dataset.expect; return confirm({{ ("Merge " ~ speaker.display_name ~ " into ")|tojson }} + o.dataset.name + {{ ("? " ~ speaker.display_name ~ "\u2019s recordings and voice samples move to ")|tojson }} + o.dataset.name + {{ (", and " ~ speaker.display_name ~ " leaves your speakers list.")|tojson }} + (o.dataset.warn || "") + {{ " This can\u2019t be undone."|tojson }}); } catch (e) { return false; }'>
+      <input type="hidden" name="csrf_token" value="{{ csrf_merge }}">
+      <input type="hidden" name="expected_source" value="{{ merge_expected_source }}">
+      <input type="hidden" name="expected_target" value="">
+      <p class="text-sm" style="margin: 0;">Same person as someone else on your list? Choose who.
+        {{ speaker.display_name }}&rsquo;s recordings and voice samples move to them, and
+        {{ speaker.display_name }} leaves your speakers list. The person you choose keeps
+        their name, and their profile details win where both have one. This can&rsquo;t be undone.</p>
+      <label for="merge-target" class="text-sm">Merge into</label>
+      <select id="merge-target" name="target_id" required>
+        <option value="" disabled{% if not merge_into_known %} selected{% endif %}>Choose a speaker</option>
+        {% macro merge_option(target) -%}
+        <option value="{{ target.speaker_id }}" data-name="{{ target.name }}" data-expect="{{ target.expect }}"
+          {%- if target.unnamed and not merge_source_unnamed %} data-warn="{{ ' ' ~ target.name ~ ' has no name yet, so the merged speaker will be called ' ~ target.name ~ ' instead of ' ~ speaker.display_name ~ '.' }}"{% endif %}
+          {%- if merge_into_known and target.speaker_id == merge_into %} selected{% endif %}>{{ target.name }}{% if target.unnamed %} (no name yet){% endif %}</option>
+        {%- endmacro %}
+        {% set named_targets = merge_targets|rejectattr("unnamed")|list %}
+        {% set unnamed_targets = merge_targets|selectattr("unnamed")|list %}
+        {% for target in named_targets %}{{ merge_option(target) }}{% endfor %}
+        {% if unnamed_targets %}
+        <optgroup label="Saved automatically, no name yet">
+          {% for target in unnamed_targets %}{{ merge_option(target) }}{% endfor %}
+        </optgroup>
+        {% endif %}
+      </select>
+      <button type="submit" class="danger">Merge</button>
+    </form>
   </div>
 </details>
+{% endif %}
 {% endif %}
 {% if shell.can_write %}
 <details class="cb-overflow">
@@ -110,6 +141,12 @@ and web research is off. Restore the speaker from the
 <a href="/speakers">speakers page</a> to edit again.</p>
 {% endif %}
 
+{% if merge_notice %}
+<p class="notice success" role="status" data-merge-notice>{{ merge_notice }}</p>
+{% endif %}
+{% if merge_error %}
+<p class="notice error" role="alert" data-merge-error>{{ merge_error }}</p>
+{% endif %}
 {% if name_notice %}
 {% if name_notice.kind == "renamed" %}
 <div class="notice success" role="status" data-name-notice="renamed">

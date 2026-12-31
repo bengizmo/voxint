@@ -89,6 +89,12 @@ class DuplicateReminder:
     speaker_b_id: uuid.UUID
     speaker_b_name: str
     similarity: float
+    # The "merge…" link, only when its direction is clear: exactly one of the
+    # two is an unnamed auto-saved voice, merged into the named one so the
+    # person's name survives. Otherwise None, and the pair links only to the
+    # two profiles.
+    merge_from_id: uuid.UUID | None = None
+    merge_into_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -130,17 +136,36 @@ def _possible_duplicate_reminders(
     pairs: list[DuplicatePair] = find_possible_duplicates(
         session, gates.grounded_min_cosine
     )
-    reminders = tuple(
-        DuplicateReminder(
-            speaker_a_id=p.speaker_a_id,
-            speaker_a_name=name_by_id.get(p.speaker_a_id, "?"),
-            speaker_b_id=p.speaker_b_id,
-            speaker_b_name=name_by_id.get(p.speaker_b_id, "?"),
-            similarity=p.similarity,
-        )
-        for p in pairs
-        if p.speaker_a_id in name_by_id and p.speaker_b_id in name_by_id
+    shown = [p for p in pairs if p.speaker_a_id in name_by_id and p.speaker_b_id in name_by_id]
+    unnamed = unnamed_placeholder_ids(
+        session,
+        {
+            sid
+            for p in shown
+            for sid in (p.speaker_a_id, p.speaker_b_id)
+            if is_placeholder_name(name_by_id[sid])
+        },
     )
+
+    def reminder(p: DuplicatePair) -> DuplicateReminder:
+        a_unnamed = p.speaker_a_id in unnamed
+        b_unnamed = p.speaker_b_id in unnamed
+        merge: tuple[uuid.UUID | None, uuid.UUID | None] = (None, None)
+        if a_unnamed != b_unnamed:
+            merge = (
+                (p.speaker_a_id, p.speaker_b_id) if a_unnamed else (p.speaker_b_id, p.speaker_a_id)
+            )
+        return DuplicateReminder(
+            speaker_a_id=p.speaker_a_id,
+            speaker_a_name=name_by_id[p.speaker_a_id],
+            speaker_b_id=p.speaker_b_id,
+            speaker_b_name=name_by_id[p.speaker_b_id],
+            similarity=p.similarity,
+            merge_from_id=merge[0],
+            merge_into_id=merge[1],
+        )
+
+    reminders = tuple(reminder(p) for p in shown)
     return reminders[:DUPLICATE_CAP], len(reminders)
 
 

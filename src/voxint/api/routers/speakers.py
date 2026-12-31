@@ -7,15 +7,17 @@ per-action CSRF token before any write.
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Any
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -25,7 +27,9 @@ from voxint.adjudication.naming import (
     NamingError,
     NamingPlanChanged,
     UndoWindows,
+    is_placeholder,
     name_event,
+    placeholder_speaker_ids,
     plan_rename,
     rename_speaker_recorded,
     undo_asset_text,
@@ -626,16 +630,92 @@ def speaker_merge(
     session: SessionDep,
     target_id: Annotated[uuid.UUID, Form()],
     csrf_token: Annotated[str | None, Form()] = None,
+    return_: Annotated[str | None, Query(alias="return")] = None,
+    expected_source: Annotated[str | None, Form()] = None,
+    expected_target: Annotated[str | None, Form()] = None,
 ) -> Response:
     _require_csrf(request, CSRF_ROSTER_MERGE, csrf_token)
+    # From a profile page (Bug C), the operator lands on the speaker that
+    # absorbed this one, and a refusal shows on a profile with HTTP 409.
+    if return_ == "profile" and not _speakers_flag_on(request):
+        # The form came from a profile page that is switched off now: it was
+        # checked against names this path does not check, so refuse.
+        raise HTTPException(
+            status_code=409, detail="The speakers pages changed. Reload and merge again."
+        )
+    return_profile = return_ == "profile"
+    if return_profile:
+        # Take the merge's own row locks first (same sorted order), so the
+        # names checked here are the names merged: a rename can't land in
+        # between. merge_speakers takes them again in this transaction.
+        for lock_id in sorted({speaker_id, target_id}):
+            session.execute(select(Speaker.id).where(Speaker.id == lock_id).with_for_update())
+        source = _speaker_or_404(session, speaker_id)
+        session.refresh(source)
+        chosen = session.get(Speaker, target_id, populate_existing=True)
+        # Merging into itself falls through to merge_speakers' own refusal.
+        if source.merged_into_id is None and target_id != speaker_id:
+            if chosen is None or chosen.deleted_at is not None or chosen.merged_into_id is not None:
+                return _merge_refused(
+                    request,
+                    session,
+                    source,
+                    "The speaker you chose is no longer on your list. Choose again.",
+                )
+            unnamed = placeholder_speaker_ids(session, [source, chosen])
+            if (expected_source, expected_target) != (
+                _merge_expect(source, source.id in unnamed),
+                _merge_expect(chosen, chosen.id in unnamed),
+            ):
+                # A name changed since the form was drawn, so the confirm
+                # quoted people as they were. Show the form again.
+                return _merge_refused(
+                    request,
+                    session,
+                    source,
+                    "A name changed since this page loaded. Check the names and merge again.",
+                )
     try:
         merge_speakers(session, speaker_id, target_id)
     except RosterNotFoundError as exc:
+        session.rollback()
+        if return_profile and session.get(Speaker, speaker_id) is not None:
+            source = _speaker_or_404(session, speaker_id)
+            return _merge_refused(
+                request,
+                session,
+                source,
+                "The speaker you chose is no longer on your list. Choose again.",
+            )
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except RosterError as exc:
         session.rollback()
+        if return_profile:
+            return _merge_refused(request, session, _speaker_or_404(session, speaker_id), str(exc))
         return _roster_response(request, session, error=str(exc))
+    if return_profile:
+        return RedirectResponse(
+            f"/speakers/{target_id}?merged_from={speaker_id}", status_code=303
+        )
     return _roster_response(request, session)
+
+
+def _merge_refused(
+    request: Request, session: Session, source: Speaker, message: str
+) -> Response:
+    """A refused profile merge: the source's profile, or the profile of the
+    speaker it was merged into meanwhile, with the reason and HTTP 409."""
+    if source.merged_into_id is not None:
+        survivor = session.get(Speaker, canonicalize(source.id, merge_map(session)))
+        if survivor is not None:
+            message = (
+                f"{source.display_name} was already merged into {survivor.display_name}, "
+                "so nothing was changed."
+            )
+            source = survivor
+    context = _profile_context(request, session, source)
+    context["merge_error"] = message
+    return templates.TemplateResponse(request, "speakers/profile.html", context, status_code=409)
 
 
 @router.post("/speakers/{speaker_id}/archive")
@@ -968,6 +1048,8 @@ def _profile_context(
     )
     insights = get_speaker_insights(session, speaker.id) if aggregate.files > 0 else None
     insights_eligible = aggregate.files >= 2 and aggregate.segments >= 10
+    merge_targets = _merge_targets(session, speaker)
+    merge_source_unnamed = is_placeholder(session, speaker)
     return {
         "request": request,
         "aggregate": aggregate,
@@ -989,9 +1071,93 @@ def _profile_context(
         "deletion": speaker_deletion(session, speaker),
         "csrf_rename": mint_csrf_token(request.app.state.csrf_secret, CSRF_ROSTER_RENAME),
         "rename_nonce": str(uuid.uuid4()),
+        "csrf_merge": mint_csrf_token(request.app.state.csrf_secret, CSRF_ROSTER_MERGE),
+        "merge_targets": merge_targets,
+        "merge_expected_source": _merge_expect(speaker, merge_source_unnamed),
+        "merge_source_unnamed": merge_source_unnamed,
+        # A "sound alike" preset only in its safe direction: this unnamed
+        # voice into a named person. An old link after a rename presets nothing.
+        "merge_into": _merge_into(request) if merge_source_unnamed else None,
         **_profile_panel_context(request, session, speaker, error),
         **_research_csrf(request),
     }
+
+
+@dataclass(frozen=True)
+class MergeTarget:
+    speaker_id: uuid.UUID
+    name: str
+    # An auto-saved "Voice N" nobody has named: merging into it keeps that
+    # placeholder name, so the picker says so.
+    unnamed: bool
+
+    @property
+    def expect(self) -> str:
+        """The form's record of how this target was shown (:func:`_merge_expect`)."""
+        return _merge_expect_parts(self.name, self.unnamed)
+
+
+def _merge_targets(session: Session, speaker: Speaker) -> list[MergeTarget]:
+    """Every other active speaker, by name: who this one can be merged into."""
+    others = list(
+        session.execute(
+            select(Speaker)
+            .where(
+                Speaker.id != speaker.id,
+                Speaker.deleted_at.is_(None),
+                Speaker.merged_into_id.is_(None),
+            )
+            .order_by(func.lower(Speaker.display_name), Speaker.id)
+        ).scalars()
+    )
+    unnamed = placeholder_speaker_ids(session, others)
+    targets = [MergeTarget(other.id, other.display_name, other.id in unnamed) for other in others]
+    # Named people first: merging a named person into an unnamed voice
+    # replaces the name, so those are listed apart and warned about.
+    return sorted(targets, key=lambda target: target.unnamed)
+
+
+def _merge_expect_parts(name: str, unnamed: bool) -> str:
+    # JSON, not a newline-joined pair: a form submission turns "\n" into
+    # "\r\n", so a browser would never match.
+    return json.dumps([name, unnamed], ensure_ascii=True)
+
+
+def _merge_expect(speaker: Speaker, unnamed: bool) -> str:
+    """How the profile's merge form showed one speaker: its name and whether
+    it was an unnamed saved voice. The confirm quotes the source and the
+    chosen target this way (and warns on an unnamed one), so the merge only
+    runs on those two as shown."""
+    return _merge_expect_parts(speaker.display_name, unnamed)
+
+
+def _merge_into(request: Request) -> uuid.UUID | None:
+    """``?merge_into=`` from a "sound alike" link: the target to preselect."""
+    raw = request.query_params.get("merge_into")
+    try:
+        return uuid.UUID(raw) if raw else None
+    except ValueError:
+        return None
+
+
+def _merge_notice(request: Request, session: Session, speaker: Speaker) -> str | None:
+    """The note after a profile merge (``?merged_from=``): only when that
+    speaker really was merged into this one."""
+    raw = request.query_params.get("merged_from")
+    if not raw:
+        return None
+    try:
+        source = session.get(Speaker, uuid.UUID(raw))
+    except ValueError:
+        return None
+    if source is None or source.merged_into_id is None:
+        return None
+    if canonicalize(source.id, merge_map(session)) != speaker.id:
+        return None
+    return (
+        f"Merged {source.display_name} into {speaker.display_name}. Their recordings "
+        f"and voice samples belong to {speaker.display_name} now."
+    )
 
 
 @router.get("/speakers/{speaker_id}", dependencies=[Depends(require_speakers_enabled)])
@@ -1006,6 +1172,7 @@ def speaker_profile_page(
         return RedirectResponse(f"/speakers/{canonical}", status_code=303)
     context = _profile_context(request, session, speaker)
     context["name_notice"] = _name_notice(request, session, speaker)
+    context["merge_notice"] = _merge_notice(request, session, speaker)
     return templates.TemplateResponse(request, "speakers/profile.html", context)
 
 

@@ -48,7 +48,10 @@
     <a href="/speakers/{{ overview.possible_duplicates[0].speaker_a_id }}" class="spk-todo-action">Compare</a>
     {% for d in overview.possible_duplicates %}
     — <a href="/speakers/{{ d.speaker_a_id }}">{{ d.speaker_a_name }}</a>{% if d.speaker_a_id in overview.hidden_voice_ids %} <span class="oc-muted" data-hidden-voice>(unused, hidden below)</span>{% endif %} &amp;
-    <a href="/speakers/{{ d.speaker_b_id }}">{{ d.speaker_b_name }}</a>{% if d.speaker_b_id in overview.hidden_voice_ids %} <span class="oc-muted" data-hidden-voice>(unused, hidden below)</span>{% endif %}{% if not loop.last %}, {% endif %}
+    <a href="/speakers/{{ d.speaker_b_id }}">{{ d.speaker_b_name }}</a>{% if d.speaker_b_id in overview.hidden_voice_ids %} <span class="oc-muted" data-hidden-voice>(unused, hidden below)</span>{% endif %}
+    {%- if d.merge_from_id and shell.can_write %}
+    (<a href="/speakers/{{ d.merge_from_id }}?merge_into={{ d.merge_into_id }}#merge" data-merge-pair>merge&hellip;</a>)
+    {%- endif %}{% if not loop.last %}, {% endif %}
     {% endfor %}
     {% if overview.possible_duplicates_total > overview.possible_duplicates|length %}
     and {{ overview.possible_duplicates_total - overview.possible_duplicates|length }} more

@@ -418,7 +418,11 @@ def _require_speaker(
         session.execute(
             select(Speaker.id).where(Speaker.id == speaker_id).with_for_update()
         )
-    speaker = session.get(Speaker, speaker_id)
+    # populate_existing: a speaker this session loaded before the lock (a
+    # route's own check, say) is re-read, so a merge or archive another
+    # transaction committed while we waited is seen, not the cached row.
+    session.flush()  # pending changes first: populate_existing would overwrite them
+    speaker = session.get(Speaker, speaker_id, populate_existing=True)
     if speaker is None:
         raise RosterNotFoundError("speaker not found")
     return speaker
