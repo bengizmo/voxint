@@ -8,6 +8,17 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Added
 
+- **Name the voices Voxint saved by itself.** On a first recording, Voxint
+  saves every voice as "Voice 1", "Voice 2" and so on. They used to sit in
+  the closed **Matched automatically** group while the rail said nothing
+  needed you, so the transcript kept saying "Voice 1". Voices like these that
+  speak a line now get their own open group in the speaker rail, **Name the
+  voices**, after any voices that need you, with **Hear this voice** and a
+  name box on each. The rail's summary says how many saved voices can be
+  named. After you name one, the next
+  name box is ready. On a phone, a line under the editor controls points to
+  them. Naming stays optional, and a rename still asks first when the voice is
+  in other recordings.
 - **The editor marks words whose speaker is unclear.** A word no voice covers,
   whose speaker was guessed from the words around it or left with its line,
   and a word in which one voice hands over to another get a dotted underline,

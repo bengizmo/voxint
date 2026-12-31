@@ -3079,3 +3079,52 @@ describe("#893: focus, toasts and the folded rail", () => {
     expect(rail.props?.showAllVoices).toBe(false);
   });
 });
+
+describe("voices with no name, on a phone (slice 10)", () => {
+  const saved = {
+    ...defaultLabelStates[0], displayName: "Voice 3", resolution: "auto_enroll",
+    speakerId: "v3", speakerName: "Voice 3",
+  };
+  const roster = [
+    { id: "alice", displayName: "Alice" },
+    { id: "v3", displayName: "Voice 3", placeholder: true },
+  ];
+  function stack(on: boolean) {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: on && query === "(max-width: 48rem)", media: query,
+      addEventListener: () => {}, removeEventListener: () => {},
+    }));
+  }
+  const banner = () => screen.queryByRole("region", { name: "Voices with no name" });
+
+  it("says a saved voice has no name and goes to its card", () => {
+    stack(true);
+    const card = document.createElement("div");
+    card.id = "rail-voice-VOICE/A";
+    card.tabIndex = -1;
+    document.body.appendChild(card);
+    try {
+      setup({ labelStates: [saved], speakers: roster });
+      expect(banner()?.textContent).toContain(
+        "1 saved voice can be named. A name shows on its lines and downloads, here and in later recordings.",
+      );
+      fireEvent.click(within(banner()!).getByRole("button", { name: "Name the voices" }));
+      expect(document.activeElement).toBe(card);
+    } finally {
+      card.remove();
+    }
+  });
+
+  it("stays out of the way beside the rail, and once the voice is named", () => {
+    stack(false);
+    setup({ labelStates: [saved], speakers: roster });
+    expect(banner()).toBeNull();
+    cleanup();
+    stack(true);
+    setup({
+      labelStates: [{ ...saved, displayName: "Priya", speakerName: "Priya" }],
+      speakers: [roster[0], { id: "v3", displayName: "Priya" }],
+    });
+    expect(banner()).toBeNull();
+  });
+});

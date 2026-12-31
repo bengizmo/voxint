@@ -42,6 +42,7 @@ import {
   isConfirmable,
   isHumanRuling,
   partition,
+  shownName,
   suggestionName,
   summary,
   voiceCardId,
@@ -49,6 +50,7 @@ import {
   whyExplanation,
   type LabelStateShape,
   type SameVoiceShape,
+  voicesToName,
 } from "../lib/speaker-bands";
 import type { Segment } from "./TranscriptPlayer";
 
@@ -968,6 +970,92 @@ function ResolvedRow({
   );
 }
 
+/** A card under "Name the voices": a voice Voxint matched or saved by itself
+ *  to an unnamed "Voice N" (voicesToName). Hear it, then type its name or
+ *  pick someone already named. The name goes through the same naming flow as
+ *  any card, so renaming "Voice 3" still asks first when it reaches other
+ *  recordings. */
+function placeholderIdsOf(speakers: readonly Speaker[]): Set<string> {
+  return new Set(speakers.filter((s) => s.placeholder).map((s) => s.id));
+}
+
+function NameVoiceRow({
+  state,
+  speakers,
+  groups,
+  busy,
+  onDecide,
+  onEnroll,
+  onHearVoice,
+  lineCounts,
+  notice,
+  resetKey = 0,
+  onChooseTaken,
+}: {
+  state: LabelStateShape;
+  speakers: Speaker[];
+  groups: Groups;
+  busy: boolean;
+  onDecide: Decide;
+  onEnroll: Enroll;
+  onHearVoice?: (label: string) => void;
+  lineCounts?: ReadonlyMap<string, number>;
+  notice?: CardNotice;
+  resetKey?: number;
+  onChooseTaken?: (notice: CardNotice) => void;
+}) {
+  const cardRef = useResetFocus(resetKey);
+  const voice = humanizeLabel(state.label);
+  return (
+    <div
+      ref={cardRef}
+      className={`label-card rail-row${state.paletteIndex != null ? ` spk-${state.paletteIndex}` : ""}`}
+    >
+      <h3 data-voice-heading={state.label} tabIndex={-1}>
+        <span id={voiceCardNameId(state.label)}>{voice}</span>{" "}
+        <span className="pill grounded">
+          {state.resolution === "auto_enroll" ? "saved automatically" : "voice match"}
+        </span>
+      </h3>
+      <span className="rail-title">
+        {state.speakerName
+          ? `${state.resolution === "auto_enroll" ? "Saved as" : "Matched to"} ${state.speakerName}`
+          : shownName(state)}
+      </span>
+      <div className="flex items-center">
+        <span className="muted text-sm">{speechText(state, lineCounts)}</span>
+        {onHearVoice && (
+          <button
+            type="button"
+            className="text-sm secondary"
+            onClick={() => onHearVoice(state.label)}
+          >
+            Hear this voice
+          </button>
+        )}
+      </div>
+      <div className="card-actions my-1">
+        <SpeakerCombobox
+          key={resetKey}
+          speakers={speakers}
+          groups={groups}
+          mode="command"
+          label={`Name this voice (${voice})`}
+          placeholder="Name this voice…"
+          hint="Type a name, or pick someone already named"
+          disabled={busy}
+          excludeId={state.speakerId}
+          onSelect={(id) => onDecide(state.label, "assign", id)}
+          onCreate={(name) => onEnroll(state.label, name)}
+        />
+      </div>
+      {notice && onChooseTaken && (
+        <CardNoticeView notice={notice} busy={busy} onChooseTaken={onChooseTaken} />
+      )}
+    </div>
+  );
+}
+
 interface MergePreview {
   labels: string[];
   speakerId: string | null;
@@ -1352,7 +1440,13 @@ export function SpeakerRail({
   // focus then goes to the next voice instead of the page (#880 item 14).
   // `pointer`: the action came from a mouse or touch, so focus moves without
   // scrolling (#893; #880 review L5 kept the rail still under the pointer).
-  const refocusAfterRef = useRef<{ index: number; pointer: boolean } | null>(null);
+  const refocusAfterRef = useRef<{
+    index: number;
+    pointer: boolean;
+    toName?: boolean;
+    label?: string;
+    speakerId?: string | null;
+  } | null>(null);
   // Set by a clear (#901): the voice whose heading takes focus once the
   // result lands, wherever its card moved to.
   const clearFocusRef = useRef<{ label: string; pointer: boolean } | null>(null);
@@ -1413,10 +1507,22 @@ export function SpeakerRail({
       // it, which is the page once the card goes (#893). It now moves too,
       // without scrolling: Safari focuses no button on click, and a scroll
       // would move the rail under the pointer (review L5).
-      const index = partition(labelStates, lineOwners).needsYou.findIndex((s) => s.label === label);
-      refocusAfterRef.current = { index: Math.max(0, index), pointer: pointerActionRef.current };
+      const rail = partition(labelStates, lineOwners);
+      const index = rail.needsYou.findIndex((s) => s.label === label);
+      // A voice named under "Name the voices" hands focus to the next one
+      // there, so several can be named in a row (slice 10).
+      const unnamed = voicesToName(rail, lineOwners, placeholderIdsOf(speakers));
+      const toNameIndex = index < 0 ? unnamed.findIndex((s) => s.label === label) : -1;
+      const namedSpeaker = toNameIndex >= 0 ? unnamed[toNameIndex].speakerId : null;
+      refocusAfterRef.current = {
+        index: Math.max(0, toNameIndex >= 0 ? toNameIndex : index),
+        pointer: pointerActionRef.current,
+        toName: toNameIndex >= 0,
+        label,
+        speakerId: namedSpeaker,
+      };
     },
-    [labelStates, lineOwners],
+    [labelStates, lineOwners, speakers],
   );
 
   const decide = useCallback(
@@ -1587,6 +1693,14 @@ export function SpeakerRail({
   );
 
   const groups = partition(labelStates, lineOwners);
+  const placeholderIds = placeholderIdsOf(speakers);
+  // Optional naming (slice 10): matched voices that still read "Voice N".
+  const toName = writable && reviewToken ? voicesToName(groups, lineOwners, placeholderIds) : [];
+  // Every voice here on a listed saved voice moves with its card.
+  const toNameSpeakers = new Set(toName.map((state) => state.speakerId));
+  const matchedShown = groups.matchedAutomatically.filter(
+    (state) => !(lineOwners.has(state.label) && toNameSpeakers.has(state.speakerId)),
+  );
   const anyNameable = labelStates.some(nameableVoice);
   // Stacked, the cards come before the lines: show one card that needs you
   // and fold the rest away, so the review starts on the first screen (#893).
@@ -1618,7 +1732,27 @@ export function SpeakerRail({
     if (!pending) return;
     refocusAfterRef.current = null;
     const active = document.activeElement;
-    if (active && active !== document.body && active.isConnected) return;
+    // Focus still inside the card just named (its "Voice N" is renamed in
+    // place, so the card can outlive the write by a render) is not the
+    // operator's choice: it moves on too.
+    const namedCard =
+      pending.toName && pending.label ? document.getElementById(voiceCardId(pending.label)) : null;
+    const leftInNamedCard = active != null && namedCard != null && namedCard.contains(active);
+    if (active && active !== document.body && active.isConnected && !leftInNamedCard) return;
+    // The named voice may still be listed until the editor's fresh speakers
+    // arrive (its "Voice N" was renamed in place), so skip it.
+    const stillToName = toName.filter(
+      (state) => state.label !== pending.label && state.speakerId !== pending.speakerId,
+    );
+    if (pending.toName && stillToName.length > 0) {
+      // The next voice still to name, its name box ready (not its input: a
+      // phone keyboard should open only when the operator taps).
+      const nextToName = stillToName[Math.min(pending.index, stillToName.length - 1)];
+      const card = document.getElementById(voiceCardId(nextToName.label));
+      const trigger = card?.querySelector<HTMLElement>(".speaker-combobox-trigger") ?? card;
+      trigger?.focus({ preventScroll: pending.pointer });
+      return;
+    }
     // Folded, the next voice is the one card still shown.
     const next = groups.needsYou[folded ? shownIndex : Math.min(pending.index, groups.needsYou.length - 1)];
     const target = next ? document.getElementById(voiceCardId(next.label)) : summaryRef.current;
@@ -1754,7 +1888,7 @@ export function SpeakerRail({
       }}
     >
       <p className="rail-summary" aria-live="polite" ref={summaryRef} tabIndex={-1}>
-        {summary(groups, coverage(labelStates))}
+        {summary(groups, coverage(labelStates), toName.length)}
       </p>
       {reviewComplete && groups.needsYou.length === 0 && (
         <p role="status" className="text-sm">
@@ -1840,6 +1974,43 @@ export function SpeakerRail({
           ))}
         </section>
       )}
+      {!folded && toName.length > 0 && (
+        <section className="rail-group" aria-labelledby="rail-to-name">
+          <h3 id="rail-to-name" className="rail-group-title">
+            Name the voices <span className="muted">({toName.length})</span>
+          </h3>
+          <p className="muted text-sm">
+            Voxint saved {toName.length === 1 ? "this voice" : "these voices"} without a name.
+            A name shows on every line and download here, and wherever Voxint
+            recognises the voice in later recordings. This is optional.
+          </p>
+          {toName.map((state) => (
+            <div
+              key={state.label}
+              id={voiceCardId(state.label)}
+              role="group"
+              aria-labelledby={voiceCardNameId(state.label)}
+              tabIndex={-1}
+            >
+              <NameVoiceRow
+                state={state}
+                speakers={speakers}
+                groups={speakerGroups}
+                busy={busy}
+                onDecide={decideFromRow}
+                onEnroll={enrollFromRow}
+                onHearVoice={
+                  onHearVoice && hearableLabels?.has(state.label) ? onHearVoice : undefined
+                }
+                lineCounts={lineCounts}
+                notice={notice?.label === state.label ? notice : undefined}
+                resetKey={resetKeys[state.label] ?? 0}
+                onChooseTaken={chooseTaken}
+              />
+            </div>
+          ))}
+        </section>
+      )}
       {!folded && groups.tooShort.length > 0 && (
         <details className="rail-group">
           <summary className="rail-group-title">
@@ -1883,15 +2054,15 @@ export function SpeakerRail({
           ))}
         </details>
       )}
-      {!folded && groups.matchedAutomatically.length > 0 && (
+      {!folded && matchedShown.length > 0 && (
         <details className="rail-group" open={settled || undefined}>
           <summary className="rail-group-title">
             Matched automatically{" "}
             <span className="muted">
-              ({groups.matchedAutomatically.length})
+              ({matchedShown.length})
             </span>
           </summary>
-          {groups.matchedAutomatically.map((state) => (
+          {matchedShown.map((state) => (
             <ResolvedRow
               key={state.label}
               state={state}
