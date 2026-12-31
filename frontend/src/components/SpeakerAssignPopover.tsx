@@ -23,6 +23,13 @@ export interface SpeakerAssignPopoverProps {
   // Absent when a new name can't save this voice as a new person (it has no
   // voice sample, #880): the menu then offers no Create row.
   onCreate?: (name: string, scope: "segment" | "label") => Promise<boolean>;
+  // Whether a typed new name may name the whole voice from "Just this line":
+  // only for a voice with no name yet, on a line that follows it. The
+  // editor decides; absent, the create row is offered at "All lines" only.
+  createAtLine?: boolean;
+  // How many of the voice's lines follow it (no speaker of their own): the
+  // lines naming it reaches. Defaults to labelSegmentCount.
+  followingLineCount?: number;
   // One of this recording's unnamed voices, picked from the menu (#880): name
   // it, then give it the scope's lines. True when the name was saved.
   onNameVoice?: (label: string, name: string, scope: "segment" | "label") => Promise<boolean>;
@@ -103,6 +110,8 @@ export function SpeakerAssignPopover({
   speakerGroups,
   onAssign,
   onCreate,
+  createAtLine = false,
+  followingLineCount,
   onNameVoice,
   onReset,
   onRename,
@@ -306,7 +315,14 @@ export function SpeakerAssignPopover({
           onAssign(speakerId, scope);
           onClose();
         }}
-        onCreate={scope === "label" && onCreate ? async (speakerName) => {
+        // A new name always names the whole voice (the naming flow covers
+        // every line of it), so at "Just this line" the row says so.
+        createLabel={
+          scope === "segment"
+            ? (typed) => `Name this voice \u201c${typed}\u201d ${createLineWords(followingLineCount ?? labelSegmentCount, labelSegmentCount)}`
+            : undefined
+        }
+        onCreate={onCreate && (scope === "label" || createAtLine) ? async (speakerName) => {
           if (busy) return false;
           setCreating(true);
           try {
@@ -479,4 +495,12 @@ export function SpeakerAssignPopover({
     </div>,
     document.body,
   );
+}
+
+/** Where a new name lands, for the create row at "Just this line": every line
+ *  of the voice, or only those that follow it when some have their own
+ *  speaker (naming the voice leaves those as they are). */
+function createLineWords(following: number, total: number): string {
+  if (following === total) return total === 1 ? "on its one line" : `on all ${total} lines`;
+  return `on the ${following} of its ${total} lines that follow it`;
 }

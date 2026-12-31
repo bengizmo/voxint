@@ -22,9 +22,10 @@ with at least one needs-ruling label is in the adjudication queue.
 """
 
 import enum
+import re
 import uuid
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TypeAlias, TypeVar
 
@@ -239,6 +240,24 @@ def unresolved_label_count(run_id: RunIdRef) -> ScalarSelect[int]:
     )
 
 
+def _unnamed_placeholder(speaker: type[Speaker]) -> ColumnElement[bool]:
+    """SQL form of the naming path's placeholder rule
+    (:func:`voxint.adjudication.voice_names.unnamed_placeholder_ids`): the
+    speaker has the ``Voice N`` name shape, auto-enrollment created it, and no
+    person renamed it. *speaker* is :class:`Speaker` or an alias of it."""
+    # Imported here: voice_names imports this module.
+    from voxint.adjudication.voice_names import auto_created_decisions, renamed_by_person
+    from voxint.speakers.auto_enroll import NAME_PREFIX
+
+    created = auto_created_decisions().correlate(None).subquery()
+    renamed = renamed_by_person().correlate(None).subquery()
+    return and_(
+        speaker.display_name.regexp_match("^" + re.escape(NAME_PREFIX) + "[0-9]+$"),
+        select(1).where(created.c.speaker_id == speaker.id).exists(),
+        ~select(1).where(renamed.c.speaker_id == speaker.id).exists(),
+    )
+
+
 def _confirmable_evidence(
     run_id: RunIdRef,
     label: ColumnExpressionArgument[str],
@@ -330,8 +349,49 @@ def _confirmable_auto_enroll(
             AdjudicationDecision.decision == Decision.AUTO_ENROLL.value,
             _effective_label_ruling(run_id, label, AdjudicationDecision),
             *_confirmable_evidence(run_id, label, gates),
+            ~_matches_itself(),
         )
         .correlate(PipelineRun, DiarizationTurn)
+        .exists()
+    )
+
+
+def _auto_enroll_operator() -> str:
+    # Imported here: the auto-enroll pass imports this module.
+    from voxint.speakers.auto_enroll import OPERATOR
+
+    return OPERATOR
+
+
+def _matches_itself() -> Exists:
+    """An auto-saved label's candidate is the unnamed ``Voice N`` its own
+    auto-enrollment created: correlated to the enclosing
+    ``AdjudicationDecision`` (its auto-enroll row) and ``MatchCandidate``.
+    Both sides follow one merge hop, as :func:`_confirmable_evidence` does.
+    Once that voice has samples from other recordings, the matcher can rank
+    it first for its own label; "possibly Voice 3" on a voice saved as
+    Voice 3 asks nothing. SQL mirror of the
+    check in :func:`_build_label_states`."""
+    saved = aliased(Speaker)
+    top = aliased(Speaker)
+    own = aliased(Speaker)
+    return (
+        select(1)
+        .select_from(saved)
+        .join(own, own.id == func.coalesce(saved.merged_into_id, saved.id))
+        .join(top, func.coalesce(top.merged_into_id, top.id) == own.id)
+        .where(
+            saved.id == AdjudicationDecision.speaker_id,
+            # This auto-enroll row created the voice (voice_names'
+            # auto_created_decisions rule): a recording auto-enrollment only
+            # linked to an existing unnamed voice still asks whether it is
+            # that voice.
+            AdjudicationDecision.operator == _auto_enroll_operator(),
+            saved.created_at == AdjudicationDecision.created_at,
+            top.id == MatchCandidate.top_speaker_id,
+            _unnamed_placeholder(own),
+        )
+        .correlate_except(saved, top, own)
         .exists()
     )
 
@@ -1106,10 +1166,12 @@ def label_states(
     speaker_ids = (
         {canonical(p.speaker_id) for p in cosine_by_label.values() if p.speaker_id}
         | {canonical(d.speaker_id) for d in decisions.values() if d.speaker_id}
+        # Raw too: _created_by compares the row with the speaker it created.
+        | {d.speaker_id for d in decisions.values() if d.speaker_id}
         | {canonical(mc.top_speaker_id) for mc in mc_rows if mc.top_speaker_id}
     )
     speaker_ids.discard(None)
-    names, active_ids = _speaker_directory(session, speaker_ids)
+    directory = _speaker_directory(session, speaker_ids)
     return _build_label_states(
         turn_stats,
         cosine_by_label,
@@ -1117,36 +1179,61 @@ def label_states(
         decisions,
         mc_by_label,
         tombstones,
-        names,
-        active_ids,
+        directory,
         gates,
     )
 
 
-def _speaker_directory(
-    session: Session, speaker_ids: set[uuid.UUID | None]
-) -> tuple[dict[uuid.UUID, str], set[uuid.UUID]]:
-    """Display names of ``speaker_ids``, and which of them are active roster
-    identities (not archived, not merged away). One query."""
+@dataclass
+class _SpeakerDirectory:
+    names: dict[uuid.UUID, str] = field(default_factory=dict)
+    # Active roster identities: not archived, not merged away.
+    active_ids: set[uuid.UUID] = field(default_factory=set)
+    # Unnamed auto-saved ``Voice N`` placeholders (:func:`_unnamed_placeholder`).
+    placeholder_ids: set[uuid.UUID] = field(default_factory=set)
+    created_at: dict[uuid.UUID, datetime] = field(default_factory=dict)
+
+
+def _speaker_directory(session: Session, speaker_ids: set[uuid.UUID | None]) -> _SpeakerDirectory:
+    """Display names of ``speaker_ids``, which of them are active roster
+    identities, and which are unnamed placeholders. One query."""
     ids = {sid for sid in speaker_ids if sid is not None}
-    speaker_rows: list[Row[uuid.UUID, str, datetime | None, uuid.UUID | None]] = (
+    speaker_rows: list[Row[uuid.UUID, str, datetime | None, uuid.UUID | None, bool, datetime]] = (
         list(
             session.execute(
                 select(
-                    Speaker.id, Speaker.display_name, Speaker.deleted_at, Speaker.merged_into_id
+                    Speaker.id,
+                    Speaker.display_name,
+                    Speaker.deleted_at,
+                    Speaker.merged_into_id,
+                    _unnamed_placeholder(Speaker),
+                    Speaker.created_at,
                 ).where(Speaker.id.in_(ids))
             )
         )
         if ids
         else []
     )
-    names: dict[uuid.UUID, str] = {}
-    active_ids: set[uuid.UUID] = set()
-    for sid, name, deleted_at, merged_into in speaker_rows:
-        names[sid] = name
+    directory = _SpeakerDirectory()
+    for sid, name, deleted_at, merged_into, placeholder, created_at in speaker_rows:
+        directory.names[sid] = name
+        directory.created_at[sid] = created_at
         if deleted_at is None and merged_into is None:
-            active_ids.add(sid)
-    return names, active_ids
+            directory.active_ids.add(sid)
+        if placeholder:
+            directory.placeholder_ids.add(sid)
+    return directory
+
+
+def _created_by(decision: AdjudicationDecision, directory: _SpeakerDirectory) -> bool:
+    """Whether this auto-enroll row created its speaker, by the rule of
+    :func:`voxint.adjudication.voice_names.auto_created_decisions`."""
+    return (
+        decision.decision == Decision.AUTO_ENROLL.value
+        and decision.operator == _auto_enroll_operator()
+        and decision.speaker_id is not None
+        and directory.created_at.get(decision.speaker_id) == decision.created_at
+    )
 
 
 def _build_label_states(
@@ -1156,14 +1243,15 @@ def _build_label_states(
     decisions: Mapping[str, AdjudicationDecision],
     mc_by_label: Mapping[str, MatchCandidate],
     tombstones: dict[uuid.UUID, uuid.UUID],
-    names: Mapping[uuid.UUID, str],
-    active_ids: Collection[uuid.UUID],
+    directory: _SpeakerDirectory,
     gates: MatchingGates | None,
 ) -> list[LabelState]:
     """One run's label states from its loaded rows: the reduction
     :func:`label_states` and :func:`label_states_for_runs` share, so a run
-    resolves the same whichever loaded it. ``names`` and ``active_ids`` may
-    cover more speakers than this run's."""
+    resolves the same whichever loaded it. ``directory`` may cover more
+    speakers than this run's."""
+    names = directory.names
+    active_ids = directory.active_ids
 
     def canonical(speaker_id: uuid.UUID | None) -> uuid.UUID | None:
         return canonicalize(speaker_id, tombstones) if speaker_id else None
@@ -1238,6 +1326,21 @@ def _build_label_states(
         # decide route accepts, so never offer Confirm on it (names still
         # resolve for historical attributions).
         if candidate_id is not None and candidate_id not in active_ids:
+            candidate_id = None
+        # An auto-saved voice whose best match is the unnamed "Voice N" this
+        # recording's auto-enrollment created (it gained samples from other
+        # recordings): "possibly Voice 3" beside Voice 3 asks nothing, so offer
+        # no candidate. A named person, a different saved voice, or a voice
+        # auto-enrollment only linked to an existing one keeps the prompt.
+        # SQL mirror: _matches_itself.
+        if (
+            resolution is Resolution.AUTO_ENROLL
+            and candidate_id is not None
+            and candidate_id == speaker_id
+            and candidate_id in directory.placeholder_ids
+            and decision is not None
+            and _created_by(decision, directory)
+        ):
             candidate_id = None
 
         states.append(
@@ -1375,9 +1478,15 @@ def label_states_for_runs(
             for d in by_label.values()
             if d.speaker_id
         }
+        | {
+            d.speaker_id
+            for by_label in decisions.values()
+            for d in by_label.values()
+            if d.speaker_id
+        }
         | {canonical(mc.top_speaker_id) for mc in mc_rows if mc.top_speaker_id}
     )
-    names, active_ids = _speaker_directory(session, speaker_ids)
+    directory = _speaker_directory(session, speaker_ids)
     return {
         run_id: _build_label_states(
             turn_stats.get(run_id, []),
@@ -1386,8 +1495,7 @@ def label_states_for_runs(
             decisions.get(run_id, {}),
             matches.get(run_id, {}),
             tombstones,
-            names,
-            active_ids,
+            directory,
             gates,
         )
         for run_id in ids

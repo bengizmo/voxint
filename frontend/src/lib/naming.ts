@@ -20,6 +20,8 @@ export interface NamingPlan {
   label: string | null;
   name: string;
   action: "noop" | "assign" | "rename" | "enroll";
+  // Who the label resolves to as planned (label naming only), or null.
+  currentSpeakerId?: string | null;
   speakerId: string | null;
   oldName: string | null;
   // What the voice reads as in this recording when that is not oldName: an

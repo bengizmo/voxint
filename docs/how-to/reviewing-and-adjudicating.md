@@ -324,7 +324,9 @@ Within a few minutes Voxint compares them with your updated speakers list.
 Voices still waiting for you that clearly sound like the person you named show
 up as **Matched by voice**. Nothing you ruled on changes, and a voice already
 matched to someone keeps that person. A voice Voxint saved automatically can
-gain a **Possibly** suggestion, which you confirm or not as usual. A recording
+gain a **Possibly** suggestion, which you confirm or not as usual. The voice
+Voxint first saved as Voice 3 is not offered **Possibly Voice 3**, since that
+would ask nothing. A recording
 you have open for review waits until you close it, and recordings in the trash
 are left alone.
 
@@ -890,7 +892,11 @@ press Enter to select. If you need a new speaker, type their name and choose
   name first. A voice you ruled out keeps its number as a greyed row, such as
   "Voice 2, can't tell", and its key only says why it does nothing. Press **0** to reset the line to its **detected** speaker
   (undo your override). Clicking the speaker name on a line (or pressing `s`)
-  opens the same choice as a menu next to the line.
+  opens the same choice as a menu next to the line. Typing a name nobody has
+  yet in that menu names the whole voice, not only the line. For a voice with
+  no name yet, **Just this line** shows the row as **Name this voice “Priya”
+  on all 6 lines**. For a voice that already has a name, switch to **All lines
+  with this voice** first.
 - **Half of a split segment:** after you split a segment, **each part gets its
   own speaker picker** in the transcript. Until you choose, each piece goes to
   whoever spoke its words, and the picker reads "Automatic, from who spoke each

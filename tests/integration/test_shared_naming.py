@@ -816,6 +816,9 @@ def test_console_name_route_confirm_apply_and_undo(
     )
     assert plan.status_code == 200 and plan.json()["needsConfirmation"] is True
     assert plan.json()["otherRecordings"][0]["runId"] == str(others[0])
+    # Who the voice resolves to as planned, so the editor can check it is
+    # still the voice it offered the naming for.
+    assert plan.json()["currentSpeakerId"] == str(placeholder)
     unconfirmed = client.post(
         f"/review/{run}/labels/SPEAKER_00/name",
         data=_form(token, display_name="Priya"),

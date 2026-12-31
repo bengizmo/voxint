@@ -81,6 +81,7 @@ import {
   UndoToast, UndoneNotice, joinNonce, joinUndoText, pieceUndoText, undoneText, useUndoneNotice, wordMarkUndoText,
 } from "./UndoToast";
 import { useNamingFlow } from "./NamingConfirm";
+import type { NamingPlan } from "../lib/naming";
 import { findMergeCandidates, type MergeSuggestion } from "../lib/merge-candidates";
 import { MergeSuggestionToast } from "./MergeSuggestionToast";
 import { ExportTurnsNote } from "./ExportTurnsNote";
@@ -501,6 +502,20 @@ export function MediaEditor({
     const counts = new Map(
       [...rowsByLabel].map(([label, rows]) => [label, linesAt(segments, rows)]),
     );
+    // The lines a whole-voice write reaches: not one given its own speaker.
+    // null follows the voice; an older payload (undefined) compares the
+    // shown name, as Rename does.
+    const lineNames = new Map(labelStates.map((ls) => [ls.label, labelLineName(ls)]));
+    const following = new Map(
+      [...rowsByLabel].map(([label, rows]) => [
+        label,
+        linesAt(segments, rows.filter((row) => {
+          const override = overrideSpeakerId(segments[row]);
+          return override === null
+            || (override === undefined && segments[row].speaker === lineNames.get(label));
+        })),
+      ]),
+    );
     return new Map(labelStates.map((ls) => [ls.label, {
       speakerId: ls.speakerId,
       speakerName: ls.speakerName,
@@ -512,6 +527,7 @@ export function MediaEditor({
       named: NAMED_RESOLUTIONS.has(ls.resolution),
       resolved: ["human_assign", "human_exclude", "human_unknown", "grounded_cosine", "auto_enroll"].includes(ls.resolution),
       segmentCount: counts.get(ls.label) ?? 0,
+      followingCount: following.get(ls.label) ?? 0,
     }]));
   }, [labelStates, segments]);
   // The editor's one count of voices that need the operator (#872): the
@@ -1545,6 +1561,7 @@ export function MediaEditor({
       planPath: string,
       path: string,
       fields: Record<string, string>,
+      refuse?: (plan: NamingPlan) => string | null,
     ): Promise<LabelsResult | "taken" | null> => {
       if (!claimCsrf) {
         setError("Could not name this voice: reload the editor to refresh the security token.");
@@ -1554,7 +1571,9 @@ export function MediaEditor({
       setBusy(true);
       setError(null);
       try {
-        const outcome = await namingSubmit(planPath, path, { ...fields, csrf_token: claimCsrf });
+        const outcome = await namingSubmit(
+          planPath, path, { ...fields, csrf_token: claimCsrf }, refuse,
+        );
         if (outcome.kind === "done") {
           onLabelsChanged(outcome.data);
           return outcome.data;
@@ -1572,8 +1591,13 @@ export function MediaEditor({
     [claimCsrf, busyRef, setBusy, namingSubmit, onLabelsChanged],
   );
   const runNaming = useCallback(
-    async (planPath: string, path: string, fields: Record<string, string>): Promise<boolean> => {
-      const result = await runNamingResult(planPath, path, fields);
+    async (
+      planPath: string,
+      path: string,
+      fields: Record<string, string>,
+      refuse?: (plan: NamingPlan) => string | null,
+    ): Promise<boolean> => {
+      const result = await runNamingResult(planPath, path, fields, refuse);
       return result !== null && result !== "taken";
     },
     [runNamingResult],
@@ -1747,15 +1771,37 @@ export function MediaEditor({
     return state ? canSaveAsNewPerson(state, speakers) : true;
   }, [popoverSegment, labelStates, speakers]);
 
-  const handlePopoverCreate = useCallback(async (name: string): Promise<boolean> => {
+  const handlePopoverCreate = useCallback(async (
+    name: string,
+    scope: "segment" | "label",
+  ): Promise<boolean> => {
     if (!popoverSegment?.label || !writable || busyRef.current) return false;
+    // At "Just this line" the row was offered for a voice with no name yet
+    // (createAtLine). If the server now plans otherwise (another tab named
+    // the saved voice, say), naming would move a named person's lines to a
+    // new one, so refuse rather than enroll.
+    const label = popoverSegment.label;
+    const state = labelStates.find((ls) => ls.label === label);
+    const expected = speakers.some((sp) => sp.id === state?.speakerId && sp.placeholder)
+      ? "rename"
+      : "enroll";
+    // The plan must also still see the voice as the editor did: a second tab
+    // on the same claim may have named it since.
+    const shownSpeakerId = state?.speakerId ?? null;
+    const refuse = scope === "segment"
+      ? (plan: NamingPlan) => (plan.action === expected
+          && (plan.currentSpeakerId ?? null) === shownSpeakerId
+          ? null
+          : "This voice was named meanwhile. Reload the editor to see its name, then choose All lines with this voice to give it another.")
+      : undefined;
     // V1 naming always covers the entire label, regardless of selected scope.
     return runNaming(
-      `/labels/${encodeURIComponent(popoverSegment.label)}/name-plan`,
-      `/labels/${encodeURIComponent(popoverSegment.label)}/name`,
+      `/labels/${encodeURIComponent(label)}/name-plan`,
+      `/labels/${encodeURIComponent(label)}/name`,
       { display_name: name },
+      refuse,
     );
-  }, [popoverSegment, writable, busyRef, runNaming]);
+  }, [popoverSegment, writable, busyRef, runNaming, labelStates, speakers]);
 
   const handlePopoverRename = useCallback(async (newName: string) => {
     if (!popoverSpeakerId || !popoverSegment || !writable || busyRef.current) return;
@@ -2854,6 +2900,24 @@ export function MediaEditor({
                 speakerGroups={pieceGroups}
                 onAssign={handlePopoverAssign}
                 onCreate={popoverCanCreate ? handlePopoverCreate : undefined}
+                // A new name always names the whole voice. At "Just this line"
+                // offer it only for a voice with no name yet, on a line that
+                // follows it: typing a name on Alice's line would otherwise
+                // move all of Alice's lines to a new person.
+                followingLineCount={popoverResolution?.followingCount}
+                createAtLine={
+                  popoverSegment.label != null &&
+                  popoverResolution !== undefined &&
+                  // null: the line follows its voice. A string is its own
+                  // speaker; undefined is an older payload, which compares
+                  // the shown name as Rename does.
+                  (popoverOverrideId === null ||
+                    (popoverOverrideId === undefined &&
+                      popoverSegment.speaker === popoverResolution?.lineName)) &&
+                  (!popoverResolution?.resolved ||
+                    (popoverResolution.speakerId != null &&
+                      placeholderIds.has(popoverResolution.speakerId)))
+                }
                 onNameVoice={handlePopoverNameVoice}
                 onReset={handlePopoverReset}
                 onRename={handlePopoverRename}

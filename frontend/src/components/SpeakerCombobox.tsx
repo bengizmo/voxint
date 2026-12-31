@@ -36,6 +36,8 @@ interface SpeakerComboboxProps {
   value?: string;
   onSelect: (speakerId: string) => void;
   onCreate?: (name: string) => Promise<boolean>;
+  // The create row's wording for a typed name. Absent: `Create "<name>"`.
+  createLabel?: (name: string) => string;
   onInherit?: () => void;
   // The reset row's wording. Absent: "↺ Reset to detected speaker".
   inheritLabel?: string;
@@ -81,6 +83,7 @@ export function SpeakerCombobox({
   value,
   onSelect,
   onCreate,
+  createLabel,
   onInherit,
   inheritLabel,
   placeholder = "Choose speaker…",
@@ -358,7 +361,7 @@ export function SpeakerCombobox({
   // [M1] Digit prefixes use the unfiltered list's order; hidden when filtering.
   const rowLabel = (row: Speaker | SpecialRow): string => {
     if (row === "inherit") return inheritLabel ?? "↺ Reset to detected speaker";
-    if (row === "create") return `Create "${trimmed}"`;
+    if (row === "create") return createLabel ? createLabel(trimmed) : `Create "${trimmed}"`;
     if (digitPrefixes && !trimmed) {
       const rosterIdx = speakerRosterIndex.get(row.id);
       if (rosterIdx != null && rosterIdx < 9) {
