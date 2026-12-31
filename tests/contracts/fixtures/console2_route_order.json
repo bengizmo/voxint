@@ -114,6 +114,12 @@
     ]
   ],
   [
+    "/media/trash",
+    [
+      "GET"
+    ]
+  ],
+  [
     "/media",
     [
       "GET"

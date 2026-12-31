@@ -776,6 +776,10 @@ def test_console_preview_confirm_apply_and_one_undo(
     preview = _preview(client, run, token)
     assert preview.status_code == 200, preview.text
     body = preview.json()
+    # Each voice's current resolution, which the "Same voice?" toast checks
+    # against the suggestion before it merges (#935).
+    assert set(body["resolutions"]) == {"SPEAKER_00", "SPEAKER_01"}
+    assert all(isinstance(value, str) for value in body["resolutions"].values())
     naming = body["naming"]
     assert naming["action"] == "rename" and naming["oldName"] == "Voice 7"
     assert naming["needsConfirmation"] is True and naming["undoSeconds"] == 3600

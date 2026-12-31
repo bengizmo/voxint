@@ -188,6 +188,12 @@
   [
     "/media/trash",
     [
+      "GET"
+    ]
+  ],
+  [
+    "/media/trash",
+    [
       "POST"
     ]
   ],

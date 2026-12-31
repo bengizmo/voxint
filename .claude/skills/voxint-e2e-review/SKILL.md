@@ -246,7 +246,7 @@ the rail mounts as `[aria-label="Speaker rail"]`. Assert, in order:
   name on that voice's card: the refusal shows
   as a `[role="alert"]` inside that card, and the picker starts over with focus on it. The
   integration tests own enrollment itself.
-- **Finish line.** `Can't tell` on S2 → summary "Every voice has a ruling." and
+- **Finish line.** `Can't tell` on S2 → summary "No voice needs you." and
   both `Matched automatically` and `Voices you settled` are open; a `Change` button on
   a resolved row reveals the `Reassign to…` picker.
 

@@ -18,6 +18,7 @@ so tier chips and policy bands can never disagree on what constitutes grounded
 or accepted evidence.
 """
 
+import dataclasses
 import enum
 import uuid
 from dataclasses import dataclass
@@ -43,6 +44,18 @@ _REASON_COPY: dict[str | None, str] = {
     "below_margin": "No clear winner among known speakers.",
     "below_vote_agreement": "No clear winner among known speakers.",
 }
+
+
+def _short_of_speech_only(
+    fields: tuple[float | None, float | None, float | None, int, float, int | None],
+    gates: MatchingGates,
+) -> bool:
+    """True when only the speech-amount gates keep evidence from grounded."""
+    similarity, margin, vote_agreement, _turns, _seconds, roster_size = fields
+    enough_speech = dataclasses.replace(gates, grounded_min_turns=0, grounded_min_seconds=0.0)
+    return passes_grounded(
+        similarity, margin, vote_agreement, _turns, _seconds, roster_size, enough_speech
+    )
 
 
 @dataclass(frozen=True)
@@ -96,12 +109,18 @@ def band_for(
             margin is not None
             and margin < gates.grounded_min_margin
         )
+        if ambiguous:
+            reason = "Similar voices found."
+        elif _short_of_speech_only(fields, gates):
+            # The voice match itself would be trusted; only the amount of
+            # speech held it back. Say so, or a 0.86 match reads as a weak one
+            # (#935).
+            reason = "Sounds like a match, but there is too little clear speech to be sure."
+        else:
+            reason = "Not strong enough to confirm without your check."
         return BandResult(
             band=MatchBand.REVIEW,
-            reason=(
-                "Similar voices found." if ambiguous
-                else "Not strong enough to confirm without your check."
-            ),
+            reason=reason,
             candidate_speaker_id=top_speaker_id,
             candidate_prompt_allowed=not ambiguous,
         )

@@ -6,6 +6,46 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Fixed
+
+- **Line playback works when the last line runs a little past the audio**
+  (#935). Whisper's last line on a recording that stops mid-sentence often
+  ends a few tenths of a second after the audio does. That alone turned off
+  playing one line at a time, and every "Hear this voice" button, for the
+  whole recording. Transcript lines may now end up to 1 second past the end.
+  Every line and voice must still start inside the recording, and voice turns
+  keep the old, narrow limit. Playback of such a line now stops cleanly when
+  the audio ends.
+- **The merge panel merges the voices you ticked** (#935). If you changed the
+  ticked voices or "Who are they?" while a preview was loading, the late
+  preview could still be confirmed and would merge the earlier choice. A
+  preview now counts only for the choice it was asked for, and Confirm is
+  gone while a new one loads.
+- **Naming in two tabs no longer makes a second person** (#935). If another
+  tab named a voice while you were confirming a rename, the rename could turn
+  into a new person or overwrite the other tab's name everywhere, without
+  showing you. Voxint now saves nothing and says the voice was named in
+  another tab. If the other tab already gave it the same name, that counts as
+  done.
+- **"Same voice?" waits while you read it** (#935). The suggestion no longer
+  disappears after 15 seconds while the pointer or keyboard focus is in it.
+  If another tab ruled one of its voices first, Merge now saves nothing and
+  says so instead of overwriting that ruling.
+- **Save edit is off until the text changes** (#935). On a phone, a tap as
+  the speaker list moved could land on Save edit and save an unchanged line.
+  Spaces added at either end no longer count as an edit, so leaving the line
+  doesn't warn about them either.
+- **Clearer speaker copy** (#935).
+  - The speaker list's summary no longer says "0 matched automatically", and
+    reads "No voice needs you." when nothing is left, which is true whether you
+    or Voxint ruled.
+  - A strong match that Voxint held back only because the voice says little
+    now says so: "Sounds like a match, but there is too little clear speech to
+    be sure."
+  - A speaker page's insights note names both limits (2 recordings and 10
+    lines) and where the speaker stands.
+  - Typing `/media/trash` opens the trash instead of an error.
+
 ## [0.56.0] - 2026-12-31
 
 ### Added

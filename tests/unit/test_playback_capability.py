@@ -21,6 +21,7 @@ import pytest
 from voxint.api import playback
 from voxint.api.playback import (
     TAIL_TOLERANCE,
+    TRANSCRIPT_TAIL_TOLERANCE,
     MediaMissing,
     MediaReclaimed,
     MediaResolutionError,
@@ -171,7 +172,7 @@ def test_tolerance_boundary_at_exactly_duration_plus_tol_is_ok(
 ) -> None:
     duration = 100.0
     # Last end sits EXACTLY on the tolerance line — not out of bounds.
-    _patch(monkeypatch, intervals=[(0.0, duration + TAIL_TOLERANCE)])
+    _patch(monkeypatch, intervals=[(0.0, duration + TRANSCRIPT_TAIL_TOLERANCE)])
     cap = playback_capability(None, _run(duration), _SETTINGS, None)  # type: ignore[arg-type]
     assert cap.seek_enabled is True
     assert cap.reasons == []
@@ -181,10 +182,50 @@ def test_tolerance_boundary_just_past_is_out_of_bounds(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     duration = 100.0
-    _patch(monkeypatch, intervals=[(0.0, duration + 0.051)])
+    _patch(monkeypatch, intervals=[(0.0, duration + TRANSCRIPT_TAIL_TOLERANCE + 0.001)])
     cap = playback_capability(None, _run(duration), _SETTINGS, None)  # type: ignore[arg-type]
     assert cap.seek_enabled is False
     assert {r.code for r in cap.reasons} == {"timeline_out_of_bounds"}
+
+
+def test_a_last_line_a_few_tenths_past_the_end_stays_playable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # #935: Whisper's last segment ended 0.34 s past a 180.0 s recording, and
+    # that alone turned off line playback and "Hear this voice" everywhere.
+    _patch(monkeypatch, intervals=[(0.0, 150.0), (150.0, 180.34)])
+    cap = playback_capability(None, _run(180.0), _SETTINGS, None)  # type: ignore[arg-type]
+    assert cap.seek_enabled is True
+    assert cap.reasons == []
+
+
+@pytest.mark.parametrize("start", [180.0, 180.01])
+@pytest.mark.parametrize("kind", ["segment", "turn"])
+def test_an_interval_starting_at_or_past_the_end_disables_seek(
+    monkeypatch: pytest.MonkeyPatch, kind: str, start: float
+) -> None:
+    # A seek to the end of a 180 s file lands on no audio at all (#55). The end
+    # sits inside both slacks, so only the start check can refuse it.
+    interval = (start, 180.04)
+    if kind == "segment":
+        _patch(monkeypatch, intervals=[(0.0, 100.0), interval])
+    else:
+        _patch(monkeypatch, intervals=[(0.0, 100.0)], turns={"SPEAKER_00": interval})
+    cap = playback_capability(None, _run(180.0), _SETTINGS, None)  # type: ignore[arg-type]
+    assert cap.seek_enabled is False
+    assert {r.code for r in cap.reasons} == {"timeline_out_of_bounds"}
+
+
+def test_turns_keep_the_narrow_slack(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Turns come from the normalized WAV itself; only transcript ends get 1 s.
+    assert TAIL_TOLERANCE < TRANSCRIPT_TAIL_TOLERANCE
+    _patch(
+        monkeypatch,
+        intervals=[(0.0, 100.0)],
+        turns={"SPEAKER_00": (90.0, 100.0 + TAIL_TOLERANCE + 0.001)},
+    )
+    cap = playback_capability(None, _run(100.0), _SETTINGS, None)  # type: ignore[arg-type]
+    assert cap.seek_enabled is False
 
 
 # --------------------------------------------------------------------------- #

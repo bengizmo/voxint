@@ -460,7 +460,8 @@ export function summary(rail: RailPartition, matchCoverage: Coverage, toName = 0
   const tooShort = rail.tooShort.length;
   const unnamed = toName > 0 ? ` ${noNameYetText(toName)}.` : "";
   if (needsYou === 0 && tooShort === 0) {
-    return `Every voice has a ruling.${unnamed}`;
+    // True whoever ruled: the operator, or Voxint's own matches (#935).
+    return `No voice needs you.${unnamed}`;
   }
   if (matchCoverage.kind === "not_run") {
     return "Voice matching did not run on this recording.";
@@ -471,7 +472,8 @@ export function summary(rail: RailPartition, matchCoverage: Coverage, toName = 0
   const lead = needsYou === 0 ? "No voice needs you." : `${needsYouText(needsYou)}.`;
   const short = tooShort === 0 ? "" : ` ${tooShortText(tooShort, needsYou > 0)}.`;
   const matched = rail.matchedAutomatically.length - toName;
-  const matchedText = matched > 0 || toName === 0 ? ` ${matched} matched automatically.` : "";
+  // "0 matched automatically" says nothing (#935).
+  const matchedText = matched > 0 ? ` ${matched} matched automatically.` : "";
   return `${lead}${short}${matchedText}${unnamed}`;
 }
 
