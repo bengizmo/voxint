@@ -225,6 +225,37 @@ export function partition(
   return result;
 }
 
+/**
+ * The voices Voxint matched or saved by itself to an auto-saved speaker that
+ * has no name yet ("Voice 3"), and that a line or piece shows. Nothing needs
+ * a ruling, so they sit under "Matched automatically", but the transcript and
+ * every download say "Voice 3" until someone names them. The rail lists them
+ * apart under "Name the voices" (slice 10), optional and never counted as
+ * needing you.
+ */
+export function voicesToName(
+  rail: RailPartition,
+  owners: ReadonlySet<string>,
+  placeholderIds: ReadonlySet<string>,
+): LabelStateShape[] {
+  // One card per saved voice: two voices here matched to the same "Voice 3"
+  // are named together, so they are listed (and counted) once.
+  const seen = new Set<string>();
+  return rail.matchedAutomatically.filter((state) => {
+    if (!owners.has(state.label) || state.speakerId == null) return false;
+    if (!placeholderIds.has(state.speakerId) || seen.has(state.speakerId)) return false;
+    seen.add(state.speakerId);
+    return true;
+  });
+}
+
+/** "1 saved voice can be named" / "3 saved voices can be named": optional,
+ *  and worded apart from the finish line's "still has no name", which counts
+ *  voices that need you. */
+export function noNameYetText(count: number): string {
+  return count === 1 ? "1 saved voice can be named" : `${count} saved voices can be named`;
+}
+
 /** The DOM id of a voice's card under "Needs you", for jumping to it (#872). */
 export function voiceCardId(label: string): string {
   return `rail-voice-${label}`;
@@ -421,11 +452,15 @@ function tooShortText(count: number, more: boolean): string {
     : `${amount} voices speak too little to identify`;
 }
 
-export function summary(rail: RailPartition, matchCoverage: Coverage): string {
+/** The rail's one-line summary. `toName` counts the voices listed under
+ *  "Name the voices" (voicesToName): they are taken out of the matched count
+ *  and said apart, since each still shows as "Voice N". */
+export function summary(rail: RailPartition, matchCoverage: Coverage, toName = 0): string {
   const needsYou = rail.needsYou.length;
   const tooShort = rail.tooShort.length;
+  const unnamed = toName > 0 ? ` ${noNameYetText(toName)}.` : "";
   if (needsYou === 0 && tooShort === 0) {
-    return "Every voice has a ruling.";
+    return `Every voice has a ruling.${unnamed}`;
   }
   if (matchCoverage.kind === "not_run") {
     return "Voice matching did not run on this recording.";
@@ -435,7 +470,9 @@ export function summary(rail: RailPartition, matchCoverage: Coverage): string {
   }
   const lead = needsYou === 0 ? "No voice needs you." : `${needsYouText(needsYou)}.`;
   const short = tooShort === 0 ? "" : ` ${tooShortText(tooShort, needsYou > 0)}.`;
-  return `${lead}${short} ${rail.matchedAutomatically.length} matched automatically.`;
+  const matched = rail.matchedAutomatically.length - toName;
+  const matchedText = matched > 0 || toName === 0 ? ` ${matched} matched automatically.` : "";
+  return `${lead}${short}${matchedText}${unnamed}`;
 }
 
 export interface WhyExplanation {

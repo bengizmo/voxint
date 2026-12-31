@@ -271,7 +271,7 @@ def _busy_run(s: Session, lines_per_label: int = 1) -> uuid.UUID:
     """A run with every naming input present: an auto-saved voice two labels
     share (so the auto-enroll ledger lookup runs), and a per-line override."""
     run = _run(s, lines_per_label=lines_per_label)
-    saved = _auto_saved(s, run, stored=f"Voice {uuid.uuid4().int % 10_000 + 100}")
+    saved = _auto_saved(s, run, stored=f"Voice {uuid.uuid4().int % 10**12 + 100}")
     rule(s, run, saved, Decision.ASSIGN, label="SPEAKER_02")
     record_decision(
         s,
