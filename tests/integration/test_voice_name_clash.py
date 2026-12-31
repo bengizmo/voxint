@@ -382,7 +382,7 @@ def test_a_placeholder_on_a_label_never_meets_its_case_namesake(
     for person_label, placeholder_label in orders:
         with session_factory() as s:
             run = _seed_completed_run(s)
-            placeholder = Speaker(display_name=f"Voice {uuid.uuid4().int % 10_000 + 100}")
+            placeholder = Speaker(display_name=f"Voice {uuid.uuid4().int % 10**12 + 100}")
             person = Speaker(display_name=placeholder.display_name.lower())
             s.add_all([placeholder, person])
             s.flush()
