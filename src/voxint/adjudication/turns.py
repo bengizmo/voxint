@@ -59,6 +59,7 @@ boundaries, grouped by identity and never by display string.
 """
 
 import enum
+import itertools
 import re
 import unicodedata
 import uuid
@@ -874,6 +875,59 @@ def _segment_runs(
         identities = {identity for identity, *_ in slices}
         if len(identities) > 1 or (key[1] is not None and identities != {line_identity[key]}):
             out[key] = slices
+    return out
+
+
+# A change of voice is never cut next to a word the editor flags as doubtful.
+# OVERLAP does not block: on the AMI test meetings, blocking it too left 13.7%
+# of words under the wrong speaker against 5.4% without, for cut precision of
+# 90% against 83% (docs/speaker-eval.md, "Per-speaker lines").
+CUT_BLOCKING_DOUBTS = SHOWN_DOUBTS
+
+
+def voice_cut_indices(
+    turns: Iterable[SpeakerTurn], *, blocking: frozenset[SpeakerDoubt] = CUT_BLOCKING_DOUBTS
+) -> dict[uuid.UUID, tuple[int, ...]]:
+    """Where to cut each whole line so every piece has one voice (#935).
+
+    Reads the word-level pieces of unsplit lines (E5) from a projection and
+    returns, per segment, the ascending word indices at which the canonical
+    identity changes between adjacent words. A change is left uncut when either
+    word carries a doubt in ``blocking`` (:data:`CUT_BLOCKING_DOUBTS` by
+    default): a close hand-off, an inferred or an unsupported word keeps the
+    line whole there. An overlap alone does not.
+    There is no minimum piece length: a one-word reply is its own piece.
+    Identities are canonical keys, never display names, so two labels resolved
+    to one person never cut. Each index is a word unit's first token. The caller
+    must still check the segment is splittable
+    (:func:`voxint.adjudication.splits.splittable_words`): a line whose text was
+    rewritten but still maps word for word, or that a correction rule fired on,
+    projects to word pieces here yet refuses a cut.
+    """
+    by_segment: dict[uuid.UUID, list[tuple[IdentityKey, TurnPiece]]] = {}
+    for turn in turns:
+        for piece in turn.pieces:
+            if (
+                piece.segment_id is None
+                or piece.word_start is not None
+                or piece.rule is not PieceRule.WORD_LEVEL
+                or not piece.anchors
+            ):
+                continue
+            by_segment.setdefault(piece.segment_id, []).append((turn.identity_key, piece))
+    out: dict[uuid.UUID, tuple[int, ...]] = {}
+    for segment_id, pieces in by_segment.items():
+        cuts: list[int] = []
+        for (before, left), (after, right) in itertools.pairwise(pieces):
+            if before == after:
+                continue
+            if left.doubt in blocking or right.doubt in blocking:
+                continue
+            index = right.anchors[0].token_start
+            if index > 0 and (not cuts or index > cuts[-1]):
+                cuts.append(index)
+        if cuts:
+            out[segment_id] = tuple(cuts)
     return out
 
 

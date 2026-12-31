@@ -23,6 +23,7 @@ from voxint.adjudication.turns import (
     join_pieces,
     project_turns,
     segment_turn_slices,
+    voice_cut_indices,
 )
 from voxint.adjudication.voice_names import VoiceNames
 from voxint.db.models import AdjudicationDecision, SegmentReviewState, TranscriptSegment
@@ -855,3 +856,81 @@ def test_segment_turn_slices_skip_unsplit_and_ruled_segments() -> None:
         assert segment_turn_slices(check([e], spans)) == {}
     # Text the projection cannot map word by word stays whole under one speaker.
     assert segment_turn_slices(check([unmapped], spans, text=TranscriptText.CORRECTED)) == {}
+
+
+# ---------------------------------------------------------------- voice cuts (#935)
+
+
+def cuts(
+    tokens: Sequence[str], spans: Sequence[Span], states: dict[str, LabelState] | None = None
+) -> tuple[Emission, dict[uuid.UUID, tuple[int, ...]]]:
+    e = emission(tokens)
+    turns = project_turns([e], spans, STATES if states is None else states, text=TranscriptText.RAW)
+    return e, voice_cut_indices(turns)
+
+
+def test_voice_cuts_at_every_clear_change() -> None:
+    e, found = cuts(
+        (" a", " b", " c", " d", " e", " f"),
+        [Span(0, 0, 2, A), Span(1, 2, 3, B), Span(2, 3, 5, A), Span(3, 5, 6, C)],
+    )
+    assert found == {e.seg.id: (2, 3, 5)}
+
+
+def test_voice_cuts_keep_a_one_word_reply() -> None:
+    e, found = cuts(
+        (" well", " yes", " so"), [Span(0, 0, 1, A), Span(1, 1, 2, B), Span(2, 2, 3, A)]
+    )
+    assert found == {e.seg.id: (1, 2)}
+
+
+def test_voice_cuts_use_the_first_token_of_a_glued_word() -> None:
+    e, found = cuts((" one", " can", "'t", " two"), [Span(0, 0, 1, A), Span(1, 1, 4, B)])
+    assert found == {e.seg.id: (1,)}
+    e, found = cuts((" one", " can", "'t", " two"), [Span(0, 0, 3, A), Span(1, 3, 4, B)])
+    assert found == {e.seg.id: (3,)}
+
+
+def test_voice_cuts_skip_a_doubtful_change() -> None:
+    # The second word is split evenly between A and B: a close hand-off.
+    _, found = cuts((" a", " b", " c"), [Span(0, 0, 1.5, A), Span(1, 1.5, 3, B)])
+    assert found == {}
+    # An unsupported word in the middle (no turn covers it) blocks both sides.
+    _, found = cuts((" a", " b", " c"), [Span(0, 0, 1, A), Span(1, 2, 3, B)])
+    assert found == {}
+
+
+def test_voice_cuts_overlap_blocks_only_when_asked() -> None:
+    from voxint.adjudication.turns import SpeakerDoubt
+
+    spans = [Span(0, 0, 1.0, A), Span(1, 1.0, 3, B), Span(2, 1.6, 2.0, C)]
+    e, shipped = cuts((" a", " b", " c"), spans)
+    turns = project_turns([e], spans, STATES, text=TranscriptText.RAW)
+    doubts = [p.doubt for t in turns for p in t.pieces]
+    assert SpeakerDoubt.OVERLAP in doubts
+    assert shipped == {e.seg.id: (1,)}
+    assert voice_cut_indices(turns, blocking=frozenset(SpeakerDoubt)) == {}
+
+
+def test_voice_cuts_never_split_one_person_or_rulings() -> None:
+    states = dict(STATES)
+    states[B] = replace(states[A], label=B, speaker_name="Alex")
+    _, found = cuts((" a", " b"), [Span(0, 0, 1, A), Span(1, 1, 2, B)], states)
+    assert found == {}
+    # Display names alone never merge: two people both called Alex still cut.
+    states[B] = replace(STATES[B], speaker_name="Alex")
+    e, found = cuts((" a", " b"), [Span(0, 0, 1, A), Span(1, 1, 2, B)], states)
+    assert found == {e.seg.id: (1,)}
+    # A whole-line ruling keeps the line coarse, so there is nothing to cut.
+    ruled = replace(emission((" a", " b")), seg_override=override(A))
+    turns = project_turns(
+        [ruled], [Span(0, 0, 1, A), Span(1, 1, 2, B)], STATES, text=TranscriptText.RAW
+    )
+    assert voice_cut_indices(turns) == {}
+
+
+def test_voice_cuts_ignore_split_children_and_rewritten_text() -> None:
+    spans = [Span(0, 0, 1, A), Span(1, 1, 2, B)]
+    rewritten = emission((" a", " b"), enhanced="Something else entirely here")
+    turns = project_turns([rewritten], spans, STATES, text=TranscriptText.ENHANCED)
+    assert voice_cut_indices(turns) == {}

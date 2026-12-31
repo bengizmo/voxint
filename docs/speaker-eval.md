@@ -39,6 +39,7 @@ uv run python -m tools.speaker_eval fidelity --tag ami \
 | `run` | `media/<subset>/*.wav`, model services | `runs/<tag>/*.json` | One diarize call per recording, then one embedding per turn, through the production HTTP clients. Skips recordings already done. |
 | `transcribe` | `media/<subset>/*.wav`, a whisper service | `transcripts/<subset>/*.json` | One transcribe call per recording through the production client; words are split per segment as the transcribe stage splits them. `--asr-url` or `VOXINT_SPEAKER_EVAL_ASR_URL`. |
 | `lines` | `runs/<tag>`, `transcripts/<subset>`, `refs/<subset>` | stdout, `--json` | Line speakers under the shipped and the old rule, word speakers and the uncertain words. `--tune` names the tuning half by recording prefix; `--grid` sweeps the thresholds. |
+| `cuts` | `runs/<tag>`, `transcripts/<subset>`, `refs/<subset>` | stdout, `--json` | Lines cut at every change of speaker, under the shipped rule and its variants, against today's whole lines. `--slack N` sets how many words a cut may miss a reference change by. |
 | `der` | `runs/<tag>`, `refs/<subset>` | stdout, `--json` | Within-recording diarization. |
 | `match` | `runs/<tag>`, `refs/<subset>` | stdout, `--json` | Cross-recording identification. `--gate KEY=VALUE` overrides a `MatchingGates` field; `--shuffles N --seed S` adds N random processing orders. |
 | `fidelity` | `runs/<tag>`, a disposable Postgres | stdout | Exits 0 on pass, 1 on a mismatch, 2 on a refused URL. `--limit N` checks the first N recordings; `--keep` leaves the database behind. |
@@ -153,6 +154,55 @@ tuned on EN2002 and ES2004 and checked on IS1009 and TS3003:
   `handoff`, `inferred` and `unsupported`; the maintainer chose fewer, likelier
   marks over catching more errors.
 
+### Per-speaker lines (`cuts`)
+
+Each policy renders the lines the editor would show: today's whole lines, each
+under its segment label (`parent`), or lines cut by `voice_cut_indices` with
+each piece under the label holding the most word time in it. Every policy is
+scored on the same words, inside the UEM and spoken by a reference speaker,
+with one label mapping per meeting computed from the turns.
+
+| Policy | Cuts at a change of speaker unless |
+|---|---|
+| `shipped` | either word is flagged `handoff`, `inferred` or `unsupported` |
+| `no_overlap` | either word carries any doubt, `overlap` included |
+| `smooth` | as `shipped`, then every piece under 2 words or 0.5 s joins the piece before it |
+
+| Figure | Definition |
+|---|---|
+| Wrong words | Share of words whose shown speaker does not map to a reference speaker talking longest in the word. Per reference speaker, the share right (recall); the worst one is reported. |
+| Lines, mixed | Lines inside the UEM, per minute, and the share holding words of more than one reference speaker. A line with no word timings is not counted, in any policy. |
+| Replies owned | Runs of 1 to 3 words by one reference speaker between other speakers, shown wholly under that speaker. Runs are formed over words with a single reference speaker, so silence and shared words between them are skipped. |
+| Cut precision, recall | A cut matches a reference change between two adjacent words of the same segment when it falls within `--slack` words of it (default 1). Matching is one to one and maximal. Positions, not times, so a pause between two words does not count against a correct cut. |
+| Unmapped side | Cuts with a label on one side that maps to no reference speaker: the kind auto-enroll can later show as one person on both sides. |
+| No line | Labels and reference speakers with 10 s or more of speech that own no line. |
+
+#### Per-speaker lines: the measurement behind the rule
+
+AMI test, 16 meetings, 68,034 scored words, whisper large-v2 (batched), the
+shipped clustering, slack 1 (#935):
+
+| Policy | Wrong words | Worst speaker | Lines per minute | Mixed lines | Replies owned | Cut precision | Change recall |
+|---|---|---|---|---|---|---|---|
+| `parent` (today) | 23.1% | 51.9% | 1.8 | 71.1% | 22.4% | | |
+| `shipped` | 5.4% | 87.6% | 5.1 | 22.2% | 31.3% | 79.9% | 62.0% |
+| `no_overlap` | 13.7% | 73.4% | 3.5 | 42.2% | 22.9% | 89.7% | 35.7% |
+| `smooth` | 5.5% | 87.6% | 4.8 | 25.7% | 26.2% | 82.2% | 58.5% |
+
+Every policy beats `parent` for every reference speaker and in every meeting.
+Blocking cuts at overlapped words leaves more than twice the wrong words for 10
+points of precision, so `overlap` does not block a cut. Smoothing changes the
+error rate by 0.1 points and loses a sixth of the replies, so the shipped rule
+has no minimum piece length. The maintainer chose both trades, with a cut
+precision floor of 0.78: a wrong cut shows as an extra short line, which one
+join removes. Labels with 10 s or more and no line: 12 today, 2 under
+`shipped`. 127 cuts inside the UEM have an unmapped label on one side. At slack
+0 the shipped precision is 72.4%, and at slack 2, 81.7%.
+
+A cut piece's speaker here is the label with the most word time in it,
+computed by the harness. Once the product credits pieces itself, the harness
+should read that rule instead of keeping its own copy.
+
 ## Fidelity gate
 
 `fidelity` seeds each cached run into a fresh database as a completed run with
@@ -203,7 +253,7 @@ Run files written before the `embedding_space` field existed are read as
 
 `tests/unit/test_speaker_eval_scoring.py` pins DER, label truth, the
 cross-recording bookkeeping, operator actions, the replay on hand-built
-embeddings, and the fidelity URL guard. It needs no network, GPU, database or
+embeddings, the per-speaker line scores, and the fidelity URL guard. It needs no network, GPU, database or
 corpus.
 
 See also: [interpreting diarization](interpreting-diarization.md),
