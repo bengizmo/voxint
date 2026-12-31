@@ -8,6 +8,13 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Added
 
+- **See and remove a person's voice samples on their page.** A speaker's page
+  now has a **Voice samples** section: each sample Voxint matches that person
+  by, the recording it came from, when it was saved, and whether it is used
+  for matching now, with the reason when it isn't (its recording is in the
+  trash, the voice in that recording is no longer theirs or still waits for
+  your confirm, or a newer sample of the same voice counts instead). **Remove** asks first, and warns when it is the
+  last sample that counts. Before, only the older roster page listed samples.
 - **The editor marks words whose speaker is unclear.** A word no voice covers,
   whose speaker was guessed from the words around it or left with its line,
   and a word in which one voice hands over to another get a dotted underline,
