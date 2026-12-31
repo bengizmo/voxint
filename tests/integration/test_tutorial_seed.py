@@ -20,6 +20,7 @@ from tests.integration.conftest import seed_onboarded
 from voxint.adjudication.resolver import Resolution, label_states
 from voxint.api.app import create_app
 from voxint.api.csrf import (
+    CSRF_CLAIM,
     CSRF_MEDIA_EMPTY_TRASH,
     CSRF_MEDIA_TRASH,
     CSRF_SETTINGS,
@@ -382,6 +383,53 @@ def test_reseed_repairs_the_original_where_it_was_moved(
     _seed(session_factory, settings)
     assert (media_root / moved).read_bytes() == resources.load_sample_wav_bytes()
     assert not (media_root / TUTORIAL_SOURCE_PATH).exists()
+
+
+def test_trash_ends_an_editor_claim_so_empty_trash_can_delete_it(
+    client_and_run: tuple[TestClient, uuid.UUID], session_factory: sessionmaker[Session]
+) -> None:
+    """A single operator's editor never releases its claim on leaving (#722),
+    so opening a recording, trashing it and emptying the trash was refused as
+    "open in the editor" until the claim lapsed. Trashing ends the claim."""
+    client, run_id = client_and_run
+    with session_factory() as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        media_id = run.media_item_id
+    claim = client.post(
+        f"/media/{media_id}/editor/claim",
+        data={"run_id": str(run_id), "csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_CLAIM)},
+    )
+    assert claim.status_code == 200, claim.text
+    with session_factory() as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None and run.review_claim_token is not None
+
+    trash = client.post(
+        "/media/trash",
+        data={
+            "media_id": str(media_id),
+            "csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_MEDIA_TRASH),
+        },
+        follow_redirects=False,
+    )
+    assert "trash_done=1" in trash.headers["location"]
+    with session_factory() as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        assert (
+            run.review_claim_token,
+            run.review_claimed_by,
+            run.review_claimed_at,
+            run.review_claim_expires_at,
+        ) == (None, None, None, None)
+
+    purge = client.post(
+        "/media/empty-trash",
+        data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_MEDIA_EMPTY_TRASH)},
+        follow_redirects=False,
+    )
+    assert "empty_trash_done=1" in purge.headers["location"], purge.headers["location"]
 
 
 def test_reseed_after_purge_builds_a_fresh_item(
