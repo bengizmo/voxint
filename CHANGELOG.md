@@ -6,6 +6,8 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+## [0.56.0] - 2026-12-31
+
 ### Added
 
 - **Name the voices Voxint saved by itself.** On a first recording, Voxint
@@ -6717,7 +6719,8 @@ First public release.
   build-from-source overlays (`compose.build.yaml`, `compose.gpu.build.yaml`),
   one-shot `migrate` gate, swappable domain pack.
 
-[Unreleased]: https://github.com/bengizmo/voxint/compare/v0.55.0...HEAD
+[Unreleased]: https://github.com/bengizmo/voxint/compare/v0.56.0...HEAD
+[0.56.0]: https://github.com/bengizmo/voxint/compare/v0.55.0...v0.56.0
 [0.55.0]: https://github.com/bengizmo/voxint/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/bengizmo/voxint/compare/v0.53.0...v0.54.0
 [0.53.0]: https://github.com/bengizmo/voxint/compare/v0.52.0...v0.53.0
