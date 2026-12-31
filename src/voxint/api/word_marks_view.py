@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from voxint.adjudication.transcript import TranscriptText
 from voxint.adjudication.turns import (
+    SHOWN_DOUBTS,
     WordMarkKey,
     emission_anchors,
     load_turn_inputs,
@@ -51,6 +52,15 @@ def build_word_marks_payload(
     )) or 0
     states, turn_rows, emissions = load_turn_inputs(session, run_id)
     projected = project_turns(emissions, turn_rows, states, text=TranscriptText.CORRECTED)
+    # Words whose speaker the projection is unsure of (slice 8), keyed like a
+    # mark. Only word pieces carry a doubt, so only mappable text is marked.
+    doubts = {
+        (a.segment_id, a.token_start, a.token_end): piece.doubt.value
+        for turn in projected
+        for piece in turn.pieces
+        if piece.doubt in SHOWN_DOUBTS
+        for a in piece.anchors
+    }
     marks = effective_marks(session, run_id)
     anchors = [emission_anchors(e, text=TranscriptText.CORRECTED) for e in emissions]
     anchored = {
@@ -100,7 +110,7 @@ def build_word_marks_payload(
         units: list[dict[str, Any]] = []
         for anchor in item.anchors:
             key = (anchor.segment_id, anchor.token_start, anchor.token_end)
-            annotated = key in removed or key in protected or key in placeable
+            annotated = key in removed or key in protected or key in placeable or key in doubts
             if not annotated and emission.seg.id != focus_segment_id:
                 continue
             unit = {
@@ -108,6 +118,7 @@ def build_word_marks_payload(
                 "from": anchor.lex_start, "to": anchor.lex_end,
                 "removed": removed.get(key), "protected": key in protected,
                 "mark": placeable.get(key), "listRemoves": key in list_removes,
+                "speakerDoubt": doubts.get(key),
             }
             units.append(unit)
             if annotated:

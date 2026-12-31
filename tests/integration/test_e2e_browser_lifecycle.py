@@ -446,6 +446,28 @@ def test_editor_fixture_split_eligible_segments_are_splittable(
                     assert words is None
 
 
+def test_editor_fixture_has_one_word_no_voice_covers(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """The browser lane's "Speaker unclear" check needs exactly this (slice 8)."""
+    from voxint.adjudication.transcript import TranscriptText
+    from voxint.adjudication.turns import SHOWN_DOUBTS, load_turn_inputs, project_turns
+
+    with session_factory() as session:
+        run_id, _media_id = seed_browser_run(session, tmp_path, fixture="editor")
+    with session_factory() as session:
+        states, turns, emissions = load_turn_inputs(session, run_id)
+        doubted = [
+            (piece.text, piece.doubt)
+            for turn in project_turns(emissions, turns, states, text=TranscriptText.CORRECTED)
+            for piece in turn.pieces
+            if piece.doubt in SHOWN_DOUBTS
+        ]
+    assert [(text.strip(), doubt.value if doubt else None) for text, doubt in doubted] == [
+        ("threshold.", "unsupported"),
+    ]
+
+
 def test_reconcile_flags_unexpected_splits(
     session_factory: sessionmaker[Session], tmp_path: Path
 ) -> None:

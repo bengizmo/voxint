@@ -1,4 +1,7 @@
-import { wordMarkStyle, type WordMarkUnit, type WordMarkEmission, type StaleWordMark } from "../lib/word-marks";
+import {
+  speakerDoubtTitle, uncertainWords, wordMarkStyle,
+  type SpeakerDoubt, type WordMarkUnit, type WordMarkEmission, type StaleWordMark,
+} from "../lib/word-marks";
 import { formatTime } from "../lib/format";
 import {
   forwardRef,
@@ -169,12 +172,34 @@ function renderAnnotatedText(
     }
     const unit = units.find((u) => u.from <= a && u.to >= b);
     const style = unit && wordMarkStyle(unit);
+    const doubt = unit?.speakerDoubt;
     const content = color === null ? piece : <mark key={k} className={`hl-${color}`}>{piece}</mark>;
-    pieces.push(style
+    const marked = style
       ? <span key={k} className={style.className} title={style.title}>{content}</span>
-      : content);
+      : content;
+    // Speaker doubt is its own channel (a dotted border), so it never fights a
+    // clean-up mark's underline or strike-through on the same word.
+    pieces.push(doubt
+      ? <span key={`d${k}`} className="sd-doubt" data-speaker-doubt={doubt} title={speakerDoubtTitle(doubt)}>{marked}</span>
+      : marked);
   }
   return pieces;
+}
+
+// The cursor line's uncertain words in plain text (slice 8), so the reason is
+// reachable without hovering: by keyboard, touch and screen reader alike.
+function SpeakerDoubtNote({ words }: { words: { word: string; doubt: SpeakerDoubt }[] }) {
+  if (words.length === 0) return null;
+  // Every word is listed: the note is the only place keyboard, touch and
+  // screen-reader users can read each reason.
+  return (
+    <span className="tp-speaker-doubt" role="note">
+      {words.length === 1 ? "Speaker unclear for one word: " : `Speaker unclear for ${words.length} words: `}
+      {words.map(({ word, doubt }, i) => (
+        <span key={i}>{i > 0 ? "; " : ""}“{word}”, {speakerDoubtTitle(doubt).replace("Speaker unclear: ", "")}</span>
+      ))}.
+    </span>
+  );
 }
 
 // Units use code-point offsets into the shown text, including punctuation and
@@ -193,9 +218,12 @@ function CleanupText({ text, spans, units, onFocusUnit }: {
     pieces.push(renderAnnotatedText(points.slice(offset, unit.from).join(""),
       spans.map((s) => ({ ...s, start: s.start - offset, end: s.end - offset }))));
     const style = wordMarkStyle(unit);
+    const doubt = unit.speakerDoubt ? speakerDoubtTitle(unit.speakerDoubt) : null;
+    const title = [style?.title, doubt].filter(Boolean).join("; ") || undefined;
     pieces.push(<button key={unit.start} type="button" data-word-unit={unit.start}
-      className={`tp-cleanup-word ${style?.className ?? ""}`} title={style?.title}
-      aria-label={`${points.slice(unit.from, unit.to).join("")}${style ? `: ${style.title}` : ""}`}
+      data-speaker-doubt={unit.speakerDoubt ?? undefined}
+      className={`tp-cleanup-word ${style?.className ?? ""}${doubt ? " sd-doubt" : ""}`} title={title}
+      aria-label={`${points.slice(unit.from, unit.to).join("")}${title ? `: ${title}` : ""}`}
       onFocus={() => onFocusUnit?.(unit)}
       onClick={(event) => { event.stopPropagation(); event.currentTarget.focus(); }}
       onKeyDown={(event) => {
@@ -606,7 +634,8 @@ const TranscriptRow = memo(function TranscriptRow({
           {cleaning && marks?.markable
             ? <CleanupText key={`${seg.sourceSegmentId}:${seg.wordStart}`} text={seg.text}
                 spans={lineSpans ?? []} units={marks.units} onFocusUnit={onFocusUnit} />
-            : renderAnnotatedText(seg.text, lineSpans ?? [], marks?.units.filter((unit) => wordMarkStyle(unit) !== null))}
+            : renderAnnotatedText(seg.text, lineSpans ?? [],
+                marks?.units.filter((unit) => wordMarkStyle(unit) !== null || unit.speakerDoubt))}
         </span>
       )}
       {missedSpeech.length > 0 && (
@@ -634,6 +663,7 @@ const TranscriptRow = memo(function TranscriptRow({
           onClick={(event) => { event.stopPropagation(); onClearStaleMark(mark); }}>Clear</button>}
       </span>)}
       <ExportTurnsNote turns={exportTurns} piece={seg.wordStart != null} />
+      {isCursor && marks && <SpeakerDoubtNote words={uncertainWords(seg.text, marks.units)} />}
       {translationLine ? (
         // Interleaved translated line (issue #133): same texts the
         // JS-off fallback renders, so hydration changes nothing.

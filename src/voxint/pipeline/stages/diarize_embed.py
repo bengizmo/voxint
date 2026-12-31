@@ -2,12 +2,15 @@
 
 Persists one ``diarization_turns`` row per turn — including skipped windows,
 whose ``skip_reason`` stays auditable — and stamps each transcript segment
-with the label of the turn it overlaps most. No Speaker rows are created here:
+with the label that speaks longest inside it (:func:`line_label`). No Speaker
+rows are created here:
 identity is P4's matching problem, fed by these observations.
 """
 
 import logging
 import uuid
+from bisect import bisect_left, bisect_right
+from collections.abc import Sequence
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
@@ -89,26 +92,79 @@ def run(ctx: StageContext, session: Session, run_id: uuid.UUID) -> None:
         .scalars()
         .all()
     )
+    labeler = LineLabeler(turns)
     for segment in segments:
-        segment.diarization_label = _dominant_label(
-            segment.start_seconds, segment.end_seconds, turns
-        )
+        segment.diarization_label = labeler.label(segment.start_seconds, segment.end_seconds)
 
 
-def _dominant_label(
-    start: float, end: float, turns: tuple[TurnResult, ...]
-) -> str | None:
-    """Label of the turn with maximum temporal intersection; ties go to the
-    earliest turn (deterministic across retries); no intersection → None.
+# Summed durations are compared at microsecond resolution, so two labels whose
+# fragments add up to the same time tie exactly despite float addition.
+_TIME_RESOLUTION = 1_000_000
 
-    One label per segment is a stated v1 simplification for overlapped speech —
-    the full turn ledger keeps the truth.
+
+def line_label(start: float, end: float, turns: Sequence[TurnResult]) -> str | None:
+    """The label that speaks longest inside ``[start, end)``.
+
+    Each label's turns are clipped to the line and unioned, so a voice that
+    speaks in several short turns is credited with all of them, and a label's
+    own overlapping turns are never counted twice. Ties go to the label whose
+    first intersecting turn comes earliest in the ledger, which is stable
+    across retries. A line no turn overlaps (touching a boundary is not
+    overlap) gets None.
+
+    One label per line is still a simplification: the turn ledger keeps every
+    turn, and the word-level projection in ``adjudication/turns.py`` divides
+    lines that hold several voices.
     """
-    best_label: str | None = None
-    best_overlap = 0.0
-    for turn in turns:
-        overlap = min(end, turn.end_seconds) - max(start, turn.start_seconds)
-        if overlap > best_overlap:
-            best_overlap = overlap
-            best_label = turn.label
-    return best_label
+    return LineLabeler(turns).label(start, end)
+
+
+class LineLabeler:
+    """:func:`line_label` over one turn ledger, indexed once for many lines.
+
+    Turns are sorted by start with a running maximum of their ends, so each
+    line visits only the turns that can reach it, as ``_TurnLookup`` does for
+    words. The ledger index used for ties is the turn's position in ``turns``.
+    """
+
+    def __init__(self, turns: Sequence[TurnResult]) -> None:
+        self._order = sorted(range(len(turns)), key=lambda i: turns[i].start_seconds)
+        self._turns = turns
+        self._starts = [turns[i].start_seconds for i in self._order]
+        self._ends: list[float] = []
+        maximum = float("-inf")
+        for i in self._order:
+            maximum = max(maximum, turns[i].end_seconds)
+            self._ends.append(maximum)
+
+    def label(self, start: float, end: float) -> str | None:
+        lo = bisect_right(self._ends, start)
+        hi = bisect_left(self._starts, end)
+        spans: dict[str, list[tuple[float, float]]] = {}
+        first: dict[str, int] = {}
+        for position in range(lo, hi):
+            index = self._order[position]
+            turn = self._turns[index]
+            a, b = max(start, turn.start_seconds), min(end, turn.end_seconds)
+            if b <= a:
+                continue
+            spans.setdefault(turn.label, []).append((a, b))
+            first[turn.label] = min(first.get(turn.label, index), index)
+        best: str | None = None
+        best_key: tuple[int, int] | None = None
+        for label, intervals in spans.items():
+            ordered = sorted(intervals)
+            total = 0.0
+            run_lo, run_hi = ordered[0]
+            for a, b in ordered[1:]:
+                if a > run_hi:
+                    total += run_hi - run_lo
+                    run_lo, run_hi = a, b
+                else:
+                    run_hi = max(run_hi, b)
+            total += run_hi - run_lo
+            # Larger time first, then the earlier first turn.
+            key = (-round(total * _TIME_RESOLUTION), first[label])
+            if best_key is None or key < best_key:
+                best, best_key = label, key
+        return best

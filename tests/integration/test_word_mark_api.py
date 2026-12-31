@@ -98,6 +98,7 @@ def test_get_detection_focus_and_version(
     assert units(before)[0] == {
         "start": 0, "end": 1, "from": 0, "to": 3,
         "removed": "filler", "protected": False, "mark": None, "listRemoves": True,
+        "speakerDoubt": None,
     }
     focused = get_marks(mark_client, run_id, segment_id)
     assert focused["version"] == before["version"]

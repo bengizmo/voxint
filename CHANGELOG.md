@@ -8,6 +8,15 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Added
 
+- **The editor marks words whose speaker is unclear.** A word no voice covers,
+  whose speaker was guessed from the words around it or left with its line,
+  and a word in which one voice hands over to another get a dotted underline,
+  and the cursor line's note names each one and why. On the AMI test meetings
+  these were under 1% of words and about half had the wrong speaker. Words
+  said while two people talk at once are not marked (6 to 13% of words, most
+  of them right). Downloads are unchanged. Word-marks payload: `speakerDoubt`
+  on each unit. The eval harness gains `transcribe` and `lines`.
+
 - **Naming a voice carries over to earlier recordings.** A background task
   re-matches earlier recordings whenever the speakers list changes (a name, a
   merge, an archive, a removed sample), so a voice still waiting for you
@@ -71,6 +80,14 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Changed
 
+- **A line goes to the voice that talks longest in it.** Each line's speaker
+  is now the voice with the most total time inside the line, counting all of
+  its turns, where it was the voice of the single longest turn. On the AMI test
+  meetings 92.8% of lines got the right speaker against 86.9%, and no meeting
+  got worse. New recordings and restarts from separating voices only; earlier
+  recordings keep their line speakers. A voice that only speaks briefly inside
+  other people's lines can now own no line of its own (3 of 81 voices on AMI);
+  its card in the speakers panel says where it talks, as for any such voice.
 - Speaker separation now uses the clustering values pyannote tuned for its
   speaker-diarization-3.1 model (threshold 0.7045654963945799, minimum cluster
   size 12) instead of 0.55 and 10. On 16 AMI meetings this halves the

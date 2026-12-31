@@ -217,6 +217,12 @@ _EDITOR_SPLIT_ELIGIBLE: frozenset[int] = frozenset({4, 7, 12, 19, 20, 23})
 # plays the turn, and offers to split segment 4.
 _EDITOR_SILENT_VOICE: tuple[str, float, float] = ("S4", 20.0, 21.5)
 
+# A word no voice covers (slice 8): segment 23's turn ends this much early, so
+# its last word lies between S2 and segment 24's S3, and the editor marks it
+# "Speaker unclear". The other turns still tile their segments.
+_EDITOR_GAP_SEGMENT = 23
+_EDITOR_GAP_SECONDS = 0.5
+
 _RAIL_SEGMENTS: tuple[tuple[str, str, float | None], ...] = (
     ("S0", "Good morning everyone, thanks for joining.", 0.9),
     ("S0", "Let us begin with the project update.", 0.9),
@@ -829,7 +835,9 @@ def seed_browser_run(
                 pipeline_run_id=run.id,
                 turn_index=index,
                 start_seconds=float(index) * _SEGMENT_SECONDS,
-                end_seconds=float(index) * _SEGMENT_SECONDS + _SEGMENT_SECONDS,
+                end_seconds=float(index) * _SEGMENT_SECONDS + _SEGMENT_SECONDS
+                - (_EDITOR_GAP_SECONDS
+                   if fixture == "editor" and index == _EDITOR_GAP_SEGMENT else 0.0),
                 label=label,
                 skip_reason="e2e seed: embedding lane not exercised",
             )

@@ -442,3 +442,14 @@ def test_decide_label_reads_the_roster_only_past_the_eligibility_floors() -> Non
     assert big.proposal.grounded
     assert big.margin is None  # one-speaker roster: undefined in the evidence
     assert big.proposal.margin == math.inf
+
+
+def test_lines_union_label_breaks_ties_in_ledger_order() -> None:
+    # Two labels cover a word for 1 s each; the ledger lists A first even
+    # though B starts earlier, so the union rule picks A, as line_label does.
+    from tools.speaker_eval.lines import _Span, _union_label
+
+    from voxint.adjudication.turns import _TurnLookup, _Unit
+
+    lookup = _TurnLookup([_Span(0, 1.0, 2.0, "A"), _Span(1, 0.0, 1.0, "B")])
+    assert _union_label(lookup, _Unit(0.0, 2.0, " word", 0, 1)) == "A"

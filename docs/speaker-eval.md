@@ -37,6 +37,8 @@ uv run python -m tools.speaker_eval fidelity --tag ami \
 | `fetch-librispeech` | network | `downloads/librispeech/LibriSpeech/test-clean/` | Unpacks with tarfile's `data` filter. |
 | `synth-libri` | LibriSpeech `test-clean` | `media/libri_clean/`, `media/libri_mixed/`, `refs/libri_*/`, `refs/libri_manifest.json` | Seeded: the same release gives the same 54 conversations. `--source` points at another copy. |
 | `run` | `media/<subset>/*.wav`, model services | `runs/<tag>/*.json` | One diarize call per recording, then one embedding per turn, through the production HTTP clients. Skips recordings already done. |
+| `transcribe` | `media/<subset>/*.wav`, a whisper service | `transcripts/<subset>/*.json` | One transcribe call per recording through the production client; words are split per segment as the transcribe stage splits them. `--asr-url` or `VOXINT_SPEAKER_EVAL_ASR_URL`. |
+| `lines` | `runs/<tag>`, `transcripts/<subset>`, `refs/<subset>` | stdout, `--json` | Line speakers under the shipped and the old rule, word speakers and the uncertain words. `--tune` names the tuning half by recording prefix; `--grid` sweeps the thresholds. |
 | `der` | `runs/<tag>`, `refs/<subset>` | stdout, `--json` | Within-recording diarization. |
 | `match` | `runs/<tag>`, `refs/<subset>` | stdout, `--json` | Cross-recording identification. `--gate KEY=VALUE` overrides a `MatchingGates` field; `--shuffles N --seed S` adds N random processing orders. |
 | `fidelity` | `runs/<tag>`, a disposable Postgres | stdout | Exits 0 on pass, 1 on a mismatch, 2 on a refused URL. `--limit N` checks the first N recordings; `--keep` leaves the database behind. |
@@ -97,6 +99,45 @@ the gold of the label that created it.
 Results depend on processing order, so report `--shuffles` spread next to the
 name-order figures when a change could alter roster growth.
 
+### Line and word speakers (`lines`)
+
+Labels map to reference speakers by the DER scorer's one-to-one assignment. A
+line or word is right when its label maps to a reference speaker who talks
+longest inside it (ties all count). Lines and words are kept when their
+midpoint is inside the UEM region.
+
+| Figure | Definition |
+|---|---|
+| Line speaker, new and old | Share of lines (and of line time) that are right under `line_label` (the label with the most time in the line, its turns unioned) and under the rule before it (the single longest turn). `changed` counts the lines the two rules disagree on, and which rule was right. |
+| Labels that own a line | Labels with 10 s or more of turns that own at least one line under each rule. |
+| Word error | Share of words whose projected speaker (the production projection on an unruled run) is wrong. `clean` words have one reference speaker within the collar either side. |
+| Flagged, flagged error, unflagged error, recall | For the reasons in `--show`: the share of words flagged, the error rate among flagged and unflagged words, and the share of wrong words that are flagged. Per reason: words and wrong words. |
+| Union rule differs | Words where unioning a label's turns would change the word's speaker. |
+
+`--tune` splits the meetings into a tuning half and a check half: set
+thresholds on the first, then read the second.
+
+#### Uncertain words: the measurement behind the defaults
+
+AMI test, 16 meetings, whisper large-v2 (batched) and the shipped clustering,
+tuned on EN2002 and ES2004 and checked on IS1009 and TS3003:
+
+- **Line speaker**: 92.8% of 996 lines right under the new rule against 86.9%
+  under the old one (92.9% against 86.4% by time). No meeting got worse. Of the
+  98 lines the rules disagree on, the new rule is right on 76 and the old one on
+  18. Labels with 10 s or more that own a line: 69 of 81 against 72.
+- **Word rule**: unioning turns would change 11 words of about 68,000, so the
+  per-word rule stays the single longest turn.
+- **Reasons**: on the check half, `overlap` flags 5.7% of words (12.9% on the
+  crosstalk-heavy tuning half) and 16.6% of them are wrong, against a 2.8%
+  word error rate. The other three reasons together flag 0.7% of words and
+  about half of them are wrong. The overlap share (0.1 to 0.95) barely moved
+  either figure. The handoff margin compares the two leading voices; from 0.2
+  to 0.5 it kept the shown reasons near half wrong; above that it adds marks,
+  fewer of which have the wrong speaker. The editor shows only
+  `handoff`, `inferred` and `unsupported`; the maintainer chose fewer, likelier
+  marks over catching more errors.
+
 ## Fidelity gate
 
 `fidelity` seeds each cached run into a fresh database as a completed run with
@@ -136,6 +177,7 @@ WORKDIR/
   refs/<subset>/<recording>.rttm   (+ .uem for AMI)
   refs/libri_manifest.json         speakers and channel per synthetic conversation
   runs/<tag>/<recording>.json      turns, embeddings, embedding space, timings
+  transcripts/<subset>/<recording>.json  whisper segments with their words
   downloads/
 ```
 

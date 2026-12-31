@@ -33,6 +33,7 @@ from typing import Any
 from tools.speaker_eval import data, scoring
 from tools.speaker_eval.replay import replay
 
+from voxint.adjudication.turns import HANDOFF_MARGIN, OVERLAP_SHARE, SHOWN_DOUBTS
 from voxint.speakers.matching import MatchingGates
 
 GATE_FIELDS = {f.name: f.type for f in dataclasses.fields(MatchingGates)}
@@ -125,6 +126,102 @@ def cmd_run(args: argparse.Namespace, workdir: Path) -> int:
         num_speakers=args.num_speakers,
     )
     print(f"{done} recordings processed")
+    return 0
+
+
+def cmd_transcribe(args: argparse.Namespace, workdir: Path) -> int:
+    from tools.speaker_eval.lines import ASR_URL_ENV, transcribe_subset
+
+    asr = args.asr_url or os.environ.get(ASR_URL_ENV)
+    if not asr:
+        raise SystemExit(f"pass --asr-url (or set {ASR_URL_ENV})")
+    media_root = Path(args.media_root).resolve() if args.media_root else workdir / "media"
+    done = transcribe_subset(
+        workdir=workdir,
+        media_root=media_root,
+        subset=args.subset,
+        asr_url=asr,
+        timeout_seconds=args.timeout,
+    )
+    print(f"{done} recordings transcribed")
+    return 0
+
+
+def cmd_lines(args: argparse.Namespace, workdir: Path) -> int:
+    from tools.speaker_eval import lines
+
+    tag = args.tag
+    subset = data.subset_of(tag)
+    shown = {lines.SpeakerDoubt(r) for r in args.show}
+    total = lines.LineScore()
+    groups: dict[str, list[lines.WordRow]] = defaultdict(list)
+    per_meeting: list[dict[str, Any]] = []
+    for rec in _recordings(workdir, tag):
+        segments = lines.load_transcript(workdir, subset, rec)
+        if segments is None:
+            print(f"{rec}: no transcript, skipped")
+            continue
+        run = data.load_run(workdir, tag, rec)
+        ref, uem = data.load_reference(workdir, subset, rec)
+        turns = tuple(
+            lines.TurnResult(t.start_seconds, t.end_seconds, t.label) for t in run.turns
+        )
+        score, rows = lines.score_recording(turns, segments, ref, uem, collar=args.collar)
+        total.add(score)
+        group = "tune" if any(rec.startswith(p) for p in args.tune) else "check"
+        groups[group].extend(rows)
+        per_meeting.append({"recording": rec, "group": group, **dataclasses.asdict(score)})
+        print(
+            f"{rec:10s} lines={score.lines:4d} new={score.correct_new / max(score.lines, 1):.3f} "
+            f"old={score.correct_old / max(score.lines, 1):.3f} changed={score.changed:3d} "
+            f"(new right {score.changed_new_right}, old right {score.changed_old_right})"
+        )
+    n = max(total.lines, 1)
+    print(
+        f"\nlines {total.lines} (no reference speech {total.no_reference}): "
+        f"new {_pct(total.correct_new / n)} old {_pct(total.correct_old / n)}; "
+        f"by time new {_pct(total.seconds_new / max(total.seconds, 1e-9))} "
+        f"old {_pct(total.seconds_old / max(total.seconds, 1e-9))}; "
+        f"changed {total.changed} (new right {total.changed_new_right}, "
+        f"old right {total.changed_old_right})"
+    )
+    print(
+        f"labels with 10 s or more: {total.material_labels}; own a line: new "
+        f"{total.material_with_lines_new} old {total.material_with_lines_old}; "
+        f"own one under the old rule only: {total.material_lost}"
+    )
+    out: dict[str, Any] = {"lines": dataclasses.asdict(total), "per_meeting": per_meeting}
+    for group, rows in sorted(groups.items()):
+        for which, subset_rows in (("all", rows), ("clean", [r for r in rows if r.clean])):
+            differs = sum(r.label_differs_by_union for r in subset_rows)
+            summary = lines.flag_summary(
+                subset_rows, args.overlap_share, args.handoff_margin, shown
+            )
+            out[f"{group}/{which}"] = {**summary, "union_rule_differs": differs}
+            print(
+                f"{group}/{which}: words {summary['all_words']} (scored {summary['words']}) "
+                f"error {_pct(summary['error_rate'])} "
+                f"flagged {_pct(summary['flagged_share'])} "
+                f"(error {_pct(summary['flagged_error_rate'])} vs "
+                f"{_pct(summary['unflagged_error_rate'])} unflagged, recall "
+                f"{_pct(summary['recall'])}) union-rule differs on {differs} "
+                f"by reason {summary['by_reason']}"
+            )
+        if args.grid:
+            for share in (0.1, 0.25, 0.5):
+                for margin in (0.2, 0.35, 0.5, 0.7):
+                    summary = lines.flag_summary(rows, share, margin, shown)
+                    out.setdefault(f"{group}/grid", []).append(
+                        {"overlap_share": share, "handoff_margin": margin, **summary}
+                    )
+                    print(
+                        f"  {group} share={share} margin={margin}: flagged "
+                        f"{_pct(summary['flagged_share'])} error "
+                        f"{_pct(summary['flagged_error_rate'])} vs "
+                        f"{_pct(summary['unflagged_error_rate'])} recall "
+                        f"{_pct(summary['recall'])}"
+                    )
+    _write_json(args.json, out)
     return 0
 
 
@@ -361,6 +458,30 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-speakers", type=int)
     p.add_argument("--num-speakers", type=int)
     p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("transcribe", help="transcribe a subset through a whisper service")
+    p.add_argument("--subset", required=True, help="folder under media/, e.g. ami")
+    p.add_argument("--asr-url", help="whisper service base URL")
+    p.add_argument("--media-root", help="the service's media root (default: WORKDIR/media)")
+    p.add_argument("--timeout", type=float, default=3600.0, help="per-request seconds")
+    p.set_defaults(func=cmd_transcribe)
+
+    p = sub.add_parser("lines", help="score line and word speakers and the uncertain words")
+    p.add_argument("--tag", required=True)
+    p.add_argument("--collar", type=float, default=0.25, help="clean-word collar, seconds")
+    p.add_argument("--overlap-share", type=float, default=OVERLAP_SHARE)
+    p.add_argument("--handoff-margin", type=float, default=HANDOFF_MARGIN)
+    p.add_argument(
+        "--show", nargs="*", default=[d.value for d in SHOWN_DOUBTS],
+        help="the reasons that count as flagged",
+    )
+    p.add_argument(
+        "--tune", nargs="*", default=["EN2002", "ES2004"],
+        help="recording-id prefixes in the tuning half; the rest are the check half",
+    )
+    p.add_argument("--grid", action="store_true", help="sweep the two thresholds")
+    p.add_argument("--json", help="write the numbers to this file")
+    p.set_defaults(func=cmd_lines)
 
     p = sub.add_parser("der", help="score within-recording diarization")
     p.add_argument("--tag", required=True)

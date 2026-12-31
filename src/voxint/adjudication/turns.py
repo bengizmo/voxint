@@ -30,11 +30,13 @@ glued to the one before it; a speaker change can never land inside a word. In
 the normal whisper case (every token has a leading space) units equal tokens.
 
 **Unit to identity.** The diarization turn with the greatest positive
-intersection, ties to the lowest ``turn_index`` (the ``_dominant_label`` rule
-the pipeline uses per segment). A zero-length unit uses point containment in
-``[start, end)``. A unit inside no turn takes the emission's existing
-attribution, unless the nearest turn-supported units on both sides share one
-identity, in which case it takes that identity. That search may cross a segment
+intersection, ties to the lowest ``turn_index``. The pipeline's per-line rule
+(``line_label``) unions each label's turns instead; for a word the two differ
+so rarely (11 of about 68,000 AMI words) that the word rule was left as is.
+A zero-length unit uses point containment in ``[start, end)``. A unit inside
+no turn takes the emission's existing attribution, unless the nearest
+turn-supported units on both sides share one identity, in which case it takes
+that identity. That search may cross a segment
 boundary but stops at an E1, E2 or E3 emission, and an inferred unit is never
 evidence for another. There is no smoothing: a one-word turn is the feature.
 
@@ -44,6 +46,12 @@ verbatim. **T2**: the selected text splits on whitespace into as many tokens as
 there are units and each pair agrees on a normalized key (case, quote and dash
 variants, edge punctuation), which covers punctuation and casing edits. Anything
 else is unmapped. There is no sequence alignment and no positional guess.
+
+**Doubt.** A word piece of an unruled emission carries a :class:`SpeakerDoubt`
+when its speaker is uncertain: two identities at once (OVERLAP), a close
+handover inside the word (HANDOFF), an identity borrowed from the brackets
+(INFERRED), or no covering turn and no agreeing brackets (UNSUPPORTED). It is
+read-only provenance; it never changes the piece's identity.
 
 Pieces keep walk order (segment, then word): no global sort, no deduplication,
 no clamping. Consecutive pieces of one identity form a turn, across segment
@@ -55,7 +63,7 @@ import re
 import unicodedata
 import uuid
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterable, Mapping, Sequence, Set
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol
 
@@ -105,6 +113,36 @@ class TextMapping(enum.StrEnum):
     VERBATIM = "T1"
     TOKEN = "T2"
     COARSE = "coarse"
+
+
+class SpeakerDoubt(enum.StrEnum):
+    """Why a word's speaker is uncertain in the projection (slice 8).
+
+    ``OVERLAP``: two voices are talking at once over the word. ``HANDOFF``:
+    one voice hands over to another inside the word, and neither holds most of
+    it. ``INFERRED``: no turn covers the word, and its voice was taken from the
+    words on both sides. ``UNSUPPORTED``: no turn covers the word and the words
+    around it disagree, so it keeps its line's speaker.
+    """
+
+    OVERLAP = "overlap"
+    HANDOFF = "handoff"
+    INFERRED = "inferred"
+    UNSUPPORTED = "unsupported"
+
+
+# A word is OVERLAP when at least this share of it has two voices at once, and
+# HANDOFF when the leading voice's share minus the runner-up's is below
+# HANDOFF_MARGIN. Both were tuned on half of the AMI test meetings and checked
+# on the other half (docs/speaker-eval.md, "Uncertain words").
+OVERLAP_SHARE = 0.25
+HANDOFF_MARGIN = 0.5
+# The reasons the editor shows. OVERLAP is left out: on AMI it marked 6 to 13%
+# of words and only about one in six of them had the wrong speaker, where the
+# other reasons mark under 1% and about half of those are wrong.
+SHOWN_DOUBTS = frozenset(
+    {SpeakerDoubt.HANDOFF, SpeakerDoubt.INFERRED, SpeakerDoubt.UNSUPPORTED}
+)
 
 
 WordMarkKey = tuple[uuid.UUID, int, int]
@@ -160,6 +198,9 @@ class TurnPiece:
     segment_id: uuid.UUID | None = field(default=None, compare=False, repr=False)
     word_start: int | None = field(default=None, compare=False, repr=False)
     line_identity: "IdentityKey | None" = field(default=None, compare=False, repr=False)
+    # Why this word's speaker is uncertain, or None. Set only on the word
+    # pieces of an emission no ruling covers (E4, E5, E6 never: E6 is coarse).
+    doubt: SpeakerDoubt | None = field(default=None, compare=False, repr=False)
 
 
 IdentityKey = tuple[str, ...]
@@ -306,18 +347,25 @@ class _TurnLookup:
             maximum = max(maximum, turn.end_seconds)
             self.ends.append(maximum)
 
-    def label(self, unit: _Unit) -> str | None:
-        """Select positive overlap, or half-open containment for a point unit."""
+    def covering(self, unit: _Unit) -> list[TurnSpan]:
+        """Turns with positive overlap, or half-open containment for a point unit."""
         point = unit.start == unit.end
         lo = bisect_right(self.ends, unit.start)
         hi = bisect_right(self.starts, unit.start) if point else bisect_left(self.starts, unit.end)
-        best: TurnSpan | None = None
-        score = -1.0
+        out: list[TurnSpan] = []
         for i in range(lo, hi):
             turn = self.turns[i]
             overlap = min(unit.end, turn.end_seconds) - max(unit.start, turn.start_seconds)
-            if not (turn.start_seconds <= unit.start < turn.end_seconds if point else overlap > 0):
-                continue
+            if turn.start_seconds <= unit.start < turn.end_seconds if point else overlap > 0:
+                out.append(turn)
+        return out
+
+    def label(self, unit: _Unit, covering: Sequence[TurnSpan] | None = None) -> str | None:
+        """The covering turn with the greatest overlap, ties to the lowest index."""
+        best: TurnSpan | None = None
+        score = -1.0
+        for turn in self.covering(unit) if covering is None else covering:
+            overlap = min(unit.end, turn.end_seconds) - max(unit.start, turn.start_seconds)
             if (
                 best is None
                 or overlap > score
@@ -325,6 +373,80 @@ class _TurnLookup:
             ):
                 best, score = turn, overlap
         return best.label if best is not None else None
+
+
+def _line_touched(
+    lookup: "_TurnLookup", emission: Emission, supported: Sequence[object | None]
+) -> bool:
+    """Whether any turn reaches the emission's own span, words or not."""
+    if any(s is not None for s in supported):
+        return True
+    span = emission.child or emission.seg
+    return bool(lookup.covering(_Unit(span.start_seconds, span.end_seconds, "", 0, 0)))
+
+
+def speaker_doubt(
+    start: float,
+    end: float,
+    covering: Sequence[TurnSpan],
+    identity_of: Callable[[str], "IdentityKey"],
+    *,
+    overlap_share: float = OVERLAP_SHARE,
+    handoff_margin: float = HANDOFF_MARGIN,
+) -> SpeakerDoubt | None:
+    """OVERLAP or HANDOFF for a word the turns cover, else None.
+
+    Labels are compared by identity, so two labels already named as one person
+    never make a word uncertain. Each identity's turns are clipped to the word
+    and unioned. A point word is OVERLAP when two identities contain it.
+
+    HANDOFF compares the two leading voices with each other, not with the
+    word: (lead - runner-up) / (lead + runner-up). A word whisper stretched
+    over a pause, where a second voice only grazes its end, is not a handover.
+    Both comparisons are rounded to nanoseconds, so a value exactly at a
+    threshold is decided the same way every time.
+    """
+    spans: dict[IdentityKey, list[tuple[float, float]]] = {}
+    for turn in covering:
+        spans.setdefault(identity_of(turn.label), []).append(
+            (max(start, turn.start_seconds), min(end, turn.end_seconds))
+        )
+    if len(spans) < 2:
+        return None
+    duration = end - start
+    if duration <= 0:
+        return SpeakerDoubt.OVERLAP
+    merged = {key: _union(intervals) for key, intervals in spans.items()}
+    # Time with two or more identities active: sweep the merged boundaries.
+    events = sorted(
+        (point, delta)
+        for intervals in merged.values()
+        for lo, hi in intervals
+        for point, delta in ((lo, 1), (hi, -1))
+    )
+    active, last, both = 0, start, 0.0
+    for point, delta in events:
+        if active >= 2:
+            both += point - last
+        active += delta
+        last = point
+    if round(both - overlap_share * duration, 9) >= 0:
+        return SpeakerDoubt.OVERLAP
+    shares = sorted((sum(hi - lo for lo, hi in iv) for iv in merged.values()), reverse=True)
+    lead, runner_up = shares[0], shares[1]
+    if round((lead - runner_up) - handoff_margin * (lead + runner_up), 9) < 0:
+        return SpeakerDoubt.HANDOFF
+    return None
+
+
+def _union(intervals: Iterable[tuple[float, float]]) -> list[tuple[float, float]]:
+    out: list[tuple[float, float]] = []
+    for lo, hi in sorted(intervals):
+        if out and lo <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], hi))
+        else:
+            out.append((lo, hi))
+    return out
 
 
 def token_key(text: str) -> str:
@@ -539,6 +661,7 @@ class _EmissionUnits:
     units: list[_Unit]
     supported: list[_Identity | None]
     identities: list[_Identity]
+    doubts: list[SpeakerDoubt | None]
 
 
 def project_turns(
@@ -574,12 +697,25 @@ def project_turns(
             rule = PieceRule.NO_WORDS
         units = projected if rule is None and projected is not None else []
         supported = []
+        doubts: list[SpeakerDoubt | None] = []
+
+        def identity_of(label: str, emission: Emission = emission) -> IdentityKey:
+            return _label_identity(emission.names, states.get(label), label)[0]
+
         for unit in units:
-            label = lookup.label(unit)
+            covering = lookup.covering(unit)
+            label = lookup.label(unit, covering)
             supported.append(
                 _label_identity(emission.names, states.get(label), label)
                 if label is not None
                 else None
+            )
+            doubts.append(
+                speaker_doubt(unit.start, unit.end, covering, identity_of)
+                if label is not None
+                # A run with no turns at all (diarization found nobody, or
+                # it predates the ledger) says nothing about any one word.
+                else SpeakerDoubt.UNSUPPORTED if lookup.turns else None
             )
         prepared.append(
             _EmissionUnits(
@@ -590,6 +726,9 @@ def project_turns(
                 units,
                 supported,
                 [s if s is not None else existing for s in supported],
+                # A line no turn touches already shows its own fallback
+                # speaker; dotting every word of it would add only noise.
+                doubts if _line_touched(lookup, emission, supported) else [None] * len(units),
             )
         )
 
@@ -615,6 +754,8 @@ def project_turns(
                 following = supported_identity
             elif preceding is not None and following is not None and preceding[0] == following[0]:
                 item.identities[j] = preceding
+                if item.doubts[j] is not None:
+                    item.doubts[j] = SpeakerDoubt.INFERRED
 
     all_pieces: list[tuple[_Identity, TurnPiece]] = []
     for item in prepared:
@@ -643,6 +784,7 @@ def project_turns(
                             item.emission.seg.id,
                             item.emission.child.word_start if item.emission.child else None,
                             item.existing[0],
+                            item.doubts[j],
                         ),
                     )
                 )
