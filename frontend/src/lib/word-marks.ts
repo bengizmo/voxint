@@ -11,7 +11,11 @@ export interface WordMarkUnit {
   // The filler list removes this word when it has no Omit (#872): true for a
   // removed or kept filler word, and for an omitted word the list removes too.
   listRemoves: boolean;
+  // Why the speaker of this word is uncertain (slice 8), or null. Absent from
+  // an older server.
+  speakerDoubt?: SpeakerDoubt | null;
 }
+export type SpeakerDoubt = "overlap" | "handoff" | "inferred" | "unsupported";
 export interface WordMarkEmission {
   segmentId: string;
   wordStart: number | null;
@@ -109,6 +113,29 @@ export function wordMarkStyle(unit: WordMarkUnit): { className: string; title: s
     return { className: "wm-removed", title: "filler word, kept in downloads unless you turn on Remove filler words" };
   }
   return null;
+}
+const DOUBT_REASONS: Record<SpeakerDoubt, string> = {
+  overlap: "two voices talk at once here",
+  handoff: "one voice hands over to another in this word",
+  inferred: "no voice was detected here, so the speaker comes from the words around it",
+  unsupported: "no voice was detected here, so the word keeps its line's speaker",
+};
+export function speakerDoubtTitle(doubt: SpeakerDoubt): string {
+  return `Speaker unclear: ${DOUBT_REASONS[doubt]}`;
+}
+// The word without the quotes and sentence punctuation around it, so the note
+// reads “threshold”, not “threshold.”; a word that is all punctuation stays.
+function bareWord(text: string): string {
+  const trimmed = text.trim();
+  // Only quotes, brackets and sentence punctuation: "-5%" and "C#" keep theirs.
+  return trimmed.replace(/^[“”‘’"'«»([]+|[.,!?;:…“”‘’"'«»)\]]+$/gu, "") || trimmed;
+}
+/** The uncertain words of one line, for its note: the word as shown and why. */
+export function uncertainWords(text: string, units: readonly WordMarkUnit[]): { word: string; doubt: SpeakerDoubt }[] {
+  const points = Array.from(text);
+  return units.flatMap((unit) => unit.speakerDoubt
+    ? [{ word: bareWord(points.slice(unit.from, unit.to).join("")), doubt: unit.speakerDoubt }]
+    : []);
 }
 export function toggleWordMark(unit: WordMarkUnit, key: "f" | "o", detectionError: string | null):
   { action: WordMarkAction; error?: never } | { action?: never; error: string } {

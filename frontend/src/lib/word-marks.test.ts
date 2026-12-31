@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { downloadMarksNote, emissionKey, indexEmissions, markedExportTurns, markedWordCounts, marksClearedNotice, staleMarksNote, toggleWordMark, WordMarksRequestGuard,
+import { downloadMarksNote, emissionKey, indexEmissions, markedExportTurns, markedWordCounts, marksClearedNotice, staleMarksNote, toggleWordMark, uncertainWords, WordMarksRequestGuard,
   type WordMarksPayload, type WordMarkUnit } from "./word-marks";
 
 const unit: WordMarkUnit = { start: 1, end: 2, from: 2, to: 4, removed: null, protected: false, mark: null, listRemoves: false };
@@ -123,5 +123,22 @@ describe("the editor's split note under marks (#872)", () => {
     const exportTurns = { "seg:2": mine, "seg:0": other, seg: turns };
     expect(markedExportTurns(pieceSeg, { ...payload, exportTurns })).toBe(mine);
     expect(markedExportTurns({ ...seg, wordStart: 5 }, { ...payload, exportTurns })).toBeNull();
+  });
+});
+
+describe("uncertainWords", () => {
+  it("names each doubted word without its punctuation, in order", () => {
+    const unit = (from: number, to: number, speakerDoubt: "inferred" | "handoff" | null) =>
+      ({ start: from, end: to, from, to, removed: null, protected: false, mark: null, listRemoves: false, speakerDoubt });
+    const text = "Well, “maybe” so... ?";
+    expect(uncertainWords(text, [unit(0, 5, "inferred"), unit(6, 13, null), unit(14, 19, "handoff"), unit(20, 21, "inferred")]))
+      .toEqual([{ word: "Well", doubt: "inferred" }, { word: "so", doubt: "handoff" }, { word: "?", doubt: "inferred" }]);
+  });
+  it("keeps signs and symbols that belong to the word", () => {
+    const unit = (from: number, to: number) =>
+      ({ start: from, end: to, from, to, removed: null, protected: false, mark: null, listRemoves: false,
+        speakerDoubt: "unsupported" as const });
+    expect(uncertainWords("-5% C# (#3).", [unit(0, 3), unit(4, 6), unit(7, 12)]).map((w) => w.word))
+      .toEqual(["-5%", "C#", "#3"]);
   });
 });

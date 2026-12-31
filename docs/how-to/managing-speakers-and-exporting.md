@@ -270,6 +270,32 @@ editor's downloads leave out the words you mark Omit, and the note follows
 them: if you omit every word one person says in the line, the downloads print
 it whole under the other person and the note goes away.
 
+Each line is listed under the voice that talks longest in it, counting every
+stretch that voice speaks inside the line. Before, it went to the voice with the
+single longest stretch, so a line where one person spoke twice around a longer
+remark from someone else went to the wrong person. This applies to recordings
+processed from now on, and to a recording you restart **From separating voices**.
+Earlier recordings keep the speakers their lines already have. A voice that
+only says a few words inside other people's lines may end up with no line of its
+own; its card in the speakers panel then says where it talks.
+
+Some words have a speaker Voxint cannot be sure of. The editor draws a dotted
+line under them, and when the cursor is on that line a short note under it
+names each one and why, for example *Speaker unclear for one word: “right”,
+no voice was detected here, so the speaker comes from the words around it.* The
+reasons are:
+
+- no voice was detected over the word, so its speaker comes from the words
+  around it, or from its line when those disagree;
+- one voice hands over to another in the middle of the word.
+
+Such words are rare, under 1 in 100 in the meetings Voxint was tested on, and
+about half of them had the wrong speaker, so each one is worth a listen when you
+check who said what. Words said while two people talk at once are not marked:
+there are many more of them and most have the right speaker. The marks are only
+a hint in the editor. Downloads never show them, and assigning a speaker to the
+line or piece clears them.
+
 A translated copy or an LLM clean-up copy has new words that no longer match
 the recording's word timings, so its timed files keep each line whole under
 one speaker.

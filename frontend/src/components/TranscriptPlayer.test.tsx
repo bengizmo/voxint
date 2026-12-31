@@ -172,6 +172,69 @@ it("preserves astral text, overlapping highlights and nested selection offsets",
   window.getSelection()!.removeAllRanges();
 });
 
+it("marks uncertain words with their own channel and explains them on the cursor line", () => {
+  const text = "so we agreed";
+  const unit = (start: number, from: number, to: number, speakerDoubt: "overlap" | "inferred" | null) =>
+    ({ start, end: start + 1, from, to, removed: null, protected: false, mark: null, listRemoves: false, speakerDoubt });
+  const units = [unit(0, 0, 2, "overlap"), unit(2, 6, 12, "inferred")];
+  const props = {
+    runId: "run", mediaUrl: "/audio", segments: [{ ...twoLines[0], text }, twoLines[1]],
+    capability: { seekEnabled: true, reasons: [], mediaDuration: 2 }, lowConfidenceThreshold: 0.5,
+    wordMarks: new Map([[0, { segmentId: "seg-0", wordStart: null, wordEnd: null, markable: true, reason: null, units }]]),
+  };
+  const { container, rerender } = render(<TranscriptPlayer {...props} cursorIndex={1} />);
+  const wrapper = container.querySelector<HTMLElement>("[data-seg-text]")!;
+  // The shown text is unchanged, so selection offsets stay put.
+  expect(wrapper.textContent).toBe(text);
+  const marked = [...wrapper.querySelectorAll<HTMLElement>(".sd-doubt")];
+  expect(marked.map((m) => [m.textContent, m.dataset.speakerDoubt])).toEqual([["so", "overlap"], ["agreed", "inferred"]]);
+  expect(marked[0].title).toBe("Speaker unclear: two voices talk at once here");
+  // Off the cursor line there is no note, only the dotted words.
+  expect(container.querySelector(".tp-speaker-doubt")).toBeNull();
+  rerender(<TranscriptPlayer {...props} cursorIndex={0} />);
+  expect(container.querySelector(".tp-speaker-doubt")?.textContent).toBe(
+    "Speaker unclear for 2 words: “so”, two voices talk at once here; “agreed”, no voice was detected here, "
+    + "so the speaker comes from the words around it.",
+  );
+});
+
+it("puts a speaker doubt around a clean-up mark without replacing it", () => {
+  const units = [{ start: 0, end: 1, from: 0, to: 2, removed: "filler" as const, protected: false, mark: null,
+    listRemoves: true, speakerDoubt: "handoff" as const }];
+  const { container } = render(<TranscriptPlayer
+    runId="run" mediaUrl="/audio" segments={[{ ...twoLines[0], text: "um yes" }]}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 1 }} lowConfidenceThreshold={0.5}
+    wordMarks={new Map([[0, { segmentId: "seg-0", wordStart: null, wordEnd: null, markable: true, reason: null, units }]])}
+  />);
+  const doubt = container.querySelector<HTMLElement>("[data-seg-text] .sd-doubt")!;
+  expect(doubt.querySelector(".wm-removed")?.textContent).toBe("um");
+  expect(doubt.title).toBe("Speaker unclear: one voice hands over to another in this word");
+});
+
+it("keeps a word's speaker doubt on its clean-up button, title and label", () => {
+  const units = [
+    { start: 0, end: 1, from: 0, to: 2, removed: "filler" as const, protected: false, mark: null, listRemoves: true,
+      speakerDoubt: "inferred" as const },
+    { start: 1, end: 2, from: 3, to: 6, removed: null, protected: false, mark: null, listRemoves: false, speakerDoubt: null },
+  ];
+  const { container } = render(<TranscriptPlayer
+    runId="run" mediaUrl="/audio" segments={[{ ...twoLines[0], text: "um yes" }]}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 1 }} lowConfidenceThreshold={0.5}
+    cleanupIndex={0} cleanupFocusKey="seg-0" cursorIndex={0}
+    wordMarks={new Map([[0, { segmentId: "seg-0", wordStart: null, wordEnd: null, markable: true, reason: null, units }]])}
+  />);
+  const [um, yes] = container.querySelectorAll<HTMLButtonElement>("[data-seg-text] button");
+  expect(um.className).toContain("wm-removed");
+  expect(um.className).toContain("sd-doubt");
+  expect(um.dataset.speakerDoubt).toBe("inferred");
+  const reason = "Speaker unclear: no voice was detected here, so the speaker comes from the words around it";
+  expect(um.title).toBe(`filler word, kept in downloads unless you turn on Remove filler words; ${reason}`);
+  expect(um.getAttribute("aria-label")).toBe(`um: ${um.title}`);
+  expect(yes.className).not.toContain("sd-doubt");
+  expect(yes.dataset.speakerDoubt).toBeUndefined();
+  expect(yes.getAttribute("aria-label")).toBe("yes");
+});
+
 it("renders focusable cleanup units and plain gaps without changing text", () => {
   const units = [
     { start: 0, end: 1, from: 0, to: 1, removed: null, protected: false, mark: null, listRemoves: false },

@@ -235,7 +235,7 @@ none (no living spec declared)
 5. **A Diarize restart voids label rulings and samples.**
 6. **Clustering defaults and the segmentation step** (High numerics, measured, Ben's go).
 7. **Propagation task**: unresolved labels only, plus "possibly X" for existing links.
-8. **Line label by total time**, plus per-word uncertainty (measured; browser lane).
+8. **Line label by total time**, plus per-word uncertainty (measured; browser lane). Done (2026-12-30): AMI line accuracy 92.8% against 86.9%. The word rule stays per-turn (unioning would change 11 of about 68,000 words). Of the reasons, overlap is computed but not shown (maintainer decision: 6 to 13% of words marked, about 1 in 6 wrong); handoff, inferred and unsupported are shown (0.7%, about half wrong). Numbers in `docs/speaker-eval.md`.
 9. **In-recording merge suggestions** (browser lane).
 10. **Console UX** (browser lane).
 
