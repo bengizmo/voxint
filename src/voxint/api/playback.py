@@ -31,14 +31,22 @@ from voxint.pipeline.stages.context import StageDataError, normalized_audio_path
 if TYPE_CHECKING:
     from voxint.config import Settings
 
-# Fixed slack (seconds, NOT a fraction of duration) allowed between the last
-# transcript ``end_seconds`` and the media duration. Whisper segment ends and the
-# normalized-WAV duration are measured independently and routinely disagree by a
-# few tens of milliseconds without any real out-of-bounds seek; 0.05s absorbs
-# that float noise while still catching a timeline that genuinely overruns the
-# recording. A percentage would grow the tolerance on long files, which is
-# exactly where a stray end past the tail is most likely to be a real bug.
+# Fixed slack (seconds, NOT a fraction of duration) allowed between an interval's
+# end and the media duration. Every START must still lie inside the recording:
+# a seek past the end lands on no audio at all (issue #55).
+#
+# Diarization turns are cut from the normalized WAV itself, so their ends agree
+# with its duration up to float noise: 0.05 s absorbs that and still catches a
+# timeline that genuinely overruns.
 TAIL_TOLERANCE = 0.05
+# Whisper's last segment end is a decoded timestamp, not a measurement, and on a
+# recording that stops mid-sentence it routinely lands a few tenths of a second
+# past the end (0.34 s on a 3-minute meeting excerpt turned off line playback
+# for the whole recording, #935). Playing such a line starts inside the audio
+# and simply stops at its end, so transcript ends get up to 1 s. A percentage
+# would grow the slack on long files, where a stray end past the tail is most
+# likely to be a real bug.
+TRANSCRIPT_TAIL_TOLERANCE = 1.0
 
 
 # --------------------------------------------------------------------------- #
@@ -137,12 +145,12 @@ _REASON_MESSAGES: dict[str, str] = {
         "verified safe."
     ),
     "timeline_malformed": (
-        "Some transcript timestamps are out of order or invalid, so seeking is disabled "
-        "to avoid landing on the wrong moment."
+        "Some transcript timestamps are out of order or invalid, so jumping to a line is "
+        "turned off to avoid landing on the wrong moment."
     ),
     "timeline_out_of_bounds": (
-        "Some transcript timestamps fall past the end of the recording, so seeking is "
-        "disabled to avoid landing on the wrong moment."
+        "Some transcript timestamps fall past the end of the recording, so jumping to a "
+        "line is turned off to avoid landing on the wrong moment."
     ),
     "no_segments": "This run has no transcript segments to play.",
 }
@@ -167,6 +175,21 @@ class PlaybackCapability:
             "mediaDuration": self.media_duration,
             "reasons": [{"code": r.code, "message": r.message} for r in self.reasons],
         }
+
+
+def _past_the_end(
+    transcript: list[tuple[float, float]],
+    turns: list[tuple[float, float]],
+    duration: float,
+) -> bool:
+    """True when an interval starts at or after the end, or ends past its slack."""
+    for intervals, slack in ((transcript, TRANSCRIPT_TAIL_TOLERANCE), (turns, TAIL_TOLERANCE)):
+        for start, end in intervals:
+            if math.isfinite(start) and start >= duration:
+                return True
+            if math.isfinite(end) and end > duration + slack:
+                return True
+    return False
 
 
 def _transcript_intervals(session: Session, run_id: uuid.UUID) -> list[tuple[float, float]]:
@@ -265,13 +288,11 @@ def playback_capability(
         )
         if malformed:
             reasons.append(_reason("timeline_malformed"))
-        # Out-of-bounds is only meaningful against a valid duration; compute the
-        # last end over finite values so a NaN interval can't poison max().
-        finite_ends = [end for _start, end in seekable if math.isfinite(end)]
-        if (
-            media_duration is not None
-            and finite_ends
-            and max(finite_ends) > media_duration + TAIL_TOLERANCE
+        # Out-of-bounds is only meaningful against a valid duration. NaN
+        # intervals are already reported as malformed, so only finite values
+        # are compared here.
+        if media_duration is not None and _past_the_end(
+            transcript_intervals, seekable[len(transcript_intervals):], media_duration
         ):
             reasons.append(_reason("timeline_out_of_bounds"))
 

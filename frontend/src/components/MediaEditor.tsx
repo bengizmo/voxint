@@ -96,6 +96,13 @@ import {
 
 // How long the refetch after a refused undo may hold the editor write guard.
 const UNDO_REFETCH_TIMEOUT_MS = 10_000;
+// Whether the edit box holds a real change to the line. The server trims both
+// ends before comparing, so spaces there are no edit: Save edit stays off and
+// leaving the line asks nothing (#935).
+function editDiffers(box: string, line: string | null | undefined): boolean {
+  return box.trim() !== (line ?? "").trim();
+}
+
 // The brief, polite confirmation Save edit leaves (#901).
 const SAVED_NOTICE = "Saved.";
 
@@ -409,7 +416,7 @@ export function MediaEditor({
   // counts: it can fail, and the box is the only copy until it lands.
   const hasUnsavedEdit = useCallback((): boolean => {
     const cur = currentRef.current;
-    return cur !== null && editTextRef.current !== (cur.text ?? "");
+    return cur !== null && editDiffers(editTextRef.current, cur.text);
   }, []);
 
   // Asked before the cursor leaves its line (issue #732). An unsaved edit gets
@@ -1167,7 +1174,7 @@ export function MediaEditor({
       if (goTo(cursor + 1)) keyboardNavRef.current = true;
       return;
     }
-    if (editText !== (current.text ?? "") && !confirmDiscard) {
+    if (editDiffers(editText, current.text) && !confirmDiscard) {
       setConfirmDiscard(true);
       return;
     }
@@ -1271,6 +1278,12 @@ export function MediaEditor({
     setBusy,
     refocusIfLost,
   ]);
+  // The Save edit button is disabled while the box still holds the line's
+  // text (ends trimmed, as the server compares it), so a stray tap as the
+  // layout moves (a rail card closing on a phone, #935) writes nothing. The
+  // keyboard save still sends it: saving the line's own text is how an
+  // overtaken edit is settled.
+  const editUnchanged = !editDiffers(editText, current?.text);
   const saveEdit = useCallback(async () => {
     await writeText(editText, editText, true);
   }, [writeText, editText]);
@@ -1288,7 +1301,7 @@ export function MediaEditor({
     async (sourceSegmentId: string, wordIndex: number) => {
       if (busyRef.current) return;
       const cur = currentRef.current;
-      if (cur && editTextRef.current !== (cur.text ?? "") && !confirmDiscardRef.current) {
+      if (cur && editDiffers(editTextRef.current, cur.text) && !confirmDiscardRef.current) {
         setConfirmDiscard(true);
         return;
       }
@@ -2276,7 +2289,7 @@ export function MediaEditor({
   const jumpVoice = writable ? (unfinished[0] ?? null) : null;
   // Shown with the lost-claim notice, since the edit box needs the claim.
   const lostClaimEdit =
-    claimLost && current !== null && editText !== (current.text ?? "");
+    claimLost && current !== null && editDiffers(editText, current.text);
 
   return (
     <>
@@ -2781,7 +2794,7 @@ export function MediaEditor({
                     <button
                       type="button"
                       onClick={() => void saveEdit()}
-                      disabled={busy}
+                      disabled={busy || editUnchanged}
                       className="mr-2"
                     >
                       Save edit {chip(SAVE_EDIT_LABEL)}

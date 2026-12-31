@@ -4,6 +4,7 @@ import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, apiFetch } from "../lib/api-client";
 import { namesOtherVoice, ordinal, sameVoiceText, SpeakerRail, type LabelsResult } from "./SpeakerRail";
+import { CHANGED_AFTER_CONFIRM } from "./NamingConfirm";
 import type { SilentVoice } from "../lib/silent-voices";
 import type { HeardNameView } from "../lib/heard-name";
 import type { LabelStateShape } from "../lib/speaker-bands";
@@ -229,6 +230,63 @@ it("clears an earlier preview when a new preview fails", async () => {
   expect(screen.queryByRole("button", { name: "Confirm merge" })).toBeNull();
 });
 
+it.each(["unticks a voice", "changes who they are"])(
+  "drops a preview that answers after the operator %s",
+  async (change) => {
+    const threeLabels = [...labels, { ...labels[1], label: "SPEAKER_02", displayName: "Voice 3" }];
+    const writeGuard = { busy: false, busyRef: { current: false }, setBusy: vi.fn() };
+    render(
+      <SpeakerRail
+        runId="run" reviewToken="token" writable lineOwners={new Set<string>()}
+        labelStates={threeLabels}
+        speakers={[{ id: "alice", displayName: "Alice" }, { id: "bob", displayName: "Bob" }]}
+        onClaimLost={vi.fn()} onLabelsChanged={vi.fn()} writeGuard={writeGuard} claimCsrf="csrf"
+      />,
+    );
+    fireEvent.click(screen.getByText("Are two of these voices the same person?"));
+    for (const name of [/Voice 1/, /Voice 2/, /Voice 3/]) {
+      fireEvent.click(screen.getByRole("checkbox", { name }));
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Who they are" }));
+    fireEvent.click(screen.getByRole("option", { name: "Alice" }));
+    let respond!: (response: Response) => void;
+    vi.mocked(apiFetch).mockReturnValueOnce(new Promise<Response>((resolve) => { respond = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge…" }));
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
+    if (change === "unticks a voice") {
+      fireEvent.click(screen.getByRole("checkbox", { name: /Voice 3/ }));
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "Who they are" }));
+      fireEvent.click(screen.getByRole("option", { name: "Bob" }));
+    }
+    // The answer for the earlier choice arrives late.
+    await act(async () => respond(jsonResponse({
+      labels: threeLabels.map((s) => s.label), speakerId: "alice", speakerName: "Alice",
+      turnsMoved: 3, linesMoved: 3,
+      expected: { SPEAKER_00: null, SPEAKER_01: null, SPEAKER_02: null },
+    })));
+    // Nothing for the earlier choice is confirmable, and Preview works again.
+    expect(screen.queryByRole("button", { name: "Confirm merge" })).toBeNull();
+    const again = screen.getByRole("button", { name: "Preview merge…" }) as HTMLButtonElement;
+    expect(again.disabled).toBe(false);
+  },
+);
+
+it("takes the old preview's Confirm away while a new preview loads", async () => {
+  setup();
+  await previewMerge();
+  let respond!: (response: Response) => void;
+  vi.mocked(apiFetch).mockReturnValueOnce(new Promise<Response>((resolve) => { respond = resolve; }));
+  fireEvent.click(screen.getByRole("button", { name: "Preview merge…" }));
+  // Nothing confirmable until the new answer is in.
+  expect(screen.queryByRole("button", { name: "Confirm merge" })).toBeNull();
+  await act(async () => respond(jsonResponse({
+    labels: labels.map((s) => s.label), speakerId: "alice", speakerName: "Alice",
+    turnsMoved: 2, linesMoved: 2, expected: { SPEAKER_00: null, SPEAKER_01: null },
+  })));
+  expect(screen.getByRole("button", { name: "Confirm merge" })).toBeTruthy();
+});
+
 it("offers to name an unmatched voice, with a hint once the picker opens", () => {
   setup();
   const trigger = screen.getByRole("button", { name: "Name this voice (Voice 1)" });
@@ -287,7 +345,7 @@ it("keeps a short voice that owns a line under Needs you, with one count (#872)"
   // SPEAKER_00 shows on a line: it needs the operator, and the headline and
   // the heading count the same one voice.
   expect(screen.getByText(
-    "1 voice needs you. 1 more voice speaks too little to identify. 0 matched automatically.",
+    "1 voice needs you. 1 more voice speaks too little to identify.",
   )).toBeTruthy();
   const heading = document.getElementById("rail-needs-you");
   expect(heading?.textContent).toMatch(/Needs you \(1\)/);
@@ -641,9 +699,44 @@ describe("heard-name suggestion (#833)", () => {
     expect(props.onLabelsChanged).not.toHaveBeenCalled();
   });
 
-  it("sends a fresh plan that needs no confirm without the rename dialog", async () => {
-    const fresh = { ...plan, action: "enroll", placeholder: false, needsConfirmation: false,
-      otherRecordings: [], fingerprint: "fp-3" };
+  it("refuses a fresh plan that became a new person after the confirm", async () => {
+    // Another tab named Voice 7 while the confirm was open: the rename the
+    // operator said yes to became "make a new person", which they never saw.
+    const fresh = { ...plan, action: "enroll", speakerId: null, placeholder: false,
+      needsConfirmation: false, otherRecordings: [], fingerprint: "fp-3" };
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse(plan))
+      .mockRejectedValueOnce(new ApiError(409, "Changed.", "naming-plan", { plan: fresh }));
+    const { props } = setupHeard({ placeholder: true });
+    fireEvent.click(screen.getByRole("button", { name: "It\u2019s Priya" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Name it Priya everywhere" }));
+    expect(await screen.findByText(CHANGED_AFTER_CONFIRM)).toBeTruthy();
+    expect(apiFetch).toHaveBeenCalledTimes(2); // the plan and the refused write only
+    expect(props.onLabelsChanged).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("refuses a fresh rename of a voice another tab named meanwhile", async () => {
+    // The other tab named Voice 7 "Carol": the same voice, but no longer a
+    // placeholder, so sending it would overwrite Carol everywhere.
+    const fresh = { ...plan, oldName: "Carol", placeholder: false, needsConfirmation: false,
+      otherRecordings: [], fingerprint: "fp-4" };
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse(plan))
+      .mockRejectedValueOnce(new ApiError(409, "Changed.", "naming-plan", { plan: fresh }));
+    const { props } = setupHeard({ placeholder: true });
+    fireEvent.click(screen.getByRole("button", { name: "It\u2019s Priya" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Name it Priya everywhere" }));
+    expect(await screen.findByText(CHANGED_AFTER_CONFIRM)).toBeTruthy();
+    expect(apiFetch).toHaveBeenCalledTimes(2);
+    expect(props.onLabelsChanged).not.toHaveBeenCalled();
+  });
+
+  it("sends a fresh no-op when the voice already has the confirmed name", async () => {
+    // The other tab named it Priya too: nothing left to change, and no
+    // "nothing was saved" for a name that is in place.
+    const fresh = { ...plan, action: "noop", oldName: "Priya", placeholder: false,
+      needsConfirmation: false, otherRecordings: [], fingerprint: "fp-5" };
     vi.mocked(apiFetch)
       .mockResolvedValueOnce(jsonResponse(plan))
       .mockRejectedValueOnce(new ApiError(409, "Changed.", "naming-plan", { plan: fresh }))
@@ -652,9 +745,8 @@ describe("heard-name suggestion (#833)", () => {
     fireEvent.click(screen.getByRole("button", { name: "It\u2019s Priya" }));
     fireEvent.click(await screen.findByRole("button", { name: "Name it Priya everywhere" }));
     await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalledOnce());
-    expect(screen.queryByRole("dialog")).toBeNull();
     const third = new URLSearchParams(String(vi.mocked(apiFetch).mock.calls[2][1]?.body));
-    expect(third.get("expected")).toBe("fp-3");
+    expect(third.get("expected")).toBe("fp-5");
   });
 
   it("shows the fresh plan when it changed after the confirm", async () => {
@@ -1304,7 +1396,7 @@ describe("on a phone, the rail shows one voice card (#893)", () => {
     stack(true);
     const settled = three.slice(0, count).map((s) => ({ ...s, resolution: "human_unknown" }));
     renderRail({ labelStates: settled });
-    expect(screen.getByText("Every voice has a ruling.")).toBeTruthy();
+    expect(screen.getByText("No voice needs you.")).toBeTruthy();
     // Every settled voice stays reachable, to change or undo its ruling.
     expect(screen.getByText(/Voices you settled/)).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Change" })).toHaveLength(count);
@@ -1704,7 +1796,7 @@ describe("Name the voices (slice 10)", () => {
   it("lists unnamed saved voices apart from the matched ones, open, and says so", () => {
     setupToName();
     expect(document.querySelector(".rail-summary")?.textContent).toBe(
-      "Every voice has a ruling. 2 saved voices can be named.",
+      "No voice needs you. 2 saved voices can be named.",
     );
     expect(group().textContent).toContain("Name the voices (2)");
     expect(group().textContent).toContain("This is optional.");

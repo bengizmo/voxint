@@ -138,7 +138,7 @@ function setup() {
 it("keeps the banner and the real rail in step through a reassign, its undo and a merge", async () => {
   setup();
   expect(banner()).toContain("1 voice needs you, in 1 line");
-  expect(railSummary()).toBe("1 voice needs you. 0 matched automatically.");
+  expect(railSummary()).toBe("1 voice needs you.");
   expect(railHeading()).toMatch(/Needs you \(1\)/);
 
   // Reassign Voice 2's only line to Alice: Voice 2 then owns no line, so it
@@ -157,14 +157,14 @@ it("keeps the banner and the real rail in step through a reassign, its undo and 
   expect(banner()).toBeNull();
   expect(railHeading()).toBeNull();
   expect(railSummary()).toBe(
-    "No voice needs you. 1 voice speaks too little to identify. 0 matched automatically.",
+    "No voice needs you. 1 voice speaks too little to identify.",
   );
 
   // Undo puts the line back with Voice 2, and both counts come back together.
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await screen.findByRole("button", { name: "Line 1: Voice 2" });
   expect(banner()).toContain("1 voice needs you, in 1 line");
-  expect(railSummary()).toBe("1 voice needs you. 0 matched automatically.");
+  expect(railSummary()).toBe("1 voice needs you.");
   expect(railHeading()).toMatch(/Needs you \(1\)/);
 
   // A merge of Voice 2 into Alice, adopted the way the merge panel hands it on.
@@ -176,7 +176,7 @@ it("keeps the banner and the real rail in step through a reassign, its undo and 
   act(() => rail.props?.onLabelsChanged(merged));
   await waitFor(() => expect(banner()).toBeNull());
   expect(railHeading()).toBeNull();
-  expect(railSummary()).toBe("Every voice has a ruling.");
+  expect(railSummary()).toBe("No voice needs you.");
   // A long flow through the real rail: room for a busy machine.
 }, 20_000);
 

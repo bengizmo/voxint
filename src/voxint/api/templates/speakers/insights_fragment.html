@@ -101,7 +101,9 @@
 {% elif not insights_eligible and aggregate.files > 0 %}
 <section class="oc-section">
   <h2 class="oc-section-title">INSIGHTS</h2>
-  <p class="oc-muted">Not enough data for speaker insights. This speaker needs at least 2 recordings with substantial speech.</p>
+  {# Both limits from insights_eligible in routers/speakers.py, with where the
+     speaker stands, so 2 recordings never read as "needs 2 recordings" (#935). #}
+  <p class="oc-muted">Speaker insights need this speaker in at least 2 recordings and on at least 10 lines. So far: {{ aggregate.files }} recording{{ "" if aggregate.files == 1 else "s" }}, {{ aggregate.segments }} line{{ "" if aggregate.segments == 1 else "s" }}.</p>
 </section>
 {% endif %}
 </div>

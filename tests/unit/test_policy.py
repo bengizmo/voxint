@@ -144,6 +144,20 @@ def test_review_allows_candidate_prompt_when_margin_clears_grounded_gate() -> No
     assert result.candidate_prompt_allowed is True
 
 
+@pytest.mark.parametrize(
+    "short", [{"eligible_turns": 2}, {"eligible_seconds": 8.0}], ids=["turns", "seconds"],
+)
+def test_a_strong_match_held_back_only_by_speech_amount_says_so(short: dict[str, object]) -> None:
+    # #935: a 0.86 match with 2 of the 3 long turns read "Not strong enough".
+    result = _band(similarity=0.86, margin=0.61, **short)
+
+    assert result.band is MatchBand.REVIEW
+    assert result.reason == (
+        "Sounds like a match, but there is too little clear speech to be sure."
+    )
+    assert result.candidate_prompt_allowed is True
+
+
 def test_null_margin_is_infinite_for_single_speaker_roster() -> None:
     result = _band(margin=None, roster_size=1)
 

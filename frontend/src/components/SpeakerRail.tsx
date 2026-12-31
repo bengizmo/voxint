@@ -1106,6 +1106,11 @@ function MergePanel({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [target, setTarget] = useState("");
   const [newName, setNewName] = useState("");
+  // Bumped whenever the choice changes, so a preview that answers for an
+  // earlier choice is dropped rather than made confirmable: Confirm merges
+  // the labels the preview names, not the ticked boxes.
+  const choiceSeqRef = useRef(0);
+  const previewReqRef = useRef(0);
   const [preview, setPreview] = useState<MergePreview | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [mergeBusy, setMergeBusy] = useState(false);
@@ -1125,6 +1130,7 @@ function MergePanel({
       else next.add(label);
       return next;
     });
+    choiceSeqRef.current += 1;
     setPreview(null);
     setError(null);
   };
@@ -1132,6 +1138,11 @@ function MergePanel({
   const doPreview = async () => {
     if (!reviewToken || selected.size < 2 || !target) return;
     actionFromRef.current = document.activeElement;
+    const seq = ++choiceSeqRef.current;
+    const req = ++previewReqRef.current;
+    // The preview on screen is for the choice before this one asks again, and
+    // Confirm must not send it while the new one loads.
+    setPreview(null);
     setPreviewBusy(true);
     setError(null);
     try {
@@ -1151,9 +1162,11 @@ function MergePanel({
         body: body.toString(),
       });
       const data = (await res.json()) as MergePreview;
+      if (seq !== choiceSeqRef.current) return;
       focusPreviewRef.current = true;
       setPreview(data);
     } catch (err) {
+      if (seq !== choiceSeqRef.current) return;
       if (err instanceof ApiError && err.conflictKind === "claim") {
         onClaimLost();
       } else {
@@ -1162,7 +1175,7 @@ function MergePanel({
         setError(err instanceof ApiError ? err.detail : "Preview failed.");
       }
     } finally {
-      setPreviewBusy(false);
+      if (req === previewReqRef.current) setPreviewBusy(false);
     }
   };
 
@@ -1210,6 +1223,8 @@ function MergePanel({
               },
             }
           : merged;
+      // A preview still loading answers for a choice that is gone now.
+      choiceSeqRef.current += 1;
       setPreview(null);
       setSelected(new Set());
       setTarget("");
@@ -1309,11 +1324,13 @@ function MergePanel({
             placeholder={target === "new" ? newName : "Choose who they are…"}
             disabled={busy || mergeBusy}
             onSelect={(id) => {
+              choiceSeqRef.current += 1;
               setTarget(id);
               setNewName("");
               setPreview(null);
             }}
             onCreate={async (name) => {
+              choiceSeqRef.current += 1;
               setTarget("new");
               setNewName(name);
               setPreview(null);

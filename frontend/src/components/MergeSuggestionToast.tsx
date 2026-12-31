@@ -8,6 +8,8 @@ import type { LabelsResult } from "./SpeakerRail";
 
 interface MergePreview {
   labels: string[];
+  // Each voice's resolution as the server sees it now.
+  resolutions?: Record<string, string>;
   speakerId: string | null;
   speakerName: string;
   turnsMoved: number;
@@ -26,6 +28,18 @@ interface MergeSuggestionToastProps {
 }
 
 const AUTO_DISMISS_MS = 15_000;
+
+export const CHANGED_SINCE_SUGGESTED =
+  "These voices changed since this was suggested, so nothing was merged. " +
+  "Use the speaker list to put them together.";
+
+const HUMAN_RULINGS: ReadonlySet<string> = new Set(["human_assign", "human_exclude", "human_unknown"]);
+
+function rulingsChanged(suggestion: MergeSuggestion, preview: MergePreview): boolean {
+  const now = preview.resolutions;
+  if (!now) return false;
+  return suggestion.candidateLabels.some((label) => HUMAN_RULINGS.has(now[label] ?? ""));
+}
 
 export function MergeSuggestionToast({
   suggestion,
@@ -46,12 +60,24 @@ export function MergeSuggestionToast({
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
 
-  useEffect(() => {
-    timerRef.current = setTimeout(() => onDismissRef.current(), AUTO_DISMISS_MS);
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
+  // The toast waits while the pointer or keyboard focus is in it, and starts
+  // a fresh 15 s when both leave: a reader is never timed out mid-decision
+  // (#935).
+  const hoverRef = useRef(false);
+  const focusRef = useRef(false);
+  const stopTimer = useCallback(() => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = null;
   }, []);
+  const startTimer = useCallback(() => {
+    stopTimer();
+    if (hoverRef.current || focusRef.current) return;
+    timerRef.current = setTimeout(() => onDismissRef.current(), AUTO_DISMISS_MS);
+  }, [stopTimer]);
+  useEffect(() => {
+    startTimer();
+    return stopTimer;
+  }, [startTimer, stopTimer]);
 
   const doMerge = useCallback(async () => {
     if (busyRef.current) return;
@@ -61,7 +87,7 @@ export function MergeSuggestionToast({
     setBusy(true);
     writeGuard?.setBusy(true);
     setError(null);
-    if (timerRef.current) clearTimeout(timerRef.current);
+    stopTimer();
     try {
       const allLabels = [suggestion.assignedLabel, ...suggestion.candidateLabels];
       const previewBody = new URLSearchParams();
@@ -77,6 +103,13 @@ export function MergeSuggestionToast({
         body: previewBody.toString(),
       });
       const preview = (await previewRes.json()) as MergePreview;
+      // The suggestion was made for voices nobody had ruled. If another tab
+      // ruled one since (assigned it to someone else, say), merging would
+      // overwrite that ruling unseen (#935).
+      if (rulingsChanged(suggestion, preview)) {
+        setError(CHANGED_SINCE_SUGGESTED);
+        return;
+      }
 
       const mergeBody = new URLSearchParams();
       mergeBody.append("token", reviewToken);
@@ -99,7 +132,7 @@ export function MergeSuggestionToast({
         onClaimLost();
         onDismiss();
       } else if (err instanceof ApiError && err.status === 409) {
-        setError("Labels changed since the suggestion was shown.");
+        setError(CHANGED_SINCE_SUGGESTED);
       } else {
         setError(err instanceof ApiError ? err.detail : "Merge failed.");
       }
@@ -108,7 +141,7 @@ export function MergeSuggestionToast({
       setBusy(false);
       writeGuard?.setBusy(false);
     }
-  }, [suggestion, reviewToken, runId, onMerged, onClaimLost, onDismiss, busyRef, writeGuard]);
+  }, [suggestion, reviewToken, runId, onMerged, onClaimLost, onDismiss, busyRef, writeGuard, stopTimer]);
 
   const candidateNames = suggestion.candidateNames.join(", ");
 
@@ -133,6 +166,23 @@ export function MergeSuggestionToast({
       }}
       role="status"
       aria-live="polite"
+      onMouseEnter={() => {
+        hoverRef.current = true;
+        stopTimer();
+      }}
+      onMouseLeave={() => {
+        hoverRef.current = false;
+        if (!error && !busy) startTimer();
+      }}
+      onFocus={() => {
+        focusRef.current = true;
+        stopTimer();
+      }}
+      onBlur={(event) => {
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        focusRef.current = false;
+        if (!error && !busy) startTimer();
+      }}
     >
       <span style={{ flex: 1, fontSize: "0.875rem" }}>
         {error ?? `${candidateNames} also ${suggestion.candidateLabels.length === 1 ? "sounds" : "sound"} like ${suggestion.targetSpeakerName}. Merge?`}

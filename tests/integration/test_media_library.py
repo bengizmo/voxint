@@ -943,3 +943,16 @@ def test_upload_panel_warns_before_a_file_is_sent_when_transcription_is_down(
 
     model_services.down = set()
     assert "data-degraded" not in client.get("/media?add=upload").text
+
+
+def test_a_typed_media_trash_address_opens_the_trash(client: TestClient) -> None:
+    # #935: /media/trash fell through to the audio route's uuid check and
+    # answered with raw JSON.
+    resp = client.get("/media/trash", follow_redirects=False)
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/media?trashed=1"
+    page = client.get("/media/trash")
+    assert page.status_code == 200
+    assert "text/html" in page.headers["content-type"]
+    # The trash view itself, not the library: its empty state is the trash's.
+    assert "Trash is empty." in page.text

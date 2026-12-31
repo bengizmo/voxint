@@ -11,7 +11,7 @@ import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, apiFetch } from "../lib/api-client";
 import type { MergeSuggestion } from "../lib/merge-candidates";
-import { MergeSuggestionToast } from "./MergeSuggestionToast";
+import { CHANGED_SINCE_SUGGESTED, MergeSuggestionToast } from "./MergeSuggestionToast";
 import type { LabelsResult } from "./SpeakerRail";
 
 vi.mock("../lib/api-client", async (original) => ({
@@ -195,7 +195,7 @@ describe("MergeSuggestionToast", () => {
       fireEvent.click(screen.getByRole("button", { name: "Merge" }));
 
       expect(
-        await screen.findByText("Labels changed since the suggestion was shown."),
+        await screen.findByText(/These voices changed since this was suggested, so nothing was merged\./),
       ).toBeTruthy();
       // The message stays up until the operator dismisses it (#728).
       expect(props.onDismiss).not.toHaveBeenCalled();
@@ -204,6 +204,29 @@ describe("MergeSuggestionToast", () => {
       expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
     },
   );
+
+  it("merges nothing when another tab ruled a suggested voice since (#935)", async () => {
+    // SPEAKER_01 was unruled when suggested; the other tab assigned it to Bob.
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({
+      ...preview, resolutions: { SPEAKER_00: "human_assign", SPEAKER_01: "human_assign" },
+    }));
+    const { props } = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    expect(await screen.findByText(CHANGED_SINCE_SUGGESTED)).toBeTruthy();
+    expect(apiFetch).toHaveBeenCalledOnce(); // the preview only, no merge
+    expect(props.onMerged).not.toHaveBeenCalled();
+  });
+
+  it("merges when the suggested voices are still unruled", async () => {
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse({
+        ...preview, resolutions: { SPEAKER_00: "human_assign", SPEAKER_01: "unresolved" },
+      }))
+      .mockResolvedValueOnce(jsonResponse({ labels: [], segments: [] }));
+    const { props } = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    await waitFor(() => expect(props.onMerged).toHaveBeenCalledOnce());
+  });
 
   it.each(["preview", "merge"])(
     "calls onClaimLost when %s returns a claim-conflict 409",
@@ -237,6 +260,36 @@ describe("MergeSuggestionToast", () => {
 
     expect(props.onDismiss).not.toHaveBeenCalled();
     expect(onDismiss).toHaveBeenCalledOnce();
+  });
+
+  it.each(["pointer", "focus"])("waits while the %s is in the toast (#935)", (how) => {
+    vi.useFakeTimers();
+    const { props } = setup();
+    const toast = screen.getByRole("status");
+    const mergeButton = screen.getByRole("button", { name: "Merge" });
+    act(() => vi.advanceTimersByTime(10_000));
+    if (how === "pointer") fireEvent.mouseEnter(toast);
+    else fireEvent.focus(mergeButton);
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(props.onDismiss).not.toHaveBeenCalled();
+    // Leaving starts a fresh 15 s.
+    if (how === "pointer") fireEvent.mouseLeave(toast);
+    else fireEvent.blur(mergeButton, { relatedTarget: document.body });
+    act(() => vi.advanceTimersByTime(14_000));
+    expect(props.onDismiss).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(props.onDismiss).toHaveBeenCalledOnce();
+  });
+
+  it("keeps waiting while focus moves between its own buttons", () => {
+    vi.useFakeTimers();
+    const { props } = setup();
+    const mergeButton = screen.getByRole("button", { name: "Merge" });
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    fireEvent.focus(mergeButton);
+    fireEvent.blur(mergeButton, { relatedTarget: dismiss });
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(props.onDismiss).not.toHaveBeenCalled();
   });
 
   it("cancels auto-dismiss and prevents duplicate requests while merging", () => {

@@ -537,6 +537,16 @@ def _library_context(
     return context
 
 
+@router.get("/media/trash")
+def media_trash_alias(operator: OperatorDep) -> RedirectResponse:
+    """A typed or guessed /media/trash opens the trash view (#935).
+
+    Without this, /media/{run_id} (the audio route) answered it with a raw
+    uuid-parsing error. The media router is included before that route.
+    """
+    return RedirectResponse("/media?trashed=1", status_code=303)
+
+
 @router.get("/media", name="media_library")
 def media_library_page(
     request: Request,

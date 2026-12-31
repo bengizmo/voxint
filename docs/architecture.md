@@ -1041,9 +1041,11 @@ subsystem and adds no page routing.
 - **The fail-closed capability contract (issue #55).** `api/playback.py`'s
   `playback_capability()` is the seek predicate: `seek_enabled` is true only when
   the media is actually servable, the duration is finite and positive, every
-  transcript interval is well-formed, and no interval runs past `duration +
-  0.05s` (a fixed tolerance, absorbing float noise without scaling on long
-  files). It accumulates **every** applicable reason with plain-language messages
+  transcript interval is well-formed, every interval starts inside the
+  recording, and none ends past its fixed slack: `duration + 1s` for transcript
+  segments, whose last decoded end often lands a few tenths of a second past the
+  audio (#935), and `duration + 0.05s` for diarization turns, which are cut from
+  the audio itself. Neither slack scales with the file's length. It accumulates **every** applicable reason with plain-language messages
   the islands show in a visible banner, never a bare tooltip. Media servability
   reuses `resolve_servable_media()`, the **single seam** `GET /media` itself
   calls, so capability can never advertise seeking while `/media` would 404/410.

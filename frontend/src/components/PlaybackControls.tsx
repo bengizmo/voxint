@@ -178,7 +178,7 @@ export function CapabilityBanner({
         ) : (
           <>
             <strong>Playing one line at a time is unavailable for this recording.</strong>{" "}
-            You can still scrub the audio manually.
+            You can still move through the audio with the player&rsquo;s position bar.
           </>
         )}
       </p>

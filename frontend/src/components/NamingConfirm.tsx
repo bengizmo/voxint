@@ -12,6 +12,23 @@ import {
 import { makeNonce } from "../lib/nonce";
 import type { LabelsResult } from "./SpeakerRail";
 
+// Said when a voice changed under a confirmed rename into something the
+// operator was never shown.
+/** Whether a fresh plan still does what the confirmed one said it would. */
+function sameIntent(fresh: NamingPlan, confirmed: NamingPlan): boolean {
+  if (fresh.speakerId !== confirmed.speakerId) return false;
+  if (fresh.action === "noop") return true;
+  return (
+    fresh.action === confirmed.action &&
+    fresh.placeholder === confirmed.placeholder &&
+    fresh.oldName === confirmed.oldName
+  );
+}
+
+export const CHANGED_AFTER_CONFIRM =
+  "This voice was named in another tab while you were confirming, so nothing was saved. " +
+  "Check who it is now, then name it again if you still want to.";
+
 /** The confirm step before an auto-saved "Voice N" is renamed: names the other
  * recordings the new name reaches. Esc, Cancel and a backdrop click all
  * decline. */
@@ -184,11 +201,22 @@ export function useNamingFlow(runId: string, reviewToken: string | null): {
         return failed(err);
       }
       let changed = false;
+      // The plan the operator last said yes to, if a confirm was shown.
+      let confirmedPlan: NamingPlan | null = null;
       // Two rounds of "it changed" in a row is rare; three means something
       // keeps writing, so stop and say so.
       for (let round = 0; round < 3; round += 1) {
         const refusal = refuse?.(plan) ?? null;
         if (refusal) return { kind: "error", message: refusal };
+        // Once the operator confirmed one thing, a fresh plan that does
+        // something else is never sent unseen: another tab named this voice,
+        // so the rename became a new person, or became a rename of a person
+        // that tab named (no longer a placeholder: it would overwrite that
+        // name everywhere). A no-op for the same voice means the name is
+        // already what they asked for, so it goes through.
+        if (confirmedPlan && !plan.needsConfirmation && !sameIntent(plan, confirmedPlan)) {
+          return { kind: "error", message: CHANGED_AFTER_CONFIRM };
+        }
         // A fresh plan that needs no confirm (another tab already named the
         // voice, say) is not shown: the dialog's copy is only true of a
         // "Voice N" rename. It is sent as is, like any plan without a confirm.
@@ -196,6 +224,7 @@ export function useNamingFlow(runId: string, reviewToken: string | null): {
           const confirmed = await ask(plan, changed);
           setPending(null);
           if (!confirmed) return { kind: "cancelled" };
+          confirmedPlan = plan;
         }
         const body = new URLSearchParams({
           token: reviewToken,

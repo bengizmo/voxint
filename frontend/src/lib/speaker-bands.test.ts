@@ -447,7 +447,7 @@ describe("coverage", () => {
 describe("summary", () => {
   it("handles singular and plural needs", () => {
     expect(summary(emptyPartition({ needsYou: [make()] }), { kind: "ok" })).toBe(
-      "1 voice needs you. 0 matched automatically.",
+      "1 voice needs you.",
     );
     expect(
       summary(
@@ -475,12 +475,12 @@ describe("summary", () => {
     );
     expect(
       summary(emptyPartition({ tooShort: [make(), make()], yourRulings: [make()] }), { kind: "ok" }),
-    ).toBe("No voice needs you. 2 voices speak too little to identify. 0 matched automatically.");
+    ).toBe("No voice needs you. 2 voices speak too little to identify.");
   });
 
   it("reports the finish line", () => {
     expect(summary(emptyPartition({ matchedAutomatically: [make()] }), { kind: "ok" })).toBe(
-      "Every voice has a ruling.",
+      "No voice needs you.",
     );
   });
 
@@ -532,9 +532,9 @@ describe("summary", () => {
 
   it("lets the finish line beat a coverage override", () => {
     expect(summary(emptyPartition({ yourRulings: [make()] }), { kind: "no_roster" })).toBe(
-      "Every voice has a ruling.",
+      "No voice needs you.",
     );
-    expect(summary(emptyPartition(), { kind: "not_run" })).toBe("Every voice has a ruling.");
+    expect(summary(emptyPartition(), { kind: "not_run" })).toBe("No voice needs you.");
   });
 });
 
@@ -841,7 +841,7 @@ describe("voicesToName (slice 10)", () => {
 describe("summary with voices to name", () => {
   it("says how many still have no name, apart from the matched ones", () => {
     const rail = emptyPartition({ matchedAutomatically: [make(), make(), make()] });
-    expect(summary(rail, { kind: "ok" }, 2)).toBe("Every voice has a ruling. 2 saved voices can be named.");
+    expect(summary(rail, { kind: "ok" }, 2)).toBe("No voice needs you. 2 saved voices can be named.");
     const busy = emptyPartition({ needsYou: [make()], matchedAutomatically: [make(), make(), make()] });
     expect(summary(busy, { kind: "ok" }, 1)).toBe(
       "1 voice needs you. 2 matched automatically. 1 saved voice can be named.",

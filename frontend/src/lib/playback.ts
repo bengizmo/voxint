@@ -29,6 +29,9 @@ export const RATE_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 interface ActiveTurn {
   audio: HTMLAudioElement;
   onTimeUpdate: () => void;
+  // The recording can end before `end` (a last line decoded a little past the
+  // audio, #935): `ended` stops the guard, or its rAF loop would run forever.
+  onEnded: () => void;
   rafId: number | null;
 }
 
@@ -39,6 +42,7 @@ let active: ActiveTurn | null = null;
 export function cancelActiveTurn(): void {
   if (active === null) return;
   active.audio.removeEventListener("timeupdate", active.onTimeUpdate);
+  active.audio.removeEventListener("ended", active.onEnded);
   if (active.rafId !== null) cancelAnimationFrame(active.rafId);
   active = null;
 }
@@ -83,8 +87,14 @@ export function playTurn(audio: HTMLAudioElement, start: number, end: number): v
     active.rafId = requestAnimationFrame(tick);
   };
 
-  active = { audio, onTimeUpdate, rafId: null };
+  const onEnded = (): void => {
+    if (active === null || active.audio !== audio) return;
+    cancelActiveTurn();
+  };
+
+  active = { audio, onTimeUpdate, onEnded, rafId: null };
   audio.addEventListener("timeupdate", onTimeUpdate);
+  audio.addEventListener("ended", onEnded);
   active.rafId = requestAnimationFrame(tick);
 
   audio.currentTime = start;

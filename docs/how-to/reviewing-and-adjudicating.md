@@ -117,7 +117,7 @@ until you name it. Once a voice has a name, the transcript, the speaker timeline
 and the merge panel all use that name. The
 sentence at the top of the rail tells you how much work remains, for example "2
 voices need you. 1 more voice speaks too little to identify. 3 matched
-automatically." When you are done it reads "Every voice has a ruling." If
+automatically." When you are done it reads "No voice needs you." If
 matching never ran on the recording, or you had not added any people yet when
 it ran, the sentence says that instead, so an empty result is never mistaken
 for a clean one.

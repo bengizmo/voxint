@@ -919,6 +919,11 @@ def merge_preview(
     return JSONResponse(
         {
             "labels": [impact.label for impact in preview.labels],
+            # Each voice's current resolution, so a suggestion made earlier
+            # can tell a voice another tab has ruled since (#935).
+            "resolutions": {
+                impact.label: impact.resolution.value for impact in preview.labels
+            },
             "speakerId": str(target_speaker.id) if target_speaker else None,
             "speakerName": target_speaker.display_name if target_speaker else display_name,
             "turnsMoved": preview.total_turns,

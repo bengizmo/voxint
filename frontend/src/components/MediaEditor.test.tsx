@@ -1036,6 +1036,20 @@ function savedResponse(text: string) {
   } as unknown as Response);
 }
 
+it("keeps Save edit disabled until the box differs from the line (#935)", () => {
+  setup();
+  const save = () => screen.getByRole("button", { name: /^Save edit/ }) as HTMLButtonElement;
+  // A tap on it as the layout moves must write nothing.
+  expect(save().disabled).toBe(true);
+  fireEvent.click(save());
+  expect(apiFetch).not.toHaveBeenCalled();
+  // Only spaces at the ends added: still the line's own text.
+  fireEvent.change(editBox(), { target: { value: ` ${editBox().value} ` } });
+  expect(save().disabled).toBe(true);
+  fireEvent.change(editBox(), { target: { value: "A real correction" } });
+  expect(save().disabled).toBe(false);
+});
+
 it("says Saved. in a polite status after Save edit, until the box changes (#901)", async () => {
   setup();
   fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
@@ -1112,6 +1126,18 @@ function deferredSave(): (text: string) => Promise<void> {
     });
   };
 }
+
+it("leaves a line without asking when only spaces at its ends changed (#935)", async () => {
+  setup();
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+  // Save edit is off for this, so leaving must not warn about it either.
+  fireEvent.change(editBox(), { target: { value: `${editBox().value}  ` } });
+  fireEvent.keyDown(editBox(), { key: "Escape" });
+  fireEvent.keyDown(document.body, { key: "n" });
+  expect(screen.queryByText(/You have an unsaved edit/)).toBeNull();
+  await waitFor(() => expect(editBox().value).toBe("Text 1"));
+  expect(apiFetch).not.toHaveBeenCalled();
+});
 
 it("does not write a late save reply into another line's edit box", async () => {
   setup();
