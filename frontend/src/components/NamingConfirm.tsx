@@ -129,6 +129,7 @@ export function useNamingFlow(runId: string, reviewToken: string | null): {
     planPath: string,
     postPath: string,
     fields: Record<string, string>,
+    refuse?: (plan: NamingPlan) => string | null,
   ) => Promise<NamingResult>;
   dialog: ReactNode;
 } {
@@ -151,6 +152,9 @@ export function useNamingFlow(runId: string, reviewToken: string | null): {
       planPath: string,
       postPath: string,
       fields: Record<string, string>,
+      // A caller's last word on a plan, fresh ones included: a message
+      // refuses it before anything is shown or written, null lets it go.
+      refuse?: (plan: NamingPlan) => string | null,
     ): Promise<NamingResult> => {
       if (!reviewToken) return { kind: "cancelled" };
       const failed = (err: unknown): NamingResult => {
@@ -183,6 +187,8 @@ export function useNamingFlow(runId: string, reviewToken: string | null): {
       // Two rounds of "it changed" in a row is rare; three means something
       // keeps writing, so stop and say so.
       for (let round = 0; round < 3; round += 1) {
+        const refusal = refuse?.(plan) ?? null;
+        if (refusal) return { kind: "error", message: refusal };
         // A fresh plan that needs no confirm (another tab already named the
         // voice, say) is not shown: the dialog's copy is only true of a
         // "Voice N" rename. It is sent as is, like any plan without a confirm.

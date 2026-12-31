@@ -622,13 +622,123 @@ it("names at label scope through the shared naming path", async () => {
   expect(body(1).get("expected")).toBe("fp-0");
 });
 
-it("suppresses Create option when segment scope is selected", () => {
-  setup({ labelStates: [{
-    ...defaultLabelStates[0], resolution: "unresolved", speakerId: null, speakerName: null,
-  }] });
+it("at Just this line, a new name says it names the whole voice and does", async () => {
+  vi.mocked(apiFetch).mockResolvedValueOnce(planResponse());
+  setup({
+    segments: segments.map((seg) => ({ ...seg, segmentSpeakerId: null })),
+    labelStates: [{
+      ...defaultLabelStates[0], resolution: "unresolved", speakerId: null, speakerName: null,
+    }],
+  });
   fireEvent.click(screen.getByRole("radio", { name: "Just this line" }));
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "Mara" } });
   expect(screen.queryByRole("option", { name: 'Create "Mara"' })).toBeNull();
+  fireEvent.click(screen.getByRole("option", { name: "Name this voice \u201cMara\u201d on all 2 lines" }));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe(
+    "/review/run/labels/VOICE%2FA/name-plan?token=claim&display_name=Mara",
+  );
+  expect(vi.mocked(apiFetch).mock.calls[1][0]).toBe("/review/run/labels/VOICE%2FA/name");
+});
+
+it("at Just this line, a saved voice named meanwhile is refused, not enrolled", async () => {
+  // Another tab renamed Voice 1 to Alice: the fresh plan enrolls a new person
+  // from Alice's voice. The editor refuses before any write.
+  vi.mocked(apiFetch).mockResolvedValueOnce(planResponse({ action: "enroll" }));
+  setup({
+    segments: segments.map((seg) => ({ ...seg, segmentSpeakerId: null })),
+    speakers: [{ id: "voice-1", displayName: "Voice 1", placeholder: true }],
+    labelStates: [{
+      ...defaultLabelStates[0], resolution: "auto_enroll", speakerId: "voice-1",
+      speakerName: "Voice 1", displayName: "Voice 1",
+    }],
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Just this line" }));
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "Mara" } });
+  fireEvent.click(screen.getByRole("option", { name: "Name this voice \u201cMara\u201d on all 2 lines" }));
+  expect(await screen.findByText(/This voice was named meanwhile/)).toBeTruthy();
+  expect(apiFetch).toHaveBeenCalledOnce(); // the plan only, no write
+});
+
+it("at Just this line, a voice another tab named is refused, not enrolled", async () => {
+  // Same claim in a second tab: it named the voice Alice. The fresh plan is
+  // still "enroll", but the voice now resolves to Alice.
+  vi.mocked(apiFetch).mockResolvedValueOnce(
+    planResponse({ action: "enroll", currentSpeakerId: "alice" }),
+  );
+  setup({
+    segments: segments.map((seg) => ({ ...seg, segmentSpeakerId: null })),
+    labelStates: [{
+      ...defaultLabelStates[0], resolution: "unresolved", speakerId: null, speakerName: null,
+    }],
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Just this line" }));
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "Mara" } });
+  fireEvent.click(screen.getByRole("option", { name: "Name this voice \u201cMara\u201d on all 2 lines" }));
+  expect(await screen.findByText(/This voice was named meanwhile/)).toBeTruthy();
+  expect(apiFetch).toHaveBeenCalledOnce();
+});
+
+it("at Just this line, the row counts only the lines that follow the voice", () => {
+  setup({
+    segments: segments.map((seg, index) => ({
+      // The line the menu opens on follows the voice; the other has Bob.
+      ...seg, segmentSpeakerId: index === 1 ? null : "bob",
+    })),
+    speakers: [{ id: "bob", displayName: "Bob" }],
+    labelStates: [{
+      ...defaultLabelStates[0], resolution: "unresolved", speakerId: null, speakerName: null,
+    }],
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Just this line" }));
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "Mara" } });
+  expect(
+    screen.getByRole("option", {
+      name: "Name this voice \u201cMara\u201d on the 1 of its 2 lines that follow it",
+    }),
+  ).toBeTruthy();
+});
+
+it("at Just this line, a line given its own speaker offers no new name", () => {
+  // Naming the voice would leave this line with Bob, so the row would lie.
+  setup({
+    segments: segments.map((seg) => ({ ...seg, segmentSpeakerId: "bob" })),
+    speakers: [{ id: "bob", displayName: "Bob" }],
+    labelStates: [{
+      ...defaultLabelStates[0], resolution: "unresolved", speakerId: null, speakerName: null,
+    }],
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Just this line" }));
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "Mara" } });
+  expect(screen.queryByRole("option", { name: /Mara/ })).toBeNull();
+});
+
+it("at Just this line, a voice already named offers no new name", () => {
+  // Typing "Mara" on one of Alice's lines would move all of Alice's lines to
+  // a new person made from Alice's voice samples.
+  setup();
+  fireEvent.click(screen.getByRole("radio", { name: "Just this line" }));
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "Mara" } });
+  expect(screen.queryByRole("option", { name: /Mara/ })).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: /All lines/ }));
+  expect(screen.getByRole("option", { name: 'Create "Mara"' })).toBeTruthy();
+});
+
+it("at Just this line, an unnamed saved voice can be named", () => {
+  setup({
+    // As the API sends them: a line that follows its voice says so with null.
+    segments: segments.map((seg) => ({ ...seg, segmentSpeakerId: null })),
+    speakers: [{ id: "voice-1", displayName: "Voice 1", placeholder: true }],
+    labelStates: [{
+      ...defaultLabelStates[0], resolution: "auto_enroll", speakerId: "voice-1",
+      speakerName: "Voice 1", displayName: "Voice 1",
+    }],
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Just this line" }));
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "Mara" } });
+  expect(
+    screen.getByRole("option", { name: "Name this voice \u201cMara\u201d on all 2 lines" }),
+  ).toBeTruthy();
 });
 
 it("offers Rename on a line that shows its voice's qualified name (#846)", () => {

@@ -132,6 +132,52 @@ describe("SpeakerAssignPopover", () => {
     expect(props.onClose).toHaveBeenCalledOnce();
   });
 
+  it("at Just this line, the create row names the whole voice", async () => {
+    const { props } = setup({ resolved: true, labelSegmentCount: 6, createAtLine: true });
+    expect(screen.getByRole("radio", { name: "Just this line" })).toHaveProperty("checked", true);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Mara" } });
+    expect(screen.queryByRole("option", { name: 'Create "Mara"' })).toBeNull();
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole("option", { name: "Name this voice \u201cMara\u201d on all 6 lines" }),
+      ),
+    );
+    expect(props.onCreate).toHaveBeenLastCalledWith("Mara", "segment");
+    expect(props.onClose).toHaveBeenCalledOnce();
+  });
+
+  it("counts only the lines that follow the voice", () => {
+    setup({ resolved: true, labelSegmentCount: 6, followingLineCount: 4, createAtLine: true });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Mara" } });
+    expect(
+      screen.getByRole("option", {
+        name: "Name this voice \u201cMara\u201d on the 4 of its 6 lines that follow it",
+      }),
+    ).toBeTruthy();
+  });
+
+  it("says one line when the voice has only one", () => {
+    setup({ resolved: true, labelSegmentCount: 1, createAtLine: true });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Mara" } });
+    expect(
+      screen.getByRole("option", { name: "Name this voice \u201cMara\u201d on its one line" }),
+    ).toBeTruthy();
+  });
+
+  it("offers no create row at Just this line unless the editor allows it", () => {
+    setup({ resolved: true });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Mara" } });
+    expect(screen.queryByRole("option", { name: /Mara/ })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /All lines/ }));
+    expect(screen.getByRole("option", { name: 'Create "Mara"' })).toBeTruthy();
+  });
+
+  it("offers no create row when the editor cannot create", () => {
+    setup({ resolved: true, onCreate: undefined, createAtLine: true });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Mara" } });
+    expect(screen.queryByRole("option", { name: /Mara/ })).toBeNull();
+  });
+
   it("handles Escape from the nested combobox and restores the opener on unmount", () => {
     const trigger = document.createElement("button");
     document.body.append(trigger);

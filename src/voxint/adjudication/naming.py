@@ -565,6 +565,10 @@ class NamingPlan:
     # ``old_name``: an unnamed auto-saved voice shows its own label's
     # "Voice N" (#880). Display only, so not in the fingerprint.
     shown_name: str | None = None
+    # Who the label resolves to as planned, or None: a caller that offered
+    # the naming for an unnamed voice checks it is still that voice. The
+    # fingerprint already covers it through the label's ruling and resolution.
+    current_speaker_id: uuid.UUID | None = None
 
     @property
     def asset_runs(self) -> int:
@@ -584,6 +588,7 @@ class NamingPlan:
             "speakerId": str(self.speaker_id) if self.speaker_id else None,
             "oldName": self.old_name,
             "shownName": self.shown_name,
+            "currentSpeakerId": str(self.current_speaker_id) if self.current_speaker_id else None,
             "placeholder": self.placeholder,
             "needsConfirmation": self.needs_confirmation,
             "otherRecordings": [
@@ -793,6 +798,7 @@ def _label_plan(
         others=_recordings(session, others),
         assets=assets,
         shown_name=shown_name,
+        current_speaker_id=state.speaker_id,
         fingerprint=_fingerprint(
             run_id=run_id,
             label=state.label,

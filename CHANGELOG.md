@@ -78,6 +78,15 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   its recording is processed again. New route: `POST
   /review/{run}/labels/{label}/clear`; no migration.
 
+- **Name a voice from a single line.** In a line's speaker menu, typing a new
+  name for a voice with no name yet now works with **Just this line** chosen
+  too. The row reads **Name this voice “Priya” on all 6 lines**, since naming
+  always covers the whole voice. Before, the menu offered no way to add a
+  person until you switched to **All lines with this voice**. A voice that
+  already has a name, or a line given its own speaker, still needs **All
+  lines with this voice** for a new name, so one line can't move a named
+  person's lines to someone new.
+
 ### Changed
 
 - **A line goes to the voice that talks longest in it.** Each line's speaker
@@ -138,6 +147,14 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   read-only transcript does. It opened at the first line before.
 
 ### Fixed
+
+- **A saved voice is no longer suggested as a match for itself.** Once a voice
+  Voxint saved as "Voice 3" picked up samples from other recordings, its own
+  recording could ask **Possibly Voice 3** and wait for review over it. In the
+  recording that saved it, an unnamed voice whose best match is itself now
+  shows as saved, and the recording no longer counts as needing review for it.
+  A named person, a different saved voice, and a recording where Voxint only
+  linked a voice to an existing "Voice 3" still get the prompt.
 - **Restarting from "separating voices" clears the voices' choices.** The new
   pass can sort the voices differently, so a name you gave "Voice 2" could
   land on someone else. Now the restart clears the choices made for the
