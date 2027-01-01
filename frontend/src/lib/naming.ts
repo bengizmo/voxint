@@ -30,9 +30,14 @@ export interface NamingPlan {
   // What the voice reads as in this recording when that is not oldName: an
   // unnamed auto-saved voice shows its own "Voice N" here (#880).
   shownName?: string | null;
+  // Where that voice was saved when it is another recording, "Voice 1 in
+  // e-5min.wav" (#935). The copy says this, never the stored oldName.
+  savedFrom?: string | null;
   placeholder: boolean;
   needsConfirmation: boolean;
   otherRecordings: OtherRecording[];
+  // Reached recordings in the trash or deleted: counted, never named (#935).
+  hiddenRecordings?: number;
   assetRecordings: number;
   fingerprint: string;
   // How long the rename stays undoable, as the server will stamp it.
@@ -71,7 +76,19 @@ export interface LabelNameUndo {
  *  recordings (#935). Naming a voice no other recording uses is sent with
  *  the plan's fingerprint straight away, and the undo takes it back. */
 export function asksFirst(plan: NamingPlan): boolean {
-  return plan.needsConfirmation && plan.otherRecordings.length > 0;
+  return plan.needsConfirmation && otherCount(plan) > 0;
+}
+
+/** Every other recording the naming reaches, the hidden ones included. */
+function otherCount(plan: NamingPlan): number {
+  return plan.otherRecordings.length + (plan.hiddenRecordings ?? 0);
+}
+
+/** The line that counts reached recordings in the trash, or null. */
+function hiddenLine(plan: NamingPlan): string | null {
+  const hidden = plan.hiddenRecordings ?? 0;
+  if (hidden === 0) return null;
+  return `${hidden} of them ${hidden === 1 ? "is" : "are"} in the trash or deleted.`;
 }
 
 /** The voice card's undo button: "Undo naming, until 14:05" after naming a
@@ -121,24 +138,28 @@ function undoWindow(minutes: number): string {
     : `${minutes} minutes`;
 }
 
-/** How the copy names the voice: as this recording shows it, plus its
- *  speakers-list name when that differs (#880). */
-function savedVoice(plan: NamingPlan): { shown: string; saved: string; savedAs: string | null } {
-  const old = plan.oldName ?? "This voice";
-  if (plan.shownName && plan.oldName && plan.shownName !== plan.oldName) {
-    const savedAs = `${plan.shownName} is a voice Voxint saved automatically, as \u201c${plan.oldName}\u201d in your speakers list.`;
-    return { shown: plan.shownName, saved: savedAs, savedAs };
+/** How the copy names the voice: as this recording shows it (#880), plus
+ *  where it was saved when that is another recording. Its stored name is
+ *  never shown: one numbering system (#935). */
+function savedVoice(plan: NamingPlan): { shown: string; saved: string; whereSaved: string | null } {
+  const shown = plan.shownName ?? plan.oldName ?? "This voice";
+  if (plan.savedFrom) {
+    const whereSaved = `${shown} is the same voice as ${plan.savedFrom}, saved automatically.`;
+    return { shown, saved: whereSaved, whereSaved };
   }
-  return { shown: old, saved: `${old} is a voice Voxint saved automatically.`, savedAs: null };
+  return { shown, saved: `${shown} is a voice Voxint saved automatically.`, whereSaved: null };
 }
 
 /** The confirm step for a placeholder rename, in plain words. */
 export function confirmCopy(plan: NamingPlan, undoMinutes: number): ConfirmCopy {
-  const { shown: old, saved, savedAs } = savedVoice(plan);
+  const { shown: old, saved, whereSaved } = savedVoice(plan);
   const others = plan.otherRecordings;
+  const total = otherCount(plan);
   const lines: string[] = [];
-  if (others.length > 0) {
-    if (savedAs) lines.push(savedAs);
+  if (total > 0) {
+    if (whereSaved) lines.push(whereSaved);
+    const hidden = hiddenLine(plan);
+    if (hidden) lines.push(hidden);
     lines.push(
       `Naming it ${plan.name} changes the name in their transcripts and future exports too.`,
     );
@@ -156,15 +177,11 @@ export function confirmCopy(plan: NamingPlan, undoMinutes: number): ConfirmCopy 
     `You can undo this for ${undoWindow(undoMinutes)}, unless the name is changed or used before then.`,
   );
   return {
-    title:
-      others.length > 0
-        ? `${old} is also in ${recordings(others.length)}:`
-        : `Name ${old} ${plan.name}?`,
+    title: total > 0 ? `${old} is also in ${recordings(total)}:` : `Name ${old} ${plan.name}?`,
     lines,
     recordings: others.slice(0, SHOWN),
     more: Math.max(0, others.length - SHOWN),
-    confirmLabel:
-      others.length > 0 ? `Name it ${plan.name} everywhere` : `Name it ${plan.name}`,
+    confirmLabel: total > 0 ? `Name it ${plan.name} everywhere` : `Name it ${plan.name}`,
   };
 }
 
@@ -181,11 +198,14 @@ export interface MergeRenameCopy {
  * auto-saved voice instead of adding a second person (#856, #935).
  */
 export function mergeRenameCopy(plan: NamingPlan): MergeRenameCopy {
-  const { shown: old, saved, savedAs } = savedVoice(plan);
+  const { shown: old, saved, whereSaved } = savedVoice(plan);
   const others = plan.otherRecordings;
+  const total = otherCount(plan);
   const lines: string[] = [];
-  if (others.length > 0) {
-    if (savedAs) lines.push(savedAs);
+  if (total > 0) {
+    if (whereSaved) lines.push(whereSaved);
+    const hidden = hiddenLine(plan);
+    if (hidden) lines.push(hidden);
     lines.push(
       `Merging names ${old} ${plan.name} there too, in their transcripts and future exports.`,
     );
@@ -204,11 +224,11 @@ export function mergeRenameCopy(plan: NamingPlan): MergeRenameCopy {
     `You can undo the merge for ${undoWindow(minutes)}, unless the name is changed or used before then.`,
   );
   return {
-    title: others.length > 0 ? `${old} is also in ${recordings(others.length)}:` : null,
+    title: total > 0 ? `${old} is also in ${recordings(total)}:` : null,
     lines,
     recordings: others.slice(0, SHOWN),
     more: Math.max(0, others.length - SHOWN),
-    confirmLabel: others.length > 0 ? `Name ${old} everywhere and merge` : "Confirm merge",
+    confirmLabel: total > 0 ? `Name ${old} everywhere and merge` : "Confirm merge",
   };
 }
 

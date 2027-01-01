@@ -32,7 +32,7 @@ import json
 import math
 import unicodedata
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -40,14 +40,24 @@ from typing import Any
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
-from voxint.adjudication.resolver import label_states, review_states
+from voxint.adjudication.resolver import (
+    LabelState,
+    label_states,
+    label_states_for_runs,
+    review_states,
+)
 from voxint.adjudication.transcript import effective_text
-from voxint.adjudication.voice_names import run_voice_names
+from voxint.adjudication.voice_names import (
+    VoiceNames,
+    run_voice_names,
+    run_voice_names_for_runs,
+)
 from voxint.db.models import (
     MediaSourceMetadata,
     PipelineRun,
     RunAssetKind,
     RunEnrichmentAsset,
+    SegmentReviewState,
     TranscriptSegment,
 )
 from voxint.enrichment.review import ConflictingReplayError
@@ -161,6 +171,12 @@ class RunAssetSource:
     operator_notes: str | None
 
 
+_NO_SEGMENTS = (
+    "run has no transcript segments, so there is nothing to generate assets"
+    " from (transcription has not finished, or it found no speech)"
+)
+
+
 def load_source(session: Session, pipeline_run_id: uuid.UUID) -> RunAssetSource:
     """The exact inputs a generation may read, in deterministic order.
 
@@ -196,10 +212,7 @@ def load_source(session: Session, pipeline_run_id: uuid.UUID) -> RunAssetSource:
         .all()
     )
     if not rows:
-        raise RunAssetError(
-            "run has no transcript segments, so there is nothing to generate assets"
-            " from (transcription has not finished, or it found no speech)"
-        )
+        raise RunAssetError(_NO_SEGMENTS)
     # Resolve every diarization label of the run once (bulk queries, not N+1),
     # keyed by label; a segment whose label has no resolver state (e.g. no
     # diarization turn) falls back to the humanized label. The names carry
@@ -218,6 +231,83 @@ def load_source(session: Session, pipeline_run_id: uuid.UUID) -> RunAssetSource:
     metadata_row = session.execute(
         select(MediaSourceMetadata).where(MediaSourceMetadata.media_item_id == run.media_item_id)
     ).scalar_one_or_none()
+    return _build_source(run, rows, states, names, corrected, metadata_row)
+
+
+def load_sources(
+    session: Session, pipeline_run_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, RunAssetSource | RunAssetError]:
+    """:func:`load_source` for many runs at once, in a fixed number of
+    queries however many runs (#935: the naming confirm checks every reached
+    run's assets). Each run maps to what :func:`load_source` returns for it,
+    or the :class:`RunAssetError` it raises."""
+    ids = list(dict.fromkeys(pipeline_run_ids))
+    if not ids:
+        return {}
+    runs = {
+        run.id: run
+        for run in session.scalars(select(PipelineRun).where(PipelineRun.id.in_(ids)))
+    }
+    rows_by_run: dict[uuid.UUID, list[TranscriptSegment]] = {}
+    for row in session.scalars(
+        select(TranscriptSegment)
+        .where(TranscriptSegment.pipeline_run_id.in_(list(runs)))
+        .order_by(TranscriptSegment.pipeline_run_id, TranscriptSegment.segment_index)
+    ):
+        rows_by_run.setdefault(row.pipeline_run_id, []).append(row)
+    out: dict[uuid.UUID, RunAssetSource | RunAssetError] = {}
+    for run_id in ids:
+        if run_id not in runs:
+            out[run_id] = RunAssetError(f"unknown pipeline run: {run_id}")
+        elif run_id not in rows_by_run:
+            out[run_id] = RunAssetError(_NO_SEGMENTS)
+    live = [run_id for run_id in ids if run_id not in out]
+    if not live:
+        return out
+    states_by_run = label_states_for_runs(session, live)
+    names_by_run = run_voice_names_for_runs(
+        session, {run_id: states_by_run.get(run_id, []) for run_id in live}
+    )
+    corrected = {
+        segment_id: text
+        for segment_id, text in session.execute(
+            select(
+                SegmentReviewState.transcript_segment_id, SegmentReviewState.corrected_text
+            ).where(SegmentReviewState.pipeline_run_id.in_(live))
+        )
+    }
+    metadata_rows = {
+        row.media_item_id: row
+        for row in session.scalars(
+            select(MediaSourceMetadata).where(
+                MediaSourceMetadata.media_item_id.in_({runs[r].media_item_id for r in live})
+            )
+        )
+    }
+    for run_id in live:
+        run = runs[run_id]
+        out[run_id] = _build_source(
+            run,
+            rows_by_run[run_id],
+            {state.label: state for state in states_by_run.get(run_id, [])},
+            names_by_run[run_id],
+            corrected,
+            metadata_rows.get(run.media_item_id),
+        )
+    return out
+
+
+def _build_source(
+    run: PipelineRun,
+    rows: Sequence[TranscriptSegment],
+    states: Mapping[str, LabelState],
+    names: VoiceNames,
+    corrected: Mapping[uuid.UUID, str | None],
+    metadata_row: MediaSourceMetadata | None,
+) -> RunAssetSource:
+    """One run's :class:`RunAssetSource` from its loaded inputs: the single
+    builder :func:`load_source` and :func:`load_sources` share, so both hash
+    the same."""
     metadata: dict[str, Any] | None = None
     if metadata_row is not None:
         # Only the prompt-relevant context fields, with explicit nulls — never
@@ -233,7 +323,7 @@ def load_source(session: Session, pipeline_run_id: uuid.UUID) -> RunAssetSource:
             "tags": list(metadata_row.tags),
         }
     return RunAssetSource(
-        pipeline_run_id=pipeline_run_id,
+        pipeline_run_id=run.id,
         segments=tuple(
             SegmentSource(
                 segment_index=row.segment_index,

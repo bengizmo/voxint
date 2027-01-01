@@ -175,30 +175,44 @@ describe("reading the server's refusals", () => {
   });
 });
 
-describe("an auto-saved voice this recording shows by its own number (#880)", () => {
-  const shown = plan({ label: "SPEAKER_05", oldName: "Voice 1", shownName: "Voice 6" });
+describe("an auto-saved voice this recording shows by its own number (#880, #935)", () => {
+  // Saved as "Voice 1" from SPEAKER_00 of e-5min.wav; this recording shows it
+  // as Voice 6. The stored "Voice 1" is never shown.
+  const shown = plan({
+    label: "SPEAKER_05", oldName: "Voice 1", shownName: "Voice 6",
+    savedFrom: "Voice 1 in e-5min.wav",
+  });
 
-  it("asks to name Voice 6 and says where Voice 1 comes from", () => {
+  it("asks to name Voice 6 and says where it was saved", () => {
     const copy = confirmCopy(shown, 5);
     expect(copy.title).toBe("Name Voice 6 Priya?");
     expect(copy.lines[0]).toBe(
-      "Voice 6 is a voice Voxint saved automatically, as \u201cVoice 1\u201d in your speakers list. No other recording uses it now; recordings that match this voice later will use the new name.",
+      "Voice 6 is the same voice as Voice 1 in e-5min.wav, saved automatically. No other recording uses it now; recordings that match this voice later will use the new name.",
     );
   });
 
   it("says the same in the merge preview", () => {
     expect(mergeRenameCopy(shown).lines[0]).toBe(
-      "Voice 6 is a voice Voxint saved automatically, as \u201cVoice 1\u201d in your speakers list. Merging names it Priya, so there is one Priya, not two.",
+      "Voice 6 is the same voice as Voice 1 in e-5min.wav, saved automatically. Merging names it Priya, so there is one Priya, not two.",
     );
   });
 
-  it("keeps the saved-as line when the voice is in other recordings too (review Low)", () => {
+  it("keeps the saved-from line when the voice is in other recordings too (review Low)", () => {
     const reaching = { ...shown, otherRecordings: [recording(1)] };
-    const line =
-      "Voice 6 is a voice Voxint saved automatically, as \u201cVoice 1\u201d in your speakers list.";
+    const line = "Voice 6 is the same voice as Voice 1 in e-5min.wav, saved automatically.";
     expect(confirmCopy(reaching, 60).lines[0]).toBe(line);
     expect(confirmCopy(reaching, 60).title).toBe("Voice 6 is also in 1 other recording:");
     expect(mergeRenameCopy(reaching).lines[0]).toBe(line);
+  });
+
+  it("never shows the stored name when the recording it came from is unknown", () => {
+    const unknown = { ...shown, savedFrom: null };
+    expect(confirmCopy(unknown, 5).lines[0]).toBe(
+      "Voice 6 is a voice Voxint saved automatically. No other recording uses it now; recordings that match this voice later will use the new name.",
+    );
+    const reaching = { ...unknown, otherRecordings: [recording(1)] };
+    const lines = [...confirmCopy(reaching, 60).lines, ...mergeRenameCopy(reaching).lines];
+    expect(lines.join(" ")).not.toContain("Voice 1");
   });
 
   it("names the voice as this recording showed it in the undo toasts (review M3)", () => {
@@ -214,3 +228,23 @@ describe("an auto-saved voice this recording shows by its own number (#880)", ()
   });
 });
 
+
+describe("a reached recording in the trash (#935 review High 1)", () => {
+  it("counts it and asks first, but never names it", () => {
+    const onlyHidden = plan({ otherRecordings: [], hiddenRecordings: 1 });
+    expect(asksFirst(onlyHidden)).toBe(true);
+    const copy = confirmCopy(onlyHidden, 60);
+    expect(copy.title).toBe("Voice 7 is also in 1 other recording:");
+    expect(copy.recordings).toEqual([]);
+    expect(copy.lines).toContain("1 of them is in the trash or deleted.");
+  });
+
+  it("adds it to the count beside the recordings it names", () => {
+    const mixed = plan({ otherRecordings: [recording(1)], hiddenRecordings: 2 });
+    const copy = confirmCopy(mixed, 60);
+    expect(copy.title).toBe("Voice 7 is also in 3 other recordings:");
+    expect(copy.recordings).toEqual([recording(1)]);
+    expect(copy.lines).toContain("2 of them are in the trash or deleted.");
+    expect(mergeRenameCopy(mixed).lines).toContain("2 of them are in the trash or deleted.");
+  });
+});

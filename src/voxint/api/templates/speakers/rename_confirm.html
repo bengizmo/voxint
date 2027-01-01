@@ -20,12 +20,17 @@
 {% endif %}
 <div data-rename-confirm>
 {% if plan.others %}
-<p><strong>{{ plan.old_name }} is in {{ plan.others|length }} recording{{ "s" if plan.others|length != 1 }}:</strong></p>
+{#- A reached recording in the trash is counted, never named or linked (#935). -#}
+{% set shown = plan.shown_others %}
+{% set hidden = plan.hidden_recordings %}
+{% set total = shown|length + hidden %}
+<p><strong>{{ plan.old_name }} is in {{ total }} recording{{ "s" if total != 1 }}:</strong></p>
 <ul>
-  {% for other in plan.others[:5] %}
+  {% for other in shown[:5] %}
   <li><a href="{{ other.href }}">{{ other.title }}</a></li>
   {% endfor %}
-  {% if plan.others|length > 5 %}<li>and {{ plan.others|length - 5 }} more</li>{% endif %}
+  {% if shown|length > 5 %}<li>and {{ shown|length - 5 }} more</li>{% endif %}
+  {% if hidden %}<li>and {{ hidden }} in the trash or deleted</li>{% endif %}
 </ul>
 <p>{% if plan.placeholder %}Naming it {{ plan.name }}{% else %}Renaming it{% endif %} changes the name in their transcripts and future exports too.</p>
 {% else %}

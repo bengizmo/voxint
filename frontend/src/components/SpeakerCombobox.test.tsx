@@ -8,6 +8,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SpeakerCombobox } from "./SpeakerCombobox";
+import type { LabelStateShape } from "../lib/speaker-bands";
+import { lineMenuGroups } from "../lib/speaker-groups";
 
 Element.prototype.scrollIntoView ??= () => {};
 
@@ -521,5 +523,107 @@ describe("an auto-saved voice listed by this recording's number (#880 review M1)
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
       "Voice 6 · in your speakers list",
     ]);
+  });
+});
+
+function bandState(over: Partial<LabelStateShape>): LabelStateShape {
+  return {
+    label: "SPEAKER_00", displayName: "Voice 1", paletteIndex: 0, turnCount: 1, totalSeconds: 3,
+    resolution: "unresolved", speakerId: null, speakerName: null, cosineConfidence: null,
+    cosineSpeakerId: null, cosineSpeakerName: null, cosineGrounded: false, llmHintName: null,
+    band: null, bandReason: null, candidatePromptAllowed: false, candidateSpeakerId: null,
+    candidateSpeakerName: null, matchDecision: null, matchReason: null, matchSimilarity: null,
+    matchMargin: null, matchVoteAgreement: null, matchEligibleSeconds: 0, ...over,
+  };
+}
+
+describe("a saved voice typed by its stored name (#935 review High 2)", () => {
+  // SPEAKER_00 is this recording's unnamed Voice 1. SPEAKER_05 shows the
+  // saved voice "v1" as Voice 6; its stored name is "Voice 1", which the
+  // Speakers page still shows. Typing "Voice 1" must find both and Enter
+  // must pick neither, without ever showing the stored name.
+  const roster = [
+    { id: "v1", displayName: "Voice 1", placeholder: true },
+    { id: "ada", displayName: "Ada" },
+  ];
+  const voices: LabelStateShape[] = [
+    bandState({ label: "SPEAKER_00", displayName: "Voice 1" }),
+    bandState({
+      label: "SPEAKER_05", displayName: "Voice 6", resolution: "auto_enroll",
+      speakerId: "v1", speakerName: "Voice 6", speakerSearchName: "Voice 1",
+      unnamedSaved: true, savedFrom: null,
+    }),
+  ];
+  const lines = [{ label: "SPEAKER_00" }, { label: "SPEAKER_05" }];
+
+  it("finds the saved voice by its stored name, and Enter picks neither", () => {
+    const groups = lineMenuGroups(roster, voices, lines);
+    const onSelect = vi.fn();
+    render(
+      <SpeakerCombobox
+        speakers={roster} groups={groups} mode="command" label="Who is this"
+        onSelect={onSelect} autoFocus
+      />,
+    );
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "Voice 1" } });
+    const options = screen.getAllByRole("option").map((o) => o.textContent ?? "");
+    expect(options.some((o) => o.startsWith("Voice 6"))).toBe(true);
+    expect(options.some((o) => o.startsWith("Voice 1"))).toBe(true);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.getByRole("status").textContent).toBe("Two voices are called Voice 1. Choose one.");
+    expect(options.join(" ")).not.toMatch(/saved as|speakers list/);
+  });
+});
+
+describe("a unique exact match wins over a prefix match (#935 delta review High 1)", () => {
+  // "v1" is saved as "Voice 1" and shown here as Voice 6; Voice 10 is a
+  // named speaker listed first by prefix. Nobody here reads "Voice 1".
+  const roster = [
+    { id: "v1", displayName: "Voice 1", placeholder: true },
+    { id: "v10", displayName: "Voice 10" },
+  ];
+  const groups = [
+    { heading: "Named people", speakers: [{ id: "v10", displayName: "Voice 10" }] },
+    {
+      heading: "In this recording",
+      speakers: [{ id: "v1", displayName: "Voice 6", placeholder: true, alias: "Voice 1" }],
+    },
+  ];
+
+  it("Enter picks the voice the typed name is exactly, not a longer name", () => {
+    const onSelect = vi.fn();
+    render(
+      <SpeakerCombobox
+        speakers={roster} groups={groups} mode="command" label="Who is this"
+        onSelect={onSelect} autoFocus
+      />,
+    );
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "Voice 1" } });
+    const active = screen.getAllByRole("option").find((o) => o.getAttribute("aria-selected") === "true");
+    expect(active?.textContent).toBe("Voice 6");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledWith("v1");
+  });
+
+  it("the same holds for an exact display name behind a prefix match", () => {
+    const onSelect = vi.fn();
+    const named = [{ id: "ab", displayName: "Abe Lincoln" }, { id: "a", displayName: "Abe" }];
+    render(
+      <SpeakerCombobox
+        speakers={named}
+        groups={[
+          { heading: "First", speakers: [named[0]] },
+          { heading: "Second", speakers: [named[1]] },
+        ]}
+        mode="command" label="Who is this" onSelect={onSelect} autoFocus
+      />,
+    );
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "abe" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledWith("a");
   });
 });

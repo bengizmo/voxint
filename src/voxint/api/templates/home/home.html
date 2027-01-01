@@ -174,9 +174,10 @@
         Processing started: <a href="{{ editor_url }}">{{ friendly_media_label(item.title, item.source_path) }}</a>
         {% elif item.kind == "speaker_enrolled" %}
         {#- Creating a speaker row verifies nobody (UX audit B1): auto-enrollment
-            saves "Voice N" rows by itself, and named rows come from a person or
-            the tutorial. Verification is a ruling, counted on Speakers. -#}
-        {% if item.auto_created %}Voice saved automatically{% else %}Speaker added{% endif %}: <a href="/speakers/{{ item.speaker_id }}">{{ item.title }}</a>
+            saves voices by itself, and named rows come from a person or the
+            tutorial. Verification is a ruling, counted on Speakers. The title
+            is the name at the time, "now ..." the name since (#935). -#}
+        {% if item.auto_created %}Voice saved automatically{% else %}Speaker added{% endif %}: <a href="/speakers/{{ item.speaker_id }}">{{ item.title }}</a>{% if item.now_name %}, now {{ item.now_name }}{% endif %}
         {% elif item.kind == "speaker_recognised" %}
         {#- A re-match put a name to a voice by itself (#935); the title was
             frozen when it happened. -#}

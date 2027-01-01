@@ -30,6 +30,7 @@ from tests.integration.test_speaker_enrollment import GATES
 from tests.integration.test_speakers_name_cli import cli_db, rule  # noqa: F401
 from voxint.adjudication.ledger import record_decision
 from voxint.adjudication.naming import plan_naming
+from voxint.adjudication.placeholder_title import saved_elsewhere
 from voxint.adjudication.resolver import label_states, label_states_for_runs, segment_states
 from voxint.adjudication.transcript import TranscriptText, attributed_transcript
 from voxint.adjudication.voice_names import (
@@ -155,6 +156,11 @@ def _rename_saved(s: Session, run: uuid.UUID, new_name: str) -> None:
     s.commit()
 
 
+def _recording(s: Session, run: uuid.UUID) -> str:
+    """The run's recording as the console names it (no title: the file name)."""
+    return s.get_one(PipelineRun, run).media_item.source_path.rsplit("/", 1)[-1]
+
+
 def _segment(s: Session, run: uuid.UUID, label: str) -> TranscriptSegment:
     return (
         s.query(TranscriptSegment)
@@ -165,10 +171,11 @@ def _segment(s: Session, run: uuid.UUID, label: str) -> TranscriptSegment:
 
 
 def _hits(s: Session) -> dict[str, tuple[str | None, str | None]]:
-    """Explore hit text tail (the label) -> (shown name, saved-as name)."""
+    """Explore hit text tail (the label) -> (shown name, where it was saved
+    when that is another recording)."""
     rows = kwic_search(s, KWICFilters(query="waterfront"), limit=200).rows
     return {
-        f"{row.right_context.split()[-1]}": (row.speaker_name, row.speaker_saved_as)
+        f"{row.right_context.split()[-1]}": (row.speaker_name, row.speaker_saved_from)
         for row in rows
     }
 
@@ -184,7 +191,9 @@ def test_an_explore_hit_names_an_auto_saved_voice_as_its_recording_does(
         _auto_saved(s, run)
         assert _hits(s) == {
             "speaker_00": ("Ada Roster", None),
-            "speaker_01": ("Voice 2", "Voice 1"),
+            # Saved from this recording: nowhere else to point to, and its
+            # stored "Voice 1" is never shown (#935).
+            "speaker_01": ("Voice 2", None),
             # An unnamed label reads as the recording calls it, not blank.
             "speaker_02": ("Voice 3", None),
         }
@@ -206,7 +215,7 @@ def test_a_line_override_to_the_saved_voice_uses_the_recordings_number(
     session_factory: sessionmaker[Session],
 ) -> None:
     """A per-line ruling that names the auto-saved voice reads as the
-    recording's "Voice 2" too, with the speakers-list name beside it."""
+    recording's "Voice 2" too, never as its stored name."""
     with session_factory() as s:
         run = _run(s)
         saved = _auto_saved(s, run)
@@ -222,12 +231,13 @@ def test_a_line_override_to_the_saved_voice_uses_the_recordings_number(
             transcript_segment_id=line.id,
         )
         s.commit()
-        assert _hits(s)["speaker_02"] == ("Voice 2", "Voice 1")
+        assert _hits(s)["speaker_02"] == ("Voice 2", None)
 
 
 def test_each_recording_names_its_own_hits(session_factory: sessionmaker[Session]) -> None:
     """The same stored placeholder can read differently in two recordings:
-    each hit takes its own recording's number."""
+    each hit takes its own recording's number, and a hit in a recording it
+    was not saved from says where it was (#935)."""
     with session_factory() as s:
         run_a = _run(s)
         saved = _auto_saved(s, run_a, stored="Voice 1")
@@ -236,11 +246,12 @@ def test_each_recording_names_its_own_hits(session_factory: sessionmaker[Session
         s.commit()
         rows = kwic_search(s, KWICFilters(query="waterfront"), limit=200).rows
         shown = {
-            (row.run_id, row.right_context.split()[-1]): (row.speaker_name, row.speaker_saved_as)
+            (row.run_id, row.right_context.split()[-1]): (row.speaker_name, row.speaker_saved_from)
             for row in rows
         }
-        assert shown[(run_a, "speaker_01")] == ("Voice 2", "Voice 1")
-        assert shown[(run_b, "speaker_02")] == ("Voice 3", "Voice 1")
+        source = _recording(s, run_a)
+        assert shown[(run_a, "speaker_01")] == ("Voice 2", None)
+        assert shown[(run_b, "speaker_02")] == ("Voice 3", f"Voice 2 in {source}")
         assert shown[(run_b, "speaker_01")] == ("Voice 2", None)
 
 
@@ -316,20 +327,26 @@ def _reference_names(s: Session, pairs: list[LineRef]) -> dict[LineRef, LineName
         states = {st.label: st for st in label_states(s, run_id)}
         overrides = segment_states(s, run_id)
         names = run_voice_names(s, run_id, states=states, overrides=overrides)
+        elsewhere = saved_elsewhere(
+            s, s.get_one(PipelineRun, run_id).media_item_id, names.placeholder_labels
+        )
         override = overrides.get(segment_id)
         if override is not None:
             out[ref] = LineName(
                 names.override(override, seg),
-                names.override_saved_as(override),
+                elsewhere.get(override.speaker_id)
+                if names.override_saved_as(override)
+                else None,
                 override.speaker_name,
                 override.speaker_id,
             )
         else:
             state = states.get(seg.diarization_label or "")
             named = state is not None and state.resolution in NAMED_RESOLUTIONS
+            unnamed = names.unnamed_saved(state)
             out[ref] = LineName(
                 names.label(state, seg.diarization_label),
-                names.saved_as(state),
+                elsewhere.get(unnamed) if unnamed is not None else None,
                 state.speaker_name if named and state is not None else None,
                 state.speaker_id if named and state is not None else None,
             )
@@ -413,14 +430,24 @@ def test_the_explore_page_and_csv_carry_the_recordings_name(
 ) -> None:
     with session_factory() as s:
         run = _run(s)
-        _auto_saved(s, run)
-    rows = {r["right_context"].split()[-1]: r for r in _explore_props(client)["rows"]}
+        saved = _auto_saved(s, run)
+        other = _run(s)
+        rule(s, other, saved, Decision.ASSIGN, label="SPEAKER_02")
+        s.commit()
+        source = _recording(s, run)
+    found = _explore_props(client)["rows"]
+    rows = {r["right_context"].split()[-1]: r for r in found if r["run_id"] == str(run)}
     assert rows["speaker_01"]["speaker_name"] == "Voice 2"
-    assert rows["speaker_01"]["speaker_saved_as"] == "Voice 1"
-    assert rows["speaker_00"]["speaker_saved_as"] is None
+    # Saved from this recording: nothing to add (#935).
+    assert rows["speaker_01"]["speaker_saved_from"] is None
+    assert rows["speaker_00"]["speaker_saved_from"] is None
+    there = {r["right_context"].split()[-1]: r for r in found if r["run_id"] == str(other)}
+    assert there["speaker_02"]["speaker_name"] == "Voice 3"
+    assert there["speaker_02"]["speaker_saved_from"] == f"Voice 2 in {source}"
 
     body = client.get("/explore", params={"q": "waterfront"}).text
-    assert "Saved in your speakers list as &ldquo;Voice 1&rdquo;" in body
+    assert f'title="Same voice as Voice 2 in {source}"' in body
+    assert "speakers list as" not in body
 
     exported = client.get("/explore/csv", params={"q": "waterfront"}).text
     reader = csv.DictReader(io.StringIO(exported))
@@ -433,6 +460,7 @@ def test_the_explore_page_and_csv_carry_the_recordings_name(
     by_tail = {
         row["right_context"].split()[-1]: (row["speaker_name"], row["speaker_list_name"])
         for row in reader
+        if row["run_id"] == str(run)
     }
     assert by_tail == {
         "speaker_00": ("Ada Roster", "Ada Roster"),
@@ -518,7 +546,8 @@ def test_a_saved_quote_names_the_voice_as_its_recording_does_now(
     _save(client, run, segment, "Voice 1")
 
     (quote,) = _board(client, project_id)
-    assert (quote["speaker_name"], quote["speaker_saved_as"]) == ("Voice 2", "Voice 1")
+    # Saved from this recording: nothing to add, never the stored name (#935).
+    assert (quote["speaker_name"], quote["speaker_saved_from"]) == ("Voice 2", None)
     (row,) = _quote_csv(client, project_id)
     assert row["speaker_name"] == "Voice 2"
     assert list(row) == [
@@ -531,7 +560,7 @@ def test_a_saved_quote_names_the_voice_as_its_recording_does_now(
     with session_factory() as s:
         _rename_saved(s, run, "Priya Shah")
     (quote,) = _board(client, project_id)
-    assert (quote["speaker_name"], quote["speaker_saved_as"]) == ("Priya Shah", None)
+    assert (quote["speaker_name"], quote["speaker_saved_from"]) == ("Priya Shah", None)
     (row,) = _quote_csv(client, project_id)
     assert (row["speaker_name"], row["speaker_list_name"]) == ("Priya Shah", "Priya Shah")
 
@@ -775,12 +804,12 @@ def test_the_speaker_filter_keeps_only_hits_in_that_speakers_piece(
         assert [r.segment_id for r in _filtered(s, "plan", priya)] == []
 
 
-def test_a_saved_as_name_equal_to_the_shown_name_is_dropped(
+def test_a_voice_saved_from_this_recording_reads_with_no_note(
     session_factory: sessionmaker[Session],
 ) -> None:
-    """A placeholder saved as "Voice 2" from this recording's own Voice 2
-    reads "Voice 2" with no "saved as" note, on its label's lines and on a
-    line an override gives it."""
+    """A placeholder saved from this recording's own Voice 2 reads "Voice 2"
+    with no note, on its label's lines and on a line an override gives it:
+    there is no other recording to point to (#935)."""
     with session_factory() as s:
         run = _run(s)
         saved = _auto_saved(s, run, stored="Voice 2")
@@ -927,8 +956,16 @@ def test_one_placeholder_reads_each_recordings_own_recorded_label(
         refs = _lines(s, [run_a, run_b])
         names = line_names(s, refs)
         assert names == _reference_names(s, refs)
-        shown = {(ref.run_id, names[ref].name) for ref in refs if names[ref].saved_as}
-        assert shown == {(run_a, "Voice 2"), (run_b, "Voice 3")}
+        shown = {
+            (ref.run_id, names[ref].name, names[ref].saved_from)
+            for ref in refs
+            if names[ref].speaker_id == saved.id
+        }
+        # Only the recording it was not saved from says where it was (#935).
+        assert shown == {
+            (run_a, "Voice 2", None),
+            (run_b, "Voice 3", f"Voice 2 in {_recording(s, run_a)}"),
+        }
 
 
 def test_line_names_skips_a_line_of_another_run_and_takes_no_lines(

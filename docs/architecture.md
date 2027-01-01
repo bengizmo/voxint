@@ -291,9 +291,15 @@ labels through the three-band policy (`speakers/policy.py`, `MatchBand`);
 `matchSimilarity`, `matchMargin`, and `matchVoteAgreement`, and auto-enrolled
 labels are banded from live evidence like unresolved labels. The label payloads
 add `candidateFromRecording` (#872, `api/voice_suggestions.py`): when the
-candidate is an unnamed auto-saved placeholder created by another recording,
-that recording's name, so the card reads "Possibly an unnamed voice from
-interview.wav" instead of a bare "Voice 3". The rail derives
+candidate is an unnamed auto-saved placeholder saved from another recording
+(its stored `source_media_id`), that recording's name, so the card reads
+"Possibly an unnamed voice from interview.wav" instead of a bare "Voice 3".
+One numbering system (#935): a placeholder's stored "Voice N" is a key and
+counter only. Label payloads carry `unnamedSaved` and `savedFrom` ("Voice 1 in
+e-5min.wav", from `adjudication/placeholder_title.py`) in place of the old
+`savedAsName`; naming plans carry `savedFrom`; Explore rows and saved quotes
+carry `speaker_saved_from` in place of `speaker_saved_as`. Home's speaker rows
+title a speaker by its name at creation, adding its current name. The rail derives
 its groups and copy in the pure
 `frontend/src/lib/speaker-bands.ts` module.
 - **Removing an embedding** hard-deletes the derived centroid (the minting

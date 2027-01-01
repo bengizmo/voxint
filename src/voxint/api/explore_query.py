@@ -93,9 +93,10 @@ class KWICRow:
     start_seconds: float
     confidence: float | None
     suspect: bool
-    # The speakers-list name of an unnamed auto-saved voice shown by its
-    # recording's own number, else None.
-    speaker_saved_as: str | None = None
+    # Where an unnamed auto-saved voice shown by its recording's own number
+    # was saved, when that is another recording ("Voice 1 in e-5min.wav",
+    # #935), else None.
+    speaker_saved_from: str | None = None
     # The resolved speaker's speakers-list name, the same in every recording,
     # or None when the line has no speaker (the CSV's speaker_list_name).
     speaker_list_name: str | None = None
@@ -412,7 +413,7 @@ def _name_voices(session: Session, rows: list[KWICRow]) -> list[KWICRow]:
             continue
         kept.append(row)
         row.speaker_name = shown.name
-        row.speaker_saved_as = shown.saved_as
+        row.speaker_saved_from = shown.saved_from
         row.speaker_list_name = shown.list_name
         row.speaker_id = shown.speaker_id
         row.piece_speakers = shown.piece_speakers

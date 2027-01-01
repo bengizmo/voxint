@@ -143,8 +143,7 @@ export function SpeakerCombobox({
 
   // Grouped pickers leave out other recordings' placeholder voices. Typing one's
   // exact name still finds it, under "Other recordings". When a row listed here
-  // reads the same (#880: this recording's "Voice 3" can be a voice saved as
-  // "Voice 1"), both stay, and the hints tell them apart: this one is the
+  // reads the same (#880), both stay, and the hint marks this one as the
   // speakers-list name.
   const hiddenExact = listedName && trimmed
     ? speakers
@@ -161,8 +160,8 @@ export function SpeakerCombobox({
     .map((group) => {
       const choices = group.speakers.filter((s) => s.id !== excludeId);
       const byName = rankItems(choices, query, (s) => s.displayName);
-      // A row also answers to its speakers-list name (#880): typing "Voice 1"
-      // finds the voice shown here as Voice 6, saved as "Voice 1".
+      // A row also answers to its search-only alias, its stored name (#880,
+      // #935): typing "Voice 1" finds the voice shown here as Voice 6.
       const byAlias = rankItems(
         choices.filter((s) => s.alias && !byName.includes(s)),
         query,
@@ -199,6 +198,14 @@ export function SpeakerCombobox({
       : [],
   );
   const ambiguous = sameNameIds.size > 1;
+  // One row is exactly what was typed (by its shown name or its search
+  // alias): it is the active row, whatever group it sits in, so a longer
+  // name that only starts the same ("Voice 10" for "Voice 1") never takes
+  // Enter (#935 delta review).
+  const exactIndex =
+    sameNameIds.size === 1
+      ? rows.findIndex((row) => typeof row === "object" && sameNameIds.has(row.id))
+      : -1;
 
   // The closed box names the pick as it is listed. A speakers-list pick that
   // reads like a voice here keeps its hint, so the two never look the same.
@@ -286,10 +293,10 @@ export function SpeakerCombobox({
   );
 
   useEffect(() => {
-    setActiveIndex(0);
+    setActiveIndex(Math.max(exactIndex, 0));
     setNavigated(false);
     setAmbiguityNote(null);
-  }, [query, count]);
+  }, [query, count, exactIndex]);
 
   useEffect(() => {
     if (!open) return;
@@ -339,8 +346,9 @@ export function SpeakerCombobox({
           );
           return;
         }
-        if (activeIndex >= 0 && activeIndex < count) {
-          void commitRow(rows[activeIndex]);
+        {
+          const pick = !navigated && exactIndex >= 0 ? exactIndex : activeIndex;
+          if (pick >= 0 && pick < count) void commitRow(rows[pick]);
         }
         return;
       case "Escape":

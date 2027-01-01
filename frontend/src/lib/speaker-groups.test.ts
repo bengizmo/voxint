@@ -339,7 +339,7 @@ describe("an auto-saved voice in the line menu (#880)", () => {
     resolution: "auto_enroll",
     speakerId: "v1",
     speakerName: "Voice 1",
-    savedAsName: "Voice 1",
+    unnamedSaved: true,
   };
   const lines = [
     { label: "SPEAKER_05", speaker: "Voice 6", wordRangeSpeakerId: null, segmentSpeakerId: null },
@@ -363,12 +363,27 @@ describe("an auto-saved voice in the line menu (#880)", () => {
   });
 });
 
-describe("an auto-saved voice in the merge picker (#880)", () => {
-  it("lists it under this recording by its own number", () => {
+describe("an auto-saved voice in the merge picker (#880, #935)", () => {
+  it("lists it under this recording by its own number, never its stored name", () => {
     const voices = [
       state({
         label: "SPEAKER_05", displayName: "Voice 6", resolution: "auto_enroll",
-        speakerId: "v2", speakerName: "Voice 2", savedAsName: "Voice 2",
+        speakerId: "v2", speakerName: "Voice 2", unnamedSaved: true, savedFrom: null,
+      }),
+    ];
+    const groups = groupSpeakers(roster, voices, [line("Voice 6", "SPEAKER_05")]);
+    expect(groups[0]).toEqual({
+      heading: "In this recording",
+      speakers: [{ id: "v2", displayName: "Voice 6", placeholder: true }],
+    });
+  });
+
+  it("says where it was saved when that is another recording", () => {
+    const voices = [
+      state({
+        label: "SPEAKER_05", displayName: "Voice 6", resolution: "auto_enroll",
+        speakerId: "v2", speakerName: "Voice 2", unnamedSaved: true,
+        savedFrom: "Voice 1 in e-5min.wav",
       }),
     ];
     const groups = groupSpeakers(roster, voices, [line("Voice 6", "SPEAKER_05")]);
@@ -377,7 +392,7 @@ describe("an auto-saved voice in the merge picker (#880)", () => {
       speakers: [
         {
           id: "v2", displayName: "Voice 6", placeholder: true,
-          hint: "saved as \u201cVoice 2\u201d", alias: "Voice 2",
+          hint: "same voice as Voice 1 in e-5min.wav",
         },
       ],
     });
@@ -393,7 +408,8 @@ describe("a person really called Voice 6 beside a voice shown as Voice 6 (round-
   const voices = [
     state({
       label: "SPEAKER_05", displayName: "Voice 6", resolution: "auto_enroll",
-      speakerId: "v1", speakerName: "Voice 1", savedAsName: "Voice 1",
+      speakerId: "v1", speakerName: "Voice 1", unnamedSaved: true,
+      savedFrom: "Voice 1 in e-5min.wav",
     }),
   ];
   const lines = [
@@ -405,7 +421,7 @@ describe("a person really called Voice 6 beside a voice shown as Voice 6 (round-
   it("marks the speakers-list row and says where the voice here is saved, in the merge picker", () => {
     const groups = groupSpeakers(roster, voices, lines);
     expect(groups.map((g) => [g.heading, shown(g.speakers)])).toEqual([
-      ["In this recording", ["Voice 6 · saved as \u201cVoice 1\u201d"]],
+      ["In this recording", ["Voice 6 · same voice as Voice 1 in e-5min.wav"]],
       ["Named people", ["Voice 6 · in your speakers list", "Ada"]],
     ]);
   });
@@ -413,7 +429,7 @@ describe("a person really called Voice 6 beside a voice shown as Voice 6 (round-
   it("does the same in the line menu", () => {
     const groups = lineMenuGroups(roster, voices, lines);
     expect(groups.map((g) => [g.heading, shown(g.speakers)])).toEqual([
-      ["In this recording", ["Voice 6 · saved as \u201cVoice 1\u201d"]],
+      ["In this recording", ["Voice 6 · same voice as Voice 1 in e-5min.wav"]],
       ["Named people", ["Voice 6 · in your speakers list", "Ada"]],
     ]);
   });
@@ -439,7 +455,7 @@ describe("a person really named Voice 2 beside an auto-saved voice shown as Voic
     }),
     state({
       label: "SPEAKER_01", displayName: "Voice 2", resolution: "auto_enroll",
-      speakerId: "v9", speakerName: "Voice 9", savedAsName: "Voice 9",
+      speakerId: "v9", speakerName: "Voice 9", unnamedSaved: true,
     }),
   ];
   const lines = [

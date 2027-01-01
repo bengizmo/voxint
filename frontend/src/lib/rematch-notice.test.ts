@@ -41,6 +41,15 @@ describe("rematchNotice", () => {
       .toBe("Voice 3 may be Bruno Audit6. Check it in the rail.");
   });
 
+  it("names an unnamed suggestion the way its card does, never its stored name (#935)", () => {
+    const unnamed = state("SPEAKER_03", {
+      candidateSpeakerId: "v9", candidateSpeakerName: "Voice 9",
+      candidateUnnamed: true, candidateFromRecording: "e-5min.wav",
+    });
+    expect(rematchNotice([state("SPEAKER_03")], [unnamed]))
+      .toBe("Voice 3 may be an unnamed voice from e-5min.wav. Check it in the rail.");
+  });
+
   it("does not repeat a suggestion the voice already had", () => {
     const same = suggested("SPEAKER_03", "b", "Bruno Audit6");
     expect(rematchNotice([same], [{ ...same, matchSimilarity: 0.7 }])).toBeNull();

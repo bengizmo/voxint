@@ -925,3 +925,68 @@ class TestCancelHardening:
             asset = session.get(RunEnrichmentAsset, job.asset_id)
             assert asset.model == "model-a"
             assert asset.config["model"] == "model-a"
+
+
+def test_load_sources_equals_load_source_for_every_run(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """#935 delta review M5: the batched loader the naming confirm uses
+    returns, for each run, exactly what load_source does (so both hash the
+    same), across placeholders shown by their local number, a voice shared
+    by several runs, a correction, source metadata, a run with no lines and
+    an unknown run."""
+    from tests.integration.test_placeholder_title import NOW as META_NOW
+    from tests.integration.test_shared_naming import _seed_completed_run, placeholder_in
+    from tests.integration.test_speakers_name_cli import rule
+    from voxint.db.models import Decision, MediaSourceMetadata, SourceKind, Speaker
+    from voxint.enrichment.run_assets import RunAssetError, load_sources
+
+    with session_factory() as s:
+        run_a, placeholder_id, others = placeholder_in(s, name="Voice 9", linked_runs=2)
+        run_b = _seed_completed_run(s)
+        rule(s, run_b, s.get_one(Speaker, placeholder_id), Decision.AUTO_ENROLL,
+             label="SPEAKER_01", evidence="linked")
+        segment = s.query(TranscriptSegment).filter_by(pipeline_run_id=others[0]).first()
+        assert segment is not None
+        set_correction(s, segment=segment, text="A corrected line.")
+        # Per-line overrides: one to a person, one to the shared saved voice.
+        from voxint.adjudication.ledger import record_decision
+
+        sam = Speaker(display_name="Sam")
+        s.add(sam)
+        s.flush()
+        for run_id, speaker_id in ((run_b, sam.id), (others[1], placeholder_id)):
+            line = s.query(TranscriptSegment).filter_by(pipeline_run_id=run_id).first()
+            assert line is not None
+            record_decision(
+                s, pipeline_run_id=run_id, diarization_label=line.diarization_label or "",
+                decision=Decision.ASSIGN, operator="seed", idempotency_key=str(uuid.uuid4()),
+                speaker_id=speaker_id, transcript_segment_id=line.id,
+            )
+        s.add(
+            MediaSourceMetadata(
+                media_item_id=s.get_one(PipelineRun, run_b).media_item_id,
+                source_kind=SourceKind.YTDLP.value, title="A talk", raw_schema_version=1,
+                acquired_at=META_NOW, tags=["x"],
+            )
+        )
+        empty = PipelineRun(media_item_id=s.get_one(PipelineRun, run_a).media_item_id,
+                            status=RunStatus.COMPLETED.value)
+        s.add(empty)
+        s.commit()
+        unknown = uuid.uuid4()
+        ids = [run_a, *others, run_b, empty.id, unknown]
+        batched = load_sources(s, ids)
+        assert set(batched) == set(ids)
+        for run_id in ids:
+            got = batched[run_id]
+            try:
+                want = load_source(s, run_id)
+            except RunAssetError as exc:
+                assert isinstance(got, RunAssetError) and str(got) == str(exc)
+                continue
+            assert got == want
+            assert not isinstance(got, RunAssetError)
+            assert source_content_hash(got) == source_content_hash(want)
+        assert isinstance(batched[empty.id], RunAssetError)
+        assert isinstance(batched[unknown], RunAssetError)

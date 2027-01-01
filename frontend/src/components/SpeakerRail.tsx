@@ -67,6 +67,7 @@ import {
   isHumanRuling,
   partition,
   shownName,
+  suggestionIsNameless,
   suggestionName,
   summary,
   voiceCardId,
@@ -321,7 +322,7 @@ function RulingRow({
     mode === "change"
       ? `Reassign ${voice}`
       : confirmable
-        ? `Someone else for ${voice}, not ${state.candidateSpeakerName ?? "the suggestion"}`
+        ? `Someone else for ${voice}, not ${state.candidateSpeakerName === null ? "the suggestion" : suggestionName(state)}`
         : canCreate
           ? `Name this voice (${voice})`
           : `Choose who this voice is (${voice})`;
@@ -338,7 +339,7 @@ function RulingRow({
           // Several cards can offer "Confirm this match": the accessible name
           // says which voice, and starts with the visible words.
           aria-label={
-            state.candidateFromRecording
+            suggestionIsNameless(state)
               ? `Confirm this match: ${suggestionName(state)}`
               : undefined
           }
@@ -346,9 +347,9 @@ function RulingRow({
             onDecide(state.label, "assign", state.candidateSpeakerId!)
           }
         >
-          {state.candidateFromRecording
+          {suggestionIsNameless(state)
             ? "Confirm this match"
-            : `Confirm ${state.candidateSpeakerName ?? "this voice"}`}
+            : `Confirm ${state.candidateSpeakerName === null ? "this voice" : suggestionName(state)}`}
         </button>
       )}
       <div className="card-actions my-1">
@@ -491,7 +492,7 @@ function HeardNameNote({
             disabled={busy}
             title={
               heard.placeholder
-                ? `Renames ${state.savedAsName ? `the saved voice \u201c${state.savedAsName}\u201d` : (state.speakerName ?? voice)} to ${heard.name} in every recording it is saved in, after you confirm. You can undo it.`
+                ? `Names ${state.unnamedSaved ? state.displayName : (state.speakerName ?? voice)} as ${heard.name} in every recording it is saved in. You can undo it.`
                 : `Names this voice ${heard.name}, the same as typing the name and choosing Create. You can undo it.`
             }
             onClick={() => void onEnroll(state.label, heard.name)}
@@ -823,7 +824,7 @@ export function readsLikeAnotherVoice(
   state: LabelStateShape,
 ): boolean {
   const name = state.speakerName;
-  if (name == null || state.displayQualifier || state.savedAsName) return false;
+  if (name == null || state.displayQualifier || state.unnamedSaved) return false;
   const key = rowNameKey(name);
   return labelStates.some(
     (other) =>
@@ -1102,6 +1103,18 @@ function placeholderIdsOf(speakers: readonly Speaker[]): Set<string> {
   return new Set(speakers.filter((s) => s.placeholder).map((s) => s.id));
 }
 
+/** What a card to name says about the saved voice: where it was saved when
+ *  that is another recording, never its stored "Voice N" (#935). */
+function railTitle(state: LabelStateShape): string {
+  if (state.unnamedSaved) {
+    if (state.savedFrom) return `Same voice as ${state.savedFrom}`;
+    return state.resolution === "auto_enroll" ? "No name yet" : "Matched to a voice with no name yet";
+  }
+  return state.speakerName
+    ? `${state.resolution === "auto_enroll" ? "Saved as" : "Matched to"} ${state.speakerName}`
+    : shownName(state);
+}
+
 function NameVoiceRow({
   state,
   speakers,
@@ -1145,9 +1158,7 @@ function NameVoiceRow({
         </span>
       </h3>
       <span className="rail-title">
-        {state.speakerName
-          ? `${state.resolution === "auto_enroll" ? "Saved as" : "Matched to"} ${state.speakerName}`
-          : shownName(state)}
+        {railTitle(state)}
       </span>
       <div className="flex items-center">
         <span className="muted text-sm">{speechText(state, lineCounts)}</span>

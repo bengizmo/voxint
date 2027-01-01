@@ -81,6 +81,7 @@ from voxint.adjudication.splits import (
 from voxint.db.models import (
     AdjudicationDecision,
     Decision,
+    PipelineRun,
     SegmentReviewState,
     Speaker,
     TranscriptSegment,
@@ -189,6 +190,12 @@ class VoiceNames:
     def label(self, state: LabelState | None, label: str | None) -> str:
         """The name a label shows in this recording."""
         return _qualified(self.plain(state, label), self.label_qualifier(state))
+
+    def unnamed_saved(self, state: LabelState | None) -> uuid.UUID | None:
+        """The unnamed placeholder a label shows by this recording's own
+        "Voice N" (#880), or None when it shows a name."""
+        speaker_id = _named_speaker(state)
+        return speaker_id if speaker_id in self.placeholder_labels else None
 
     def saved_as(self, state: LabelState | None) -> str | None:
         """The speakers-list name of the unnamed placeholder a label shows by
@@ -535,14 +542,76 @@ def run_voice_names(
     )
 
 
+def run_voice_names_for_runs(
+    session: Session,
+    states_by_run: Mapping[uuid.UUID, Iterable[LabelState]],
+) -> dict[uuid.UUID, VoiceNames]:
+    """:func:`run_voice_names` for many runs at once, keyed by run: a fixed
+    number of queries however many runs. ``states_by_run`` is each run's
+    label resolution (:func:`label_states_for_runs`); every run in it gets an
+    entry equal to what :func:`run_voice_names` returns for it."""
+    run_ids = list(states_by_run)
+    if not run_ids:
+        return {}
+    rows_by_run = {run_id: list(states) for run_id, states in states_by_run.items()}
+    overrides_by_run = segment_states_for_runs(session, run_ids)
+    ranges_by_run = word_range_states_for_runs(session, run_ids)
+    boundaries = boundaries_for_runs(session, run_ids)
+    split_lines = (
+        session.scalars(
+            select(TranscriptSegment).where(TranscriptSegment.id.in_(list(boundaries)))
+        ).all()
+        if boundaries
+        else []
+    )
+    children = {seg.id: derive_children(seg, boundaries[seg.id]) for seg in split_lines}
+    labels_by_run: dict[uuid.UUID, list[str | None]] = {}
+    for run_id, label in session.execute(
+        select(TranscriptSegment.pipeline_run_id, TranscriptSegment.diarization_label)
+        .where(TranscriptSegment.pipeline_run_id.in_(run_ids))
+        .distinct()
+    ):
+        labels_by_run.setdefault(run_id, []).append(label)
+    # Every placeholder-shaped speaker any run names, as line_names loads them.
+    candidates: set[uuid.UUID] = set()
+    for rows in rows_by_run.values():
+        for state in rows:
+            sid = _named_speaker(state)
+            if sid is not None and state.speaker_name and placeholder_name(state.speaker_name):
+                candidates.add(sid)
+    named_by_override = [o for by_seg in overrides_by_run.values() for o in by_seg.values()]
+    named_by_override += [o for by_range in ranges_by_run.values() for o in by_range.values()]
+    for named in named_by_override:
+        if named.speaker_name and placeholder_name(named.speaker_name):
+            candidates.add(named.speaker_id)
+    lookups = PlaceholderLookups(
+        unnamed=unnamed_placeholder_ids(session, candidates) if candidates else frozenset(),
+        recorded=_auto_enrolled_labels_for_runs(session, run_ids, candidates),
+    )
+    return {
+        run_id: build_voice_names(
+            session,
+            rows,
+            visible_overrides(
+                overrides_by_run.get(run_id, {}), ranges_by_run.get(run_id, {}), children
+            ),
+            labels_by_run.get(run_id, []),
+            run_id=run_id,
+            lookups=lookups,
+        )
+        for run_id, rows in rows_by_run.items()
+    }
+
+
 @dataclass(frozen=True)
 class LineName:
     """The name one line's voice shows in its recording, and, for an unnamed
-    auto-saved voice shown by this recording's "Voice N", its speakers-list
-    name (#880)."""
+    auto-saved voice shown by this recording's "Voice N" (#880) that was
+    saved in another recording, where: "Voice 1 in e-5min.wav" (#935). Its
+    stored name is never shown."""
 
     name: str
-    saved_as: str | None = None
+    saved_from: str | None = None
     # The resolved speaker's name in the speakers list, the same in every
     # recording, or None when the line has no speaker (unnamed, excluded,
     # unknown). The CSV files carry it so a sheet can key on one voice.
@@ -631,22 +700,23 @@ def _shown(
     states: Mapping[str, LabelState],
     override: SegmentOverride | None,
     label: str | None,
+    elsewhere: Mapping[uuid.UUID, str],
 ) -> LineName:
-    """A line's (or piece's) name: its override if any, else its label. The
-    saved-as name is dropped when it reads the same as the shown name (a
-    placeholder saved as "Voice 2" from this recording's own Voice 2), so no
-    surface shows "Voice 2, saved as Voice 2"."""
+    """A line's (or piece's) name: its override if any, else its label.
+    ``elsewhere`` holds where each unnamed placeholder was saved, for those
+    saved in another recording (:func:`placeholder_title.saved_elsewhere`)."""
     speaker_id: uuid.UUID | None
     if override is not None:
         name = names.override_on(override, label)
-        saved_as = names.override_saved_as(override)
+        unnamed = override.speaker_id if names.override_saved_as(override) else None
         list_name, speaker_id = override.speaker_name, override.speaker_id
     else:
         state = states.get(label or "")
         speaker_id = _named_speaker(state)
-        name, saved_as = names.label(state, label), names.saved_as(state)
+        name, unnamed = names.label(state, label), names.unnamed_saved(state)
         list_name = state.speaker_name if state is not None and speaker_id is not None else None
-    return LineName(name, None if saved_as == name else saved_as, list_name, speaker_id)
+    saved_from = elsewhere.get(unnamed) if unnamed is not None else None
+    return LineName(name, saved_from, list_name, speaker_id)
 
 
 def line_names(
@@ -730,6 +800,24 @@ def line_names(
         unnamed=unnamed_placeholder_ids(session, candidates) if candidates else frozenset(),
         recorded=_auto_enrolled_labels_for_runs(session, run_ids, candidates),
     )
+    # Where each unnamed placeholder was saved, and each run's recording, so
+    # a line can say "Voice 1 in e-5min.wav" for a voice saved elsewhere.
+    # Imported here: placeholder_title reads this module's humanize_label.
+    from voxint.adjudication.placeholder_title import placeholder_sources
+
+    sources = placeholder_sources(session, lookups.unnamed)
+    run_media: dict[uuid.UUID, uuid.UUID] = (
+        {
+            run_id: media_id
+            for run_id, media_id in session.execute(
+                select(PipelineRun.id, PipelineRun.media_item_id).where(
+                    PipelineRun.id.in_(run_ids)
+                )
+            )
+        }
+        if sources
+        else {}
+    )
 
     split_ids = [seg_id for seg_id, pieces in children.items() if pieces and len(pieces) > 1]
     corrected: dict[uuid.UUID, str | None] = (
@@ -773,6 +861,11 @@ def line_names(
             run_id=run_id,
             lookups=lookups,
         )
+        elsewhere = {
+            speaker_id: source.origin
+            for speaker_id, source in sources.items()
+            if source.origin is not None and source.media_item_id != run_media.get(run_id)
+        }
 
         for ref in run_refs:
             found = by_id.get(ref.segment_id)
@@ -782,7 +875,7 @@ def line_names(
             line_override = overrides.get(ref.segment_id)
             pieces = children.get(ref.segment_id)
             if pieces is None or len(pieces) < 2:
-                out[ref] = _shown(names, states, line_override, label)
+                out[ref] = _shown(names, states, line_override, label, elsewhere)
                 continue
             # A split line: each piece as the transcript shows it, its own
             # ruling, else the line's, else the piece's own voice.
@@ -793,7 +886,13 @@ def line_names(
             for p, voice in zip(pieces, voices, strict=True):
                 override = ranges.get((ref.segment_id, p.word_start, p.word_end)) or line_override
                 per_piece.append(
-                    _shown(names, states, override, label if override is not None else voice)
+                    _shown(
+                        names,
+                        states,
+                        override,
+                        label if override is not None else voice,
+                        elsewhere,
+                    )
                 )
             # The pieces the hit spans, first to last; None when it cannot
             # be placed.

@@ -23,6 +23,7 @@ from sqlalchemy import case, func
 from sqlalchemy import select as sa_select
 from sqlalchemy.orm import Session
 
+from voxint.adjudication.placeholder_title import UNNAMED_VOICE, placeholder_origins
 from voxint.adjudication.resolver import review_needed_label_count, split_run_review_counts
 from voxint.adjudication.review_scope import (
     counts_toward_review,
@@ -39,6 +40,8 @@ from voxint.db.models import (
     PipelineRun,
     RunStatus,
     Speaker,
+    SpeakerNameEvent,
+    SpeakerNameEventKind,
     StageRun,
 )
 from voxint.speakers.matching import MatchingGates
@@ -53,7 +56,8 @@ class ActivityItem:
     follows the run-listing display precedence (sidecar title over
     acquisition-metadata title, ``None`` otherwise -- the template falls back
     to a cleaned filename via ``friendly_media_label``); for a speaker it is
-    the display name and ``source_path`` is empty; for a watch pickup it is the
+    the name it was added with (see :func:`_speaker_rows`) and
+    ``source_path`` is empty; for a watch pickup it is the
     frozen folder path; for a recognition it is the frozen event title.
     """
 
@@ -67,9 +71,12 @@ class ActivityItem:
     unresolved_count: int = 0
     error: str | None = None
     pickup_count: int = 0
-    # A speaker row auto-enrollment created ("Voice 3"), as opposed to one a
-    # person added or named. Neither is a verification: the feed says "added".
+    # A speaker row auto-enrollment created, as opposed to one a person added
+    # or named. Neither is a verification: the feed says "added".
     auto_created: bool = False
+    # A speaker's current name when it differs from the name ``title`` shows
+    # it was added with ("now Anna Audit6", #935), else None.
+    now_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -173,29 +180,86 @@ def _run_rows(
 
 
 def _speaker_rows(session: Session, *, limit: int) -> list[ActivityItem]:
-    """Newest speaker rows by creation.
+    """Newest speaker rows by creation, each titled by its name at the time
+    (#935 finding 10).
 
     Creating a speaker row is not verifying anyone: auto-enrollment creates
-    "Voice N" rows by itself, and a tutorial or a person adds named ones.
-    ``auto_created`` lets the feed say which (one extra query for the page).
+    voices by itself, and a tutorial or a person adds named ones.
+    ``auto_created`` lets the feed say which, from what auto-enrollment stored
+    on the speaker (migration 0079): the placeholder flag or where it was
+    saved from, else its creating ruling.
+
+    A voice Voxint saved reads by where it was saved, in the recording's own
+    numbering ("Voice 2 in design-meeting-part1.wav", see
+    :mod:`voxint.adjudication.placeholder_title`), or "Unnamed voice" when
+    that recording is hidden or unknown; its stored "Voice 5" is never shown.
+    Anyone else reads by the name they were added with: the earliest name
+    event's ``old_name``, else the current name. ``now_name`` is the current
+    name when it differs (the voice was named or renamed since). Three batched
+    reads serve the whole page.
     """
     rows = session.execute(
-        sa_select(Speaker.id, Speaker.display_name, Speaker.created_at)
+        sa_select(
+            Speaker.id,
+            Speaker.display_name,
+            Speaker.created_at,
+            Speaker.is_placeholder,
+            Speaker.source_media_id,
+            Speaker.source_label,
+        )
         .order_by(Speaker.created_at.desc(), Speaker.id.desc())
         .limit(limit)
     ).all()
-    auto = auto_created_speaker_ids(session, (row.id for row in rows))
-    return [
-        ActivityItem(
-            at=row.created_at.astimezone(UTC),
-            kind="speaker_enrolled",
-            title=row.display_name,
-            source_path="",
-            speaker_id=row.id,
-            auto_created=row.id in auto,
-        )
+    auto = {
+        row.id
         for row in rows
-    ]
+        if row.is_placeholder or row.source_media_id is not None or row.source_label is not None
+    }
+    # The 0079 backfill leaves the source empty when it cannot single it out;
+    # the creating ruling still proves auto-enrollment saved the voice.
+    auto |= auto_created_speaker_ids(session, (row.id for row in rows if row.id not in auto))
+    origins = placeholder_origins(session, auto)
+    people = [row.id for row in rows if row.id not in auto]
+    first_names: dict[uuid.UUID, str] = (
+        {
+            speaker_id: old_name
+            for speaker_id, old_name in session.execute(
+                sa_select(SpeakerNameEvent.speaker_id, SpeakerNameEvent.old_name)
+                .where(
+                    SpeakerNameEvent.speaker_id.in_(people),
+                    SpeakerNameEvent.kind == SpeakerNameEventKind.RENAME.value,
+                )
+                .distinct(SpeakerNameEvent.speaker_id)
+                .order_by(
+                    SpeakerNameEvent.speaker_id,
+                    SpeakerNameEvent.created_at,
+                    SpeakerNameEvent.id,
+                )
+            )
+        }
+        if people
+        else {}
+    )
+    items = []
+    for row in rows:
+        if row.id in auto:
+            title = origins.get(row.id) or UNNAMED_VOICE
+            now_name = None if row.is_placeholder else row.display_name
+        else:
+            title = first_names.get(row.id, row.display_name)
+            now_name = row.display_name if title != row.display_name else None
+        items.append(
+            ActivityItem(
+                at=row.created_at.astimezone(UTC),
+                kind="speaker_enrolled",
+                title=title,
+                source_path="",
+                speaker_id=row.id,
+                auto_created=row.id in auto,
+                now_name=now_name,
+            )
+        )
+    return items
 
 
 def _recognition_rows(session: Session, *, limit: int) -> list[ActivityItem]:

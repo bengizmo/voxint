@@ -217,8 +217,10 @@ the rail mounts as `[aria-label="Speaker rail"]`. Assert, in order:
   `Matched automatically (1)` (S0) is a closed `<details>`; there is no
   `Too little speech to identify` and no `Voices you settled` group yet.
 - **Card copy.** S1: "Possibly Blair Roster" + `button "Confirm Blair Roster"`,
-  pill `needs you`. S5: same headline, pill `saved automatically`, detail "Saved
-  as Voice 1 for now. Confirm if this is Blair Roster." S2: "Similar voices
+  pill `needs you`. S5: same headline, pill `saved automatically`, detail "Shown
+  as S5 here, saved automatically. Confirm if this is Blair Roster." The card
+  never shows the stored `Voice 1` (#935); a voice saved from another recording
+  reads "the same voice as Voice 1 in X.wav" there instead. S2: "Similar voices
   found", **no** Confirm button, its disclosure is titled "Why no name?" and
   its text names nobody and carries no numbers. S3: "Who is this?" with
   disclosure "Why no match?". Open S1's "Why this match?": the text carries the

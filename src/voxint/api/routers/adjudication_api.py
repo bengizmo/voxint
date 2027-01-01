@@ -14,7 +14,7 @@ import shutil
 import tempfile
 import uuid
 import zipfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -110,6 +110,7 @@ from voxint.adjudication.naming import (
     rename_speaker_recorded,
     undo_naming,
 )
+from voxint.adjudication.placeholder_title import saved_elsewhere
 from voxint.adjudication.resolver import (
     LabelState,
     label_states,
@@ -221,7 +222,11 @@ from voxint.api.transcript_view import (
     _segment_is_split,
     speaker_choices,
 )
-from voxint.api.voice_suggestions import unnamed_suggestion_sources
+from voxint.api.voice_suggestions import (
+    UnnamedSuggestion,
+    suggestion_fields,
+    unnamed_suggestion_sources,
+)
 from voxint.api.word_marks_view import build_word_marks_payload
 from voxint.app_settings import (
     get_app_settings,
@@ -474,20 +479,25 @@ def _label_state_shape(
     s: LabelState,
     names: VoiceNames,
     heard_name: dict[str, Any] | None = None,
-    suggestion_from: str | None = None,
+    suggestion_from: UnnamedSuggestion | None = None,
     sample_problem: str | None = None,
     clear: ClearView | None = None,
     same_voice: dict[str, Any] | None = None,
     name_undo: NameUndoView | None = None,
+    saved_from: Mapping[uuid.UUID, str] | None = None,
 ) -> dict[str, Any]:
     """One label's island/JSON shape (camelCase, matching the frontend SpeakerRail).
 
     ``displayName`` is the name the transcript shows, qualifier included;
     ``displayQualifier`` repeats the qualifier alone so a card can style it.
-    ``savedAsName`` is the speakers-list name of an unnamed auto-saved voice
-    that ``displayName`` shows by this recording's own "Voice N" (#880).
-    ``suggestion_from`` names the recording an unnamed suggested match was
-    saved from (#872, :func:`unnamed_suggestion_sources`). ``sample_problem``
+    ``unnamedSaved`` is whether ``displayName`` shows an unnamed auto-saved
+    voice by this recording's own "Voice N" (#880); ``savedFrom`` is where it
+    was saved, "Voice 1 in e-5min.wav", when that is another recording still
+    shown (``saved_from``, :func:`saved_elsewhere`). Its stored name is never
+    sent: one numbering system (#935).
+    ``suggestion_from`` says how to name an unnamed suggested match: the
+    recording it was saved from, or its number here (#872, #935,
+    :func:`unnamed_suggestion_sources`). ``sample_problem``
     is why the voice has no voice sample to save as a new person, or None
     when it has one (#880, :func:`voice_sample_problems`). ``clear`` is
     whether "Clear my ruling" applies (#901, :func:`clear_views`).
@@ -496,6 +506,7 @@ def _label_state_shape(
     made here that the card can still undo, after a reload too (#935,
     :func:`live_name_undos`).
     """
+    unnamed = names.unnamed_saved(s)
     return {
         "label": s.label,
         "displayName": names.label(s, s.label),
@@ -503,7 +514,10 @@ def _label_state_shape(
         "totalSeconds": s.total_seconds,
         "resolution": s.resolution.value,
         "speakerId": str(s.speaker_id) if s.speaker_id else None,
-        "speakerName": s.speaker_name,
+        # An unnamed saved voice goes by its number here; its stored name is a
+        # search key only (the picker finds it by that), never shown (#935).
+        "speakerName": names.plain(s, s.label) if unnamed is not None else s.speaker_name,
+        "speakerSearchName": s.speaker_name if unnamed is not None else None,
         "cosineConfidence": s.cosine_confidence,
         "cosineSpeakerId": str(s.cosine_speaker_id) if s.cosine_speaker_id else None,
         "cosineSpeakerName": s.cosine_speaker_name,
@@ -514,7 +528,7 @@ def _label_state_shape(
         "candidatePromptAllowed": s.candidate_prompt_allowed,
         "candidateSpeakerId": str(s.candidate_speaker_id) if s.candidate_speaker_id else None,
         "candidateSpeakerName": s.candidate_speaker_name,
-        "candidateFromRecording": suggestion_from,
+        **suggestion_fields(suggestion_from),
         "matchDecision": s.match_decision,
         "matchReason": s.match_reason,
         "matchSimilarity": s.match_similarity,
@@ -523,7 +537,8 @@ def _label_state_shape(
         "matchEligibleSeconds": s.match_eligible_seconds,
         "heardName": heard_name,
         "displayQualifier": names.label_qualifier(s),
-        "savedAsName": names.saved_as(s),
+        "unnamedSaved": unnamed is not None,
+        "savedFrom": (saved_from or {}).get(unnamed) if unnamed is not None else None,
         "sampleProblem": sample_problem,
         "clearRuling": clear_ruling_shape(clear),
         "sameVoiceAs": same_voice,
@@ -572,13 +587,14 @@ def _labels_payload(request: Request, session: Session, run: PipelineRun) -> dic
     lines = attributed_transcript(session, run.id, text=TranscriptText.CORRECTED)
     names = run_voice_names(session, run.id, states=states)
     heard = heard_name_payloads(session, run, states, settings, lines, names)
-    sources = unnamed_suggestion_sources(session, run, states)
+    sources = unnamed_suggestion_sources(session, run, states, names.placeholder_labels)
     gates = gates_from_settings(settings)
     eligible = eligible_label_vectors(session, run.id, gates)
     problems = voice_sample_problems(session, run.id, gates, eligible)
     clears = clear_views(session, run.id)
     same = same_voice_shapes(session, states, names, eligible, gates)
     undos = live_name_undos(session, run.id, states)
+    saved_from = saved_elsewhere(session, run.media_item_id, names.placeholder_labels)
     payload: dict[str, Any] = {
         "labels": [
             _label_state_shape(
@@ -588,6 +604,7 @@ def _labels_payload(request: Request, session: Session, run: PipelineRun) -> dic
                 clears.get(s.label),
                 same.get(s.label),
                 undos.get(s.label),
+                saved_from,
             )
             for s in states
         ],
