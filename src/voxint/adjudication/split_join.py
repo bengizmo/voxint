@@ -19,6 +19,12 @@ changes the revision and the join is refused (:class:`SplitDriftError`). The
 ``join_key`` makes a retried join adopt the first one; the caller reports the
 line's current state, which after a re-split is split again.
 
+A line cut more than once can also be joined at one boundary
+(:func:`join_boundary`): only that cut is tombstoned, and only the ranged
+rulings that overlap the merged piece are reset, so the other pieces keep their
+cuts and speakers. Joining every piece (:func:`join_split`) keeps the
+whole-line semantics above.
+
 A line whose text was re-enhanced after its split renders whole (its words no
 longer derive pieces) but keeps its active cut. It can still be joined: the
 resets retire the held ranges without a word count.
@@ -31,7 +37,9 @@ never sits on a speaker it was not given for.
 Undoing a join (issue #880) works within the ordinary undo window, counted from
 the join's ``joined_at``. The tombstone is write-once, so the undo writes a NEW
 cut at each joined word (keyed ``unjoin:<join_key>:<word>``, which is also its
-replay key), and for every reset the join appended it appends the undo of that
+replay key) with the ``operator`` the joined cut had, so a system cut stays a
+system cut (:data:`voxint.adjudication.splits.SYSTEM_CUT_OPERATOR`), and for
+every reset the join appended it appends the undo of that
 reset: an ``assign`` back to the speaker the range had (key
 ``undo:<reset id>``, the key :func:`voxint.adjudication.undo.undo_segment_decision`
 would use, so a reset is undone at most once). Newest-wins then shows exactly
@@ -50,21 +58,29 @@ import json
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from voxint.adjudication.ledger import ConflictingReplayError, WordRangeError, record_decision
+from voxint.adjudication.attribution import walk_attributions, winning_attribution
+from voxint.adjudication.ledger import (
+    UNDO_KEY_PREFIX,
+    ConflictingReplayError,
+    WordRangeError,
+    record_decision,
+)
 from voxint.adjudication.resolver import word_range_states
 from voxint.adjudication.review_state import set_verified
 from voxint.adjudication.splits import (
     ACTIVE_CUT,
+    VOICE_CUT_KEY_PREFIX,
     UnsplittableError,
     active_cut_indices,
     record_split,
     word_count,
 )
+from voxint.adjudication.transcript import TranscriptText, transcript_lines
 from voxint.adjudication.undo import (
     UndoArchivedSpeakerError,
     UndoDriftError,
@@ -98,6 +114,40 @@ class JoinResult:
     replay: bool
     resets: int
     was_verified: bool = False
+    # The database time the cuts were joined (their ``joined_at``): the undo
+    # window runs from it, on the same clock. ``None`` on a replay.
+    joined_at: datetime | None = None
+    # Whose words the join moved to another speaker, from attribution before
+    # and after (``None`` when no word changed speaker, or on a replay).
+    speaker_change: SpeakerChange | None = None
+
+
+@dataclass(frozen=True)
+class SpeakerChange:
+    """What a join did to the speakers of the joined words, as the editor
+    names them: the speaker the merged words now read as, the speakers of the
+    pieces whose words moved to it (each once, in line order), and how many
+    such pieces there were."""
+
+    kept: str | None
+    moved: tuple[str, ...]
+    pieces: int
+
+    def to_json(self) -> dict[str, object]:
+        return {"kept": self.kept, "moved": list(self.moved), "pieces": self.pieces}
+
+
+@dataclass(frozen=True)
+class _PieceVoice:
+    """One shown piece of a line (or the whole line) and who it is credited to:
+    ``who`` is the identity (canonical speaker id, else the effective label),
+    ``name`` the speaker as the editor shows it. ``word_start``/``word_end``
+    are ``None`` for a line with no derivable words."""
+
+    word_start: int | None
+    word_end: int | None
+    who: tuple[str, str | None]
+    name: str
 
 
 @dataclass(frozen=True)
@@ -196,6 +246,76 @@ def join_split(
         if set(prior) != {segment.id}:
             raise ConflictingReplayError(join_key)
         return JoinResult(replay=True, resets=0)
+    _check_split_revision(session, segment, expected_revision)
+    return _join_cuts(
+        session,
+        segment=segment,
+        word_index=None,
+        merged=None,
+        join_key=join_key,
+        operator=operator,
+        user_id=user_id,
+    )
+
+
+def join_boundary(
+    session: Session,
+    *,
+    segment: TranscriptSegment,
+    word_index: int,
+    expected_revision: str,
+    join_key: str,
+    operator: str,
+    user_id: uuid.UUID | None = None,
+) -> JoinResult:
+    """Join the two pieces on either side of the cut before ``word_index``,
+    leaving every other cut of the line in place. The caller holds the run's
+    claim lock and commits.
+
+    Only that one cut is tombstoned. The merged piece runs from the previous
+    active cut (or the line start) to the next one (or the line end), and only
+    the ranged speaker rulings inside it are reset: the two pieces' own, and
+    any ruling an earlier cut layout left inside it, which the new piece could
+    otherwise pick up. A ruling that reaches past the merged range can't match
+    a piece before or after the join (the neighbouring cut still stands), so it
+    is left for the join of that cut to reset. A piece outside the merged range
+    keeps its ruling.
+    The merged range comes from the cut indexes alone, so a line whose text was
+    re-enhanced since (no derivable words) can still be joined.
+
+    Raises :class:`SplitDriftError` when the line is not split, not split at
+    ``word_index``, or its revision moved, and :class:`ConflictingReplayError`
+    when ``join_key`` already joined a different line or cut.
+    """
+    prior = session.execute(
+        select(SegmentSplitBoundary.parent_segment_id, SegmentSplitBoundary.word_index).where(
+            SegmentSplitBoundary.join_key == join_key
+        )
+    ).tuples().all()
+    if prior:
+        if set(prior) != {(segment.id, word_index)}:
+            raise ConflictingReplayError(join_key)
+        return JoinResult(replay=True, resets=0)
+    _check_split_revision(session, segment, expected_revision)
+    cuts = sorted(active_cut_indices(session, segment.id))
+    if word_index not in cuts:
+        raise SplitDriftError("This line is not split at that word any more. Reload to see it.")
+    lo = max((cut for cut in cuts if cut < word_index), default=0)
+    hi = min((cut for cut in cuts if cut > word_index), default=None)
+    return _join_cuts(
+        session,
+        segment=segment,
+        word_index=word_index,
+        merged=(lo, hi),
+        join_key=join_key,
+        operator=operator,
+        user_id=user_id,
+    )
+
+
+def _check_split_revision(
+    session: Session, segment: TranscriptSegment, expected_revision: str
+) -> None:
     current = split_revision(session, segment)
     if current is None:
         raise SplitDriftError("This line is not split any more. Reload to see it.")
@@ -203,6 +323,35 @@ def join_split(
         raise SplitDriftError(
             "This line changed since you opened it. Reload, then join it again."
         )
+
+
+def _join_cuts(
+    session: Session,
+    *,
+    segment: TranscriptSegment,
+    word_index: int | None,
+    merged: tuple[int, int | None] | None,
+    join_key: str,
+    operator: str,
+    user_id: uuid.UUID | None,
+) -> JoinResult:
+    """The write every join shares: reset the ranged rulings in scope, tombstone
+    the cuts, and clear the verified mark when a reset changed a speaker.
+
+    ``word_index`` is the one cut to join (``None``: every active cut), and
+    ``merged`` the half-open word range whose rulings are reset, those lying
+    wholly inside it (``None``: every ranged ruling on the line; an open end
+    runs to the line end).
+
+    Verification: the mark is cleared when a reset retired a piece's speaker,
+    or when any word of the line is credited to another voice after the join
+    than before. Joined pieces that no ruling covers each followed the voice
+    holding most of their words' time, so the merged piece can hand one
+    voice's words to another without any ruling changing.
+    """
+    row = session.get(SegmentReviewState, segment.id)
+    was_verified = row is not None and row.verified_at is not None
+    voices_before = _piece_voices(session, segment)
     resets = 0
     for (seg_id, start, end), _override in sorted(
         word_range_states(session, segment.pipeline_run_id).items(),
@@ -210,6 +359,10 @@ def join_split(
     ):
         if seg_id != segment.id:
             continue
+        if merged is not None:
+            lo, hi = merged
+            if start < lo or (hi is not None and end > hi):
+                continue
         record_decision(
             session,
             pipeline_run_id=segment.pipeline_run_id,
@@ -226,21 +379,107 @@ def join_split(
             retires_existing_range=True,
         )
         resets += 1
-    now = datetime.now(UTC)
-    for cut in session.execute(
-        select(SegmentSplitBoundary).where(
-            SegmentSplitBoundary.parent_segment_id == segment.id, ACTIVE_CUT
-        )
-    ).scalars():
+    # The database's clock, the one that stamps a cut's created_at, so the
+    # undo's "split again since" check compares like with like.
+    now: datetime = session.execute(select(func.now())).scalar_one()
+    cuts = select(SegmentSplitBoundary).where(
+        SegmentSplitBoundary.parent_segment_id == segment.id, ACTIVE_CUT
+    )
+    if word_index is not None:
+        cuts = cuts.where(SegmentSplitBoundary.word_index == word_index)
+    for cut in session.execute(cuts).scalars():
         cut.joined_at = now
         cut.joined_by = operator
         cut.join_key = join_key
-    row = session.get(SegmentReviewState, segment.id)
-    was_verified = row is not None and row.verified_at is not None
-    if resets and was_verified:
-        set_verified(session, segment=segment, verified=False)
     session.flush()
-    return JoinResult(replay=False, resets=resets, was_verified=was_verified)
+    change = _speaker_change(
+        voices_before, _piece_voices(session, segment), merged, word_count(segment)
+    )
+    if was_verified and (resets or change is not None):
+        set_verified(session, segment=segment, verified=False)
+        session.flush()
+    return JoinResult(
+        replay=False, resets=resets, was_verified=was_verified, joined_at=now,
+        speaker_change=change,
+    )
+
+
+def _piece_voices(session: Session, segment: TranscriptSegment) -> list[_PieceVoice]:
+    """The line's shown pieces (or the line whole) with who each is credited
+    to, from the same walk and formatting every reader uses
+    (:func:`~voxint.adjudication.attribution.walk_attributions`,
+    :func:`~voxint.adjudication.transcript.transcript_lines`)."""
+    count = word_count(segment)
+    emissions = [
+        emission
+        for emission in walk_attributions(session, segment.pipeline_run_id)
+        if emission.seg.id == segment.id
+    ]
+    lines = transcript_lines(emissions, text=TranscriptText.RAW)
+    out: list[_PieceVoice] = []
+    for emission, line in zip(emissions, lines, strict=True):
+        speaker_id = winning_attribution(emission)[2]
+        who = ("speaker", str(speaker_id)) if speaker_id is not None else ("label", emission.label)
+        if emission.child is not None:
+            span: tuple[int | None, int | None] = (
+                emission.child.word_start, emission.child.word_end,
+            )
+        elif count is not None:
+            span = (0, count)
+        else:
+            span = (None, None)
+        out.append(_PieceVoice(span[0], span[1], who, line.speaker))
+    return out
+
+
+def _speaker_change(
+    before: list[_PieceVoice],
+    after: list[_PieceVoice],
+    merged: tuple[int, int | None] | None,
+    count: int | None,
+) -> SpeakerChange | None:
+    """Whether the join moved any word to another speaker, and whose. A piece
+    before the join moved when any of its words is credited to another voice
+    after it. ``None`` when no word moved. ``merged`` is the joined range
+    (``None``: the whole line)."""
+
+    def voice_at(pieces: list[_PieceVoice], word: int | None) -> _PieceVoice | None:
+        for piece in pieces:
+            if word is None and piece.word_start is None:
+                return piece
+            if (
+                word is not None and piece.word_start is not None
+                and piece.word_end is not None and piece.word_start <= word < piece.word_end
+            ):
+                return piece
+        return None
+
+    moved: list[str] = []
+    pieces = 0
+    kept: str | None = None
+    for piece in before:
+        if piece.word_start is None or piece.word_end is None:
+            words: list[int | None] = [None]
+        else:
+            words = list(range(piece.word_start, piece.word_end))
+        changed = False
+        for word in words:
+            now_voice = voice_at(after, word)
+            if now_voice is not None and now_voice.who != piece.who:
+                changed = True
+                kept = now_voice.name
+        if changed:
+            pieces += 1
+            if piece.name not in moved:
+                moved.append(piece.name)
+    if not pieces:
+        return None
+    # The speaker the joined words read as now: the merged piece's.
+    lo = merged[0] if merged is not None else 0
+    merged_voice = voice_at(after, lo if count is not None else None)
+    if merged_voice is not None:
+        kept = merged_voice.name
+    return SpeakerChange(kept=kept, moved=tuple(moved), pieces=pieces)
 
 
 def join_revision(
@@ -248,8 +487,12 @@ def join_revision(
 ) -> str:
     """A short token for a joined line's state: the join key, the count and
     newest id of every segment-scope ruling on the line, and every cut the line
-    ever had, active or joined (all append-only). Any ruling, split or join on
-    the line after this join yields a different token. Label-scope rulings are
+    ever had with whether it is still active (rows are append-only, the
+    tombstone write-once). Any ruling, split or join on the line after this
+    join yields a different token, including a later join of another of its
+    cuts. Undoing that later join does not bring the token back: its undo
+    writes a new cut row and the later join's tombstone stays, so the earlier
+    join can no longer be undone at all (it is refused as split again). Label-scope rulings are
     left out, as in :func:`split_revisions`. ``was_verified`` (the line's mark
     before the join) is bound in too, so the undo can't be told a different
     one."""
@@ -267,12 +510,12 @@ def join_revision(
         .limit(1)
     ).scalar_one_or_none()
     cut_ids = sorted(
-        str(cut_id)
-        for cut_id in session.execute(
-            select(SegmentSplitBoundary.id).where(
+        f"{cut_id}:{'joined' if joined_at is not None else 'active'}"
+        for cut_id, joined_at in session.execute(
+            select(SegmentSplitBoundary.id, SegmentSplitBoundary.joined_at).where(
                 SegmentSplitBoundary.parent_segment_id == segment.id
             )
-        ).scalars()
+        ).tuples()
     )
     material = "|".join(
         [
@@ -314,9 +557,11 @@ def join_undoable(session: Session, segment: TranscriptSegment) -> bool:
     return word_count(segment) is not None
 
 
-# Key spaces only a join and its undo write: a client split or join nonce in
-# one could pass for those writes (review L3), so the routes refuse them.
-RESERVED_KEY_PREFIXES = ("unjoin:", "split-join:")
+# Key spaces only the server writes: the pipeline's voice cuts, a join's
+# resets, its undo's cuts, and the undo of a ruling. A client split or join
+# nonce in one could pass for those writes (review L3), so the routes refuse
+# them.
+RESERVED_KEY_PREFIXES = (VOICE_CUT_KEY_PREFIX, "split-join:", "unjoin:", UNDO_KEY_PREFIX)
 
 
 def _unjoin_cut_key(join_key: str, word_index: int) -> str:
@@ -365,8 +610,22 @@ def undo_join(
     ).first() is not None:
         return UnjoinResult(replay=True, restored=0)
     joined_at = min(cut.joined_at for cut in joined if cut.joined_at is not None)
-    _check_grace(joined_at, grace_seconds, "the undo grace window has passed")
-    if active_cut_indices(session, segment.id):
+    # The join was stamped by the database, so the window is checked on its
+    # clock too.
+    _check_grace(
+        joined_at, grace_seconds, "the undo grace window has passed",
+        now=session.execute(select(func.clock_timestamp())).scalar_one(),
+    )
+    # A one-boundary join leaves the line's other cuts active; only a cut made
+    # after the join means it was split again. (The revision below refuses any
+    # other change to the line's cuts.)
+    if session.execute(
+        select(SegmentSplitBoundary.id).where(
+            SegmentSplitBoundary.parent_segment_id == segment.id,
+            ACTIVE_CUT,
+            SegmentSplitBoundary.created_at > joined_at,
+        )
+    ).first() is not None:
         raise UndoDriftError("This line was split again since, so the join can't be undone.")
     review = session.get(SegmentReviewState, segment.id)
     if review is not None and review.corrected_text is not None:
@@ -424,11 +683,13 @@ def undo_join(
 
     for cut, key in zip(joined, cut_keys, strict=True):
         try:
+            # Each cut comes back with the provenance it had: a system cut
+            # stays a system cut, whoever undoes the join.
             record_split(
                 session,
                 parent=segment,
                 word_index=cut.word_index,
-                operator=operator,
+                operator=cut.operator,
                 idempotency_key=key,
             )
         except UnsplittableError as exc:

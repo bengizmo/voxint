@@ -126,6 +126,7 @@ from voxint.adjudication.slots import (
 from voxint.adjudication.split_join import (
     RESERVED_KEY_PREFIXES,
     SplitDriftError,
+    join_boundary,
     join_revision,
     join_split,
     join_undoable,
@@ -1515,7 +1516,7 @@ def split_segment(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except UnsplittableError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    undo: dict[str, str] | None = None
+    undo: dict[str, str | int] | None = None
     if inserted:
         if row is not None and row.verified_at is not None:
             set_verified(session, segment=segment, verified=False)
@@ -1525,6 +1526,8 @@ def split_segment(
         undo = {
             "kind": "split",
             "segmentId": str(segment_id),
+            # The undo joins only the cut this split made.
+            "wordIndex": word_index,
             "revision": revision,
             "expiresAt": (
                 datetime.now(UTC) + timedelta(seconds=settings.UNDO_GRACE_SECONDS)
@@ -1536,8 +1539,9 @@ def split_segment(
 
 
 def _refuse_reserved_key(nonce: str) -> None:
-    """A split or join nonce may not sit in the key spaces a join and its undo
-    write (``unjoin:``, ``split-join:``), where it could pass for those writes."""
+    """A split or join nonce may not sit in a key space only the server writes
+    (voice cuts, a join's resets, its undo's cuts, a ruling's undo), where it
+    could pass for those writes."""
     if nonce.startswith(RESERVED_KEY_PREFIXES):
         raise HTTPException(status_code=422, detail="this request key is reserved")
 
@@ -1554,9 +1558,16 @@ def join_split_line(
     segment_id: Annotated[uuid.UUID, Form()],
     revision: Annotated[str, Form(min_length=8, max_length=64)],
     nonce: Annotated[str, Form(min_length=8, max_length=64)],
+    word_index: Annotated[int | None, Form()] = None,
 ) -> Response:
     """Join a split line back into one line (issue #833): the split's undo, and
     the line's own "Join back into one line" control.
+
+    With ``word_index``, join only the cut before that word (the split's undo,
+    and "Join with the line above"): the pieces on either side become one and
+    every other piece keeps its cut and speaker. Without it, join every piece
+    ("Join all parts"). ``joined`` in the response says whether the requested
+    cut (or every cut) is gone.
 
     Claim- and CSRF-gated like every undo. ``revision`` is the line's split
     revision the console showed; a newer cut or speaker ruling on the line since
@@ -1580,23 +1591,36 @@ def join_split_line(
     if segment is None or segment.pipeline_run_id != run_id:
         raise HTTPException(status_code=404, detail="no such segment in this run")
     try:
-        result = join_split(
-            session,
-            segment=segment,
-            expected_revision=revision,
-            join_key=nonce,
-            operator=operator,
-            user_id=identity.user_id,
-        )
+        if word_index is None:
+            result = join_split(
+                session,
+                segment=segment,
+                expected_revision=revision,
+                join_key=nonce,
+                operator=operator,
+                user_id=identity.user_id,
+            )
+        else:
+            result = join_boundary(
+                session,
+                segment=segment,
+                word_index=word_index,
+                expected_revision=revision,
+                join_key=nonce,
+                operator=operator,
+                user_id=identity.user_id,
+            )
     except (SplitDriftError, ConflictingReplayError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     # The line's true state: a replayed join after a re-split leaves it split,
     # and the console announces a join only when this is true.
-    joined = not active_cut_indices(session, segment_id)
+    remaining = active_cut_indices(session, segment_id)
+    joined = not remaining if word_index is None else word_index not in remaining
     undo: dict[str, Any] | None = None
     # No undo for a line its undo could never split again (corrected, or
     # re-enhanced so its words no longer derive): it could only be refused.
     if not result.replay and joined and join_undoable(session, segment):
+        assert result.joined_at is not None  # a join that wrote stamps its cuts
         settings: Settings = request.app.state.settings
         undo = {
             "kind": "join",
@@ -1606,8 +1630,14 @@ def join_split_line(
                 session, segment, nonce, was_verified=result.was_verified
             ),
             "restoreVerified": result.was_verified,
+            # Whose words the join moved to another speaker, for the note.
+            "speakerChange": (
+                result.speaker_change.to_json() if result.speaker_change is not None else None
+            ),
+            # The window runs from the join's database stamp, the clock the
+            # undo checks it against.
             "expiresAt": (
-                datetime.now(UTC) + timedelta(seconds=settings.UNDO_GRACE_SECONDS)
+                result.joined_at + timedelta(seconds=settings.UNDO_GRACE_SECONDS)
             ).isoformat(),
         }
     response = _labels_response(request, session, run, undo=undo, extra={"joined": joined})

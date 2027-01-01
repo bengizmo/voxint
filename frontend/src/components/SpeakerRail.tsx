@@ -103,11 +103,12 @@ export type UndoPayload =
   | { kind: "decide"; decisionId: string; expiresAt: string; summary?: string; label?: string }
   // summary is filled in client-side for a split piece (#893).
   | { kind: "relabel"; decisionId: string; expiresAt: string; summary?: string }
-  // A fresh split (issue #833): undo joins the line back while its revision
-  // still matches.
-  | { kind: "split"; segmentId: string; revision: string; expiresAt: string }
+  // A fresh split (issue #833): undo joins the cut it made (before word
+  // wordIndex) while the line's revision still matches.
+  | { kind: "split"; segmentId: string; wordIndex: number; revision: string; expiresAt: string }
   // A join (issue #880): undo splits the line again with each piece's own
-  // speaker. summary is filled in client-side: which speaker the line keeps.
+  // speaker. speakerChange is the server's account of whose words the join
+  // moved (null when none); summary is filled in client-side from it.
   | {
       kind: "join";
       segmentId: string;
@@ -115,8 +116,18 @@ export type UndoPayload =
       revision: string;
       restoreVerified: boolean;
       expiresAt: string;
+      speakerChange: JoinSpeakerChange | null;
       summary?: string;
     };
+
+/** Whose words a join moved to another speaker (server-computed from
+ * attribution before and after the join): the speaker they read as now, the
+ * speakers they had, each once, and how many pieces moved. */
+export interface JoinSpeakerChange {
+  kept: string | null;
+  moved: string[];
+  pieces: number;
+}
 
 interface SpeakerRailProps {
   runId: string;
