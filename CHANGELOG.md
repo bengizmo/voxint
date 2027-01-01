@@ -29,6 +29,14 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Fixed
 
+- **Joining a split line clears its verified mark when words change speaker.**
+  Since each piece of a split line goes to the voice that speaks most of it,
+  joining two pieces in different voices hands one voice's words to the
+  other. The joined line used to stay verified anyway. It now comes back for
+  a fresh listen, as it already did when a piece had a speaker you chose.
+  The note after the join now also names a piece whose voice changed, not
+  only one you gave a speaker.
+
 - **A split piece goes to the person who speaks it** (#935). When you split
   a line where two people talk, a piece with no speaker of its own now goes
   to the voice that speaks most of its words, everywhere: its name and colour

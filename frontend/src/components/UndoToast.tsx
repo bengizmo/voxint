@@ -7,7 +7,7 @@ import { groupOf, type LabelStateShape } from "../lib/speaker-bands";
 import { humanizeLabel } from "../lib/speaker-groups";
 import type { WordMarksPayload } from "../lib/word-marks";
 import { DroppedResponse, FORM_HEADERS, isBusy, sendWrite, useRematch, withSeen } from "../lib/rematch";
-import type { LabelsResult } from "./SpeakerRail";
+import type { JoinSpeakerChange, LabelsResult } from "./SpeakerRail";
 
 type UndoPayload = NonNullable<LabelsResult["undo"]>;
 
@@ -155,9 +155,12 @@ export function wordMarkUndoText(action: "keep" | "omit" | "clear", word: string
   return `Cleared the mark on '${word}'${end}`;
 }
 
-// A join's idempotency key, derived from the line revision it joins.
-export function joinNonce(revision: string): string {
-  return `join:${revision}`;
+// A join's idempotency key, derived from the line revision it joins and its
+// scope: the one cut it joins (before word `scope`), or "all" for every part.
+// Two tabs joining one cut and the whole line never share a key, while the
+// split's toast and a two-part line's Join control (both its only cut) do.
+export function joinNonce(revision: string, scope: number | "all"): string {
+  return `join:${revision}:${scope}`;
 }
 
 // "Bob's", "Bob's and Carol's", "Bob's, Carol's and Dan's".
@@ -167,23 +170,19 @@ function possessives(names: readonly string[]): string {
   return `${owned.slice(0, -1).join(", ")} and ${owned[owned.length - 1]}`;
 }
 
-/** What a join's toast says (#880). Joining keeps the line's speaker, so a
- * piece that had a speaker of its own now reads as the line's: say whose. */
+/** What a join's toast says (#880). The server reports whose words the join
+ * moved to another speaker (from attribution before and after, so a rename
+ * in another tab never reads as the join's doing): say whose. `scope`
+ * "parts" is a one-boundary join that left the line's other parts in place. */
 export function joinUndoText(
-  pieces: readonly { speaker: string; wordRangeSpeakerId: string | null }[],
-  keptSpeaker: string | null | undefined,
+  change: JoinSpeakerChange | null | undefined,
+  scope: "line" | "parts" = "line",
 ): string {
-  if (!keptSpeaker) return UNDO_COPY.join;
-  const names: string[] = [];
-  let count = 0;
-  for (const piece of pieces) {
-    if (piece.wordRangeSpeakerId == null || piece.speaker === keptSpeaker) continue;
-    count += 1;
-    if (!names.includes(piece.speaker)) names.push(piece.speaker);
-  }
-  if (count === 0) return UNDO_COPY.join;
-  const reads = count === 1 ? "piece now reads" : "pieces now read";
-  return `Joined the line. It keeps ${keptSpeaker}; ${possessives(names)} ${reads} as ${keptSpeaker}.`;
+  const joined = scope === "parts" ? "Joined the two parts." : UNDO_COPY.join;
+  if (!change || !change.kept || change.moved.length === 0 || change.pieces === 0) return joined;
+  const noun = scope === "parts" ? "part" : "piece";
+  const reads = change.pieces === 1 ? `${noun} now reads` : `${noun}s now read`;
+  return `${joined} It keeps ${change.kept}; ${possessives(change.moved)} ${reads} as ${change.kept}.`;
 }
 
 // The undo route and its form fields for each kind. The nonce is derived from
@@ -196,11 +195,16 @@ function undoRequest(undo: UndoPayload): [string, Record<string, string>] {
     return ["name", { event_id: undo.eventId, nonce: `undo:${undo.eventId}` }];
   }
   if (undo.kind === "split") {
-    // The same nonce as the line's own "Join back" control: one join per
-    // revision, whichever control sends it.
+    // The same nonce as the line's own Join controls: one join per revision,
+    // whichever control sends it. It joins only the cut the split made.
     return [
       "split",
-      { segment_id: undo.segmentId, revision: undo.revision, nonce: joinNonce(undo.revision) },
+      {
+        segment_id: undo.segmentId,
+        word_index: String(undo.wordIndex),
+        revision: undo.revision,
+        nonce: joinNonce(undo.revision, undo.wordIndex),
+      },
     ];
   }
   if (undo.kind === "join") {

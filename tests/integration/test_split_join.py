@@ -1175,7 +1175,7 @@ def test_join_of_a_verified_line_without_piece_speakers_keeps_it_on_undo(
     assert body["progress"] == {"verified": 1, "total": 1}
 
 
-@pytest.mark.parametrize("prefix", ["unjoin:", "split-join:"])
+@pytest.mark.parametrize("prefix", ["unjoin:", "split-join:", "voice-cut:", "undo:"])
 def test_split_and_join_refuse_nonces_in_the_undo_key_spaces(
     client: TestClient, session_factory: sessionmaker[Session], prefix: str
 ) -> None:
