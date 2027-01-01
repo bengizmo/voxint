@@ -29,6 +29,12 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Fixed
 
+- **A restore stopped by an outside change no longer blames your backup at
+  once.** If tables in other schemas, roles or settings change while a restore
+  runs, the message now says another program may be the cause and asks you to
+  run the restore again. If it happens again, the backup file is the likely
+  cause.
+
 - **A failed translation or run-asset job now shows as failed in the
   editor.** The editor misread the job's status, so a failed translation went
   back to the Translate button as if it had worked, and a failed summary,
