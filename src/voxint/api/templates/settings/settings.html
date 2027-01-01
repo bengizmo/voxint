@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "settings/_switch.html" import tri_switch %}
-{% block title %}Voxint — settings{% endblock %}
+{% block title %}Voxint | settings{% endblock %}
 {% block body %}
 {# Legacy flat settings page (console_settings_enabled off). Sections that
    have tri-state switches are grouped into three forms matching the tab-level
@@ -11,8 +11,8 @@
 
 <section id="setup" aria-labelledby="setup-heading">
 <h2 id="setup-heading">First-run setup</h2>
-<p class="muted">Onboarding is complete. You can walk through the setup wizard again
-   at any time. It never resets your existing preferences unless you change them.</p>
+<p class="muted">Setup is finished. You can run the setup wizard again at any time.
+   It keeps your current settings unless you change them.</p>
 <p><a href="/setup">Re-run the setup wizard →</a></p>
 </section>
 
@@ -49,7 +49,7 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_settings }}">
   <button type="submit" hidden aria-hidden="true" tabindex="-1"></button>
   <section id="watch-folder" class="watch-folder" aria-labelledby="wf-heading-legacy">
-    <h2 id="wf-heading-legacy">Automatic ingest</h2>
+    <h2 id="wf-heading-legacy">Automatic pick-up</h2>
     <p class="muted">When this is on, Voxint checks the folders above on a schedule and
        starts a run for each <strong>new</strong> recording it finds.</p>
     {% if watch_folder_error %}

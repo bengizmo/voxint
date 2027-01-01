@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "fragments/_chips.html" import chip, needs_review_chip %}
-{% block title %}Voxint — re-run results{% endblock %}
+{% block title %}Voxint | re-run results{% endblock %}
 {% block body %}
 <style>
   .rerun-list { list-style: none; padding: 0; display: grid; gap: .6rem; margin: 1rem 0; }
@@ -15,8 +15,8 @@
 
 {% if any_deferred %}
 <p class="muted">
-  {% if broker_down %}Some runs are queued but not yet handed to the worker (it was unavailable).
-  {% else %}Some runs are queued and will be started by the next recovery sweep (within an hour).
+  {% if broker_down %}Some runs are queued but not started yet, because Voxint's job queue wasn't running. They start on their own once the job queue is back, within about an hour.
+  {% else %}Some runs are queued and will start within about an hour, the next time Voxint checks for waiting runs.
   {% endif %}
 </p>
 {% endif %}
@@ -33,7 +33,7 @@
       {% endif %}
     </p>
     {% if r.status == "queued" %}
-    <p class="muted"><a href="/runs/{{ r.run_id }}">View run</a>{% if not r.published %} · {% if broker_down %}will start when the worker is available{% else %}queued for recovery sweep{% endif %}{% endif %}</p>
+    <p class="muted"><a href="/runs/{{ r.run_id }}">View run</a>{% if not r.published %} · {% if broker_down %}starts on its own once the job queue is back, within about an hour{% else %}will start within about an hour{% endif %}{% endif %}</p>
     {% else %}
     <p class="muted">Skipped: {{ r.reason }}.</p>
     {% endif %}

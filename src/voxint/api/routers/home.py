@@ -143,6 +143,11 @@ def home(
         "failed_runs": status_counts.get(RunStatus.FAILED.value, 0),
         # #893: the same model-service banner the Runs page shows.
         "service_outage": current_service_outage(session, settings),
+        # The folder manager lives on the Media tab when the tabbed settings are
+        # on, and on the single legacy page otherwise.
+        "folders_href": (
+            "/settings/media#folders" if settings.console_settings_enabled else "/settings#folders"
+        ),
         "tour_card": _tour_card(request, session, identity.role),
         "tour_finished": _tour_finished(request, session),
         "tour_done_copy": STEP_COPY[TutorialStep.DONE],

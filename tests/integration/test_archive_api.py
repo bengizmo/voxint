@@ -207,6 +207,20 @@ def test_media_delete_redirects_with_banner_and_removes_rows(
         )
 
 
+def test_media_delete_banner_names_the_folder_for_leftover_files(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id = _make_completed(session_factory)
+    resp = client.get(f"/runs/{run_id}?media=deleted&files=1&missing=0&failed=2")
+    assert resp.status_code == 200
+    text = " ".join(resp.text.split())
+    assert (
+        "Deleted 1 working audio file, 2 could not be removed and are still on disk."
+        f" To free that space, delete them by hand from the <code>artifacts/{run_id}</code>"
+        " folder inside your media folder. Your original recording was kept." in text
+    )
+
+
 def test_media_delete_live_run_conflicts(
     client: TestClient, session_factory: sessionmaker[Session]
 ) -> None:

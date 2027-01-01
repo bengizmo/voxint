@@ -17,12 +17,13 @@ from __future__ import annotations
 import base64
 import math
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Final, TypeGuard
+from typing import Any, Final, TypeAlias, TypeGuard
 from urllib.parse import urlencode
 
-from sqlalchemy import and_, func, or_
+from sqlalchemy import ColumnElement, and_, func, or_
 from sqlalchemy import select as sa_select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select, Subquery
@@ -362,11 +363,13 @@ def _media_base_stmt(
     search: str | None = None,
     status: str | None = None,
     gates: MatchingGates,
-    split: SplitReview,
-) -> tuple[Select[*tuple[Any, ...]], Subquery, tuple[Any, ...]]:
+) -> tuple[Select[*tuple[Any, ...]], Subquery, tuple[Any, ...], _ReviewCheck | None]:
     """Build the filtered library query without ordering or pagination.
-    ``split`` is :func:`split_run_review_counts`, read for runs with a split
-    line."""
+
+    Its review count, and the status filter that reads it, wait for the split
+    runs the query can reach (:func:`_with_review`): the count comes back as
+    the last item, None when the filter reads none. ``review_run_id`` is the
+    run the count is for."""
     order_by = _SORTS.get(sort, _SORTS[DEFAULT_SORT])
 
     # Latest run per media item within the chosen view (non-archived by default,
@@ -410,12 +413,7 @@ def _media_base_stmt(
         latest.c.run_id,
         latest.c.status,
         latest.c.run_created_at,
-        # Correlated via PipelineRun (joined below), NOT latest.c.run_id or an
-        # alias: _label_unresolved's .correlate(PipelineRun, DiarizationTurn)
-        # would re-add the subquery or alias into each nested EXISTS.
-        func.coalesce(review_needed_label_count(PipelineRun.id, gates, split), 0).label(
-            "unresolved_count"
-        ),
+        PipelineRun.id.label("review_run_id"),
     )
     # Outer: most media has no metadata snapshot (uploads, pre-#36 runs), sits under
     # no settings folder, or belongs to a folder with no project.
@@ -467,24 +465,52 @@ def _media_base_stmt(
             )
         )
 
+    review_check: _ReviewCheck | None = None
     if status and status in _STATUS_FILTER_KEYS:
-        unresolved = func.coalesce(review_needed_label_count(PipelineRun.id, gates, split), 0)
         if status == "needs_review":
             # awaiting_adjudication OR a current run that counts toward review
             # with labels left to rule on: the same rule as Home and Runs.
-            stmt = stmt.where(
-                or_(
+            def review_check(split: SplitReview) -> ColumnElement[bool]:
+                return or_(
                     latest.c.status == "awaiting_adjudication",
-                    and_(unresolved > 0, counts_toward_review(PipelineRun)),
+                    and_(_unresolved(gates, split) > 0, counts_toward_review(PipelineRun)),
                 )
-            )
+
         elif status == "failed":
             stmt = stmt.where(latest.c.status == "failed")
         elif status == "reviewed":
             # completed AND no unresolved labels left.
-            stmt = stmt.where(latest.c.status == "completed", unresolved == 0)
+            def review_check(split: SplitReview) -> ColumnElement[bool]:
+                return and_(latest.c.status == "completed", _unresolved(gates, split) == 0)
 
-    return stmt, latest, order_by
+    return stmt, latest, order_by, review_check
+
+
+_ReviewCheck: TypeAlias = Callable[[SplitReview], ColumnElement[bool]]
+
+
+def _unresolved(gates: MatchingGates, split: SplitReview) -> ColumnElement[int]:
+    # Correlated via PipelineRun (joined in _media_base_stmt), NOT
+    # latest.c.run_id or an alias: _label_unresolved's .correlate(PipelineRun,
+    # DiarizationTurn) would re-add the subquery or alias into each nested
+    # EXISTS.
+    return func.coalesce(review_needed_label_count(PipelineRun.id, gates, split), 0)
+
+
+def _with_review(
+    session: Session,
+    stmt: Select[*tuple[Any, ...]],
+    gates: MatchingGates,
+    review_check: _ReviewCheck | None,
+) -> Select[*tuple[Any, ...]]:
+    """``stmt`` with its review count and status filter. Runs with a split
+    line have their counts decided in Python (#935): only those ``stmt`` can
+    show, or, under a review status filter, every one the other filters leave
+    for it to decide."""
+    shown = (stmt.order_by(None).limit(None) if review_check else stmt).subquery()
+    split = split_run_review_counts(session, gates, sa_select(shown.c.review_run_id))
+    stmt = stmt.add_columns(_unresolved(gates, split).label("unresolved_count"))
+    return stmt if review_check is None else stmt.where(review_check(split))
 
 
 def media_library(
@@ -508,14 +534,13 @@ def media_library(
     if limit < 1:
         raise ValueError("media page limit must be positive")
     sort = sort if sort in _SORT_KEYS else DEFAULT_SORT
-    stmt, _latest, order_by = _media_base_stmt(
+    stmt, _latest, order_by, review_check = _media_base_stmt(
         sort=sort,
         archived=archived,
         trashed=trashed,
         search=search,
         status=status,
         gates=gates,
-        split=split_run_review_counts(session, gates),
     )
     if cursor is not None and cursor.sort_key == sort:
         older = or_(
@@ -546,7 +571,7 @@ def media_library(
                         col.is_(None),
                     )
                 )
-    stmt = stmt.order_by(*order_by).limit(limit + 1)
+    stmt = _with_review(session, stmt.order_by(*order_by).limit(limit + 1), gates, review_check)
 
     rows: list[MediaLibraryRow] = []
     name_keys: list[str] = []
@@ -659,15 +684,18 @@ def media_library_count(
     gates: MatchingGates,
 ) -> int:
     """Count the filtered library independently of page size and cursor."""
-    stmt, _latest, _order_by = _media_base_stmt(
+    stmt, _latest, _order_by, review_check = _media_base_stmt(
         sort=sort,
         archived=archived,
         trashed=trashed,
         search=search,
         status=status,
         gates=gates,
-        split=split_run_review_counts(session, gates),
     )
+    if review_check is not None:
+        # Only a review status filter reads the counts; a count without one
+        # needs none of them.
+        stmt = _with_review(session, stmt, gates, review_check)
     count_stmt = sa_select(func.count()).select_from(stmt.subquery())
     return session.execute(count_stmt).scalar_one()
 

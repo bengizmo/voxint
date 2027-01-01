@@ -2,7 +2,7 @@
 {% from "fragments/_chips.html" import chip %}
 {% from "legacy_runs/_run_row.html" import run_row %}
 {% from "legacy_runs/_live_poller.html" import poller %}
-{% block title %}Voxint — runs{% endblock %}
+{% block title %}Voxint | runs{% endblock %}
 
 {% block cb_breadcrumb %}runs /{% if show_archived %} <span class="oc-muted">archived</span>{% endif %}{% endblock %}
 {% block cb_summary %}
@@ -26,9 +26,9 @@
 {% if ai_cleanup_off and not show_archived %}
 <p class="oc-muted runs-ai-note" data-ai-cleanup-off style="font-size:var(--t-sm);margin:0 0 var(--space-3)">
   {% if shell.can_open_settings -%}
-  Optional AI clean-up is off. Turn it on in <a href="{{ settings_ai_url }}">Settings &gt; AI</a>.
+  Optional AI clean-up is off. Turn it on in <a href="{{ settings_ai_url }}">Settings → AI</a>.
   {%- else -%}
-  Optional AI clean-up is off. An admin can turn it on in Settings &gt; AI.
+  Optional AI clean-up is off. An admin can turn it on in Settings → AI.
   {%- endif %}
 </p>
 {% endif %}
@@ -44,7 +44,7 @@
   <div class="degraded-banner" data-gpu-sharing="{{ gpu_sharing.phase.value if gpu_sharing.phase else 'none' }}" role="{{ 'alert' if gpu_sharing.is_error else 'status' }}" style="margin-bottom:var(--space-3)">
     <div class="db-text">
       <strong>{{ gpu_sharing.headline }}</strong> {{ gpu_sharing.detail }}
-      {%- if gpu_sharing.release_hint %} Run <code>voxint gpu-phase release</code>{% if shell.can_open_settings %} or see the Status page{% else %}, or ask an admin to check the Status page in Settings{% endif %}.{% endif %}
+      {%- if gpu_sharing.release_hint %} Run <code>voxint gpu-phase release</code>{% if shell.can_open_settings %} or see the Status page{% else %}, or ask an admin to check Settings → Status{% endif %}.{% endif %}
     </div>
     {% if gpu_sharing.is_error and shell.can_open_settings %}
     <a class="cb-btn cb-btn-secondary" href="{{ settings_status_url }}">View system status</a>
@@ -55,7 +55,7 @@
   {% if queue_paused %}
   <div class="degraded-banner" role="alert" style="margin-bottom:var(--space-3)">
     <div class="db-text">
-      <strong>Queue paused.</strong> No new runs will start processing. Runs already in progress will finish.
+      <strong>Queue paused.</strong> No new runs will start. Runs already in progress will finish.
     </div>
     <form method="post" action="/queue/resume" style="display:inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_queue_resume }}">
@@ -214,8 +214,9 @@
 {% if aux_jobs %}
 <details class="runs-aux-jobs">
   <summary class="oc-section-title" style="cursor:pointer">OTHER TASKS <span class="oc-muted" style="font-weight:400;font-size:var(--t-sm)">({{ aux_jobs|length }})</span></summary>
-  <p class="oc-muted">Recent asset, translation, voice sample, and research
-  jobs. These run alongside the pipeline and never block it.</p>
+  <p class="oc-muted">Recent background jobs: summaries and topics, translations,
+  LLM clean-up copies, search indexing and web research. They run alongside transcription
+  and never hold it up.</p>
   <div class="grid-table" style="grid-template-columns: auto auto auto auto auto;">
     <div class="gt-header">
       <span>KIND</span>

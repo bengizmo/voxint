@@ -211,7 +211,7 @@ First-run walkthrough: [docs/onboarding.md](docs/onboarding.md).
 Once it is running, these short guides cover the day-to-day tasks:
 
 - **[Add media and manage runs](docs/how-to/add-media-and-manage-runs.md)**:
-  upload a file, paste a URL, or watch a folder; follow a run and requeue,
+  upload a file, paste a URL, or watch a folder; follow a run and retry,
   cancel, restart, or archive it.
 - **[Review and adjudicate](docs/how-to/reviewing-and-adjudicating.md)**:
   confirm speakers, correct the transcript, keyboard shortcuts, the waveform,

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "fragments/export_menu.html" import export_menu %}
 {% from "fragments/outline_fallback.html" import outline_fallback %}
-{% block title %}Voxint — {{ recording_title if recording_title else "transcript " ~ run.id.hex[:8] }}{% endblock %}
+{% block title %}Voxint | {{ recording_title if recording_title else "transcript " ~ run.id.hex[:8] }}{% endblock %}
 {# #880: a transcript is read from its recording, so the header keeps the Media
    context and names the recording rather than the run id. #}
 {% block cb_breadcrumb %}media / <strong class="cb-name">{{ recording_title if recording_title else "transcript" }}</strong>{% endblock %}
@@ -101,7 +101,7 @@ your filler list
 {% if read and all_filtered %}
 <p>The filters left out every word{% if custom_fillers %}, using {{ filler_list_link() }}{% endif %}. The saved transcript is unchanged.{% if filler_language_note %} {{ filler_language_note }}.{% endif %}</p>
 {% elif (read and not read_rows) or (not read and not lines) %}
-<p>No transcript segments for this run.</p>
+<p>This run has no transcript lines.</p>
 {% elif read %}
 {# Shared reading paragraphs: Python decides grouping, clocks and markers;
    Jinja autoescape keeps hostile transcript text literal. #}
@@ -137,7 +137,7 @@ your filler list
   </p>
   {% endfor %}
   {% if lines|length > 200 %}
-  <p class="muted text-center py-4">{{ lines|length - 200 }} more segments. Enable JavaScript for the full transcript.</p>
+  <p class="muted text-center py-4">{{ lines|length - 200 }} more lines. Turn on JavaScript to see the full transcript.</p>
   {% endif %}
 </div>
 {% endif %}

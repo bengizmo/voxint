@@ -2,23 +2,23 @@
 {% if queued is defined %}
   {# Confirm result. #}
   <div class="notice" role="status">
-    Queued {{ queued }} run{{ "" if queued == 1 else "s" }} for transcription.
+    Queued {{ queued }} recording{{ "" if queued == 1 else "s" }} for transcription.
     {% if queued and published < queued %}
-      <span class="muted">({{ published }} enqueued now; the rest are saved and
-      {% if broker_down %}will start automatically once the task broker is reachable.{% else %}will be started by the next recovery sweep, within an hour.{% endif %})</span>
+      <span class="muted">({{ published }} handed to the job queue now. The rest are
+      saved and {% if broker_down %}will start on their own once the job queue is back, within about an hour.{% else %}will start within about an hour.{% endif %})</span>
     {% endif %}
   </div>
 {% elif result.root_missing %}
-  <p class="notice">The media root doesn't exist yet — create it (and add some media)
-     before scanning.</p>
+  <p class="notice">Your media root doesn't exist yet. Create it and put some
+     recordings in it, then scan.</p>
 {% elif not result.candidates %}
-  <p class="muted">No new media found in your registered folders.</p>
+  <p class="muted">No new audio or video files in your registered folders.</p>
   {% if result.inspected == 0 %}
-  <p class="muted">Register a folder above first, then scan.</p>
+  <p class="muted">Add a folder above first, then scan.</p>
   {% endif %}
 {% else %}
   <p><strong>{{ result.candidates|length }}</strong> new file{{ "" if result.candidates|length == 1 else "s" }}
-     found{% if result.hit_file_cap or result.hit_entry_cap %} (showing the first batch — more may exist){% endif %}:</p>
+     found{% if result.hit_file_cap or result.hit_entry_cap %} (showing the first batch; there may be more){% endif %}:</p>
   <ul class="muted">
     {% for path in result.candidates[:50] %}
     <li><code>{{ path }}</code></li>

@@ -2204,7 +2204,8 @@ def unlink_media_paths(paths: tuple[Path, ...]) -> MediaUnlinkResult:
     Idempotent and non-fatal: an already-missing file is counted, not raised (a
     retry after a partial crash is clean); any other filesystem error is logged
     and counted as ``files_failed`` so the operator's action still succeeds — the
-    DB row is already gone, and the orphaned file can be swept later. Never
+    DB row is already gone, so nothing retries it: the orphaned file stays under
+    ``artifacts/<run id>/`` until the operator removes it by hand. Never
     unlinks a directory (only file paths are stored); a directory or other
     ``OSError`` lands in ``files_failed``.
     """

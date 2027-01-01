@@ -412,10 +412,10 @@ class NormalizedError:
 
 _ERROR_PATTERNS: list[tuple[re.Pattern[str], str, str | None]] = [
     (re.compile(r"^interrupted: lease expired", re.IGNORECASE),
-     "worker timed out",
+     "a processing step took too long",
      "Try again. If it keeps timing out, check that the model service is running."),
     (re.compile(r"^interrupted: worker died", re.IGNORECASE),
-     "worker restarted mid-stage", "The run can be retried safely."),
+     "processing was interrupted by a restart", "The run can be retried safely."),
     (re.compile(r"downloaded file is empty", re.IGNORECASE),
      "downloaded file was empty", "Check that the source file exists and is not zero-length."),
     (re.compile(r"AcquisitionError|URL acquisition", re.IGNORECASE),
@@ -427,7 +427,7 @@ _ERROR_PATTERNS: list[tuple[re.Pattern[str], str, str | None]] = [
         r"\bECONNREFUSED\b|all connection attempts failed",
         re.IGNORECASE,
     ), "service unreachable",
-     "A model service is down. Check that all containers are running."),
+     "A model service is down. Check that all of Voxint's services are running."),
     (re.compile(
         r"(?:empty|zero[- ]duration).*audio|audio.*(?:empty|zero[- ]duration)",
         re.IGNORECASE,

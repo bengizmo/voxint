@@ -218,6 +218,9 @@ def test_home_quick_actions(client: TestClient) -> None:
     assert '<a class="cb-btn cb-btn-primary" href="/media?add=upload">+ Add media</a>' in body
     assert '<a class="start-btn" href="/media?add=upload">Upload a recording</a>' in body
     assert "/runs#add-media" not in body
+    # The folder manager is on the Media settings tab (tabbed settings are on by
+    # default), not the General tab a bare /settings#folders would land on.
+    assert '<a class="start-btn" href="/settings/media#folders">Add a folder</a>' in body
     assert "Review speakers" in body
     # Projects ships dark: no New-project action while the flag is off.
     assert "New project" not in body
@@ -248,7 +251,7 @@ def test_home_malformed_window_degrades_with_notice(
     assert resp.status_code == 200
     body = resp.text
     # Falls back to the day window and says so; never silently a different one.
-    assert "Unrecognized" in body
+    assert "That time range isn't available, so this shows the last day." in body
     assert _stat_value(body, "RUNS") == 3
     assert 'is-active" href="/?window=day"' in body
 

@@ -272,8 +272,8 @@ def test_humanize_empty_string_is_returned_verbatim() -> None:
     [
         (None, None),
         ("", None),
-        ("interrupted: lease expired", "worker timed out"),
-        ("interrupted: worker died mid-stage", "worker restarted mid-stage"),
+        ("interrupted: lease expired", "a processing step took too long"),
+        ("interrupted: worker died mid-stage", "processing was interrupted by a restart"),
         ("FileNotFoundError: /data/media/clip.wav", "file not found"),
         ("No such file or directory: '/tmp/audio.mp3'", "file not found"),
         ('{"code": "file_not_found"}', "file not found"),
@@ -409,10 +409,10 @@ def test_humanize_error_pattern_precedence_and_boundaries(error: str, expected: 
     [
         (None, None, None),
         ("", None, None),
-        ("interrupted: lease expired", "worker timed out",
+        ("interrupted: lease expired", "a processing step took too long",
          "Try again. If it keeps timing out, check that the model service is running."),
         ("ConnectionError: refused", "service unreachable",
-         "A model service is down. Check that all containers are running."),
+         "A model service is down. Check that all of Voxint's services are running."),
         ("cancelled before commit", "cancelled", None),
         ("paused before commit", "paused", None),
         ("CUDA out of memory", "GPU ran out of memory",
