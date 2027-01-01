@@ -129,7 +129,7 @@ def test_a_rematch_that_changes_a_label_bumps_the_counter_and_a_noop_does_not(
         _speaker(s, "Alice", _unit(0))
         _speaker(s, "Carol", _unit(5))
         s.commit()
-    [result] = propagate_tick(session_factory, GATES)
+    [result] = propagate_tick(session_factory, GATES, multi_user=False)
     assert (result.outcome, result.labels) == ("rematched", 1)
     assert _seq(session_factory, earlier) == 1
 
@@ -141,7 +141,7 @@ def test_a_rematch_that_changes_a_label_bumps_the_counter_and_a_noop_does_not(
         before = s.get(PipelineRun, earlier)
         assert before is not None
         updated_at = before.updated_at
-    [again] = propagate_tick(session_factory, GATES)
+    [again] = propagate_tick(session_factory, GATES, multi_user=False)
     assert (again.outcome, again.labels) == ("rematched", 0)
     assert _seq(session_factory, earlier) == 1
     with session_factory() as s:
@@ -162,7 +162,9 @@ def test_the_tutorial_run_is_stamped_and_not_bumped(
         _speaker(s, "Carol", _unit(5))
         s.commit()
         fingerprint = roster_fingerprint(s, GATES)
-        result = propagate_run(s, tutorial, GATES, fingerprint, tutorial_run_id=tutorial)
+        result = propagate_run(
+            s, tutorial, GATES, fingerprint, multi_user=False, tutorial_run_id=tutorial
+        )
         s.commit()
     assert result.outcome == "skipped"
     assert _seq(session_factory, tutorial) == 0
@@ -447,7 +449,7 @@ def test_a_rematch_behind_a_console_write_is_retried(
         select(PipelineRun.id).where(PipelineRun.id == earlier).with_for_update()
     ).one()
     try:
-        [result] = propagate_tick(session_factory, GATES)
+        [result] = propagate_tick(session_factory, GATES, multi_user=False)
     finally:
         console.rollback()
         console.close()
@@ -692,3 +694,35 @@ def test_the_editor_page_rebuilds_a_snapshot_a_rematch_split(
     assert page.status_code == 200
     assert len(calls) == 2
     assert '"rematchSeq": 1' in page.text or "&#34;rematchSeq&#34;: 1" in page.text
+
+
+def test_a_merge_refusal_built_on_moved_labels_answers_with_fresh_ones(
+    client: TestClient,
+    session_factory: sessionmaker[Session],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import voxint.api.routers.adjudication_api as api
+
+    with session_factory() as s:
+        run_id = seed_run(s, tmp_path)
+        speaker_id = s.scalars(select(Speaker.id)).one()
+    token = claim_token(client, run_id)
+
+    def refuse_while_a_rematch_commits(*_args: object, **_kwargs: object) -> object:
+        _bump(session_factory, run_id)
+        raise api.MergeError("those voices can't be merged")
+
+    monkeypatch.setattr(api, "preview_merge", refuse_while_a_rematch_commits)
+    resp = client.post(
+        f"/review/{run_id}/merge/preview",
+        data={
+            "token": token,
+            "labels": ["S0", "S1"],
+            "target": str(speaker_id),
+            "rematch_seen": "0",
+        },
+    )
+    assert resp.status_code == 409
+    assert resp.headers["X-Voxint-Conflict"] == "rematched"
+    assert resp.json()["rematchSeq"] == 1

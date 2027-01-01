@@ -341,6 +341,7 @@ describe("re-match sequence (#935)", () => {
     return {
       seen: () => seen, latest: () => seen, subscribe: () => () => {}, generation: () => 0,
       token: () => "review-token", adopt: vi.fn(), fetchLabels: vi.fn(async () => null), note: vi.fn(),
+      resync: vi.fn(),
     } as Fake;
   }
   function renderIn(channel: RematchChannel, over: Partial<MergeSuggestion> = {}) {
@@ -390,6 +391,25 @@ describe("re-match sequence (#935)", () => {
     await waitFor(() => expect(channel.adopt).toHaveBeenCalledWith(fresh, { refused: true, whole: true }));
     expect(apiFetch).toHaveBeenCalledOnce();
     expect(props.onMerged).not.toHaveBeenCalled();
+  });
+
+  it("keeps the undo of a merge that landed after newer labels were adopted", async () => {
+    let generation = 0;
+    const channel = { ...channelAt(4), generation: () => generation };
+    const landed = {
+      labels: [], segments: [], progress: { verified: 0, total: 0 }, rematchSeq: 4,
+      undo: { kind: "merge", mergeNonce: "m-1", expiresAt: "2027-01-01T10:05:00Z" },
+    };
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse({ ...preview, rematchSeq: 4 }))
+      .mockImplementationOnce(async () => {
+        generation += 1;
+        return jsonResponse(landed);
+      });
+    const props = renderIn(channel);
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    await waitFor(() => expect(props.onMerged).toHaveBeenCalledWith(landed, { superseded: true }));
+    expect(channel.resync).toHaveBeenCalledOnce();
   });
 
   it("merges nothing when its own voice was ruled again since the suggestion", async () => {

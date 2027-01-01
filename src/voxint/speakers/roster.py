@@ -23,13 +23,14 @@ Callers own the transaction, exactly like ``adjudication.enrollment``.
 
 import logging
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
 
 import numpy as np
 from sqlalchemy import ColumnElement, CursorResult, and_, delete, func, or_, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session, object_session
 
 from voxint.adjudication.review_scope import media_shown, run_media_shown
@@ -55,6 +56,12 @@ class RosterError(Exception):
 class RosterConflictError(RosterError):
     """The roster changed under the operator's form — rendered inline like any
     ``RosterError``; the refreshed roster the response carries IS the retry."""
+
+
+class RosterBusyError(RosterError):
+    """A recording the write must change is locked by another writer, and
+    waiting for it while holding the speaker could deadlock (#935). Nothing
+    was changed; trying again works once the other writer commits."""
 
 
 class RosterNotFoundError(RosterError):
@@ -467,13 +474,23 @@ class MergeResult:
 
 
 def merge_speakers(
-    session: Session, source_id: uuid.UUID, target_id: uuid.UUID
+    session: Session,
+    source_id: uuid.UUID,
+    target_id: uuid.UUID,
+    *,
+    runs_locked: frozenset[uuid.UUID] | None = None,
 ) -> MergeResult:
     """Merge the source identity into the target ("these were always the same
     person"): embeddings and machine assignments move; the ledger is untouched;
-    the source stays as a tombstone that readers canonicalize through."""
+    the source stays as a tombstone that readers canonicalize through.
+
+    The runs grounded to the source are locked before the speakers
+    (*runs_locked* when the caller took them before its own speaker locks)
+    and their ``rematch_seq`` moves with the assignments (#935)."""
     if source_id == target_id:
         raise RosterError("a speaker cannot be merged into itself")
+    if runs_locked is None:
+        runs_locked = lock_grounded_runs(session, [source_id])
 
     # Deterministic lock order so two concurrent merges can't deadlock.
     for lock_id in sorted((source_id, target_id)):
@@ -511,11 +528,17 @@ def merge_speakers(
         .where(SpeakerEmbedding.speaker_id == source_id)
         .values(speaker_id=target_id)
     )).rowcount
-    assignments_moved = cast(CursorResult[Any], session.execute(
-        update(SpeakerAssignment)
-        .where(SpeakerAssignment.speaker_id == source_id)
-        .values(speaker_id=target_id)
-    )).rowcount
+    _lock_late_runs(session, [source_id], runs_locked)
+    moved_runs = list(
+        session.scalars(
+            update(SpeakerAssignment)
+            .where(SpeakerAssignment.speaker_id == source_id)
+            .values(speaker_id=target_id)
+            .returning(SpeakerAssignment.pipeline_run_id)
+        )
+    )
+    assignments_moved = len(moved_runs)
+    _bump_runs(session, moved_runs)
     # Profile rows follow the identity (issue #159): repoint each source field
     # to the target unless the target already holds that field — target wins a
     # conflict (the losing source value stays recoverable from the immutable
@@ -563,32 +586,126 @@ def merge_speakers(
     )
 
 
-def _delete_assignments(session: Session, speaker_id: uuid.UUID, reason: str) -> int:
+def lock_grounded_runs(
+    session: Session, speaker_ids: Collection[uuid.UUID], *, nowait: bool = False
+) -> frozenset[uuid.UUID]:
+    """Lock, in id order, the runs holding a cosine assignment to any of
+    *speaker_ids*, and return them. Call it before the first lock on those
+    speakers: the lock order in :mod:`voxint.speakers.propagation` puts run
+    rows before speaker rows, and a write that moves or deletes assignments
+    bumps those runs' ``rematch_seq`` (#935). *nowait* raises
+    ``lock_not_available`` instead of waiting, for a caller that already
+    holds another run and must never wait."""
+    runs = select(SpeakerAssignment.pipeline_run_id).where(
+        SpeakerAssignment.speaker_id.in_(list(speaker_ids))
+    )
+    return frozenset(
+        session.scalars(
+            select(PipelineRun.id)
+            .where(PipelineRun.id.in_(runs))
+            .order_by(PipelineRun.id)
+            .with_for_update(nowait=nowait)
+        )
+    )
+
+
+def _lock_late_runs(
+    session: Session, speaker_ids: Collection[uuid.UUID], locked: frozenset[uuid.UUID]
+) -> None:
+    """Under the speakers' locks: a run that gained an assignment to them
+    after :func:`lock_grounded_runs` is locked without waiting, since
+    waiting for a run while holding a speaker would invert the lock order.
+    Held elsewhere, the write is refused with :class:`RosterBusyError`; the
+    caller rolls back and nothing changes."""
+    late = sorted(
+        set(
+            session.scalars(
+                select(SpeakerAssignment.pipeline_run_id)
+                .where(SpeakerAssignment.speaker_id.in_(list(speaker_ids)))
+                .distinct()
+            )
+        )
+        - locked
+    )
+    if not late:
+        return
+    try:
+        with session.begin_nested():
+            session.execute(
+                select(PipelineRun.id)
+                .where(PipelineRun.id.in_(late))
+                .order_by(PipelineRun.id)
+                .with_for_update(nowait=True)
+            ).all()
+    except OperationalError as exc:
+        if getattr(exc.orig, "sqlstate", None) == "55P03":
+            raise RosterBusyError(
+                "Another change to this person's recordings was saving. Nothing was"
+                " changed. Try again."
+            ) from exc
+        raise
+
+
+def _bump_runs(session: Session, run_ids: Collection[uuid.UUID]) -> None:
+    """Move ``rematch_seq`` on runs whose labels a roster write changed, so
+    an open editor adopts them (#935). ``updated_at`` keeps its value, as the
+    propagation stamp does."""
+    if run_ids:
+        session.execute(
+            update(PipelineRun)
+            .where(PipelineRun.id.in_(set(run_ids)))
+            .values(rematch_seq=PipelineRun.rematch_seq + 1, updated_at=PipelineRun.updated_at)
+            .execution_options(synchronize_session=False)
+        )
+
+
+def _delete_assignments(
+    session: Session, speaker_id: uuid.UUID, reason: str, locked: frozenset[uuid.UUID]
+) -> int:
     """Delete a speaker's cosine assignments and tell speaker propagation,
     which re-derives them: the counting samples may not move (a sample that
-    did not count, or an archive undone by a restore before the next tick)."""
+    did not count, or an archive undone by a restore before the next tick).
+
+    The caller holds the speaker and the runs in *locked*
+    (:func:`lock_grounded_runs`). Each run that lost an assignment has its
+    labels changed under any open editor, so its ``rematch_seq`` moves in
+    this transaction."""
     from voxint.speakers.propagation import note_roster_event
 
-    deleted = cast(
-        CursorResult[Any],
-        session.execute(
-            delete(SpeakerAssignment).where(SpeakerAssignment.speaker_id == speaker_id)
-        ),
-    ).rowcount
+    _lock_late_runs(session, [speaker_id], locked)
+    run_ids = list(
+        session.scalars(
+            delete(SpeakerAssignment)
+            .where(SpeakerAssignment.speaker_id == speaker_id)
+            .returning(SpeakerAssignment.pipeline_run_id)
+        )
+    )
+    _bump_runs(session, run_ids)
     note_roster_event(session, reason)
-    return deleted
+    return len(run_ids)
 
 
-def archive_speaker(session: Session, speaker_id: uuid.UUID) -> int:
+def archive_speaker(
+    session: Session,
+    speaker_id: uuid.UUID,
+    *,
+    runs_locked: frozenset[uuid.UUID] | None = None,
+) -> int:
     """Reversibly archive a speaker and delete its cosine assignments (stale
-    machine grounding must not survive). Returns assignments deleted."""
+    machine grounding must not survive). Returns assignments deleted.
+
+    *runs_locked*: the caller already holds the speaker, having locked its
+    grounded runs first (:func:`lock_grounded_runs`). Otherwise they are
+    locked here, before the speaker."""
+    if runs_locked is None:
+        runs_locked = lock_grounded_runs(session, [speaker_id])
     speaker = _require_speaker(session, speaker_id, for_update=True)
     if speaker.merged_into_id is not None:
         raise RosterError("merged speakers are historical tombstones — nothing to archive")
     if speaker.deleted_at is not None:
         return 0  # replayed archive — already done
     speaker.deleted_at = datetime.now(tz=UTC)
-    deleted = _delete_assignments(session, speaker_id, "speaker_archived")
+    deleted = _delete_assignments(session, speaker_id, "speaker_archived", runs_locked)
     session.flush()
     logger.info(
         "archived speaker %s (%r): deleted %d machine assignments",
@@ -625,7 +742,11 @@ class EmbeddingRemoval:
 
 
 def delete_embedding(
-    session: Session, speaker_id: uuid.UUID, embedding_id: uuid.UUID
+    session: Session,
+    speaker_id: uuid.UUID,
+    embedding_id: uuid.UUID,
+    *,
+    runs_locked: frozenset[uuid.UUID] | None = None,
 ) -> EmbeddingRemoval:
     """Remove one bad enrollment centroid.
 
@@ -634,7 +755,10 @@ def delete_embedding(
     enrollment POST returns at the idempotency check before ever re-minting.
     All of the speaker's cosine assignments are deleted with it — they may have
     been grounded through this centroid and carry no lineage to prove otherwise.
+    *runs_locked* as for :func:`archive_speaker`.
     """
+    if runs_locked is None:
+        runs_locked = lock_grounded_runs(session, [speaker_id])
     speaker = _require_speaker(session, speaker_id, for_update=True)
     embedding = session.get(SpeakerEmbedding, embedding_id)
     if embedding is None or embedding.speaker_id != speaker_id:
@@ -647,7 +771,9 @@ def delete_embedding(
         embedding.source_adjudication_decision_id,
     )
     session.delete(embedding)
-    assignments_deleted = _delete_assignments(session, speaker_id, "sample_removed")
+    assignments_deleted = _delete_assignments(
+        session, speaker_id, "sample_removed", runs_locked
+    )
     session.flush()
     remaining = int(session.execute(
         select(func.count())

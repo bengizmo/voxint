@@ -2027,6 +2027,68 @@ def _speakers_undo_name(args: argparse.Namespace) -> int:
         engine.dispose()
 
 
+def _speakers_propagate(args: argparse.Namespace) -> int:
+    """Run one speaker propagation tick now, in the foreground (#935)."""
+    import json as _json
+
+    from voxint.config import SettingsError, get_settings
+    from voxint.db.session import build_session_factory
+    from voxint.speakers.matching import gates_from_settings
+    from voxint.speakers.propagation import (
+        PassRunning,
+        claimed_stale_count,
+        tick_from_settings,
+        tick_summary,
+    )
+
+    try:
+        settings = get_settings()
+    except SettingsError as exc:
+        print(f"error: {exc}")
+        return 2
+    engine, code = _engine_or_report()
+    if engine is None:
+        return code
+    try:
+        try:
+            results = tick_from_settings(
+                build_session_factory(engine), settings, raise_when_locked=True
+            )
+        except PassRunning:
+            if args.json:
+                print(_json.dumps({"running": True}))
+            else:
+                print("Another re-match pass is running; try again in a minute.")
+            return 1
+        summary = tick_summary(results)
+        if args.json:
+            print(_json.dumps({**summary, "runs": len(results)}))
+        elif not results:
+            claimed = 0
+            if settings.voxint_multi_user:
+                with build_session_factory(engine)() as session:
+                    claimed = claimed_stale_count(session, gates_from_settings(settings))
+            if claimed:
+                print(
+                    f"No eligible recordings right now; {claimed} are open in someone"
+                    " else's editor."
+                )
+            else:
+                print(
+                    "nothing to re-match: no recording is waiting to be checked against"
+                    " today's speakers"
+                )
+        else:
+            print(
+                f"checked {len(results)} recording(s): {summary['rematched']} re-matched,"
+                f" {summary['labels']} voice(s) changed, {summary['skipped']} skipped,"
+                f" {summary['retry']} to retry later, {summary['failed']} failed"
+            )
+        return 1 if summary["failed"] else 0
+    finally:
+        engine.dispose()
+
+
 def _speakers_auto_enroll_backfill(args: argparse.Namespace) -> int:
     """Auto-enroll unresolved labels from completed pipeline runs (#280)."""
     from sqlalchemy import select
@@ -2281,7 +2343,7 @@ def _speakers_dedup(args: argparse.Namespace) -> int:
         find_possible_duplicates,
         gates_from_settings,
     )
-    from voxint.speakers.roster import RosterError, merge_speakers
+    from voxint.speakers.roster import RosterError, lock_grounded_runs, merge_speakers
 
     if args.merge_threshold is not None and not args.merge:
         print("error: --merge-threshold requires --merge")
@@ -2397,9 +2459,29 @@ def _speakers_dedup(args: argparse.Namespace) -> int:
 
         results = []
         with factory() as session:
+            # One transaction for the batch, in the lock order every writer
+            # follows (#935): every source's grounded recordings first, then
+            # every speaker the batch touches, sorted. Each merge is then
+            # handed the runs already held, so none waits for a recording
+            # while holding another merge's speakers.
+            sources = [merge.source_id for merge in plan.merges]
+            runs_locked = lock_grounded_runs(session, sources)
+            participants = sorted(
+                {*sources, *(merge.target_id for merge in plan.merges)}
+            )
+            session.execute(
+                select(Speaker.id)
+                .where(Speaker.id.in_(participants))
+                .order_by(Speaker.id)
+                .with_for_update()
+            ).all()
             for merge in plan.merges:
                 try:
-                    results.append(merge_speakers(session, merge.source_id, merge.target_id))
+                    results.append(
+                        merge_speakers(
+                            session, merge.source_id, merge.target_id, runs_locked=runs_locked
+                        )
+                    )
                 except RosterError as exc:
                     session.rollback()
                     print(f"error: conflict during merge — {exc}")
@@ -4037,6 +4119,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     undo_name_p.add_argument("event_id", type=uuid.UUID, help="the id the rename printed")
     undo_name_p.set_defaults(fn=_speakers_undo_name)
+    propagate_p = speakers_sub.add_parser(
+        "propagate",
+        help="re-match recordings against today's speakers now",
+        description=(
+            "Run one pass of speaker propagation in the foreground, the same pass"
+            " the worker runs every minute: recordings not yet checked against"
+            " today's speakers are matched again, at most 50 per pass, and a voice"
+            " someone ruled is never changed. Prints what the pass did. Exits 1 if"
+            " a recording failed, or without doing anything if another pass is"
+            " running."
+        ),
+    )
+    propagate_p.add_argument(
+        "--once",
+        action="store_true",
+        required=True,
+        help="run a single pass (the only mode)",
+    )
+    propagate_p.add_argument("--json", action="store_true", help="print the counts as JSON")
+    propagate_p.set_defaults(fn=_speakers_propagate)
     backfill_ae_p = speakers_sub.add_parser(
         "auto-enroll-backfill",
         help="auto-enroll unmatched voices on completed runs",

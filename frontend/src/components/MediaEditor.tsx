@@ -204,7 +204,20 @@ export function MediaEditor({
   translate = null,
   assetControls,
 }: MediaEditorProps): React.JSX.Element {
-  const [segments, setSegments] = useState<Segment[]>(initialSegments);
+  const [segments, setSegmentsState] = useState<Segment[]>(initialSegments);
+  // The newest segments, set the moment new ones are adopted, before React
+  // renders them (#935): a write answering later patches onto these.
+  const segmentsRef = useRef(segments);
+  segmentsRef.current = segments;
+  // The labels generation (see claimGenRef below). Every change to the
+  // segments moves it, so an answer built before a saved line (a merge
+  // preview's refusal, say) can no longer put the old text back (#935).
+  const generationRef = useRef(0);
+  const setSegments = useCallback((next: Segment[]) => {
+    segmentsRef.current = next;
+    generationRef.current += 1;
+    setSegmentsState(next);
+  }, []);
   const [progress, setProgress] = useState(initialProgress);
   const [editText, setEditText] = useState("");
   // The current line got new text while the edit box held an unsaved edit.
@@ -294,13 +307,12 @@ export function MediaEditor({
 
   // Two generations (#935). The claim generation moves on every claim: a
   // heartbeat answer started under an earlier one is dropped, so a late 409
-  // for an old token cannot end a new claim. The labels generation moves on
-  // every claim and whole-run adoption: a labels answer started under an
-  // earlier one describes labels no longer on screen, and is dropped. The
-  // heartbeat checks only the claim generation, so the editor's own writes
+  // for an old token cannot end a new claim. The labels generation
+  // (generationRef, above) moves on every claim, labels adoption and change
+  // to the segments: a labels answer started under an earlier one describes
+  // labels no longer on screen, and is dropped. The heartbeat checks only the claim generation, so the editor's own writes
   // never hide a real claim loss.
   const claimGenRef = useRef(0);
-  const generationRef = useRef(0);
   // The labels are read again after a claim, and writes (and the merge toast)
   // wait for a fresh adoption: "failed" offers a retry.
   const [claimSync, setClaimSync] = useState<"idle" | "loading" | "failed">("idle");
@@ -904,7 +916,9 @@ export function MediaEditor({
   // Stable, so postForm and the row handlers built on it keep their identity
   // and memoized transcript rows skip re-rendering (review L5).
   const markClaimLost = useCallback(() => setClaimLost(true), []);
-  const applyResult = useSegmentPatch(segments, setSegments, setProgress);
+  // A save whose line was split or joined away meanwhile reads the run again.
+  const resyncMissed = useCallback(() => resyncRef.current(), []);
+  const applyResult = useSegmentPatch(segments, setSegments, setProgress, segmentsRef, resyncMissed);
 
   // Counts whole-run adoptions, so a refetch can tell that a newer result landed
   // while it was in flight. Every writer now shares the editor's write guard,
@@ -940,7 +954,20 @@ export function MediaEditor({
   }, []);
   // Set below, once the editor can read the run again: a labels answer
   // older than the labels on screen asks for a whole-run read instead.
-  const resyncRef = useRef<() => void>(() => {});
+  const resyncRef = useRef<(options?: { refused?: boolean }) => void>(() => {});
+  // A refused write's own read failed: the whole-run read that lands next
+  // carries its "nothing was saved" notice (#935).
+  const refusalOwedRef = useRef(false);
+  // A whole-run read the editor owes itself failed (#935): it is retried at
+  // the next heartbeat or write answer, and speaker writes stay off until one
+  // is adopted, as they would land on voices it has not shown.
+  const reconcileFailedRef = useRef(false);
+  const [reconcileFailed, setReconcileFailed] = useState(false);
+  // Whole-run reads still out, each with the newest sequence reported while
+  // it was (#935): its snapshot sets the sequence exactly, so a report that
+  // came in after it began and is newer than it must not be lost.
+  const readsOutRef = useRef(new Set<{ reported: number | null }>());
+  const reportedDuringRef = useRef(new WeakMap<LabelsResult, number>());
   // When Voxint last checked this recording's voices; for the copy of a
   // later slice, kept current with every answer that carries it.
   const matchedRosterAtRef = useRef<string | null>(initialMatchedRosterAt);
@@ -954,7 +981,9 @@ export function MediaEditor({
   // operator did asked for these labels (a re-match, a refused write), so a
   // merge suggestion that still holds for them stays. `refused`: a write was
   // refused for them, and the notice says nothing was saved. `whole`: a
-  // fresh whole-run read, whose sequence is taken exactly.
+  // fresh whole-run read, whose sequence is taken exactly. `superseded`: a
+  // write that landed but whose answer was overtaken by newer labels (the run
+  // is being read again): only its undo is taken.
   const onLabelsChanged = useCallback(
     (
       result: LabelsResult,
@@ -963,8 +992,15 @@ export function MediaEditor({
         background = false,
         refused = false,
         whole = false,
-      }: { keepUndo?: boolean; background?: boolean; refused?: boolean; whole?: boolean } = {},
+        superseded = false,
+      }: {
+        keepUndo?: boolean; background?: boolean; refused?: boolean; whole?: boolean; superseded?: boolean;
+      } = {},
     ) => {
+      if (superseded) {
+        if (!keepUndo && result.undo) setUndoInfo(result.undo);
+        return;
+      }
       const seq = seqOf(result);
       // Older than the labels on screen: never adopted over them. Only a
       // whole-run read may move the sequence down, so ask for one.
@@ -974,6 +1010,10 @@ export function MediaEditor({
       }
       labelsAdoptedRef.current += 1;
       generationRef.current += 1;
+      if (whole) {
+        reconcileFailedRef.current = false;
+        setReconcileFailed(false);
+      }
       const before = labelStatesRef.current;
       const changedLabels = new Set<string>();
       for (const newLs of result.labels) {
@@ -993,6 +1033,13 @@ export function MediaEditor({
       if (seq !== null) {
         rematchSeenRef.current = whole ? seq : Math.max(rematchSeenRef.current, seq);
         setLatest(seq, whole);
+        // A newer sequence reported while this whole read was out: keep it,
+        // and read again.
+        const reported = whole ? reportedDuringRef.current.get(result) : undefined;
+        if (reported !== undefined && reported > seq) {
+          setLatest(reported);
+          resyncRef.current();
+        }
       }
       if (result.matchedRosterAt !== undefined) matchedRosterAtRef.current = result.matchedRosterAt;
       if (newer || refused) {
@@ -1032,10 +1079,13 @@ export function MediaEditor({
   );
 
   // The whole run's labels, bound to the claim and generation they were asked
-  // under: null when a claim or an adoption overtook them, or on failure.
-  const fetchRunLabels = useCallback(async (): Promise<LabelsResult | null> => {
+  // under: "overtaken" when a claim or an adoption overtook them, "failed" on
+  // failure.
+  const readRunLabels = useCallback(async (): Promise<LabelsResult | "overtaken" | "failed"> => {
     const tok = reviewTokenRef.current;
     const generation = generationRef.current;
+    const out = { reported: null as number | null };
+    readsOutRef.current.add(out);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), UNDO_REFETCH_TIMEOUT_MS);
     try {
@@ -1045,15 +1095,23 @@ export function MediaEditor({
         signal: controller.signal,
       });
       const result = (await res.json()) as LabelsResult;
-      if (reviewTokenRef.current !== tok || generationRef.current !== generation) return null;
+      if (reviewTokenRef.current !== tok || generationRef.current !== generation) return "overtaken";
+      if (out.reported !== null) reportedDuringRef.current.set(result, out.reported);
       return result;
     } catch (err) {
+      if (reviewTokenRef.current !== tok || generationRef.current !== generation) return "overtaken";
       console.warn("Could not read this recording's voices again", err);
-      return null;
+      return "failed";
     } finally {
+      readsOutRef.current.delete(out);
       clearTimeout(timer);
     }
   }, [runId]);
+  // The same, null unless it can be adopted.
+  const fetchRunLabels = useCallback(async (): Promise<LabelsResult | null> => {
+    const read = await readRunLabels();
+    return typeof read === "string" ? null : read;
+  }, [readRunLabels]);
 
   // After a refused undo (issue #718) the scope was re-ruled elsewhere, so this
   // editor is stale. Adopt the whole run from the server. The undo toast holds
@@ -1089,28 +1147,56 @@ export function MediaEditor({
       if (force || syncWantedRef.current === "no") syncWantedRef.current = force ? "force" : "newer";
       return;
     }
-    const wanted = force || syncWantedRef.current === "force";
+    // A read that failed is owed until one is adopted (#935).
+    const wanted = force || syncWantedRef.current === "force" || reconcileFailedRef.current;
     syncWantedRef.current = "no";
     if (!wanted && latestSeqRef.current <= rematchSeenRef.current) return;
     busyRef.current = true;
     setBusy(true);
+    const tok = reviewTokenRef.current;
     try {
-      const fresh = await fetchRunLabels();
-      if (fresh) onLabelsChanged(fresh, { keepUndo: true, background: true, whole: true });
+      const read = await readRunLabels();
+      if (read === "overtaken") {
+        // Newer labels were adopted while it was out: not a failure, but
+        // still owed, so it is read again once the guard frees. (A new claim
+        // reads the run itself.)
+        if (reviewTokenRef.current === tok) syncWantedRef.current = "force";
+      } else if (read === "failed") {
+        // Owed until one is adopted; retried at the next heartbeat.
+        reconcileFailedRef.current = true;
+        setReconcileFailed(true);
+      } else {
+        const refused = refusalOwedRef.current;
+        refusalOwedRef.current = false;
+        onLabelsChanged(read, { keepUndo: true, background: true, whole: true, refused });
+      }
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
-  }, [busyRef, setBusy, fetchRunLabels, onLabelsChanged]);
+  }, [busyRef, setBusy, readRunLabels, onLabelsChanged]);
   useEffect(() => {
     if (!busy && syncWantedRef.current !== "no") void syncRun();
   }, [busy, syncRun]);
-  resyncRef.current = () => void syncRun({ force: true });
+  resyncRef.current = (options) => {
+    if (options?.refused) refusalOwedRef.current = true;
+    void syncRun({ force: true });
+  };
   // An answer that carries the run's sequence but no labels to adopt (the
   // heartbeat, a text save, a verify, a split, a relabel).
   const noteSeq = useCallback(
     (seq: unknown) => {
-      if (typeof seq !== "number" || seq === rematchSeenRef.current) return;
+      if (typeof seq !== "number") return;
+      for (const out of readsOutRef.current) {
+        out.reported = out.reported === null ? seq : Math.max(out.reported, seq);
+      }
+      // A read still owed is tried again, whatever the sequence.
+      if (reconcileFailedRef.current) {
+        if (seq > rematchSeenRef.current) setLatest(seq);
+        void syncRun({ force: true });
+        return;
+      }
+      if (seq === rematchSeenRef.current) return;
       // A lower one: the server's went down (a restore); only a whole read
       // may take it.
       if (seq < rematchSeenRef.current) {
@@ -1141,10 +1227,21 @@ export function MediaEditor({
         onLabelsChanged(result, { keepUndo: true, background: true, refused, whole }),
       fetchLabels: fetchRunLabels,
       note: noteSeq,
+      resync: (options) => resyncRef.current(options),
     }),
     [subscribeLatest, onLabelsChanged, fetchRunLabels, noteSeq],
   );
-  const postForm = useFormPost(reviewToken, writable, markClaimLost, setError, rematchChannel);
+  // A write that landed but was overtaken keeps its undo (#935); its stale
+  // body is not applied, and the run is read again to show it.
+  const keepLandedUndo = useCallback((landed: unknown) => {
+    const undo = (landed as { undo?: LabelsResult["undo"] } | null)?.undo;
+    if (undo) setUndoInfo(undo);
+  }, []);
+  const postForm = useFormPost(
+    reviewToken, writable, markClaimLost, setError, rematchChannel, reconcileFailed, keepLandedUndo,
+  );
+  // Speaker writes also wait for a whole-run read the editor owes (#935).
+  const speakerWritable = writable && !reconcileFailed;
   // Ring the cards a re-match changed, without moving focus.
   useEffect(() => {
     if (rematchCards.length === 0) return;
@@ -1405,6 +1502,8 @@ export function MediaEditor({
       if (goTo(cursor + 1)) keyboardNavRef.current = true;
       return;
     }
+    // A verify is a speaker write: it waits for a read the editor owes (#935).
+    if (reconcileFailed) return;
     if (editDiffers(editText, current.text) && !confirmDiscard) {
       setConfirmDiscard(true);
       return;
@@ -1446,6 +1545,7 @@ export function MediaEditor({
     segments,
     editText,
     confirmDiscard,
+    reconcileFailed,
     postJson,
     runId,
     applyResult,
@@ -1568,7 +1668,7 @@ export function MediaEditor({
         setBusy(false);
       }
     },
-    [postForm, runId, busyRef, setBusy, setCursor, refocusIfLost],
+    [postForm, runId, busyRef, setBusy, setCursor, refocusIfLost, setSegments],
   );
 
   // True when the piece's speaker was written.
@@ -1620,7 +1720,7 @@ export function MediaEditor({
         setBusy(false);
       }
     },
-    [postForm, runId, busyRef, setBusy],
+    [postForm, runId, busyRef, setBusy, setSegments],
   );
 
   // Join the current piece's line back into one line (issue #833). The same
@@ -1729,7 +1829,7 @@ export function MediaEditor({
         setBusy(false);
       }
     },
-    [postForm, runId, current, segments, speakers, busyRef, setBusy],
+    [postForm, runId, current, segments, speakers, busyRef, setBusy, setSegments],
   );
 
   // Give every line of a voice to a speaker (the popover's "All lines with
@@ -1787,9 +1887,9 @@ export function MediaEditor({
 
   const dismissMergeSuggestion = useCallback(() => setMergeSuggestion(null), []);
   const handleMergeSuggestionMerged = useCallback(
-    (data: LabelsResult) => {
+    (data: LabelsResult, options?: { superseded?: boolean }) => {
       setMergeSuggestion(null);
-      onLabelsChanged(data);
+      onLabelsChanged(data, { superseded: options?.superseded === true });
     },
     [onLabelsChanged],
   );
@@ -1812,7 +1912,7 @@ export function MediaEditor({
 
   // The shared naming path (card, chip, popover): a "Voice N" rename shows a
   // confirm that names the other recordings first.
-  const naming = useNamingFlow(runId, writable ? reviewToken : null, rematchChannel);
+  const naming = useNamingFlow(runId, speakerWritable ? reviewToken : null, rematchChannel);
   const namingSubmit = naming.submit;
 
   // The shared naming path: the plan, any confirm step, then the write. The
@@ -1823,7 +1923,7 @@ export function MediaEditor({
       path: string,
       fields: Record<string, string>,
       refuse?: (plan: NamingPlan) => string | null,
-    ): Promise<LabelsResult | "taken" | null> => {
+    ): Promise<LabelsResult | "taken" | "superseded" | null> => {
       if (!claimCsrf) {
         setError("Could not name this voice: reload the editor to refresh the security token.");
         return null;
@@ -1836,6 +1936,12 @@ export function MediaEditor({
           planPath, path, { ...fields, csrf_token: claimCsrf }, refuse,
         );
         if (outcome.kind === "done") {
+          // Landed, but newer labels came first (#935): only its undo is
+          // taken, and nothing may be chained onto its stale answer.
+          if (outcome.superseded) {
+            onLabelsChanged(outcome.data, { superseded: true });
+            return "superseded";
+          }
           onLabelsChanged(outcome.data);
           return outcome.data;
         }
@@ -1887,6 +1993,14 @@ export function MediaEditor({
       // the menu lists (review L2).
       if (data === "taken") return true;
       if (!data) return false;
+      // Named, but its answer was overtaken: the speaker it names may not be
+      // on screen yet, so the line is given to no one until picked again.
+      if (data === "superseded") {
+        setError(
+          `${voice} was named, but Voxint checked this recording again, so ${what} was not given to it. Choose ${name} in ${menu}.`,
+        );
+        return true;
+      }
       const named = data.labels.find((state) => state.label === label);
       if (!named?.speakerId) {
         setError(`${voice} was named, but ${what} could not be given to it. Choose ${name} in ${menu}.`);
@@ -2552,6 +2666,18 @@ export function MediaEditor({
             </p>
           </div>
         )}
+        {reconcileFailed && claimSync === "idle" && !claimLost && (
+          // Speaker writes stay off until the voices are read again (#935).
+          <div role="alert" className="notice text-sm">
+            <p>
+              Could not load this recording&apos;s voices again, so naming
+              voices, giving lines to voices and verifying lines are paused.{" "}
+              <button type="button" className="underline" onClick={() => void syncRun({ force: true })}>
+                Try again
+              </button>
+            </p>
+          </div>
+        )}
         {claimLost && (
           <div role="alert" className="notice text-sm">
             {recordingGone ? (
@@ -3031,7 +3157,7 @@ export function MediaEditor({
                   <button
                     type="button"
                     onClick={() => void verifyAndAdvance()}
-                    disabled={busy}
+                    disabled={busy || (reconcileFailed && !(isSplitParent && !lastPiece))}
                     className="primary mr-2"
                   >
                     {isSplitParent
@@ -3263,7 +3389,7 @@ export function MediaEditor({
                 onHearOtherRecording={hearOtherRecording}
                 comparableSpeakers={comparableSpeakers}
                 onHearSpeaker={capability.seekEnabled ? hearSpeaker : undefined}
-                disabled={busy || !writable}
+                disabled={busy || !speakerWritable}
               />
             )}
             {annotationPanel}
@@ -3272,7 +3398,7 @@ export function MediaEditor({
           <SpeakerRail
             runId={runId}
             reviewToken={reviewToken}
-            writable={writable}
+            writable={speakerWritable}
             labelStates={labelStates}
             lineOwners={owners}
             speakers={speakers}
@@ -3416,7 +3542,7 @@ export function MediaEditor({
       {undoneNote && !undoInfo && (
         <UndoneNotice text={undoneNote} onDismiss={dismissUndoneNote} />
       )}
-      {mergeSuggestion && reviewToken && writable && (
+      {mergeSuggestion && reviewToken && speakerWritable && (
         <MergeSuggestionToast
           key={`${mergeSuggestion.assignedLabel}:${mergeSuggestion.targetSpeakerId}`}
           suggestion={mergeSuggestion}

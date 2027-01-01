@@ -93,6 +93,7 @@ from voxint.plugins import PluginError, PluginRegistry, load_plugins
 from voxint.plugins.boot import validate_boot
 from voxint.plugins.deps import PluginRouteDeps
 from voxint.plugins.registry import find_route_collisions
+from voxint.speakers.roster import RosterBusyError
 
 logger = logging.getLogger(__name__)
 
@@ -476,6 +477,21 @@ async def _console_write_busy(request: Request, exc: Exception) -> Response:
     raise exc
 
 
+async def _roster_busy(request: Request, exc: Exception) -> Response:
+    """A console write (an enrollment or merge undo archiving the person it
+    made) that would have to wait for another recording while holding a
+    speaker: the same 409 ``busy`` as a lost lock, retried by the editor.
+    The Speakers pages catch :class:`RosterBusyError` themselves."""
+    if is_console_write(request):
+        logger.info("console write %s refused busy: %s", request.url.path, exc)
+        response = busy_response()
+        _apply_security_headers(
+            response.headers, token_path=_is_token_sensitive_path(request.url.path)
+        )
+        return response
+    raise exc
+
+
 async def _security_headers_on_error(request: Request, exc: Exception) -> Response:
     """Content-negotiate an unhandled 500 and re-apply the D1 headers.
 
@@ -589,6 +605,7 @@ def create_app(
     )
     app.add_exception_handler(HTTPException, _http_exception_handler)  # type: ignore[arg-type]
     app.add_exception_handler(DBAPIError, _console_write_busy)
+    app.add_exception_handler(RosterBusyError, _roster_busy)
     app.add_exception_handler(Exception, _security_headers_on_error)
     _register_routes(app)
     return app

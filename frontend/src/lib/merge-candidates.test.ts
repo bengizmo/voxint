@@ -262,6 +262,11 @@ describe("suggestionHolds (#935)", () => {
     expect(suggestionHolds(suggestion, grounded)).toBe(false);
   });
 
+  it("no longer holds when its own voice was ruled again, even to the same person", () => {
+    const replaced = [{ ...assigned, clearRuling: { decisionId: "dec-2", blocked: null } }, labels[1]];
+    expect(suggestionHolds(suggestion, replaced)).toBe(false);
+  });
+
   it("no longer holds when its own voice went to someone else", () => {
     const reassigned = [{ ...assigned, speakerId: "bob" }, labels[1]];
     expect(suggestionHolds(suggestion, reassigned)).toBe(false);

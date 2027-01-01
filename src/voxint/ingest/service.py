@@ -119,6 +119,11 @@ class IngestError(Exception):
     """Base for submission/requeue failures a caller maps to a UI/exit code."""
 
 
+class RestartSpeakersBusyError(IngestError):
+    """A restart's speaker clean-up found a person, or a recording they are
+    heard in, locked by another writer (#935). Nothing was restarted."""
+
+
 class OperationInProgressError(IngestError):
     """A media item has an active byte operation."""
 
@@ -1698,6 +1703,7 @@ def _invalidate_run_embeddings(
     """
     from voxint.adjudication.undo import _archive_if_orphaned
     from voxint.db.models import AdjudicationDecision, Speaker, SpeakerEmbedding
+    from voxint.speakers.roster import RosterBusyError
 
     query = select(SpeakerEmbedding).where(SpeakerEmbedding.source_pipeline_run_id == run_id)
     if labelled_only:
@@ -1735,7 +1741,13 @@ def _invalidate_run_embeddings(
         emptied = _emptied_placeholders(session, run_id, affected_speaker_ids)
         _reset_lines_naming(session, run_id, emptied)
     for speaker_id in affected_speaker_ids:
-        _archive_if_orphaned(session, speaker_id)
+        try:
+            _archive_if_orphaned(session, speaker_id, on_contention="retry")
+        except RosterBusyError as exc:
+            # The clean-up could not lock the person or a recording they
+            # are heard in. Refuse the restart (the caller rolls back, the
+            # sample stays) rather than leave an orphan no later pass finds.
+            raise RestartSpeakersBusyError(str(exc)) from exc
     return len(embeddings)
 
 

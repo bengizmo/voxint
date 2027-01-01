@@ -6,6 +6,7 @@ import { ApiError } from "../lib/api-client";
 import type { WriteGuard } from "../lib/editor-mutations";
 import type { ComponentProps } from "react";
 import type { LabelStateShape } from "../lib/speaker-bands";
+import { REMATCHED_DETAIL, sendWrite, type RematchChannel } from "../lib/rematch";
 import type { LabelsResult, SpeakerRail as RealSpeakerRail } from "./SpeakerRail";
 import type {
   Segment,
@@ -38,15 +39,22 @@ const rail = vi.hoisted(() => ({
   writeGuard: undefined as WriteGuard | undefined,
   onLabelsChanged: null as ((result: LabelsResult) => void) | null,
   props: null as ComponentProps<typeof RealSpeakerRail> | null,
+  // The editor's re-match channel, as the rail reads it from context.
+  channel: null as RematchChannel | null,
 }));
-vi.mock("./SpeakerRail", () => ({
-  SpeakerRail: (props: ComponentProps<typeof RealSpeakerRail>) => {
-    rail.onLabelsChanged = props.onLabelsChanged;
-    rail.writeGuard = props.writeGuard;
-    rail.props = props;
-    return null;
-  },
-}));
+vi.mock("./SpeakerRail", async () => {
+  const { useContext } = await import("react");
+  const { RematchContext } = await import("../lib/rematch");
+  return {
+    SpeakerRail: (props: ComponentProps<typeof RealSpeakerRail>) => {
+      rail.onLabelsChanged = props.onLabelsChanged;
+      rail.writeGuard = props.writeGuard;
+      rail.props = props;
+      rail.channel = useContext(RematchContext);
+      return null;
+    },
+  };
+});
 vi.mock("./OutlinePanel", () => ({ OutlinePanel: () => null }));
 vi.mock("./KeymapHelp", () => ({ KeymapHelp: () => null }));
 const player = vi.hoisted(() => ({
@@ -65,6 +73,7 @@ const player = vi.hoisted(() => ({
   onSplitAt: undefined as TranscriptPlayerProps["onSplitAt"],
   reassignGroups: undefined as TranscriptPlayerProps["reassignGroups"],
   onNameVoiceForPiece: undefined as TranscriptPlayerProps["onNameVoiceForPiece"],
+  segments: [] as readonly Segment[],
 }));
 vi.mock("./TranscriptPlayer", async () => {
   const { useImperativeHandle } = await import("react");
@@ -80,6 +89,7 @@ vi.mock("./TranscriptPlayer", async () => {
       player.onSplitAt = props.onSplitAt;
       player.reassignGroups = props.reassignGroups;
       player.onNameVoiceForPiece = props.onNameVoiceForPiece;
+      player.segments = props.segments;
       useImperativeHandle(props.ref, () => ({
         pausePlayback: player.pausePlayback,
         playRange: player.playRange,
@@ -2712,6 +2722,35 @@ describe("the whole-line menu lists this recording's unnamed voices (#880)", () 
     );
   });
 
+  it("keeps a superseded naming's undo but gives the line to no one (#935)", async () => {
+    renderLines();
+    fireEvent.click(within(openLineMenu()).getByRole("option", { name: "2. Voice 2 (no name yet)" }));
+    const box = screen.getByLabelText("Name Voice 2 to give it this line");
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(planResponse({ label: "VOICE/B", name: "Bob B" }))
+      .mockImplementationOnce(async () => {
+        // Newer labels are adopted before the naming's answer is read.
+        act(() => rail.onLabelsChanged!({
+          labels: [...defaultLabelStates, voiceB, voiceC], segments, progress: { verified: 0, total: 2 },
+        }));
+        return {
+          json: async () => ({
+            labels: [defaultLabelStates[0], named, voiceC], segments, progress: { verified: 0, total: 2 },
+            undo: { kind: "enroll", decisionId: "d-1", expiresAt: new Date(Date.now() + 60_000).toISOString() },
+          }),
+        } as unknown as Response;
+      });
+    fireEvent.change(box, { target: { value: "Bob B" } });
+    fireEvent.click(screen.getByRole("button", { name: "Name and give this line" }));
+
+    expect(await screen.findByText(
+      "Voice 2 was named, but Voxint checked this recording again, so this line was not given to it. Choose Bob B in the Assign speaker menu.",
+    )).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    const urls = vi.mocked(apiFetch).mock.calls.map(([url]) => String(url));
+    expect(urls.filter((url) => url.includes("/relabel"))).toHaveLength(0);
+  });
+
   it("uses the menu's numbers for the 1-9 keys", async () => {
     renderLines();
     // 3 is Bob, a named person: assigned at once.
@@ -3511,6 +3550,48 @@ describe("re-matched while open (#935)", () => {
     expect(calls("/review/run/labels")).toHaveLength(1);
   });
 
+  it("patches a retried text save onto the labels the busy read adopted, not the old ones", async () => {
+    const BUSY = "Voxint was updating this recording. Nothing was saved.";
+    // The re-match gave line 1 to Carla while the save waited.
+    const rematched = segments.map((seg, index) => index === 1 ? { ...seg, speaker: "Carla Audit6" } : seg);
+    route({
+      "/segments/seg-0/text": [
+        () => Promise.reject(new ApiError(409, BUSY, "busy")),
+        json({ verified: false, corrected: true, text: "My wording", progress: { verified: 0, total: 2 }, rematchSeq: 4 }),
+      ],
+      "/review/run/labels": [json({
+        labels: [defaultLabelStates[0], carlaB], segments: rematched, progress: { verified: 0, total: 2 }, rematchSeq: 4,
+      })],
+    });
+    setup({ rematchSeq: 3, labelStates: [defaultLabelStates[0], voiceB] });
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    saveTyped("My wording");
+
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Speaker 1: Carla Audit6" })).toBeTruthy();
+  });
+
+  it("reads again when a newer sequence is reported while a whole-run read is out", async () => {
+    const first = deferred();
+    route({
+      "/editor/refresh": [json({ ok: true, rematchSeq: 5 }), json({ ok: true, rematchSeq: 6 })],
+      "/review/run/labels": [first.promise, labelsAt(6, [defaultLabelStates[0], carlaB])],
+    });
+    setup({ rematchSeq: 4, labelStates: [defaultLabelStates[0], voiceB] });
+    beat();
+    await waitFor(() => expect(calls("/review/run/labels")).toHaveLength(1));
+    // Sequence 6 is reported while the read at 5 is still out.
+    beat();
+    await waitFor(() => expect(calls("/editor/refresh")).toHaveLength(2));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+    await act(async () => {
+      first.resolve(labelsAt(5, [defaultLabelStates[0], voiceB]));
+    });
+    await waitFor(() => expect(calls("/review/run/labels")).toHaveLength(2));
+    expect(await screen.findByText(NOTICE)).toBeTruthy();
+  });
+
   it("retries a busy text save after a re-match, and saves it", async () => {
     const BUSY = "Voxint was updating this recording. Nothing was saved.";
     route({
@@ -3574,5 +3655,186 @@ describe("re-matched while open (#935)", () => {
     expect(second.get("rematch_seen")).toBe("3");
     expect(calls("/review/run/labels")).toHaveLength(1);
     expect(await screen.findByText(/Assigned to|Speaker assigned/)).toBeTruthy();
+  });
+
+  it("keeps a saved line's text when a merge preview refused before the save answers after it", async () => {
+    const preview = deferred();
+    const saved = segments.map((seg, i) => i === 0 ? { ...seg, text: "My wording", corrected: true } : seg);
+    route({
+      "/merge/preview": [preview.promise],
+      "/segments/seg-0/text": [
+        json({ verified: false, corrected: true, text: "My wording", progress: { verified: 0, total: 2 }, rematchSeq: 3 }),
+      ],
+      "/review/run/labels": [json({
+        labels: [defaultLabelStates[0], carlaB], segments: saved, progress: { verified: 0, total: 2 }, rematchSeq: 4,
+      })],
+    });
+    setup({ rematchSeq: 3, labelStates: [defaultLabelStates[0], voiceB] });
+    const channel = rail.channel!;
+    // The rail's merge preview is out; its refusal was built before the save.
+    const previewing = sendWrite(channel, "claim", () => apiFetch("/review/run/merge/preview"), { speakerWrite: true })
+      .catch((err: unknown) => err);
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    saveTyped("My wording");
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+
+    await act(async () => {
+      preview.reject(new ApiError(409, REMATCHED_DETAIL, "rematched", {
+        labels: [defaultLabelStates[0], carlaB], segments, progress: { verified: 0, total: 2 }, rematchSeq: 4,
+      }));
+      await previewing;
+    });
+    await waitFor(() => expect(calls("/review/run/labels")).toHaveLength(1));
+    await waitFor(() => expect(rail.props?.labelStates.find((s) => s.label === "VOICE/B")?.displayName).toBe("Carla Audit6"));
+    expect(player.segments[0].text).toBe("My wording");
+  });
+
+  it("keeps voice changes off after a failed read of the run, and reads again at the next heartbeat", async () => {
+    route({
+      "/editor/refresh": [json({ ok: true, rematchSeq: 5 })],
+      "/review/run/labels": [
+        () => Promise.reject(new ApiError(503, "down")),
+        labelsAt(5, [defaultLabelStates[0], carlaB]),
+      ],
+    });
+    setup({ rematchSeq: 5, labelStates: [defaultLabelStates[0], voiceB] });
+    // An answer older than the labels on screen asks for a whole-run read,
+    // which fails.
+    act(() => rail.onLabelsChanged!({
+      labels: [defaultLabelStates[0], carlaB], segments, progress: { verified: 0, total: 2 }, rematchSeq: 4,
+    }));
+    expect(await screen.findByText(/Could not load this recording's voices again/)).toBeTruthy();
+    expect(calls("/review/run/labels")).toHaveLength(1);
+    expect(rail.props?.writable).toBe(false);
+    fireEvent.click(screen.getByRole("radio", { name: "Just this line" }));
+    fireEvent.click(screen.getByRole("option", { name: "Bob" }));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(calls("/relabel")).toHaveLength(0);
+
+    // The next heartbeat reports the same sequence; the read is still owed.
+    beat();
+    await waitFor(() => expect(calls("/review/run/labels")).toHaveLength(2));
+    await waitFor(() => expect(rail.props?.writable).toBe(true));
+    expect(screen.queryByText(/Could not load this recording's voices again/)).toBeNull();
+    expect(rail.props?.labelStates.find((s) => s.label === "VOICE/B")?.displayName).toBe("Carla Audit6");
+  });
+
+  it("reads the run again when a saved line was joined away before its answer was patched in", async () => {
+    const BUSY = "Voxint was updating this recording. Nothing was saved.";
+    // The busy read finds the first line joined into the second.
+    const joined = [{ ...segments[1], segmentId: "seg-9", sourceSegmentId: "seg-9", text: "Text 0 Text 1" }];
+    route({
+      "/segments/seg-0/text": [
+        () => Promise.reject(new ApiError(409, BUSY, "busy")),
+        json({ verified: false, corrected: true, text: "My wording", progress: { verified: 0, total: 1 }, rematchSeq: 3 }),
+      ],
+      "/review/run/labels": [
+        json({ labels: [defaultLabelStates[0], voiceB], segments: joined, progress: { verified: 0, total: 1 }, rematchSeq: 3 }),
+        json({ labels: [defaultLabelStates[0], voiceB], segments: joined, progress: { verified: 0, total: 1 }, rematchSeq: 3 }),
+      ],
+    });
+    setup({ rematchSeq: 3, labelStates: [defaultLabelStates[0], voiceB] });
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    saveTyped("My wording");
+    await waitFor(() => expect(calls("/segments/seg-0/text")).toHaveLength(2));
+    await waitFor(() => expect(calls("/review/run/labels")).toHaveLength(2));
+  });
+
+  it("keeps the undo of a relabel whose answer newer labels overtook, without its segments", async () => {
+    const expiresAt = new Date(Date.now() + 300_000).toISOString();
+    route({
+      "/segments/seg-1/relabel": [async () => {
+        act(() => rail.onLabelsChanged!({
+          labels: [defaultLabelStates[0], voiceB], segments, progress: { verified: 0, total: 2 }, rematchSeq: 3,
+        }));
+        return json({
+          segments: segments.map((seg) => ({ ...seg, speaker: "Bob" })), progress: { verified: 0, total: 2 },
+          rematchSeq: 3, undo: { kind: "relabel", decisionId: "r-1", expiresAt },
+        });
+      }],
+      "/review/run/labels": [labelsAt(3, [defaultLabelStates[0], voiceB])],
+    });
+    setup({ rematchSeq: 3, labelStates: [defaultLabelStates[0], voiceB] });
+    fireEvent.click(screen.getByRole("radio", { name: "Just this line" }));
+    fireEvent.click(screen.getByRole("option", { name: "Bob" }));
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
+    expect(player.segments[0].speaker).toBe("Alice");
+  });
+
+  it("keeps the refusal notice when the read after a stale refusal fails, and reads again", async () => {
+    const preview = deferred();
+    route({
+      "/merge/preview": [preview.promise],
+      "/segments/seg-0/text": [
+        json({ verified: false, corrected: true, text: "My wording", progress: { verified: 0, total: 2 }, rematchSeq: 3 }),
+      ],
+      "/review/run/labels": [
+        () => Promise.reject(new ApiError(503, "down")),
+        labelsAt(4, [defaultLabelStates[0], carlaB]),
+      ],
+    });
+    setup({ rematchSeq: 3, labelStates: [defaultLabelStates[0], voiceB] });
+    const channel = rail.channel!;
+    const previewing = sendWrite(channel, "claim", () => apiFetch("/review/run/merge/preview"), { speakerWrite: true })
+      .catch((err: unknown) => err);
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    saveTyped("My wording");
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    await act(async () => {
+      preview.reject(new ApiError(409, REMATCHED_DETAIL, "rematched", {
+        labels: [defaultLabelStates[0], carlaB], segments, progress: { verified: 0, total: 2 }, rematchSeq: 4,
+      }));
+      await previewing;
+    });
+    await waitFor(() => expect(calls("/review/run/labels")).toHaveLength(2));
+    expect(await screen.findByText(`${NOTICE} Nothing was saved. Check the voice and try again.`)).toBeTruthy();
+  });
+
+  it("pauses Verify and its key while the run is owed a read, and says so", async () => {
+    route({ "/review/run/labels": [() => Promise.reject(new ApiError(503, "down"))] });
+    setup({ rematchSeq: 5, labelStates: [defaultLabelStates[0], voiceB] });
+    act(() => rail.onLabelsChanged!({
+      labels: [defaultLabelStates[0], carlaB], segments, progress: { verified: 0, total: 2 }, rematchSeq: 4,
+    }));
+    const alert = await screen.findByText(/Could not load this recording's voices again/);
+    expect(alert.textContent).toMatch(/verifying lines/);
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: /^Verify/ }).disabled).toBe(true);
+    fireEvent.keyDown(document.body, { key: "v" });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(calls("/verify")).toHaveLength(0);
+  });
+
+  it("reads again, with no alert, when a newer adoption overtakes a whole-run read", async () => {
+    const first = deferred();
+    route({
+      "/editor/refresh": [json({ ok: true, rematchSeq: 4 })],
+      "/review/run/labels": [first.promise, labelsAt(4, [defaultLabelStates[0], carlaB])],
+    });
+    setup({ rematchSeq: 3, labelStates: [defaultLabelStates[0], voiceB] });
+    beat();
+    await waitFor(() => expect(calls("/review/run/labels")).toHaveLength(1));
+    // A write's labels are adopted while the read is out.
+    act(() => rail.onLabelsChanged!({
+      labels: [defaultLabelStates[0], voiceB], segments, progress: { verified: 0, total: 2 }, rematchSeq: 3,
+    }));
+    await act(async () => {
+      first.resolve(labelsAt(4, [defaultLabelStates[0], voiceB]));
+    });
+    await waitFor(() => expect(calls("/review/run/labels")).toHaveLength(2));
+    expect(await screen.findByText(NOTICE)).toBeTruthy();
+    expect(screen.queryByText(/Could not load this recording's voices again/)).toBeNull();
+    expect(rail.props?.writable).toBe(true);
+  });
+
+  it("offers the undo of a write whose answer was superseded, without showing its labels", async () => {
+    const expiresAt = new Date(Date.now() + 300_000).toISOString();
+    setup({ rematchSeq: 3, labelStates: [defaultLabelStates[0], voiceB] });
+    act(() => rail.props!.onLabelsChanged({
+      labels: [defaultLabelStates[0], carlaB], segments, progress: { verified: 0, total: 2 },
+      undo: { kind: "decide", decisionId: "dec-1", expiresAt }, rematchSeq: 3,
+    }, { superseded: true }));
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    expect(rail.props?.labelStates.find((s) => s.label === "VOICE/B")?.displayName).toBe("Voice 2");
   });
 });

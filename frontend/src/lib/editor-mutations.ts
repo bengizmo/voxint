@@ -2,6 +2,7 @@ import { type RefObject, useCallback, useRef, useState } from "react";
 
 import { ApiError, apiFetch } from "./api-client";
 import {
+  DroppedResponse,
   FORM_HEADERS,
   isHandled,
   isSpeakerWritePath,
@@ -98,6 +99,12 @@ export function useFormPost(
   // a busy 409 is retried once, and a refused or stale answer is dropped
   // here because the channel already put the fresh labels on screen.
   rematch: RematchChannel | null = null,
+  // The editor could not read the voices again after a re-match (#935):
+  // speaker writes would land on voices it has not shown, so none is sent.
+  speakerWritesOff = false,
+  // A write that landed but whose answer newer labels overtook (#935): its
+  // body is stale and not applied (the run is read again), but its undo holds.
+  onSuperseded?: (landed: unknown) => void,
 ) {
   return useCallback(
     async <T,>(
@@ -105,6 +112,7 @@ export function useFormPost(
       body: Record<string, string>,
     ): Promise<T | null> => {
       if (!writable || reviewToken === null) return null;
+      if (speakerWritesOff && isSpeakerWritePath(path)) return null;
       try {
         const form = new URLSearchParams({ token: reviewToken, ...body });
         const data = await sendWrite<T>(
@@ -124,6 +132,10 @@ export function useFormPost(
         rematch?.note(seqOf(data));
         return data;
       } catch (err) {
+        if (err instanceof DroppedResponse && err.landed !== undefined) {
+          onSuperseded?.(err.landed);
+          return null;
+        }
         if (isHandled(err)) return null;
         // Every review write marks a lost claim (#728); any other 409 is a
         // state conflict the operator can read and act on.
@@ -135,7 +147,7 @@ export function useFormPost(
         return null;
       }
     },
-    [writable, reviewToken, onClaimLost, onError, rematch],
+    [writable, reviewToken, onClaimLost, onError, rematch, speakerWritesOff, onSuperseded],
   );
 }
 
@@ -143,6 +155,14 @@ export function useSegmentPatch(
   segments: Segment[],
   setSegments: (s: Segment[]) => void,
   setProgress: (p: { verified: number; total: number }) => void,
+  // The editor's newest segments, set the moment it adopts new ones (#935):
+  // a write that waited (a busy retry adopted a fresh run meanwhile) patches
+  // its line onto those, found by id, never onto the segments it started
+  // from. Absent: `segments`.
+  latest?: { readonly current: Segment[] },
+  // The line is gone from those segments (split or joined away meanwhile):
+  // nothing is patched, and the editor reads the run again to show the save.
+  onMissed?: () => void,
 ) {
   return useCallback(
     (
@@ -150,12 +170,22 @@ export function useSegmentPatch(
       result: SegmentPatchResult,
       opts?: { supersedeProvenance?: boolean },
     ): Segment[] => {
-      const parentId = segments[index]?.sourceSegmentId ?? null;
-      const split = siblingCount(segments, parentId) > 1;
-      const patched = segments.map((seg, i) => {
+      // The line the caller meant, by identity; the rows it lands on, now.
+      const target = segments[index];
+      const base = latest?.current ?? segments;
+      const parentId = target?.sourceSegmentId ?? null;
+      const targetId = target?.segmentId ?? null;
+      const split = siblingCount(base, parentId) > 1;
+      let matched = false;
+      const patched = base.map((seg, i) => {
         const isSibling =
-          parentId !== null ? seg.sourceSegmentId === parentId : i === index;
+          parentId !== null
+            ? seg.sourceSegmentId === parentId
+            : targetId !== null
+              ? seg.segmentId === targetId
+              : base === segments && i === index;
         if (!isSibling) return seg;
+        matched = true;
         return {
           ...seg,
           verified: result.verified,
@@ -172,11 +202,15 @@ export function useSegmentPatch(
             !split && result.text !== seg.text ? null : seg.exportTurns,
         };
       });
-      setSegments(patched);
       setProgress(result.progress);
+      if (!matched) {
+        onMissed?.();
+        return base;
+      }
+      setSegments(patched);
       return patched;
     },
-    [segments, setSegments, setProgress],
+    [segments, setSegments, setProgress, latest, onMissed],
   );
 }
 

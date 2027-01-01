@@ -124,6 +124,7 @@ from voxint.speakers.roster import (
     canonicalize,
     create_speaker,
     delete_embedding,
+    lock_grounded_runs,
     merge_map,
     merge_speakers,
     restore_speaker,
@@ -646,6 +647,9 @@ def speaker_merge(
             status_code=409, detail="The speakers pages changed. Reload and merge again."
         )
     return_profile = return_ == "profile"
+    # The source's grounded recordings first, then the speakers: the lock
+    # order every writer of a run's speaker state follows (#935).
+    runs_locked = lock_grounded_runs(session, [speaker_id])
     if return_profile:
         # Take the merge's own row locks first (same sorted order), so the
         # names checked here are the names merged: a rename can't land in
@@ -678,7 +682,7 @@ def speaker_merge(
                     "A name changed since this page loaded. Check the names and merge again.",
                 )
     try:
-        merge_speakers(session, speaker_id, target_id)
+        merge_speakers(session, speaker_id, target_id, runs_locked=runs_locked)
     except RosterNotFoundError as exc:
         session.rollback()
         if return_profile and session.get(Speaker, speaker_id) is not None:
@@ -799,12 +803,14 @@ def speaker_embedding_delete(
         )
     # From a speaker's page (slice 10): back to that page, with a note.
     return_profile = return_ == "profile"
+    # The speaker's grounded recordings before the speaker (#935 lock order).
+    runs_locked = lock_grounded_runs(session, [speaker_id])
     if return_profile:
         refused = _sample_remove_refusal(request, session, speaker_id, embedding_id)
         if refused is not None:
             return refused
     try:
-        delete_embedding(session, speaker_id, embedding_id)
+        delete_embedding(session, speaker_id, embedding_id, runs_locked=runs_locked)
     except RosterNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except RosterError as exc:

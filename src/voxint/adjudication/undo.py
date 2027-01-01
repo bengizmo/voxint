@@ -13,10 +13,13 @@ speaker, or INHERIT when there was no earlier ruling or the earlier one was
 an INHERIT. Newest-wins then yields the pre-ruling state.
 """
 
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, aliased
 
 from voxint.adjudication.ledger import (
@@ -34,10 +37,12 @@ from voxint.db.models import (
     TranscriptSegment,
 )
 from voxint.speakers.roster import (
+    RosterBusyError,
     alias_ids,
     archive_speaker,
     canonicalize,
     is_active,
+    lock_grounded_runs,
     merge_map,
 )
 
@@ -101,21 +106,7 @@ def _has_live_decisions(session: Session, speaker_id: uuid.UUID) -> bool:
     return bool(count)
 
 
-def _archive_if_orphaned(
-    session: Session,
-    speaker_id: uuid.UUID | None,
-) -> bool:
-    if speaker_id is None:
-        return False
-    # Lock the speaker before judging it, without waiting: a speaker another
-    # transaction holds (auto-enroll keeps one FOR SHARE until it commits a
-    # link) is in use, so it is left alone rather than archived out from under
-    # that ruling, and never waiting means no lock-order deadlock either.
-    speaker = session.execute(
-        select(Speaker).where(Speaker.id == speaker_id).with_for_update(skip_locked=True)
-    ).scalar_one_or_none()
-    if speaker is None or speaker.merged_into_id is not None:
-        return False
+def _orphaned(session: Session, speaker_id: uuid.UUID) -> bool:
     # A sample tied to a recording label counts only while a live ruling names
     # this speaker (voxint.speakers.exemplar_validity), so with no live
     # decision only a sample outside the ledger (a seed, a label-less row)
@@ -132,9 +123,78 @@ def _archive_if_orphaned(
             ),
         )
     ).scalar_one()
-    if embedding_count or _has_live_decisions(session, speaker_id):
+    return not embedding_count and not _has_live_decisions(session, speaker_id)
+
+
+# How long an orphan clean-up waits for the speaker once it holds the runs:
+# a re-match or an auto-enroll pass holds a speaker FOR SHARE only while it
+# matches one recording (about 0.15 to 0.6 s, docs/operations.md), so an undo
+# right after an enrollment succeeds while a tick runs. Speaker after runs
+# is the binding lock order, so this wait cannot deadlock.
+SPEAKER_LOCK_WAIT = "2s"
+# A re-run's clean-up tries this often before it refuses the restart.
+CLEANUP_ATTEMPTS = 3
+_CONTENDED = frozenset({"55P03", "40P01"})
+
+
+def _archive_if_orphaned(
+    session: Session,
+    speaker_id: uuid.UUID | None,
+    *,
+    on_contention: Literal["busy", "retry"] = "busy",
+) -> bool:
+    """Archive a speaker nothing holds on the roster any more; True when
+    archived.
+
+    Lock order (:mod:`voxint.speakers.propagation`): the runs grounded to the
+    speaker, then the speaker, which is waited for at most
+    :data:`SPEAKER_LOCK_WAIT`. A lock still held after that means the answer
+    is not known yet; the clean-up never reports done with the speaker left
+    active.
+
+    - ``"busy"`` (the console undos): the caller holds its own run, so the
+      other runs are locked NOWAIT. Contention raises, the write is answered
+      ``busy`` and the editor retries it.
+    - ``"retry"`` (a re-run's clean-up): tries :data:`CLEANUP_ATTEMPTS` times,
+      each in a savepoint, then raises :class:`RosterBusyError` so the whole
+      restart rolls back. Its sample is not deleted either, so the next
+      restart finds the speaker again."""
+    if speaker_id is None or not _orphaned(session, speaker_id):
         return False
-    archive_speaker(session, speaker_id)
+    if on_contention == "busy":
+        return _archive_locked(session, speaker_id, runs_nowait=True)
+    for attempt in range(CLEANUP_ATTEMPTS):
+        try:
+            with session.begin_nested():
+                return _archive_locked(session, speaker_id, runs_nowait=False)
+        except RosterBusyError:
+            pass
+        except OperationalError as exc:
+            if getattr(exc.orig, "sqlstate", None) not in _CONTENDED:
+                raise
+        if attempt + 1 < CLEANUP_ATTEMPTS:
+            time.sleep(0.2)
+    raise RosterBusyError(
+        "A recording or person this restart changes was busy. Nothing was restarted."
+        " Try again in a moment."
+    )
+
+
+def _archive_locked(session: Session, speaker_id: uuid.UUID, *, runs_nowait: bool) -> bool:
+    session.execute(text(f"SET LOCAL lock_timeout = '{SPEAKER_LOCK_WAIT}'"))
+    runs = lock_grounded_runs(session, [speaker_id], nowait=runs_nowait)
+    speaker = session.execute(
+        select(Speaker).where(Speaker.id == speaker_id).with_for_update()
+    ).scalar_one_or_none()
+    # Reached only when both locks were granted (a failure aborts the
+    # transaction or savepoint, which undoes the SET LOCAL with it).
+    session.execute(text("SET LOCAL lock_timeout = DEFAULT"))
+    if speaker is None or speaker.merged_into_id is not None:
+        return False
+    session.refresh(speaker)
+    if speaker.deleted_at is not None or not _orphaned(session, speaker_id):
+        return False
+    archive_speaker(session, speaker_id, runs_locked=runs)
     return True
 
 

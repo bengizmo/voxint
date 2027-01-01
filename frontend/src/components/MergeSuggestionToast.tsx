@@ -10,6 +10,7 @@ import {
   isBusy,
   isHandled,
   refuseMoved,
+  sendLanded,
   sendWrite,
   useRematch,
   withSeen,
@@ -33,7 +34,8 @@ interface MergeSuggestionToastProps {
   runId: string;
   reviewToken: string;
   onClaimLost: () => void;
-  onMerged: (data: LabelsResult) => void;
+  // `superseded`: it landed, but newer labels came first; keep only its undo.
+  onMerged: (data: LabelsResult, options?: { superseded?: boolean }) => void;
   onDismiss: () => void;
   stacked?: boolean;
   writeGuard?: WriteGuard;
@@ -155,7 +157,7 @@ export function MergeSuggestionToast({
       if (preview.speakerId) mergeBody.append("speaker_id", preview.speakerId);
       for (const l of preview.labels) mergeBody.append("labels", l);
       // The merge posts the preview's sequence (#935).
-      const data = await sendWrite<LabelsResult>(
+      const { data, superseded } = await sendLanded<LabelsResult>(
         rematch,
         reviewToken,
         (seen) =>
@@ -166,7 +168,8 @@ export function MergeSuggestionToast({
           }),
         { speakerWrite: true, seen: preview.rematchSeq },
       );
-      onMerged(data);
+      if (superseded) onMerged(data, { superseded: true });
+      else onMerged(data);
     } catch (err) {
       if (isHandled(err)) {
         // Voxint re-matched this recording: the editor says what changed,

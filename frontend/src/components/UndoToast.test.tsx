@@ -11,6 +11,7 @@ import {
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, apiFetch } from "../lib/api-client";
+import { RematchContext, type RematchChannel } from "../lib/rematch";
 import type { LabelsResult } from "./SpeakerRail";
 import type { LabelStateShape } from "../lib/speaker-bands";
 import {
@@ -541,6 +542,37 @@ describe("UndoToast", () => {
       expect(props.onDismiss).toHaveBeenCalledOnce();
     });
     expect(props.onUndone).not.toHaveBeenCalled();
+  });
+
+  it("goes away once an undo landed, even when newer labels overtook its answer (#935)", async () => {
+    let generation = 0;
+    const resync = vi.fn();
+    const channel: RematchChannel = {
+      seen: () => 3, latest: () => 3, subscribe: () => () => {}, token: () => "review-token",
+      generation: () => generation, adopt: vi.fn(), fetchLabels: vi.fn(async () => null),
+      note: vi.fn(), resync,
+    };
+    vi.mocked(apiFetch).mockImplementationOnce(async () => {
+      generation += 1;
+      return jsonResponse(labels);
+    });
+    const onDismiss = vi.fn();
+    const onUndone = vi.fn();
+    render(
+      <RematchContext.Provider value={channel}>
+        <UndoToast
+          undo={{ kind: "decide", decisionId: "dec-1", expiresAt: inMinutes(5) }}
+          runId="run-1" reviewToken="review-token" claimCsrf="claim-csrf"
+          onClaimLost={vi.fn()} onUndone={onUndone} onDismiss={onDismiss}
+        />
+      </RematchContext.Provider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+
+    await waitFor(() => expect(onDismiss).toHaveBeenCalledOnce());
+    expect(onUndone).not.toHaveBeenCalled();
+    expect(resync).toHaveBeenCalledOnce();
   });
 
   it("shows the server detail for any other API error", async () => {

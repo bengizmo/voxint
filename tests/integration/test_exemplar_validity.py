@@ -1100,3 +1100,56 @@ def test_a_diarize_restart_keeps_a_line_given_to_a_voice_ruled_in_another_record
         assert {k: v.speaker_id for k, v in segment_states(session, run_id).items()} == {
             segment_id: voice
         }
+
+
+def test_a_restart_whose_clean_up_stays_contended_is_refused_not_left_orphaned(
+    session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#935: the clean-up waits for the person a little, retries, and then
+    refuses the whole restart. The sample stays, so the next restart finds
+    the person again; a silent skip would leave them on the roster with
+    nothing pointing at them."""
+    from voxint.adjudication import undo
+    from voxint.ingest.service import RestartSpeakersBusyError, restart_run
+
+    monkeypatch.setattr(undo, "SPEAKER_LOCK_WAIT", "100ms")
+    with session_factory() as session:
+        run_id = _make_run(session)
+        _add_turns(session, run_id, "S0", vector=_unit(3))
+        _with_line(session, run_id)
+        session.commit()
+        auto_enroll_run(session, run_id, GATES)
+        session.commit()
+        voice = _sample_for(session, run_id, "S0").speaker_id
+
+    def restart() -> None:
+        with session_factory() as session:
+            restart_run(
+                session,
+                run_id,
+                from_stage=Stage.DIARIZE_EMBED,
+                acknowledge_label_risk=True,
+                acknowledge_editorial=True,
+            )
+            session.commit()
+
+    # A re-match elsewhere reads the voice FOR SHARE for the whole attempt.
+    reader = session_factory()
+    reader.execute(select(Speaker.id).where(Speaker.id == voice).with_for_update(read=True)).one()
+    try:
+        with pytest.raises(RestartSpeakersBusyError):
+            restart()
+    finally:
+        reader.rollback()
+        reader.close()
+    with session_factory() as session:
+        row = session.get(Speaker, voice)
+        assert row is not None and row.deleted_at is None
+        assert session.scalars(
+            select(SpeakerEmbedding).where(SpeakerEmbedding.source_pipeline_run_id == run_id)
+        ).all()
+
+    restart()
+    with session_factory() as session:
+        row = session.get(Speaker, voice)
+        assert row is not None and row.deleted_at is not None

@@ -78,7 +78,7 @@ def test_naming_a_voice_settles_it_in_an_earlier_recording(
         _speaker(s, "Carol", _unit(5))
         s.commit()
 
-    results = propagate_tick(session_factory, GATES)
+    results = propagate_tick(session_factory, GATES, multi_user=False)
 
     assert [(r.run_id, r.outcome) for r in results] == [(earlier, "rematched")]
     state = _state(session_factory, earlier)
@@ -86,7 +86,7 @@ def test_naming_a_voice_settles_it_in_an_earlier_recording(
     assert state.speaker_id == alice
     # Matched against today's roster: the next tick has nothing to do.
     assert _stamp(session_factory, earlier) is not None
-    assert propagate_tick(session_factory, GATES) == []
+    assert propagate_tick(session_factory, GATES, multi_user=False) == []
 
 
 def _candidate_rows(s: Session, run_id: uuid.UUID) -> set[tuple[object, ...]]:
@@ -132,7 +132,7 @@ def test_a_ruled_voice_keeps_its_rows_until_the_ruling_is_cleared(
         before = _candidate_rows(s, earlier)
         ledger = s.scalar(select(func.count()).select_from(AdjudicationDecision))
 
-    [result] = propagate_tick(session_factory, GATES)
+    [result] = propagate_tick(session_factory, GATES, multi_user=False)
 
     assert (result.outcome, result.labels) == ("rematched", 0)
     assert _state(session_factory, earlier).resolution is Resolution.HUMAN_UNKNOWN
@@ -152,7 +152,7 @@ def test_a_ruled_voice_keeps_its_rows_until_the_ruling_is_cleared(
         # The clear moves the fingerprint, though no sample changed.
         assert _stamp(session_factory, earlier) != roster_fingerprint(s, GATES)
 
-    [result] = propagate_tick(session_factory, GATES)
+    [result] = propagate_tick(session_factory, GATES, multi_user=False)
     assert result.outcome == "rematched"
     state = _state(session_factory, earlier)
     assert state.resolution is Resolution.GROUNDED_COSINE
@@ -165,7 +165,7 @@ def test_an_unchanged_voice_is_not_rewritten(session_factory: sessionmaker[Sessi
         _speaker(s, "Alice", _unit(0))
         _speaker(s, "Carol", _unit(5))
         s.commit()
-    propagate_tick(session_factory, GATES)
+    propagate_tick(session_factory, GATES, multi_user=False)
     with session_factory() as s:
         before = _candidate_rows(s, earlier)
         assert before
@@ -173,7 +173,7 @@ def test_an_unchanged_voice_is_not_rewritten(session_factory: sessionmaker[Sessi
         _speaker(s, "Dana", _unit(9))
         s.commit()
 
-    [result] = propagate_tick(session_factory, GATES)
+    [result] = propagate_tick(session_factory, GATES, multi_user=False)
 
     assert (result.outcome, result.labels) == ("rematched", 0)
     with session_factory() as s:
@@ -191,7 +191,7 @@ def test_archive_then_restore_before_a_tick_still_rematches(
         alice = _speaker(s, "Alice", _unit(0))
         _speaker(s, "Carol", _unit(5))
         s.commit()
-    propagate_tick(session_factory, GATES)
+    propagate_tick(session_factory, GATES, multi_user=False)
     assert _state(session_factory, earlier).speaker_id == alice
     with session_factory() as s:
         archive_speaker(s, alice)
@@ -200,7 +200,7 @@ def test_archive_then_restore_before_a_tick_still_rematches(
     # The archive deleted the grounding; the fingerprint is back where it was.
     assert _state(session_factory, earlier).resolution is Resolution.UNRESOLVED
 
-    [result] = propagate_tick(session_factory, GATES)
+    [result] = propagate_tick(session_factory, GATES, multi_user=False)
     assert result.outcome == "rematched"
     assert _state(session_factory, earlier).speaker_id == alice
 
@@ -218,7 +218,7 @@ def test_a_superseded_run_is_left_alone(session_factory: sessionmaker[Session]) 
         s.commit()
         newer_id = newer.id
 
-    results = propagate_tick(session_factory, GATES)
+    results = propagate_tick(session_factory, GATES, multi_user=False)
 
     assert [r.run_id for r in results] == [newer_id]
     assert _stamp(session_factory, old) is None
@@ -233,7 +233,7 @@ def test_a_running_auto_enroll_pass_ends_the_tick(session_factory: sessionmaker[
         s.commit()
     with session_factory() as holder:
         holder.execute(text(f"SELECT pg_advisory_xact_lock({LOCK_KEY})"))
-        [result] = propagate_tick(session_factory, GATES)
+        [result] = propagate_tick(session_factory, GATES, multi_user=False)
         holder.rollback()
     assert result.outcome == "busy"
     assert _stamp(session_factory, earlier) is None
@@ -259,20 +259,20 @@ def test_a_grounded_voice_keeps_its_person_until_that_person_is_archived(
         )
         s.commit()
 
-    propagate_tick(session_factory, GATES)
+    propagate_tick(session_factory, GATES, multi_user=False)
     assert _state(session_factory, earlier).speaker_id == alice
 
     with session_factory() as s:
         archive_speaker(s, alice)
         s.commit()
-    propagate_tick(session_factory, GATES)
+    propagate_tick(session_factory, GATES, multi_user=False)
 
     state = _state(session_factory, earlier)
     assert state.resolution is Resolution.GROUNDED_COSINE
     assert state.speaker_id == carol
 
 
-def test_a_recording_under_review_waits_until_the_claim_ends(
+def test_in_multi_user_mode_a_recording_under_review_waits_until_the_claim_ends(
     session_factory: sessionmaker[Session],
 ) -> None:
     with session_factory() as s:
@@ -287,7 +287,7 @@ def test_a_recording_under_review_waits_until_the_claim_ends(
         _speaker(s, "Carol", _unit(5))
         s.commit()
 
-    assert propagate_tick(session_factory, GATES) == []
+    assert propagate_tick(session_factory, GATES, multi_user=True) == []
     assert _state(session_factory, earlier).resolution is Resolution.UNRESOLVED
 
     with session_factory() as s:
@@ -295,7 +295,7 @@ def test_a_recording_under_review_waits_until_the_claim_ends(
         assert run is not None
         run.review_claim_expires_at = datetime.now(UTC) - timedelta(seconds=1)
         s.commit()
-    [result] = propagate_tick(session_factory, GATES)
+    [result] = propagate_tick(session_factory, GATES, multi_user=True)
     assert result.outcome == "rematched"
     assert _state(session_factory, earlier).resolution is Resolution.GROUNDED_COSINE
 
@@ -315,12 +315,12 @@ def test_trashed_and_tutorial_recordings_keep_their_matches(
         _speaker(s, "Carol", _unit(5))
         s.commit()
 
-    results = propagate_tick(session_factory, GATES, tutorial_run_id=tutorial)
+    results = propagate_tick(session_factory, GATES, multi_user=False, tutorial_run_id=tutorial)
 
     assert [(r.run_id, r.outcome) for r in results] == [(tutorial, "skipped")]
     assert _state(session_factory, tutorial).resolution is Resolution.UNRESOLVED
     assert _state(session_factory, trashed).resolution is Resolution.UNRESOLVED
-    assert propagate_tick(session_factory, GATES, tutorial_run_id=tutorial) == []
+    assert propagate_tick(session_factory, GATES, multi_user=False, tutorial_run_id=tutorial) == []
 
 
 def test_a_failed_recording_waits_for_the_next_roster_change(
@@ -338,17 +338,17 @@ def test_a_failed_recording_waits_for_the_next_roster_change(
         raise RuntimeError("matcher broke")
 
     monkeypatch.setattr("voxint.speakers.reembed.refresh_run_matches", boom)
-    [result] = propagate_tick(session_factory, GATES)
+    [result] = propagate_tick(session_factory, GATES, multi_user=False)
     assert result.outcome == "failed"
     assert _stamp(session_factory, earlier) == FAILED_PREFIX + tried
     # Not retried in a loop against the same roster.
-    assert propagate_tick(session_factory, GATES) == []
+    assert propagate_tick(session_factory, GATES, multi_user=False) == []
 
     monkeypatch.undo()
     with session_factory() as s:
         _speaker(s, "Dana", _unit(9))
         s.commit()
-    [result] = propagate_tick(session_factory, GATES)
+    [result] = propagate_tick(session_factory, GATES, multi_user=False)
     assert result.outcome == "rematched"
     assert _state(session_factory, earlier).resolution is Resolution.GROUNDED_COSINE
 
@@ -360,8 +360,8 @@ def test_a_tick_stops_at_its_run_ceiling(session_factory: sessionmaker[Session])
         _speaker(s, "Carol", _unit(5))
         s.commit()
 
-    first = propagate_tick(session_factory, GATES, max_runs=2)
-    second = propagate_tick(session_factory, GATES, max_runs=2)
+    first = propagate_tick(session_factory, GATES, multi_user=False, max_runs=2)
+    second = propagate_tick(session_factory, GATES, multi_user=False, max_runs=2)
 
     assert len(first) == 2
     assert {r.run_id for r in first} | {r.run_id for r in second} == set(runs)
@@ -375,11 +375,11 @@ def test_only_one_tick_runs_at_a_time(session_factory: sessionmaker[Session]) ->
     with session_factory() as holder:
         holder.execute(text(f"SELECT pg_advisory_lock({PROPAGATE_LOCK_KEY})"))
         try:
-            assert propagate_tick(session_factory, GATES) == []
+            assert propagate_tick(session_factory, GATES, multi_user=False) == []
         finally:
             holder.execute(text(f"SELECT pg_advisory_unlock({PROPAGATE_LOCK_KEY})"))
             holder.commit()
-    assert len(propagate_tick(session_factory, GATES)) == 1
+    assert len(propagate_tick(session_factory, GATES, multi_user=False)) == 1
 
 
 def test_the_fingerprint_follows_what_matching_reads(
@@ -426,7 +426,7 @@ def test_a_restart_meanwhile_is_skipped(
         return ids
 
     monkeypatch.setattr(propagation, "stale_run_ids", picked_then_restarted)
-    [result] = propagate_tick(session_factory, GATES)
+    [result] = propagate_tick(session_factory, GATES, multi_user=False)
     assert result.outcome == "skipped"
     assert _stamp(session_factory, earlier) is None
 
@@ -484,7 +484,7 @@ def test_a_mixed_recording_rewrites_only_the_open_voices(
 
         before = rows("S0")
 
-    propagate_tick(session_factory, GATES)
+    propagate_tick(session_factory, GATES, multi_user=False)
 
     with session_factory() as s:
         assert rows("S0") == before
@@ -508,7 +508,7 @@ def test_an_auto_saved_voice_keeps_its_identity_and_gains_a_candidate(
         _speaker(s, "Carol", _unit(5))
         s.commit()
 
-    propagate_tick(session_factory, GATES)
+    propagate_tick(session_factory, GATES, multi_user=False)
 
     state = _state(session_factory, earlier)
     assert state.resolution is Resolution.AUTO_ENROLL
@@ -539,12 +539,12 @@ def test_a_roster_change_mid_rematch_rolls_back_and_retries(
         return changed
 
     monkeypatch.setattr(reembed, "refresh_run_matches", refresh_then_move)
-    [result] = propagate_tick(session_factory, GATES)
+    [result] = propagate_tick(session_factory, GATES, multi_user=False)
     assert result.outcome == "moved"
     assert _stamp(session_factory, earlier) is None
     assert _state(session_factory, earlier).resolution is Resolution.UNRESOLVED
 
-    [result] = propagate_tick(session_factory, GATES)
+    [result] = propagate_tick(session_factory, GATES, multi_user=False)
     assert result.outcome == "rematched"
     with session_factory() as s:
         assert _stamp(session_factory, earlier) == roster_fingerprint(s, GATES)
@@ -565,7 +565,7 @@ def test_a_deadlock_is_retried_not_marked_failed(
         raise OperationalError("UPDATE ...", {}, Deadlock("deadlock detected"))
 
     monkeypatch.setattr("voxint.speakers.reembed.refresh_run_matches", deadlock)
-    [result] = propagate_tick(session_factory, GATES)
+    [result] = propagate_tick(session_factory, GATES, multi_user=False)
     assert result.outcome == "retry"
     assert _stamp(session_factory, earlier) is None
 
@@ -578,7 +578,7 @@ def test_the_first_run_goes_even_past_the_budget(
             _earlier_recording(s, _unit(0))
         _speaker(s, "Alice", _unit(0))
         s.commit()
-    assert len(propagate_tick(session_factory, GATES, max_seconds=0.0)) == 1
+    assert len(propagate_tick(session_factory, GATES, multi_user=False, max_seconds=0.0)) == 1
 
 
 def test_an_unchanged_proposal_survives_a_roster_size_change(
@@ -593,7 +593,7 @@ def test_an_unchanged_proposal_survives_a_roster_size_change(
         alice = _speaker(s, "Alice", _unit(0))
         _speaker(s, "Carol", _unit(5))
         s.commit()
-    propagate_tick(session_factory, GATES)
+    propagate_tick(session_factory, GATES, multi_user=False)
     with session_factory() as s:
         [proposal] = s.scalars(
             select(SpeakerAssignment).where(SpeakerAssignment.pipeline_run_id == earlier)
@@ -603,7 +603,7 @@ def test_an_unchanged_proposal_survives_a_roster_size_change(
         _speaker(s, "Dana", _unit(9))
         s.commit()
 
-    propagate_tick(session_factory, GATES)
+    propagate_tick(session_factory, GATES, multi_user=False)
 
     with session_factory() as s:
         [proposal] = s.scalars(
@@ -642,7 +642,7 @@ def test_archive_and_restore_during_a_rematch_are_caught(
         return decisions
 
     monkeypatch.setattr(reembed, "evaluate_run", score_then_flicker)
-    [result] = propagate_tick(session_factory, GATES)
+    [result] = propagate_tick(session_factory, GATES, multi_user=False)
     assert result.outcome == "moved"
     assert _stamp(session_factory, earlier) is None
 
@@ -683,8 +683,8 @@ def test_an_event_committed_after_a_later_one_still_counts(
         first.flush()  # takes the lower id, commits last
         note_roster_event(second, "speaker_archived")
         second.commit()
-        propagate_tick(session_factory, GATES)
+        propagate_tick(session_factory, GATES, multi_user=False)
         assert _stamp(session_factory, earlier) is not None
         first.commit()
     with session_factory() as s:
-        assert stale_run_ids(s, roster_fingerprint(s, GATES), 10) == [earlier]
+        assert stale_run_ids(s, roster_fingerprint(s, GATES), 10, multi_user=False) == [earlier]

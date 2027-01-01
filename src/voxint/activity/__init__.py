@@ -8,11 +8,13 @@ beyond the DB default. The browser polls the table directly (see
 ``routers/activity.py``); there is no delivery lifecycle.
 
 An event carries a frozen ``title``/``href`` snapshot resolved at emission so the
-poll is a pure ``id``-cursor read that never re-scans the source tables. Two kinds
-exist: ``run_completed`` (a run reaching COMPLETED, emitted from
-``cas_update_run``) and ``speaker_identified`` (an operator naming a diarization
-label — assign / enroll / merge, emitted from the adjudication routes). Both are
-run-scoped and snapshot-only; neither carries per-kind provenance columns.
+poll is a pure ``id``-cursor read that never re-scans the source tables. Three
+kinds exist: ``run_completed`` (a run reaching COMPLETED, emitted from
+``cas_update_run``), ``speaker_identified`` (an operator naming a diarization
+label — assign / enroll / merge, emitted from the adjudication routes) and
+``speaker_recognised`` (a speaker re-match grounding a voice to a person, emitted
+from ``speakers.propagation``, #935). All are run-scoped and snapshot-only; none
+carries per-kind provenance columns.
 
 Emission lives at the ORCHESTRATION layer (the transition / the routes) where the
 ``console_activity_enabled`` flag is in hand, never inside the low-level ledger
@@ -140,6 +142,30 @@ def record_speaker_identified(
         pipeline_run_id=run_id,
         title=speaker_name,
         href=f"/speakers/{speaker_id}",
+    )
+
+
+def record_speaker_recognised(
+    session: Session,
+    *,
+    run_id: uuid.UUID,
+    occurrence_key: str,
+    speaker_name: str,
+) -> None:
+    """Emit one recognition (caller's tx, #935): a re-match grounded a voice
+    in ``run_id`` to ``speaker_name``, with no person ruling it. The title
+    names the person and the recording ("Carla recognised in
+    meeting.wav"); the href opens the recording's editor. The caller's
+    ``occurrence_key`` keeps a repeat tick to one row."""
+    recording, href = resolve_run_completed_snapshot(session, run_id)
+    title = f"{speaker_name} recognised in {recording}"
+    record_activity_event(
+        session,
+        kind=ActivityKind.SPEAKER_RECOGNISED,
+        occurrence_key=occurrence_key,
+        pipeline_run_id=run_id,
+        title=title,
+        href=href,
     )
 
 

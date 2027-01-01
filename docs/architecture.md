@@ -749,7 +749,14 @@ flow that genuinely blocks downstream processing; nothing enters it today.)
   `rematched` carrying the fresh labels. Nothing is written either way. A
   console write that loses a deadlock or lock wait is a 409 `busy`, which the
   editor retries once with the same nonce. The lock order every writer
-  follows is in `speakers/propagation.py`.
+  follows is in `speakers/propagation.py`. Single-operator, propagation
+  re-matches claimed runs too; with `VOXINT_MULTI_USER` on it skips them, in
+  its selection and again under the run lock. No undo route writes match
+  state (`match_candidates`, `speaker_assignments`), so undo is not a
+  speaker write; a contract test pins that. A label a re-match grounds to a
+  person from no one writes one `speaker_recognised` activity event when
+  console activity is on, keyed on a digest of run, label, speaker and
+  roster fingerprint; Home reads those events as a fifth feed source.
 - **Decisions** POST through the existing idempotent ledger append. Each
   rendered form carries a fresh server-issued nonce as the idempotency key:
   htmx retries are harmless replays, new submissions are new (superseding)

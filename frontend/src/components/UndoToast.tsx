@@ -309,7 +309,14 @@ export function UndoToast({
       success = true;
     } catch (err) {
       if (err instanceof DroppedResponse) {
-        // Answered for an earlier claim.
+        // Answered for an earlier claim: nothing to show. One that landed
+        // under this claim but was overtaken by newer labels is done: the
+        // editor reads the run again to show it, and the toast goes (#935).
+        if (err.landed !== undefined) {
+          success = true;
+          if (undo.kind === "word-mark") onMarksUndone?.(err.landed as WordMarksPayload);
+          else onDismiss();
+        }
       } else if (err instanceof ApiError && err.conflictKind === "claim") {
         onClaimLost();
         onDismiss();

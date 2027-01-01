@@ -177,6 +177,10 @@
             saves "Voice N" rows by itself, and named rows come from a person or
             the tutorial. Verification is a ruling, counted on Speakers. -#}
         {% if item.auto_created %}Voice saved automatically{% else %}Speaker added{% endif %}: <a href="/speakers/{{ item.speaker_id }}">{{ item.title }}</a>
+        {% elif item.kind == "speaker_recognised" %}
+        {#- A re-match put a name to a voice by itself (#935); the title was
+            frozen when it happened. -#}
+        <a href="{{ editor_url }}">{{ item.title }}</a>
         {% elif item.kind == "watch_pickup" %}
         {{ item.pickup_count }} file{{ "s" if item.pickup_count != 1 else "" }} picked up from watched folder {{ item.title }}
         {% endif %}

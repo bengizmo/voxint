@@ -717,24 +717,14 @@ def speaker_propagate() -> dict[str, int]:
     """Re-match earlier recordings after the speaker roster changed (slice 7).
 
     Always registered on beat. One bounded pass: a no-op (one roster read)
-    when every recording was matched against today's roster.
+    when every recording was matched against today's roster. Single-operator,
+    a recording open in the editor is re-matched too (#935).
     """
-    from voxint.db.models import AppSettings
-    from voxint.speakers.matching import gates_from_settings
-    from voxint.speakers.propagation import propagate_tick
+    from voxint.speakers.propagation import tick_from_settings, tick_summary
 
     factory, _ = _runtime()
-    with factory() as session:
-        row = session.get(AppSettings, 1)
-        tutorial_run_id = row.tutorial_run_id if row is not None else None
-    results = propagate_tick(
-        factory, gates_from_settings(get_settings()), tutorial_run_id=tutorial_run_id
-    )
-    summary = {
-        "rematched": sum(r.outcome == "rematched" for r in results),
-        "labels": sum(r.labels for r in results),
-        "failed": sum(r.outcome == "failed" for r in results),
-    }
+    results = tick_from_settings(factory, get_settings())
+    summary = tick_summary(results)
     if results:
         logger.info("speaker_propagate %s", summary)
     return summary

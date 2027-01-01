@@ -201,6 +201,7 @@ from voxint.ingest import (
     MissingStageError,
     RestartImpact,
     RestartPrerequisiteError,
+    RestartSpeakersBusyError,
     RunArchivedError,
     RunMediaGoneError,
     RunMediaNotDeletableError,
@@ -2004,6 +2005,7 @@ def restart_run_route(
         RunRestartLabelRiskError,
         RunRestartVoidRequiredError,
         RestartPrerequisiteError,
+        RestartSpeakersBusyError,
     ) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (
