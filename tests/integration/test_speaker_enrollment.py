@@ -310,7 +310,7 @@ def test_key_reused_from_non_assign_decision_refused(
             idempotency_key="k-mixed",
         )
         session.commit()
-        with pytest.raises(EnrollmentError, match="conflicts with a previous"):
+        with pytest.raises(EnrollmentError, match="conflicts with an earlier change"):
             enroll_new_speaker(
                 session,
                 run_id=run_id,

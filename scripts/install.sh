@@ -53,14 +53,14 @@ SCRIPT_DIR=$(CDPATH= cd -P -- "$(dirname "$SCRIPT_SELF")" && pwd)
 REPO_ROOT=$(CDPATH= cd -P -- "$SCRIPT_DIR/.." && pwd)
 cd "$REPO_ROOT"
 
-[ -f compose.yaml ]  || fail "compose.yaml not found in $REPO_ROOT -- run this from a Voxint checkout."
-[ -f .env.example ]  || fail ".env.example not found in $REPO_ROOT -- run this from a Voxint checkout."
+[ -f compose.yaml ]  || fail "compose.yaml is missing from $REPO_ROOT. Keep install.sh inside the Voxint folder and run it from there."
+[ -f .env.example ]  || fail ".env.example is missing from $REPO_ROOT. Keep install.sh inside the Voxint folder and run it from there."
 
 # A .env that exists but is not a regular file (a directory or a dangling
 # symlink) would make `[ -f .env ]` read as "absent" and later corrupt that
 # path (mv into a dir, chmod the dir). Refuse rather than mangle it.
 if { [ -e .env ] || [ -L .env ]; } && [ ! -f .env ]; then
-  fail ".env exists but is not a regular file. Move it aside and re-run."
+  fail "$REPO_ROOT/.env is not a normal file (it may be a folder or a broken link). Move or rename it, then run the installer again."
 fi
 
 # Managed keys we own in .env. Unset any inherited shell exports of these so
@@ -135,9 +135,9 @@ detect_render_gid() {
   fi
   case $RENDER_GID_VALUE in *[!0-9]*) RENDER_GID_VALUE="" ;; esac
   if [ -z "$RENDER_GID_VALUE" ]; then
-    say "  NOTE: could not detect the gid owning /dev/kfd; if the whisper"
-    say "  service cannot open the GPU, set VOXINT_RENDER_GID in .env to the"
-    say "  owning group (stat -c %g /dev/kfd)."
+    say "  Note: couldn't find which group owns /dev/kfd. If transcription can't"
+    say "  open the AMD GPU, set VOXINT_RENDER_GID in .env to that group's number"
+    say "  (the command 'stat -c %g /dev/kfd' prints it)."
   fi
 }
 
@@ -188,29 +188,29 @@ dc() {
 # Preflight: Docker CLI, a running daemon, and the Compose plugin >= 2.24.
 # ---------------------------------------------------------------------------
 preflight() {
-  step "Checking Docker and the Compose plugin"
+  step "Checking Docker"
 
   command -v docker >/dev/null 2>&1 || fail \
-    "Docker is not installed. Install Docker Desktop (macOS) or Docker Engine (Linux): https://docs.docker.com/engine/install/"
+    "Docker isn't installed. Install Docker Desktop (Mac) or Docker Engine (Linux), then run the installer again: https://docs.docker.com/engine/install/"
 
   docker info >/dev/null 2>&1 || fail \
-    "The Docker daemon is not reachable. Start Docker Desktop (macOS) or the Docker service (Linux), then re-run."
+    "Docker isn't responding. Start Docker Desktop (Mac) or the Docker service (Linux), then run the installer again. On Linux, your user may also need permission to use Docker (membership in the docker group)."
 
   local version major rest minor
   version=$(docker compose version --short 2>/dev/null) || fail \
-    "The Docker Compose plugin is missing. This stack needs the v2 plugin ('docker compose'), not the legacy 'docker-compose'. See https://docs.docker.com/compose/install/"
+    "Docker Compose isn't installed. Voxint needs the Compose plugin ('docker compose', version 2), not the older 'docker-compose' program. Install it, then run the installer again: https://docs.docker.com/compose/install/"
 
   version=${version#v}
   major=${version%%.*}
   rest=${version#*.}
   minor=${rest%%.*}
-  case $major in ''|*[!0-9]*) fail "Could not parse Docker Compose version '$version'." ;; esac
-  case $minor in ''|*[!0-9]*) fail "Could not parse Docker Compose version '$version'." ;; esac
+  case $major in ''|*[!0-9]*) fail "Couldn't read the Docker Compose version number ('$version')." ;; esac
+  case $minor in ''|*[!0-9]*) fail "Couldn't read the Docker Compose version number ('$version')." ;; esac
   if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 24 ]; }; then
-    fail "Docker Compose >= 2.24 required (found $version). Update Docker Desktop, or the compose plugin: https://docs.docker.com/compose/install/"
+    fail "Voxint needs Docker Compose 2.24 or newer, and this computer has $version. Update Docker Desktop or the Compose plugin, then run the installer again: https://docs.docker.com/compose/install/"
   fi
 
-  say "Docker OK; Compose plugin $version."
+  say "Docker is ready (Compose $version)."
 }
 
 # ---------------------------------------------------------------------------
@@ -289,33 +289,33 @@ generate_secret() {
 # stdin is not interactive rather than looping on EOF.
 # ---------------------------------------------------------------------------
 require_tty() {
-  [ -t 0 ] || fail "This installer needs an interactive terminal for setup. Run it directly in a terminal (not piped)."
+  [ -t 0 ] || fail "The installer needs to ask you a few questions. Run it directly in a terminal window, not through a pipe."
 }
 
 prompt_password() {
   local pw confirm
   while :; do
-    printf 'Admin password (for the web console login): ' >&2
-    IFS= read -r -s pw || fail "No input."
+    printf 'Choose a password for signing in to the console: ' >&2
+    IFS= read -r -s pw || fail "No answer received, so setup stopped."
     printf '\n' >&2
-    printf 'Confirm password: ' >&2
-    IFS= read -r -s confirm || fail "No input."
+    printf 'Type the password again: ' >&2
+    IFS= read -r -s confirm || fail "No answer received, so setup stopped."
     printf '\n' >&2
 
     if [ -z "$pw" ]; then
-      say "  Password cannot be empty (the API refuses an empty password)."; continue
+      say "  The password can't be empty. Voxint refuses a blank password."; continue
     fi
     if [ "$pw" != "$confirm" ]; then
-      say "  Passwords did not match -- try again."; continue
+      say "  The two passwords didn't match. Try again."; continue
     fi
     case $pw in
-      change-me) say "  Please choose something other than the placeholder 'change-me'."; continue ;;
+      change-me) say "  'change-me' is the example password. Choose a different one."; continue ;;
     esac
     if has_single_quote "$pw"; then
-      say "  Please choose a password without a single-quote (') character."; continue
+      say "  The password can't contain a single quote ('). Choose another."; continue
     fi
     if ends_with_backslash "$pw"; then
-      say "  Please choose a password that does not end with a backslash (\\)."; continue
+      say "  The password can't end with a backslash (\\). Choose another."; continue
     fi
     PASSWORD=$pw
     return 0
@@ -324,27 +324,27 @@ prompt_password() {
 
 prompt_media_root() {
   local ans
-  printf "Media folder for ingested audio/video [./media]: " >&2
-  IFS= read -r ans || fail "No input."
+  printf "Media folder (where your audio and video recordings are kept) [./media]: " >&2
+  IFS= read -r ans || fail "No answer received, so setup stopped."
   ans=${ans:-./media}
   # Expand a leading ~/ (the shell does not, inside a read value).
   case $ans in
     "~/"*) ans="$HOME/${ans#\~/}" ;;
     "~")   ans="$HOME" ;;
-    "~"*)  fail "Media path '~user/...' forms are not expanded here -- type the absolute path instead." ;;
+    "~"*)  fail "The installer can't expand '~user/...' paths. Run the installer again and type the full folder path, starting with /." ;;
   esac
   # `read` never expands $VAR, so a typed `$HOME/media` would create a literal
   # directory named `$HOME`. A ':' breaks the Compose short-volume syntax. Refuse
   # both rather than silently use the wrong directory.
   case $ans in
-    *'$'*) fail "Media path must not contain '\$' (shell variables are not expanded here) -- type a literal path." ;;
-    *:*)   fail "Media path must not contain ':' (it breaks the Docker volume mount): $ans" ;;
+    *'$'*) fail "The folder path can't contain '\$' (variables such as \$HOME aren't expanded here). Run the installer again and type the full path." ;;
+    *:*)   fail "The folder path can't contain ':' because Docker can't use it: $ans" ;;
   esac
   if has_single_quote "$ans"; then
-    fail "Media path must not contain a single-quote (') character: $ans"
+    fail "The folder path can't contain a single quote ('): $ans"
   fi
   if ends_with_backslash "$ans"; then
-    fail "Media path must not end with a backslash (\\): $ans"
+    fail "The folder path can't end with a backslash (\\): $ans"
   fi
   MEDIA_ROOT_VALUE=$ans
 }
@@ -368,15 +368,16 @@ resolve_port() {
   else
     suggested=$(next_free_port "$((def + 1))")
   fi
-  say "  Host port $def ($label) is already in use."
+  say "  Voxint's $label normally uses port $def, but something on this computer"
+  say "  (possibly Voxint itself) is already using it."
   while :; do
-    printf '  Alternate %s port [%s]: ' "$label" "$suggested" >&2
-    IFS= read -r ans || fail "No input."
+    printf '  Port to use for the %s instead [%s]: ' "$label" "$suggested" >&2
+    IFS= read -r ans || fail "No answer received, so setup stopped."
     ans=${ans:-$suggested}
     if valid_port "$ans" && ! port_in_use "$ans"; then
       printf '%s' "$ans"; return 0
     fi
-    say "  '$ans' is not a free, valid port (1-65535)."
+    say "  '$ans' isn't a free port number between 1 and 65535. Try another."
   done
 }
 
@@ -403,7 +404,7 @@ prompt_compute_tier() {
   # Map tier names to prompt letters
   case $def in gpu) def=g ;; rocm) def=a ;; cpu) def=c ;; metal) def=m ;; esac
 
-  step "Choosing a compute tier for the model services"
+  step "Choosing where the models run (compute tier)"
 
   # Show GPU inventory if available
   if [ -s "${GPU_INVENTORY_FILE:-}" ]; then
@@ -418,18 +419,22 @@ prompt_compute_tier() {
     say ""
   fi
 
-  say "  Transcription, diarization, and speaker embedding run as model services."
-  say "  Pick how they should run:"
-  say "    [G] GPU tier  -- needs an NVIDIA GPU + driver (fastest; ~6-8 GB VRAM)"
-  say "    [A] AMD tier  -- needs an AMD GPU (amdgpu driver only; transcription"
-  say "                     runs on the GPU, diarization/embedding on CPU)"
-  say "    [C] CPU tier  -- no GPU needed; works on any amd64/arm64 host"
-  say "                     (much slower: long recordings take hours, not minutes;"
-  say "                      needs >=8 GB RAM for the container host / Docker VM)"
-  say "    [M] Apple tier -- native model services on this Mac (Apple Silicon):"
-  say "                     diarization uses the Apple GPU; needs a separate"
-  say "                     native setup step AFTER this installer (uv, ~3.2 GB)"
-  say "    [N] None for now -- core console only; audio processing disabled"
+  say "  Three models process your recordings: transcription, speaker separation"
+  say "  (who spoke when) and voice identity (matching voices). Choose where they run:"
+  say "    [G] GPU tier:   NVIDIA graphics card with its driver installed. Fastest."
+  say "                    Needs about 6-8 GB of graphics memory (VRAM)."
+  say "    [A] AMD tier:   AMD graphics card (needs only the amdgpu driver)."
+  say "                    Transcription runs on the card; speaker separation"
+  say "                    and voice identity run on the CPU."
+  say "    [C] CPU tier:   No graphics card needed; works on any amd64/arm64"
+  say "                    computer. Much slower: a long recording takes hours,"
+  say "                    not minutes. Docker needs at least 8 GB of memory."
+  say "    [M] Apple tier: Runs the models directly on this Mac (Apple Silicon), so"
+  say "                    speaker separation can use the Apple GPU. Needs one more"
+  say "                    setup step after this installer (uses uv, downloads"
+  say "                    ~3.2 GB)."
+  say "    [N] None for now: Console only. New recordings can't be processed"
+  say "                    until you add a tier."
   local label ans
   case $def in
     g) label='[G/a/c/m/n]' ;;
@@ -438,8 +443,8 @@ prompt_compute_tier() {
     *) label='[C/g/a/m/n]' ;;
   esac
   while :; do
-    printf 'Compute tier %s: ' "$label" >&2
-    IFS= read -r ans || fail "No input."
+    printf 'Your choice %s: ' "$label" >&2
+    IFS= read -r ans || fail "No answer received, so setup stopped."
     ans=${ans:-$def}
     case $ans in
       g|G|gpu|GPU)          COMPUTE_TIER_VALUE=gpu;  return 0 ;;
@@ -448,7 +453,7 @@ prompt_compute_tier() {
       m|M|metal|Metal|METAL) COMPUTE_TIER_VALUE=metal; return 0 ;;
       n|N|none|None|NONE)   COMPUTE_TIER_VALUE=none; return 0 ;;
     esac
-    say "  Please answer g, a, c, m, or n."
+    say "  Type g, a, c, m or n."
   done
 }
 
@@ -458,12 +463,12 @@ prompt_compute_tier() {
 _reject_unsafe_env_value() {
   # $1 = human label, $2 = value.
   case $2 in
-    *[[:space:]]*) fail "$1 must not contain spaces: '$2'." ;;
-    *\'*)          fail "$1 must not contain a single-quote (')." ;;
-    *'$'*)         fail "$1 must not contain a '\$' character." ;;
-    *'`'*)         fail "$1 must not contain a backtick." ;;
+    *[[:space:]]*) fail "$1 can't contain spaces: '$2'." ;;
+    *\'*)          fail "$1 can't contain a single quote (')." ;;
+    *'$'*)         fail "$1 can't contain a '\$' character." ;;
+    *'`'*)         fail "$1 can't contain a backtick." ;;
   esac
-  case $2 in *\\) fail "$1 must not end with a backslash (\\)." ;; esac
+  case $2 in *\\) fail "$1 can't end with a backslash (\\)." ;; esac
 }
 
 _is_full_sha() {
@@ -490,12 +495,13 @@ _is_full_sha() {
 # ---------------------------------------------------------------------------
 prompt_advanced_models() {
   local ans model_ans
-  step "Alternate pipeline models (advanced, optional)"
-  say "  The shipped models -- whisper large-v2 and pyannote speaker-diarization-3.1"
-  say "  -- are the only validated ones and need no setup. Most installs skip this."
-  say "  You can point transcription or diarization at a different model, but its"
-  say "  accuracy is not measured (whisper v3 and turbo are known to hallucinate)."
-  printf 'Configure alternate models now? [y/N]: ' >&2
+  step "Other models (optional, for advanced users)"
+  say "  Voxint ships with whisper large-v2 and pyannote speaker-diarization-3.1."
+  say "  They are the only models tested for accuracy, and they need no setup."
+  say "  Most people skip this. You can choose a different transcription or"
+  say "  diarization model, but its accuracy hasn't been measured (whisper v3 and"
+  say "  turbo are known to invent words that were never said)."
+  printf 'Use a different model? [y/N]: ' >&2
   IFS= read -r ans || ans=""
   case $ans in
     y|Y|yes|Yes) : ;;
@@ -503,12 +509,12 @@ prompt_advanced_models() {
   esac
 
   # Transcription (whisper).
-  printf 'Alternate transcription model (blank = keep validated large-v2): ' >&2
+  printf 'Transcription model (press Enter to keep large-v2): ' >&2
   IFS= read -r ans || ans=""
   if [ -n "$ans" ]; then
     _reject_unsafe_env_value "Transcription model" "$ans"
     model_ans=$ans
-    say "  A non-default model must be downloaded once and pinned to an exact commit."
+    say "  A different model is downloaded once and must be pinned to an exact commit."
     printf 'Transcription model revision (full 40-character lowercase commit SHA): ' >&2
     IFS= read -r ans || ans=""
     _reject_unsafe_env_value "Transcription revision" "$ans"
@@ -519,21 +525,24 @@ prompt_advanced_models() {
       # above) and this download opt-in, so record it only once the SHA is valid.
       # This never writes a config the whisper container would reject at startup.
       WHISPER_ALLOW_DOWNLOAD_VALUE=1
-      say "  Recorded WHISPER_ALLOW_DOWNLOAD=1 to permit the one-time download."
+      say "  The installer will set WHISPER_ALLOW_DOWNLOAD=1 in .env so the model can"
+      say "  download once."
     else
-      say "  That is not a full 40-character lowercase commit SHA. Keeping the"
-      say "  validated large-v2 instead; re-run the installer to set an alternate"
-      say "  model with its exact revision."
+      say "  That isn't a full 40-character lowercase commit SHA, so Voxint will keep"
+      say "  large-v2. To use another model, run the installer again and enter its"
+      say "  exact revision."
     fi
   fi
 
   # Diarization (pyannote).
-  printf 'Alternate diarization model (blank = keep validated speaker-diarization-3.1): ' >&2
+  printf 'Diarization model (press Enter to keep speaker-diarization-3.1): ' >&2
   IFS= read -r ans || ans=""
   if [ -n "$ans" ]; then
     _reject_unsafe_env_value "Diarization model" "$ans"
     DIARIZER_MODEL_NAME_VALUE=$ans
-    printf 'Diarization model revision (optional commit pin; blank = repo default): ' >&2
+    say "  Diarization model revision: an optional commit. Press Enter for the"
+    say "  repository default."
+    printf 'Diarization model revision: ' >&2
     IFS= read -r ans || ans=""
     if [ -n "$ans" ]; then
       _reject_unsafe_env_value "Diarization revision" "$ans"
@@ -541,7 +550,7 @@ prompt_advanced_models() {
     fi
     # A gated Hugging Face pipeline needs a token: read hidden, never echoed, and
     # single-quoted when written so an odd character cannot break dotenv.
-    printf 'Hugging Face token for a gated diarization model (optional; hidden): ' >&2
+    printf 'Hugging Face token, if the model is gated (optional; typing is hidden): ' >&2
     IFS= read -r -s ans || ans=""
     printf '\n' >&2
     if [ -n "$ans" ]; then
@@ -609,7 +618,7 @@ write_env() {
   local tmp line stripped key repl emitted=" " k
   # Restrict permissions on the secret-bearing file from creation.
   local old_umask; old_umask=$(umask); umask 077
-  tmp=$(mktemp "$REPO_ROOT/.env.tmp.XXXXXX") || { umask "$old_umask"; fail "Could not create a temp file in $REPO_ROOT."; }
+  tmp=$(mktemp "$REPO_ROOT/.env.tmp.XXXXXX") || { umask "$old_umask"; fail "Couldn't create a temporary file in $REPO_ROOT. Check that you have permission to write there."; }
   _CLEANUP_TMP=$tmp  # the EXIT/signal trap removes this if we die mid-write
 
   # Read the template line by line, preserving everything we do not manage.
@@ -651,10 +660,10 @@ write_env() {
   # Validated against the EFFECTIVE file set, so a tier overlay that is about
   # to be started is proven interpolable before we commit.
   if ! dc --env-file "$tmp" config --quiet >/dev/null 2>&1; then
-    fail "Generated .env failed Compose validation. This is a bug -- please report it."
+    fail "Docker Compose rejected the .env the installer created. This is a Voxint bug; please report it. Your previous settings, if any, are unchanged."
   fi
 
-  mv -f "$tmp" .env || fail "Could not move the generated .env into place."
+  mv -f "$tmp" .env || fail "Couldn't save the new .env in $REPO_ROOT."
   _CLEANUP_TMP=""  # .env is in place; nothing left to clean
   chmod 600 .env 2>/dev/null || true
 }
@@ -668,9 +677,9 @@ decide_existing_env() {
     ENV_ACTION="generate"; return 0
   fi
 
-  step "An existing .env was found"
-  say "  [K]eep it and (re)start the stack   (default)"
-  say "  [B]ack it up and generate a fresh one"
+  step "Found an existing settings file (.env)"
+  say "  [K]eep it and start Voxint with it   (default)"
+  say "  [B]ack it up and create a new one"
   say "  [A]bort without changing anything"
   local ans
   printf 'Choice [K/b/a]: ' >&2
@@ -678,20 +687,20 @@ decide_existing_env() {
   case $ans in
     ''|k|K|keep|Keep)
       if ! docker compose config --quiet >/dev/null 2>&1; then
-        say "  The existing .env does not pass Compose validation (it may be missing VOXINT_PASSWORD)."
-        printf '  Back it up and generate a fresh one now? [y/N]: ' >&2
+        say "  Docker Compose rejected the existing .env (it may be missing VOXINT_PASSWORD)."
+        printf '  Back it up and create a new one now? [y/N]: ' >&2
         IFS= read -r ans || ans=""
         case $ans in
           y|Y|yes|Yes) ENV_ACTION="generate" ;;
-          *) fail "Kept an invalid .env. Fix it (see .env.example) or re-run and choose regenerate." ;;
+          *) fail "Stopped without changing the invalid .env. Fix it (.env.example shows every setting), or run the installer again and choose [B] to replace it." ;;
         esac
       else
         ENV_ACTION="keep"
       fi
       ;;
     b|B|backup|Backup) ENV_ACTION="generate" ;;
-    a|A|abort|Abort)   say "Aborted; nothing changed."; exit 0 ;;
-    *) fail "Unrecognized choice '$ans'." ;;
+    a|A|abort|Abort)   say "Stopped. Nothing was changed."; exit 0 ;;
+    *) fail "'$ans' isn't one of the choices. Run the installer again and type k, b or a." ;;
   esac
 }
 
@@ -726,7 +735,7 @@ update_env_keys() {
   backup_env
   local tmp line wrote_tier=0 wrote_gid=0
   local old_umask; old_umask=$(umask); umask 077
-  tmp=$(mktemp "$REPO_ROOT/.env.tmp.XXXXXX") || { umask "$old_umask"; fail "Could not create a temp file in $REPO_ROOT."; }
+  tmp=$(mktemp "$REPO_ROOT/.env.tmp.XXXXXX") || { umask "$old_umask"; fail "Couldn't create a temporary file in $REPO_ROOT. Check that you have permission to write there."; }
   _CLEANUP_TMP=$tmp
   while IFS= read -r line || [ -n "$line" ]; do
     case $line in
@@ -767,12 +776,12 @@ update_env_keys() {
   vargs=$(compose_file_args_for_tier "$COMPUTE_TIER_VALUE")
   # shellcheck disable=SC2086  # intentional word-splitting of the -f arguments
   if ! docker compose $vargs --env-file "$tmp" config --quiet >/dev/null 2>&1; then
-    fail "Updated .env failed Compose validation. This is a bug -- please report it."
+    fail "Docker Compose rejected the updated .env. This is a Voxint bug; please report it. Your .env is unchanged, and a backup copy was saved next to it."
   fi
-  mv -f "$tmp" .env || fail "Could not move the updated .env into place."
+  mv -f "$tmp" .env || fail "Couldn't save the updated .env in $REPO_ROOT."
   _CLEANUP_TMP=""
   chmod 600 .env 2>/dev/null || true
-  say "  Updated .env (recorded compute tier)."
+  say "  Saved the compute tier to .env."
 }
 
 # Kept-.env path: honor a recorded VOXINT_COMPOSE_TIER; on a legacy .env
@@ -782,7 +791,8 @@ resolve_kept_env_tier() {
   tier=$(normalize_tier "$(read_env_value VOXINT_COMPOSE_TIER)")
   if [ -z "$tier" ]; then
     require_tty
-    say "  This .env predates tier selection (no VOXINT_COMPOSE_TIER) -- one question:"
+    say "  This .env is from an older Voxint and has no compute tier"
+    say "  (VOXINT_COMPOSE_TIER), so the installer needs to ask one question."
     prompt_compute_tier
     tier=$COMPUTE_TIER_VALUE
     update_env_keys
@@ -797,8 +807,8 @@ resolve_kept_env_tier() {
     detect_render_gid
     if [ -n "$RENDER_GID_VALUE" ] && [ "$RENDER_GID_VALUE" != "$recorded_gid" ]; then
       if [ -n "$recorded_gid" ]; then
-        say "  Recorded VOXINT_RENDER_GID ($recorded_gid) does not match this host"
-        say "  ($RENDER_GID_VALUE) -- updating .env."
+        say "  VOXINT_RENDER_GID in .env ($recorded_gid) doesn't match this computer"
+        say "  ($RENDER_GID_VALUE). Updating .env."
       fi
       update_env_keys
     fi
@@ -815,7 +825,7 @@ resolve_kept_env_tier() {
   validate_args=$(compose_file_args_for_tier "$EFFECTIVE_TIER" skip-hardware)
   # shellcheck disable=SC2086  # intentional word-splitting of the -f arguments
   if ! docker compose $validate_args config --quiet >/dev/null 2>&1; then
-    fail "The existing .env failed Compose validation for the recorded tier ($tier). Fix it or re-run and choose to regenerate."
+    fail "Docker Compose rejected the existing .env for the $tier tier. Fix it (.env.example shows every setting), or run the installer again and choose [B] to replace it."
   fi
 }
 
@@ -826,11 +836,11 @@ backup_env() {
   base=".env.backup.$ts"
   local dest=$base i=1
   while [ -e "$dest" ]; do dest="$base.$i"; i=$((i + 1)); done
-  cp -p .env "$dest" || fail "Could not back up existing .env to $dest."
+  cp -p .env "$dest" || fail "Couldn't back up the existing .env to $dest."
   # cp -p copies the SOURCE mode -- a hand-created 0644 .env would yield a
   # world-readable backup full of secrets. Force 0600 regardless.
   chmod 600 "$dest" 2>/dev/null || true
-  say "  Backed up existing .env -> $dest"
+  say "  Saved a backup of the existing .env as $dest"
 }
 
 # ---------------------------------------------------------------------------
@@ -838,7 +848,7 @@ backup_env() {
 # ---------------------------------------------------------------------------
 configure() {
   require_tty
-  step "Configuring Voxint (minimum questions)"
+  step "Setting up Voxint (a few questions)"
 
   prompt_password
   prompt_media_root
@@ -849,7 +859,7 @@ configure() {
     gpu|rocm)
       prompt_gpu_device "$COMPUTE_TIER_VALUE"
       if ! confirm_gpu_budget "$COMPUTE_TIER_VALUE"; then
-        say "  Falling back to CPU tier."
+        say "  Using the CPU tier instead."
         COMPUTE_TIER_VALUE=cpu
       fi
       ;;
@@ -858,10 +868,10 @@ configure() {
   EFFECTIVE_TIER=$COMPUTE_TIER_VALUE
   COMPOSE_FILE_ARGS=$(compose_file_args_for_tier "$EFFECTIVE_TIER")
 
-  step "Checking host ports"
-  PG_PORT=$(resolve_port "PostgreSQL" 5432)
-  RD_PORT=$(resolve_port "Redis" 6379)
-  API_PORT_VALUE=$(resolve_port "API / web console" 8080)
+  step "Checking that the ports Voxint needs are free"
+  PG_PORT=$(resolve_port "database (PostgreSQL)" 5432)
+  RD_PORT=$(resolve_port "job queue (Redis)" 6379)
+  API_PORT_VALUE=$(resolve_port "web console" 8080)
   # Only record an override line when a port actually changed from its default
   # (explicit if/fi: a bare `test && x` would abort the script under `set -e`
   # whenever the test is false).
@@ -869,17 +879,17 @@ configure() {
   if [ "$RD_PORT" = "6379" ];        then RD_PORT=""; fi
   if [ "$API_PORT_VALUE" = "8080" ]; then API_PORT_VALUE=""; fi
 
-  CSRF_VALUE=$(generate_secret) || fail "Could not generate a random secret from /dev/urandom."
+  CSRF_VALUE=$(generate_secret) || fail "Couldn't generate a random secret from /dev/urandom."
 
   # Pre-create the media directory so Compose does not create it root-owned.
-  mkdir -p -- "$MEDIA_ROOT_VALUE" || fail "Could not create media folder: $MEDIA_ROOT_VALUE"
+  mkdir -p -- "$MEDIA_ROOT_VALUE" || fail "Couldn't create the media folder $MEDIA_ROOT_VALUE. Check that you have permission to write there, or run the installer again and choose another folder."
   # Canonicalize to an absolute path: a bare relative name (e.g. "media") is read
   # by Compose as a *named volume*, not a host bind mount. An absolute path always
   # binds. (pwd resolves ./, ~/, and symlinks.)
-  MEDIA_ROOT_VALUE=$(cd -- "$MEDIA_ROOT_VALUE" && pwd) || fail "Could not resolve media folder path."
-  case $MEDIA_ROOT_VALUE in *:*) fail "Resolved media path contains ':' and cannot be mounted: $MEDIA_ROOT_VALUE" ;; esac
+  MEDIA_ROOT_VALUE=$(cd -- "$MEDIA_ROOT_VALUE" && pwd) || fail "Couldn't open the media folder $MEDIA_ROOT_VALUE to find its full path."
+  case $MEDIA_ROOT_VALUE in *:*) fail "The media folder's full path contains ':', which Docker can't use: $MEDIA_ROOT_VALUE. Run the installer again and choose a folder whose path has no ':'." ;; esac
   if [ "$MEDIA_ROOT_VALUE" = "$REPO_ROOT/.env" ]; then
-    fail "The media folder cannot be the .env path."
+    fail "The media folder can't be the .env file. Run the installer again and choose a different folder."
   fi
   say "  Media folder: $MEDIA_ROOT_VALUE"
 
@@ -887,7 +897,7 @@ configure() {
 
   if [ -f .env ]; then backup_env; fi
   write_env
-  say "  Wrote .env (mode 0600)."
+  say "  Saved your settings to .env (readable only by you)."
 }
 
 # ---------------------------------------------------------------------------
@@ -1318,7 +1328,9 @@ prompt_gpu_device() {
   local sel=0
   if [ "$count" -gt 1 ]; then
     say ""
-    say "  Multiple ${target_vendor} GPUs detected. Pick one for Voxint:"
+    local vendor_label=NVIDIA
+    if [ "$target_vendor" = "amd" ]; then vendor_label=AMD; fi
+    say "  Found more than one ${vendor_label} GPU. Pick one for Voxint:"
     local i=0
     while [ "$i" -lt "$count" ]; do
       local f_disp
@@ -1343,7 +1355,7 @@ prompt_gpu_device() {
     done
     local def_num=$((best_idx + 1))
     local ans
-    printf '  Device [%s]: ' "$def_num" >&2
+    printf '  GPU number [%s]: ' "$def_num" >&2
     IFS= read -r ans || ans=""
     ans=${ans:-$def_num}
     case $ans in *[!0-9]*) ans=$def_num ;; esac
@@ -1381,25 +1393,27 @@ confirm_gpu_budget() {
   case $class in
     recommended) return 0 ;;
     constrained)
-      say "  Note: ${SEL_GPU_NAME} has ${SEL_GPU_FREE_MIB} MiB free -- tight but workable."
+      say "  Note: ${SEL_GPU_NAME} has ${SEL_GPU_FREE_MIB} MiB free. That is tight, but it should work."
       return 0
       ;;
     insufficient)
       say ""
-      say "  WARNING: ${SEL_GPU_NAME} has insufficient free VRAM for the $tier tier."
+      say "  WARNING: ${SEL_GPU_NAME} doesn't have enough free graphics memory (VRAM)"
+      say "  for the $tier tier."
       if [ "$SEL_GPU_FREE_MIB" != "-1" ]; then
-        say "  Currently ${SEL_GPU_FREE_MIB} MiB free; the $tier stack needs at least"
+        say "  It has ${SEL_GPU_FREE_MIB} MiB free; the $tier tier needs at least"
       else
-        say "  Free VRAM is unknown; the $tier stack needs at least"
+        say "  Its free VRAM is unknown; the $tier tier needs at least"
       fi
       case $tier in
         gpu)  say "  ${GPU_BUDGET_MINIMUM_MIB} MiB (recommended: ${GPU_BUDGET_RECOMMENDED_MIB} MiB)." ;;
         rocm) say "  ${ROCM_BUDGET_MINIMUM_MIB} MiB (recommended: ${ROCM_BUDGET_RECOMMENDED_MIB} MiB)." ;;
       esac
-      say "  Model services may crash with out-of-memory errors."
+      say "  The models may crash because they run out of memory."
       say ""
       local ans
-      printf '  Proceed with %s anyway? Type "y" to continue, Enter to fall back to CPU: ' "$tier" >&2
+      say "  Type \"y\" to continue anyway, or press Enter to use the CPU tier."
+      printf '  Use the %s tier anyway? [y/N]: ' "$tier" >&2
       IFS= read -r ans || ans=""
       case $ans in
         y|Y) return 0 ;;
@@ -1407,8 +1421,8 @@ confirm_gpu_budget() {
       esac
       ;;
     unknown)
-      say "  Note: Could not determine free VRAM on ${SEL_GPU_NAME}."
-      say "  If the GPU is occupied by another process, model services may run out of memory."
+      say "  Note: couldn't tell how much VRAM is free on ${SEL_GPU_NAME}. If another"
+      say "  program is using this GPU, the models may run out of memory."
       return 0
       ;;
   esac
@@ -1564,14 +1578,17 @@ render_hardware_override() {
   if [ -n "$SEL_GPU_STABLE_ID" ]; then
     case $SEL_GPU_STABLE_ID in
       GPU-*|[0-9]*:*.*|0x*|renderD[0-9]*) ;;
-      *) say "  WARNING: unexpected GPU id format: $SEL_GPU_STABLE_ID -- skipping device pinning."
+      *) say "  WARNING: unexpected GPU id format ($SEL_GPU_STABLE_ID), so the GPU you"
+         say "  picked can't be pinned. On NVIDIA, Docker chooses the GPU, which may not"
+         say "  be the one you picked; on AMD, the models can use any GPU."
          SEL_GPU_STABLE_ID=""; SEL_GPU_RENDER_NODE="" ;;
     esac
   fi
   if [ -n "$SEL_GPU_RENDER_NODE" ]; then
     case $SEL_GPU_RENDER_NODE in
       /dev/dri/renderD[0-9]*) ;;
-      *) say "  WARNING: unexpected render node format: $SEL_GPU_RENDER_NODE -- skipping device pinning."
+      *) say "  WARNING: unexpected render node format ($SEL_GPU_RENDER_NODE), so the"
+         say "  models are not limited to one GPU."
          SEL_GPU_STABLE_ID=""; SEL_GPU_RENDER_NODE="" ;;
     esac
   fi
@@ -1650,17 +1667,17 @@ render_hardware_override() {
 write_hardware_override() {
   HARDWARE_WRITE_RESULT="refused"
   if [ -L "$HARDWARE_OVERRIDE_FILE" ]; then
-    say "  NOTE: $HARDWARE_OVERRIDE_FILE is a symlink -- leaving it untouched"
-    say "  (put custom overrides in compose.override.yaml instead)."
+    say "  Note: $HARDWARE_OVERRIDE_FILE is a symlink, so the installer leaves it alone."
+    say "  Put your own overrides in compose.override.yaml instead."
     return 1
   fi
   if [ -e "$HARDWARE_OVERRIDE_FILE" ] && [ ! -f "$HARDWARE_OVERRIDE_FILE" ]; then
-    say "  NOTE: $HARDWARE_OVERRIDE_FILE exists but is not a regular file -- leaving it untouched."
+    say "  Note: $HARDWARE_OVERRIDE_FILE is not a normal file, so the installer leaves it alone."
     return 1
   fi
   if [ -f "$HARDWARE_OVERRIDE_FILE" ] && ! hardware_override_is_managed; then
-    say "  NOTE: $HARDWARE_OVERRIDE_FILE exists and was not generated by the installer;"
-    say "  leaving it untouched (put custom overrides in compose.override.yaml)."
+    say "  Note: $HARDWARE_OVERRIDE_FILE was not generated by the installer, so it is"
+    say "  left alone. Put your own overrides in compose.override.yaml."
     return 1
   fi
 
@@ -1676,7 +1693,7 @@ write_hardware_override() {
 
   local tmp old_umask rc
   old_umask=$(umask); umask 077
-  tmp=$(mktemp "$REPO_ROOT/.compose.hardware.tmp.XXXXXX") || { umask "$old_umask"; fail "Could not create a temp file in $REPO_ROOT."; }
+  tmp=$(mktemp "$REPO_ROOT/.compose.hardware.tmp.XXXXXX") || { umask "$old_umask"; fail "Couldn't create a temporary file in $REPO_ROOT. Check that you have permission to write there."; }
   _CLEANUP_TMP=$tmp
   printf '%s\n' "$candidate" >"$tmp" || { umask "$old_umask"; fail "Failed writing candidate hardware override."; }
   umask "$old_umask"
@@ -1698,7 +1715,7 @@ write_hardware_override() {
   fi
   if [ "$rc" -ne 0 ]; then
     rm -f "$tmp"; _CLEANUP_TMP=""
-    fail "Generated $HARDWARE_OVERRIDE_FILE failed Compose validation. This is a bug -- please report it."
+    fail "Generated $HARDWARE_OVERRIDE_FILE failed Compose validation. This is a Voxint bug; please report it."
   fi
 
   mv -f "$tmp" "$HARDWARE_OVERRIDE_FILE" || fail "Could not move $HARDWARE_OVERRIDE_FILE into place."
@@ -1735,7 +1752,7 @@ configure_hardware_defaults() {
     done < "$GPU_INVENTORY_FILE"
     cleanup_gpu_inventory
   fi
-  step "Applying conservative hardware defaults"
+  step "Applying cautious GPU settings"
 
   # For GPU tier, detect the card for profile matching.
   # For ROCm, use the conservative unknown profile.
@@ -1745,8 +1762,8 @@ configure_hardware_defaults() {
     if [ -n "$GPU_NAME" ]; then
       say "  Detected GPU: $GPU_NAME (${GPU_VRAM_MIB} MiB)."
     else
-      say "  Could not read a single, unambiguous NVIDIA GPU from nvidia-smi;"
-      say "  using the conservative default that suits any modest card."
+      say "  nvidia-smi didn't report exactly one NVIDIA GPU, so Voxint is using"
+      say "  cautious settings that suit any modest card."
     fi
   else
     # ROCm: no per-GPU profile matching yet
@@ -1762,34 +1779,35 @@ configure_hardware_defaults() {
 
   if write_hardware_override; then
     say "  Profile '$PROFILE_ID' applied: worker --concurrency=$PROFILE_CONCURRENCY,"
-    say "  whisper MAX_PENDING_REQUESTS=$PROFILE_MAX_PENDING. This is a scheduling-only"
-    say "  baseline: it reduces overlapping GPU load but does not lower peak per-request"
-    say "  memory, so a card too small for a single job can still run out of memory."
+    say "  whisper MAX_PENDING_REQUESTS=$PROFILE_MAX_PENDING. This limits how many jobs"
+    say "  share the GPU at once. It doesn't shrink the memory one job needs, so a card"
+    say "  too small for a single job can still run out of memory."
     if [ -z "$PROFILE_BATCH_SIZE" ]; then
-      say "  Transcription batch size stays at the image default (unchanged): auto-tuning"
-      say "  it needs a measured per-GPU profile, so the installer does not set it. If a"
-      say "  run hits out-of-memory, lower BATCH_SIZE by hand in compose.override.yaml."
+      say "  Transcription batch size stays at the image default. Tuning it safely needs"
+      say "  measurements for each GPU model, so the installer leaves it alone. If a run"
+      say "  runs out of memory, lower BATCH_SIZE by hand in compose.override.yaml."
     fi
     if [ -n "$SEL_GPU_STABLE_ID" ]; then
       if [ "$EFFECTIVE_TIER" = "gpu" ]; then
-        say "  NVIDIA device pinned: ${SEL_GPU_STABLE_ID}"
+        say "  The models will use only this NVIDIA GPU: ${SEL_GPU_STABLE_ID}"
       else
-        say "  ROCm device pinned: ${SEL_GPU_RENDER_NODE}"
+        say "  The models will use only this AMD GPU: ${SEL_GPU_RENDER_NODE}"
       fi
     fi
     if [ "$HARDWARE_WRITE_RESULT" = "unchanged" ]; then
-      say "  $HARDWARE_OVERRIDE_FILE was already current. See docs/operations.md (#96)."
+      say "  $HARDWARE_OVERRIDE_FILE was already up to date. Details: docs/operations.md."
     else
-      say "  Wrote $HARDWARE_OVERRIDE_FILE. See docs/operations.md (#96)."
+      say "  Wrote $HARDWARE_OVERRIDE_FILE. Details: docs/operations.md."
     fi
   else
-    say "  Conservative hardware defaults were NOT applied: $HARDWARE_OVERRIDE_FILE is present"
-    say "  but not installer-managed, so it is left as-is and is NOT merged into the"
-    say "  compose chain. Put your own overrides in compose.override.yaml instead."
+    say "  Cautious GPU settings were NOT applied. $HARDWARE_OVERRIDE_FILE exists but the"
+    say "  installer didn't create it, so it is left as-is and Voxint does NOT load it."
+    say "  Put your own overrides in compose.override.yaml instead."
   fi
   COMPOSE_FILE_ARGS=$(compose_file_args_for_tier "$EFFECTIVE_TIER")
   if [ -f compose.override.yaml ]; then
-    say "  Note: your compose.override.yaml is merged last -- it wins over these defaults."
+    say "  Note: your compose.override.yaml is loaded last, so its settings win"
+    say "  over these."
   fi
 }
 
@@ -1864,7 +1882,7 @@ hardware_dry_run() {
   EFFECTIVE_TIER=$saved_tier
   cleanup_gpu_inventory
   say ""
-  say "(dry run -- nothing was written or started.)"
+  say "(dry run: nothing was written or started.)"
 }
 
 # `install.sh --gpu-check`: read-only GPU inventory and classification.
@@ -1891,7 +1909,7 @@ gpu_check() {
 
   cleanup_gpu_inventory
   say ""
-  say "(read-only check -- nothing was written or started.)"
+  say "(read-only check: nothing was written or started.)"
 }
 
 # ---------------------------------------------------------------------------
@@ -1908,24 +1926,24 @@ pull_and_start() {
       class=$(classify_gpu "$SEL_GPU_FREE_MIB" "$SEL_GPU_TOTAL_MIB" "$SEL_GPU_MEM_CONF" "$EFFECTIVE_TIER")
       case $class in
         insufficient)
-          say "  NOTE: ${SEL_GPU_NAME} now has ${SEL_GPU_FREE_MIB} MiB free (was ${old_free} MiB)."
-          say "  VRAM availability changed; model services may run out of memory."
+          say "  Note: ${SEL_GPU_NAME} now has ${SEL_GPU_FREE_MIB} MiB free (it had ${old_free} MiB)."
+          say "  Another program may be using it, so the models may run out of memory."
           ;;
       esac
     fi
   fi
 
-  step "Pulling release images (first run can take a few minutes)"
-  dc pull || fail "Image pull failed. Check your connection and re-run."
+  step "Downloading Voxint (the first time can take a few minutes)"
+  dc pull || fail "The download failed. Check your internet connection, then run the installer again."
 
   if [ "$EFFECTIVE_TIER" = "none" ]; then
-    step "Starting the stack (core services)"
+    step "Starting Voxint (core services only)"
   elif [ "$EFFECTIVE_TIER" = "metal" ]; then
     # The metal overlay only rewires api/worker -- the model services run
     # natively and are NOT started by Compose (see the handoff below).
-    step "Starting the stack (core services, wired for native metal model services)"
+    step "Starting Voxint (core services; the Apple models run separately)"
   else
-    step "Starting the stack (core + $EFFECTIVE_TIER model services)"
+    step "Starting Voxint (core services and $EFFECTIVE_TIER-tier models)"
   fi
   # --remove-orphans: on a re-run that switched tier (e.g. gpu -> none, any
   # tier switch), containers from the previously-active overlay are no
@@ -1934,10 +1952,10 @@ pull_and_start() {
   # gpu<->cpu switch are recreated, not orphaned.
   if ! dc up -d --remove-orphans; then
     say ""
-    say "Startup failed. Current services:"
+    say "Voxint didn't start. Here is the state of each service:"
     dc ps -a >&2 || true
     say ""
-    say "Inspect the one-shot migration and API logs with:"
+    say "To see what went wrong, read the database setup and API logs:"
     say "  docker compose $COMPOSE_FILE_ARGS logs migrate"
     say "  docker compose $COMPOSE_FILE_ARGS logs api"
     fail "docker compose up did not succeed."
@@ -1950,7 +1968,7 @@ pull_and_start() {
 # so a generous window covers migrate + API warmup.
 # ---------------------------------------------------------------------------
 wait_for_health() {
-  step "Waiting for the API to become healthy"
+  step "Waiting for Voxint to finish starting (up to 3 minutes)"
   local deadline=$((SECONDS + 180)) cid raw lifecycle health mid mstate mcode
   while [ "$SECONDS" -lt "$deadline" ]; do
     # -aq so a container that has already exited is still visible (a running-only
@@ -1965,21 +1983,21 @@ wait_for_health() {
       case $lifecycle in
         exited|dead)
           say ""
-          say "The API container is '$lifecycle'. Recent logs:"
+          say "The API stopped while starting (container state '$lifecycle'). Recent logs:"
           dc logs --tail 40 migrate api >&2 2>/dev/null || true
-          fail "The API did not come up cleanly."
+          fail "The API didn't start. The logs above show why."
           ;;
       esac
       case $health in
         healthy)
-          say "  API is healthy."
+          say "  Voxint is running."
           return 0
           ;;
         unhealthy)
           say ""
-          say "The API container is 'unhealthy'. Recent logs:"
+          say "The API started but is failing its health check. Recent logs:"
           dc logs --tail 40 api >&2 2>/dev/null || true
-          fail "The API did not come up cleanly."
+          fail "The API didn't start. The logs above show why."
           ;;
       esac
     else
@@ -1993,9 +2011,10 @@ wait_for_health() {
           exited|dead)
             if [ "$mcode" != "0" ]; then
               say ""
-              say "The one-shot 'migrate' service failed (exit $mcode). Recent logs:"
+              say "Setting up the database failed (the 'migrate' service exited with code"
+              say "$mcode). Recent logs:"
               dc logs --tail 40 migrate >&2 2>/dev/null || true
-              fail "Database migration failed; the API cannot start."
+              fail "The database setup failed, so the API can't start."
             fi
             ;;
         esac
@@ -2005,11 +2024,12 @@ wait_for_health() {
   done
 
   say ""
-  say "Timed out after 180s waiting for the API to report healthy. It may still be"
-  say "starting (a slow first pull/migrate). Check status and logs with:"
+  say "The API still wasn't ready after 3 minutes. It may just be slow, for"
+  say "example while setting up the database for the first time. Check its"
+  say "status and logs with:"
   say "  docker compose $COMPOSE_FILE_ARGS ps -a"
   say "  docker compose $COMPOSE_FILE_ARGS logs migrate api"
-  fail "API health check timed out."
+  fail "Gave up waiting for the API to start."
 }
 
 # ---------------------------------------------------------------------------
@@ -2033,100 +2053,97 @@ print_handoff() {
   printf '\n' >&2
   say "======================================================================"
   if [ "$EFFECTIVE_TIER" = "none" ]; then
-    say " Voxint core stack is up."
+    say " Voxint is running (core services only, no models)."
   elif [ "$EFFECTIVE_TIER" = "metal" ]; then
     # The metal overlay starts NO model services (they run natively) -- the
     # headline must not claim otherwise; the tier section below hands off.
-    say " Voxint core is up; the native metal model services are NOT running yet."
+    say " Voxint core is running. The Apple (metal) models are NOT running yet."
   else
     # "core is up" is what wait_for_health verified; the model services were
-    # started but are NOT health-checked here (first boot downloads weights,
-    # which can take minutes) -- the tier section below says how to check them.
-    say " Voxint core is up; $EFFECTIVE_TIER-tier model services were started."
+    # started but are NOT health-checked here (first boot loads the baked-in
+    # models, which can take minutes) -- the tier section below says how to
+    # check them.
+    say " Voxint is running, and the models ($EFFECTIVE_TIER tier) were started."
   fi
   say ""
   say "   Console:  $url"
-  say "   Sign in:  username 'admin' (or the VOXINT_USER you set) + the"
-  say "             password you just chose."
+  say "   Sign in:  username 'admin' (or the VOXINT_USER you set) and the"
+  say "             password you chose."
+  say "   Runs:     ${url}runs"
+  say "   Review:   ${url}review"
   say ""
-  say " Open the console, browse runs at ${url}runs, and adjudicate at ${url}review."
-  say ""
-  say " Note: the one-shot 'migrate' service showing 'Exited (0)' in"
-  say " 'docker compose ps -a' is SUCCESS (it applied the schema and stopped),"
-  say " not a crash."
+  say " Note: 'docker compose ps -a' lists a 'migrate' service as 'Exited (0)'."
+  say " That is normal: it set up the database and stopped. It did not crash."
   say ""
   case $EFFECTIVE_TIER in
     cpu)
-      say " The CPU-tier model services were STARTED alongside the core stack."
-      say " They may still be booting and loading models on a first run --"
-      say " check their status before submitting audio:"
+      say " On a first run the models may still be loading, so check their status"
+      say " before you submit a recording:"
       say "   docker compose $COMPOSE_FILE_ARGS ps"
-      say " Expect CPU inference to be much slower than a GPU -- a long recording"
-      say " can take hours. Slow-but-healthy runs are protected by the CPU timing"
-      say " profile (COMPUTE_TIER=cpu)."
+      say " The CPU is much slower than a GPU: a long recording can take hours."
+      say " Voxint's CPU timing profile (COMPUTE_TIER=cpu) gives slow runs longer"
+      say " time limits, so they aren't stopped early."
       say ""
-      say " Stop the stack with:"
+      say " Stop Voxint with:"
       say "   docker compose $COMPOSE_FILE_ARGS down"
       ;;
     gpu)
-      say " The GPU-tier model services were STARTED alongside the core stack."
-      say " They may still be booting and loading models on a first run --"
-      say " check their status before submitting audio:"
+      say " On a first run the models may still be loading, so check their status"
+      say " before you submit a recording:"
       say "   docker compose $COMPOSE_FILE_ARGS ps"
-      say " A run submitted before they are ready retries with backoff, so a"
-      say " brief warmup is harmless; if a run does land failed, requeue it from"
-      say " the run's page once the services are up."
+      say " A run submitted while they load waits and retries, so a short warm-up"
+      say " does no harm. If a run does fail, open its page and click Retry once"
+      say " the models are up."
       say ""
-      say " These commands include the conservative compose.hardware.yaml the"
-      say " installer generated; keep the full flag list so re-runs stay capped."
-      say " Stop the stack with:"
+      say " These commands include the compose.hardware.yaml the installer wrote."
+      say " Keep every -f option when you type them, so the GPU limits stay on."
+      say " Stop Voxint with:"
       say "   docker compose $COMPOSE_FILE_ARGS down"
       ;;
     metal)
-      say " IMPORTANT -- the core stack is wired for the metal tier, but the"
-      say " native model services are NOT running yet: Docker only runs the"
-      say " core here. Submitting audio now will fail at the processing stages."
+      say " IMPORTANT: the Apple (metal) models are NOT running yet. Docker runs"
+      say " only the core here, so a recording submitted now will fail at the"
+      say " processing steps."
       say ""
-      say " Finish the native side (creates local venvs and downloads ~3.2 GB"
-      say " of sha-verified model weights, then starts the services under"
-      say " launchd):"
+      say " To finish, run these three commands. They set up Python environments,"
+      say " download about 3.2 GB of checksum-verified model files, then start the"
+      say " models as background services (launchd):"
       say "   ./scripts/metal/voxint-metal.sh setup"
       say "   ./scripts/metal/voxint-metal.sh up"
       say "   ./scripts/metal/voxint-metal.sh status"
-      say " Expected status: whisper device cpu, pyannote device mps (Apple"
-      say " GPU), titanet device cpu."
+      say " When it is working, status shows: whisper device cpu, pyannote device"
+      say " mps (the Apple GPU), titanet device cpu."
       say ""
       say " Stop everything with:"
       say "   ./scripts/metal/voxint-metal.sh down"
       say "   docker compose $COMPOSE_FILE_ARGS down"
       ;;
     rocm)
-      say " The AMD (ROCm) model services were STARTED alongside the core stack."
-      say " Transcription runs on the AMD GPU; diarization and speaker embedding"
-      say " run on CPU (see docs/operations.md for why). Services may still be"
-      say " booting and loading models on a first run -- check their status"
-      say " before submitting audio:"
+      say " Transcription runs on the AMD GPU; speaker separation and voice identity"
+      say " run on the CPU (docs/operations.md explains why). On a first run the"
+      say " models may still be loading, so check their status before you submit"
+      say " a recording:"
       say "   docker compose $COMPOSE_FILE_ARGS ps"
-      say " The CPU-bound stages are protected by the rocm timing profile"
-      say " (COMPUTE_TIER=rocm)."
+      say " Voxint's rocm timing profile (COMPUTE_TIER=rocm) gives the slower CPU"
+      say " steps longer time limits, so they aren't stopped early."
       say ""
-      say " Stop the stack with:"
+      say " Stop Voxint with:"
       say "   docker compose $COMPOSE_FILE_ARGS down"
       ;;
     *)
-      say " IMPORTANT -- this is the CORE control plane only. You can open the"
-      say " console and adjudicate, but transcription, diarization, and speaker"
-      say " embedding need the model services. Submitting audio now will fail at"
-      say " those stages. To enable processing later, bring up a compute tier:"
+      say " IMPORTANT: only the core is running, with no models. You can open the"
+      say " console and review, but a recording submitted now will fail, because"
+      say " transcription, speaker separation and voice identity need the models."
+      say " To add them later, start a compute tier:"
       say "   docker compose -f compose.yaml -f compose.gpu.yaml up -d    # NVIDIA GPU"
       say "   docker compose -f compose.yaml -f compose.rocm.yaml up -d   # AMD GPU"
       say "   docker compose -f compose.yaml -f compose.cpu.yaml up -d    # no GPU"
-      say " (or re-run this installer and pick a tier)."
+      say " (or run this installer again and pick a tier)."
       say ""
-      say " Stop the stack with:  docker compose down"
+      say " Stop Voxint with:  docker compose down"
       ;;
   esac
-  say " See the Quickstart in README.md and docs/operations.md."
+  say " More help: the Quickstart in README.md, and docs/operations.md."
   say "======================================================================"
 }
 

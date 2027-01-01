@@ -108,6 +108,11 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Changed
 
+- **Plainer installer, command-line and error messages.** The installer now
+  says in everyday words what each step is doing and what to do when one fails,
+  and the same pass tidied `voxint` command help, `voxint doctor` output and the
+  error messages the console shows. Nothing changed in what Voxint does.
+
 - **Plainer wording in the editor and Explore.** Error messages, undo notes
   and the keyboard-shortcuts sheet now say what happened and what to do next,
   a split line's parts are called pieces everywhere, and the run-assets and

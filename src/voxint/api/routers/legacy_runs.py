@@ -1647,11 +1647,14 @@ def bulk_retry(
     raw_items = item or []
 
     if not raw_items:
-        raise HTTPException(status_code=400, detail="no runs selected")
+        raise HTTPException(status_code=400, detail="Select at least one run to retry.")
     if len(raw_items) > _BULK_RETRY_MAX:
         raise HTTPException(
             status_code=400,
-            detail=f"too many runs ({len(raw_items)}); max is {_BULK_RETRY_MAX}",
+            detail=(
+                f"You selected {len(raw_items)} runs. You can retry up to"
+                f" {_BULK_RETRY_MAX} at once."
+            ),
         )
 
     seen: set[uuid.UUID] = set()
@@ -1661,7 +1664,7 @@ def bulk_retry(
         if not sep:
             raise HTTPException(
                 status_code=400,
-                detail="malformed item — reload and try again",
+                detail="Part of this form was not valid. Reload the page and try again.",
             )
         try:
             run_uuid = uuid.UUID(raw_id)
@@ -1671,7 +1674,7 @@ def bulk_retry(
         except ValueError as exc:
             raise HTTPException(
                 status_code=400,
-                detail="malformed item — reload and try again",
+                detail="Part of this form was not valid. Reload the page and try again.",
             ) from exc
         if run_uuid not in seen:
             seen.add(run_uuid)
@@ -2123,7 +2126,7 @@ def save_operator_notes(
     if len(cleaned) > MAX_OPERATOR_NOTES_CHARS:
         raise HTTPException(
             status_code=422,
-            detail=f"notes exceed {MAX_OPERATOR_NOTES_CHARS} characters",
+            detail=f"Notes can be at most {MAX_OPERATOR_NOTES_CHARS} characters.",
         )
     run.operator_notes = cleaned or None
     session.commit()

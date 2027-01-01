@@ -69,7 +69,7 @@ def _engine_or_report(
     except Exception:
         # Never interpolate the exception — a SQLAlchemy URL error can carry the DSN.
         _report_error(
-            RuntimeError("could not initialize the database engine (check DATABASE_URL)"),
+            RuntimeError("could not set up the database connection (check DATABASE_URL)"),
             as_json=as_json,
         )
         return None, 2
@@ -99,7 +99,7 @@ def _effective_web_or_report(
         with session_scope(build_session_factory(engine)) as session:
             return resolve_effective_web_research(get_app_settings(session), settings), 0
     except SQLAlchemyError:
-        print("error: database unavailable — cannot resolve effective settings")
+        print("error: database unavailable, cannot read the current settings")
         return None, 2
     finally:
         engine.dispose()
@@ -129,8 +129,8 @@ def _publish_or_defer(run_id: uuid.UUID, *, stage: "Stage | None" = None) -> boo
         pipeline_task_for_stage(stage).apply_async((str(run_id),), ignore_result=True)
     except OperationalError:
         print(
-            f"warning: broker unavailable; run {run_id} stays QUEUED for the "
-            "recovery sweep to re-enqueue",
+            f"warning: the job queue (Redis) is unavailable; run {run_id} stays queued"
+            " and starts on its own once the job queue is back, within about an hour",
             file=sys.stderr,
         )
         return False
@@ -204,14 +204,16 @@ def _submit(args: argparse.Namespace) -> int:
         published = result.publish()
         if not published:
             print(
-                f"warning: broker unavailable; run {run_id} stays QUEUED for "
-                "the recovery sweep to re-enqueue",
+                f"warning: the job queue (Redis) is unavailable; run {run_id} stays"
+                " queued and starts on its own once the job queue is back, within about"
+                " an hour",
                 file=sys.stderr,
             )
         if args.wait:
             if not published:
                 print(
-                    "note: polling will wait until the recovery sweep re-enqueues the run",
+                    "note: still waiting; the run stays queued and starts on its own once"
+                    " the job queue is back, within about an hour",
                     file=sys.stderr,
                 )
             try:
@@ -255,7 +257,7 @@ def _status(args: argparse.Namespace) -> int:
         for attempt in attempts:
             line = f"  {attempt.stage} #{attempt.attempt}: {attempt.status}"
             if attempt.error:
-                line += f" — {attempt.error}"
+                line += f": {attempt.error}"
             print(line)
     return 0
 
@@ -341,7 +343,7 @@ def _poll_until_stop(
 
         status = run.status
         stage = run.current_stage or "-"
-        line = f"{status} — stage {stage}"
+        line = f"{status}, stage {stage}"
 
         try:
             resolved = RunStatus(status)
@@ -478,7 +480,7 @@ def _restart(args: argparse.Namespace) -> int:
                 )
                 return 2
             if run.archived_at is not None:
-                print("error: run is archived -- unarchive it first")
+                print("error: run is archived; unarchive it first")
                 return 2
             impact = restart_impact(session, run_id, from_stage=parsed_stage)
             if impact.requires_void and not args.acknowledge_void:
@@ -925,7 +927,7 @@ def _queue_pause(args: argparse.Namespace) -> int:
     factory = build_session_factory(build_engine())
     with session_scope(factory) as session:
         set_queue_paused(session, True, llm_enabled_default=settings.llm_enabled)
-    print("queue paused -- queued runs will not start until 'voxint queue resume'")
+    print("queue paused; queued runs won't start until you run 'voxint queue resume'")
     return 0
 
 
@@ -947,9 +949,12 @@ def _queue_resume(args: argparse.Namespace) -> int:
             publish=lambda run_id, stage: _publish_or_defer(run_id, stage=stage),
         )
     dispatched = result.dispatched
-    remaining = (
-        "" if not result.selected else "; remaining queued runs drain via the recovery sweep"
+    # Runs remain only if the batch was full or a publish was deferred.
+    more_remain = result.selected > 0 and (
+        result.selected >= settings.recovery_publish_batch_size
+        or dispatched < result.selected
     )
+    remaining = "; the rest start on their own within about an hour" if more_remain else ""
     print(f"queue resumed; {dispatched} queued runs dispatched{remaining}")
     return 0
 
@@ -1164,7 +1169,7 @@ def _fetch(args: argparse.Namespace) -> int:
         # A well-formed but unreachable DB fails here (lazy connect), not in
         # _engine_or_report — fail honestly (exit 2) with a DSN-free message
         # rather than a raw traceback (issue #74, decision 6).
-        print("error: database unavailable — cannot resolve effective settings")
+        print("error: database unavailable, cannot read the current settings")
         return 2
     finally:
         engine.dispose()
@@ -1173,8 +1178,8 @@ def _fetch(args: argparse.Namespace) -> int:
     print(run_id)
     if not result.publish():
         print(
-            f"warning: broker unavailable; run {run_id} stays QUEUED for the "
-            "recovery sweep to re-enqueue",
+            f"warning: the job queue (Redis) is unavailable; run {run_id} stays queued"
+            " and starts on its own once the job queue is back, within about an hour",
             file=sys.stderr,
         )
     return 0
@@ -1267,8 +1272,8 @@ def _research_speaker(args: argparse.Namespace) -> int:
             return 1
         if finished.producer_run_id is not None:
             print(
-                "drafts recorded — review them on the speaker's card in the"
-                " console (accept/reject per field)"
+                "drafts recorded; review them on the speaker's card in the"
+                " console, where you accept or reject each field"
             )
     return 0
 
@@ -1309,7 +1314,7 @@ def _enrich_assets(args: argparse.Namespace) -> int:
             print(f"error: {exc}")
             return 2
     for kind in already_active:
-        print(f"{kind.value}: skipped — a job is already active for this run")
+        print(f"{kind.value}: skipped, a job for this run is already queued or running")
     failures = 0
     for job_id, kind_value in job_ids:
         print(f"job {job_id}: generating {kind_value} ...")
@@ -1362,8 +1367,8 @@ def _embed_backfill(args: argparse.Namespace) -> int:
 
     if not minilm_artifacts_available():
         print(
-            "error: MiniLM ONNX weights not found — fetch the minilm-onnx-v1"
-            " asset and set VOXINT_MINILM_ONNX_PATH / VOXINT_MINILM_TOKENIZER_PATH"
+            "error: MiniLM ONNX weights not found; fetch the minilm-onnx-v1"
+            " asset and set VOXINT_MINILM_ONNX_PATH and VOXINT_MINILM_TOKENIZER_PATH"
         )
         return 2
 
@@ -1371,8 +1376,8 @@ def _embed_backfill(args: argparse.Namespace) -> int:
     with factory() as session:
         if not embedding_gates_open(settings, get_app_settings(session)):
             print(
-                "error: semantic search is disabled (SEMANTIC_INDEX_ENABLED is off,"
-                " or the in-UI toggle)"
+                "error: semantic search is turned off (in Settings, or"
+                " SEMANTIC_INDEX_ENABLED is off)"
             )
             return 2
         if args.run_id is not None:
@@ -1389,7 +1394,7 @@ def _embed_backfill(args: argparse.Namespace) -> int:
             run_ids = runs_needing_embeddings(session)
 
     if not run_ids:
-        print("nothing to index — every completed run is up to date")
+        print("nothing to index: every completed run is up to date")
         return 0
 
     failures = 0
@@ -1403,7 +1408,7 @@ def _embed_backfill(args: argparse.Namespace) -> int:
             except EmbeddingJobError as exc:
                 # A run with no resolvable transcript is a skip, not a hard
                 # failure — a corpus sweep should not exit 1 for it.
-                print(f"{run_id}: skipped — {exc}")
+                print(f"{run_id}: skipped ({exc})")
                 continue
         if already_active:
             # A job already holds the run's one-active slot. If it is a stranded
@@ -1417,17 +1422,20 @@ def _embed_backfill(args: argparse.Namespace) -> int:
                 stranded_status = stranded.status if stranded is not None else None
             if stranded_id is None:
                 # It resolved terminal between the slot conflict and this lookup.
-                print(f"{run_id}: active job changed — rerun backfill to index it")
+                print(f"{run_id}: active job changed; run backfill again to index it")
                 continue
             if stranded_status != EmbeddingJobStatus.QUEUED.value:
                 # RUNNING has a live executor; leave it (force-cancel from the run
                 # page is its lever, including for a job that never finishes).
                 print(
-                    f"{run_id}: skipped — a job is already running for this run"
+                    f"{run_id}: skipped, a job is already running for this run"
                     " (cancel it from the run page if it is stuck)"
                 )
                 continue
-            print(f"job {stranded_id}: recovering stranded run {run_id} ...")
+            print(
+                f"job {stranded_id}: recovering stranded run {run_id}"
+                " (its job is still queued) ..."
+            )
             execute_job(factory, stranded_id, settings=settings)
             with factory() as session:
                 recovered_job = session.get(EmbeddingJob, stranded_id)
@@ -1437,9 +1445,9 @@ def _embed_backfill(args: argparse.Namespace) -> int:
                 # non-terminal status after inline execution means another worker
                 # took it, not a failed embedding attempt.
                 if recovered_job.status == EmbeddingJobStatus.RUNNING.value:
-                    print(f"{run_id}: claimed by another worker — skipped")
+                    print(f"{run_id}: skipped, another worker picked it up")
                 elif recovered_job.status == EmbeddingJobStatus.QUEUED.value:
-                    print(f"{run_id}: not claimed — rerun backfill to index it")
+                    print(f"{run_id}: not indexed yet; run backfill again to index it")
                 else:
                     print(f"{run_id}: {recovered_job.status}")
                     if recovered_job.error:
@@ -1674,7 +1682,7 @@ def _media_backfill_hashes(args: argparse.Namespace) -> int:
         engine.dispose()
 
     if result.scanned == 0:
-        print("nothing to backfill — every media row already has a sha256")
+        print("nothing to backfill: every recording already has a sha256 checksum")
         return 0
     print(f"hashed {result.hashed} media row(s)")
     if result.skipped_missing:
@@ -2230,8 +2238,8 @@ def _speakers_reembed(args: argparse.Namespace) -> int:
             if target_space is None:
                 if not candidates:
                     print(
-                        "error: titanet health did not report embedding_space and no "
-                        "completed run is available for real-response discovery"
+                        "error: the speaker embedding service did not report its embedding "
+                        "space, and there is no completed run to work it out from"
                     )
                     return 2
                 target_space = discover_space_from_run(
@@ -2284,7 +2292,7 @@ def _speakers_reembed(args: argparse.Namespace) -> int:
                 except EmbeddingSpaceDriftError as exc:
                     session.rollback()
                     print(f"error: embedding space changed during migration: {exc}")
-                    print("aborting -- re-probe titanet and re-run re-embed")
+                    print("stopped; run voxint speakers re-embed again to pick up the new space")
                     return 1
                 except Exception as exc:
                     session.rollback()
@@ -2323,11 +2331,11 @@ def _format_skip(skip: "SkippedPair", speakers: dict[uuid.UUID, str]) -> str:
     name_a = speakers.get(skip.pair.speaker_a_id, "<unknown>")
     name_b = speakers.get(skip.pair.speaker_b_id, "<unknown>")
     if skip.reason == "ambiguous_direction":
-        return f"{name_a} / {name_b} — ambiguous direction"
+        return f"{name_a} / {name_b}: both named or both unnamed, so dedup can't tell which to keep"
     elif skip.reason == "overlaps_prior":
-        return f"{name_a} / {name_b} — overlaps with prior merge, rerun after completion"
+        return f"{name_a} / {name_b}: one of them is in a merge above; run dedup again after it"
     else:
-        return f"{name_a} / {name_b} — {skip.reason}"
+        return f"{name_a} / {name_b}: {skip.reason}"
 
 
 def _speakers_dedup(args: argparse.Namespace) -> int:
@@ -2489,7 +2497,7 @@ def _speakers_dedup(args: argparse.Namespace) -> int:
                     )
                 except RosterError as exc:
                     session.rollback()
-                    print(f"error: conflict during merge — {exc}")
+                    print(f"error: conflict during merge: {exc}")
                     print("no merges were applied; rerun after resolving the conflict")
                     return 1
             session.commit()
@@ -2911,8 +2919,12 @@ def _doctor(args: argparse.Namespace) -> int:
     from voxint.plugins.doctor import format_plugins_status
 
     plugins_ok = True
+    plugins_warn = False
     try:
-        plugins_status = format_plugins_status(load_plugins(settings))
+        registry = load_plugins(settings)
+        plugins_status = format_plugins_status(registry)
+        # format_plugins_status prints a [warn] line for unknown kill-switch ids.
+        plugins_warn = bool(registry.unknown_disabled_ids)
     except PluginError as exc:
         print(f"\n[FAIL] plugins: {exc}")
         plugins_ok = False
@@ -2928,13 +2940,30 @@ def _doctor(args: argparse.Namespace) -> int:
     if not plugins_ok and code == 0:
         code = 1
     if not hard_dep_down and plugins_ok:
-        verdict = "all hard dependencies OK"
+        # Only the hard checks gate this verdict, so name what is still flagged
+        # rather than claim everything works.
+        flagged = []
+        if plugins_warn or any(
+            not r.ok and not r.hard and not r.expected_stop for r in results
+        ):
+            flagged.append("warn")
+        if any(r.expected_stop for r in results):
+            flagged.append("off")
+        verdict = "every required service is working"
+        if flagged:
+            verdict += f"; see the {' and '.join(flagged)} lines above"
     elif hard_dep_down and not plugins_ok:
-        verdict = "a hard dependency is down and a plugin failed to load"
+        verdict = (
+            "a required service is down and a plugin failed to load;"
+            " see the FAIL lines above"
+        )
     elif hard_dep_down:
-        verdict = "a hard dependency is down"
+        verdict = (
+            "a required service is down; see the FAIL lines above."
+            " Recordings can't be processed until it is fixed"
+        )
     else:
-        verdict = "a plugin failed to load"
+        verdict = "a plugin failed to load, so Voxint won't start; see the FAIL line above"
     print(f"\ndoctor: {verdict}")
     return code
 
@@ -3206,14 +3235,14 @@ def _enrich_names(args: argparse.Namespace) -> int:
         # row-over-env value, so a console disable can be the cause too (#74).
         print(
             "error: name enrichment is disabled"
-            " (enrichment_names_enabled is off — env or console override)",
+            " (enrichment_names_enabled is off in the environment or in Settings)",
             file=sys.stderr,
         )
         return 2
     if args.llm and not (names_llm_enabled and llm_enabled):
         print(
             "error: the LLM name pass requires enrichment_names_llm_enabled and"
-            " llm_enabled (env or console override)",
+            " llm_enabled (in the environment or in Settings)",
             file=sys.stderr,
         )
         return 2
@@ -3690,7 +3719,7 @@ def build_parser() -> argparse.ArgumentParser:
     submit_p = sub.add_parser("submit", help="submit a media file (path relative to MEDIA_ROOT)")
     submit_p.add_argument("path")
     submit_p.add_argument(
-        "--wait", action="store_true", help="after enqueue, follow the run until it stops"
+        "--wait", action="store_true", help="after submitting, follow the run until it stops"
     )
     submit_p.add_argument(
         "--timeout",
@@ -3720,7 +3749,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     submit_p.set_defaults(fn=_submit)
 
-    status_p = sub.add_parser("status", help="show a run's state and stage ledger")
+    status_p = sub.add_parser("status", help="show a run's status and each stage attempt")
     status_p.add_argument("run_id")
     status_p.set_defaults(fn=_status)
 
@@ -3739,7 +3768,8 @@ def build_parser() -> argparse.ArgumentParser:
     requeue_p.set_defaults(fn=_requeue)
 
     restart_p = sub.add_parser(
-        "restart", help="restart a terminal run, optionally from a selected stage"
+        "restart",
+        help="restart a completed, failed or cancelled run, optionally from a given stage",
     )
     restart_p.add_argument(
         "run_id", nargs="?", default=None, help="pipeline run UUID (single-run mode)"
@@ -3784,7 +3814,11 @@ def build_parser() -> argparse.ArgumentParser:
     restart_p.add_argument(
         "--acknowledge-void",
         action="store_true",
-        help="acknowledge voiding all adjudication decisions and detaching evidence",
+        help=(
+            "acknowledge that a restart from acquire, prepare or transcribe clears"
+            " every speaker choice in the run, unlinks suggestions from its lines and"
+            " deletes voice samples taken from it"
+        ),
     )
     restart_p.add_argument(
         "--acknowledge-editorial",
@@ -3837,7 +3871,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     grelease_p.set_defaults(fn=_gpu_phase_release)
 
-    fetch_p = sub.add_parser("fetch", help="submit a URL for yt-dlp acquisition + transcription")
+    fetch_p = sub.add_parser(
+        "fetch", help="download a recording from a URL (with yt-dlp) and process it"
+    )
     fetch_p.add_argument(
         "url",
         nargs="?",
@@ -3885,10 +3921,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--text",
         choices=["corrected", "enhanced", "raw"],
         help=(
-            "which transcript text to render (default: corrected — operator"
-            " corrections applied over enhanced/raw; 'enhanced' is the pipeline"
-            " text without corrections; 'raw' is the immutable ASR output;"
-            " ignored for rttm)"
+            "which transcript text to render (default: corrected, your text edits"
+            " applied over the enhanced or raw text; 'enhanced' is the pipeline"
+            " text without your edits; 'raw' is the original speech-recognition"
+            " output; ignored for rttm)"
         ),
     )
     export_p.add_argument(
@@ -3952,7 +3988,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     restore_p.set_defaults(fn=_restore)
 
-    doctor_p = sub.add_parser("doctor", help="preflight diagnostics for every dependency")
+    doctor_p = sub.add_parser(
+        "doctor", help="check every service Voxint depends on and report any problems"
+    )
     doctor_p.set_defaults(fn=_doctor)
 
     stats_p = sub.add_parser("stats", help="aggregate system health, throughput, and durations")
@@ -3964,14 +4002,18 @@ def build_parser() -> argparse.ArgumentParser:
     stats_p.add_argument("--json", action="store_true", help="emit a JSON object instead of text")
     stats_p.set_defaults(fn=_stats)
 
-    serve_p = sub.add_parser("serve", help="run the API + review console (binds from settings)")
+    serve_p = sub.add_parser(
+        "serve", help="run the review console and API (address from API_HOST and API_PORT)"
+    )
     serve_p.set_defaults(fn=_serve)
 
-    enrich_p = sub.add_parser("enrich", help="offline enrichment producers (draft suggestions)")
+    enrich_p = sub.add_parser(
+        "enrich", help="suggest speaker names, summaries and topics as drafts to review"
+    )
     enrich_sub = enrich_p.add_subparsers(dest="enrich_command", required=True)
     names_p = enrich_sub.add_parser(
         "names",
-        help="mine speaker-name suggestions from stored metadata + transcript (issue #38)",
+        help="suggest speaker names from a run's stored metadata and transcript",
     )
     names_p.add_argument(
         "run_id", nargs="?", type=uuid.UUID, help="run to sweep (omit with --all-completed)"
@@ -3990,8 +4032,8 @@ def build_parser() -> argparse.ArgumentParser:
     names_p.set_defaults(fn=_enrich_names)
     assets_p = enrich_sub.add_parser(
         "assets",
-        help="generate run-level assets — summary, topics, entity mentions"
-        " (issue #41; requires ENRICHMENT_RUN_ASSETS_ENABLED + LLM_ENABLED)",
+        help="generate a run's summary, topics and entity mentions"
+        " (requires ENRICHMENT_RUN_ASSETS_ENABLED and LLM_ENABLED)",
     )
     assets_p.add_argument("run_id", type=uuid.UUID, help="pipeline run UUID")
     assets_p.add_argument(
@@ -4004,7 +4046,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     embed_p = sub.add_parser(
         "embed",
-        help="transcript semantic-search index — build/refresh (issue #121)",
+        help="build or refresh the transcript index behind semantic search",
     )
     embed_sub = embed_p.add_subparsers(dest="embed_command", required=True)
     backfill_p = embed_sub.add_parser(
@@ -4027,7 +4069,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     research_p = sub.add_parser(
         "research",
-        help="controlled web retrieval (issue #39; requires VOXINT_WEB_RESEARCH=true)",
+        help="controlled web search and page reading (requires VOXINT_WEB_RESEARCH=true)",
     )
     research_sub = research_p.add_subparsers(dest="research_command", required=True)
     rsearch_p = research_sub.add_parser(
@@ -4049,7 +4091,7 @@ def build_parser() -> argparse.ArgumentParser:
     rspeaker_p = research_sub.add_parser(
         "speaker",
         help="run one budgeted research job for a speaker and record drafts"
-        " (issue #40; requires ENRICHMENT_WEB_RESEARCH_ENABLED + LLM_ENABLED)",
+        " (requires ENRICHMENT_WEB_RESEARCH_ENABLED and LLM_ENABLED)",
     )
     rspeaker_p.add_argument("speaker_id", help="roster speaker UUID")
     rspeaker_p.add_argument(
@@ -4059,21 +4101,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rspeaker_p.set_defaults(fn=_research_speaker)
 
-    media_p = sub.add_parser("media", help="media-item maintenance")
+    media_p = sub.add_parser("media", help="recording maintenance")
     media_sub = media_p.add_subparsers(dest="media_command", required=True)
     media_bf_p = media_sub.add_parser(
         "backfill-hashes",
-        help="compute sha256 for media rows missing it (integrity aid; idempotent)",
+        help="store a sha256 checksum for each recording that lacks one (safe to rerun)",
     )
     media_bf_p.set_defaults(fn=_media_backfill_hashes)
     media_dates_p = media_sub.add_parser(
         "backfill-recorded-dates",
         help=(
-            "fill media_items.recorded_on from each source file's creation date tag "
-            "(NULL rows only)"
+            "fill in missing recording dates from each file's creation date tag"
         ),
     )
-    media_dates_p.add_argument("--dry-run", action="store_true")
+    media_dates_p.add_argument(
+        "--dry-run", action="store_true", help="show the dates without saving them"
+    )
     media_dates_p.set_defaults(fn=_media_backfill_recorded_dates)
     media_finish_p = media_sub.add_parser(
         "finish-purges",
@@ -4213,7 +4256,7 @@ def build_parser() -> argparse.ArgumentParser:
     dedup_p.set_defaults(fn=_speakers_dedup)
     reconcile_p = speakers_sub.add_parser(
         "reconcile",
-        help="re-derive proposals for runs matched against a cold roster",
+        help="redo speaker match suggestions for runs matched while the speaker list was smaller",
     )
     reconcile_p.add_argument(
         "--run",
@@ -4234,7 +4277,7 @@ def build_parser() -> argparse.ArgumentParser:
     tutorial_p = sub.add_parser("tutorial", help="bundled guided-tutorial fixtures")
     tutorial_sub = tutorial_p.add_subparsers(dest="tutorial_command", required=True)
     seed_p = tutorial_sub.add_parser(
-        "seed", help="idempotently seed the bundled 3-speaker tutorial run"
+        "seed", help="create the bundled 3-speaker tutorial run (safe to rerun)"
     )
     seed_p.set_defaults(fn=_tutorial_seed)
     devenv_p = sub.add_parser("dev-env", help="development environment bundle tools")

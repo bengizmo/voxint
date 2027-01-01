@@ -61,7 +61,7 @@
   {% for tv in translation_ctx.views %}
   {% if tv.stale %}
   <a href="/runs/{{ run.id }}#run-translation-{{ run.id }}"
-     title="Out of date: the transcript changed since this translation was generated. Re-translate on the run page.">{{ tv.label }} (out of date)</a>
+     title="Out of date: the transcript changed since this translation was generated. Re-translate in the editor.">{{ tv.label }} (out of date)</a>
   {% else %}
   <a href="/runs/{{ run.id }}/transcript?text=corrected&amp;translation={{ tv.code }}"
      {% if translation_ctx.active and translation_ctx.active.language == tv.code %}aria-current="page"{% endif %}>{{ tv.label }}</a>

@@ -28,10 +28,13 @@ def format_plugins_status(registry: PluginRegistry) -> str | None:
         )
     known_disabled = sorted(registry.disabled_ids - registry.unknown_disabled_ids)
     if known_disabled:
-        lines.append("plugins disabled (kill switch): " + ", ".join(known_disabled))
+        lines.append(
+            "plugins turned off by VOXINT_PLUGINS_DISABLED: " + ", ".join(known_disabled)
+        )
     if registry.unknown_disabled_ids:
         lines.append(
-            "[warn] VOXINT_PLUGINS_DISABLED names unknown plugin ids: "
+            "[warn] VOXINT_PLUGINS_DISABLED lists plugin ids that don't exist"
+            " (check the spelling): "
             + ", ".join(sorted(registry.unknown_disabled_ids))
         )
     return "\n".join(lines) if lines else None

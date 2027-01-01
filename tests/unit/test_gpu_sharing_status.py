@@ -556,7 +556,7 @@ def test_doctor_prints_expected_stops_as_off_and_exits_zero(
     out = capsys.readouterr().out
     assert "[off ] transcription: stopped while the GPU serves the language model" in out
     assert "[ok  ] gpu sharing: the GPU is serving the language model" in out
-    assert "all hard dependencies OK" in out
+    assert "\ndoctor: every required service is working; see the off lines above\n" in out
 
 
 # ---- Status page rows ----------------------------------------------------------

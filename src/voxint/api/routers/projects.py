@@ -374,7 +374,7 @@ def rename_project(
             sa_select(Project).where(Project.name == clean)
         ).scalar_one_or_none()
         guidance = describe_project_name_owner(owner) if owner else (
-            f"A project named {clean!r} already exists."
+            f"A project named “{clean}” already exists."
         )
         detail = project_detail(session, project_id)
         return templates.TemplateResponse(
@@ -572,7 +572,10 @@ def handle_suggestion(
     if learned is None or learned.project_id != project_id:
         raise HTTPException(status_code=404, detail="no such suggestion")
     if learned.status != "suggested":
-        raise HTTPException(status_code=409, detail="suggestion already handled")
+        raise HTTPException(
+            status_code=409,
+            detail="This suggestion was already accepted or dismissed. Reload the page.",
+        )
     if decision == "dismiss":
         dismiss_suggestion(session, learned)
         session.commit()

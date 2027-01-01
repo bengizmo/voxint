@@ -185,9 +185,13 @@ def test_port_collision_detected_and_alternative_offered(repo: Path) -> None:
         sock.bind(("127.0.0.1", 0))
         sock.listen(1)
         busy = sock.getsockname()[1]
-        proc = run_lib(repo, f'resolve_port "API / web console" {busy}', stdin="\n")
+        proc = run_lib(repo, f'resolve_port "web console" {busy}', stdin="\n")
     assert proc.returncode == 0, proc.stderr
-    assert f"Host port {busy} (API / web console) is already in use" in proc.stderr
+    expected = (
+        f"  Voxint's web console normally uses port {busy}, but something on this computer\n"
+        "  (possibly Voxint itself) is already using it.\n"
+    )
+    assert expected in proc.stderr
     chosen = int(proc.stdout)
     assert chosen != busy
     assert 1 <= chosen <= 65535
@@ -198,10 +202,10 @@ def test_free_port_passes_through_without_prompting(repo: Path) -> None:
         sock.bind(("127.0.0.1", 0))
         free = sock.getsockname()[1]
     # Socket closed -> port free again. No stdin provided: a prompt would fail.
-    proc = run_lib(repo, f'resolve_port "API / web console" {free}')
+    proc = run_lib(repo, f'resolve_port "web console" {free}')
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout == str(free)
-    assert "already in use" not in proc.stderr
+    assert "normally uses port" not in proc.stderr
 
 
 def test_port_in_use_true_for_bound_port(repo: Path) -> None:
@@ -234,7 +238,7 @@ def test_resolve_port_never_offers_busy_default_on_flaky_probe(
         "  fi\n"
         "  return 1\n"  # free: the re-probe of the default, and every other port
         "}\n"
-        'resolve_port "API / web console" "$BUSY_PORT"'
+        'resolve_port "web console" "$BUSY_PORT"'
     )
     proc = run_lib(
         repo,
@@ -243,7 +247,11 @@ def test_resolve_port_never_offers_busy_default_on_flaky_probe(
         extra_env={"BUSY_PORT": str(busy), "PROBE_MARKER": str(marker)},
     )
     assert proc.returncode == 0, proc.stderr
-    assert f"Host port {busy} (API / web console) is already in use" in proc.stderr
+    expected = (
+        f"  Voxint's web console normally uses port {busy}, but something on this computer\n"
+        "  (possibly Voxint itself) is already using it.\n"
+    )
+    assert expected in proc.stderr
     chosen = int(proc.stdout)
     assert chosen != busy, "must never offer the known-busy default back as the alternate"
     assert 1 <= chosen <= 65535
@@ -398,7 +406,7 @@ def test_prompt_advanced_models_drops_whisper_override_without_full_sha(repo: Pa
         assert "M=\n" in proc.stdout, f"model should be dropped for revision {bad_rev!r}"
         assert "R=\n" in proc.stdout
         assert "A=\n" in proc.stdout  # never records the download opt-in without a SHA
-        assert "Keeping the" in proc.stderr
+        assert "so Voxint will keep" in proc.stderr
 
 
 def test_prompt_advanced_models_rejects_unsafe_token(repo: Path) -> None:
@@ -406,7 +414,7 @@ def test_prompt_advanced_models_rejects_unsafe_token(repo: Path) -> None:
     # input rather than emit a malformed .env that fails opaquely at Compose time.
     proc = run_lib(repo, "prompt_advanced_models\n", stdin="y\n\npyannote/x\n\nbad'tok\n")
     assert proc.returncode != 0
-    assert "must not contain a single-quote" in proc.stderr
+    assert "can't contain a single quote" in proc.stderr
 
 
 def test_prompt_advanced_models_rejects_unsafe_value(repo: Path) -> None:
@@ -414,7 +422,7 @@ def test_prompt_advanced_models_rejects_unsafe_value(repo: Path) -> None:
     # with a clear message rather than fail opaquely at Compose validation.
     proc = run_lib(repo, "prompt_advanced_models\n", stdin="y\nbad model\n")
     assert proc.returncode != 0
-    assert "must not contain spaces" in proc.stderr
+    assert "can't contain spaces" in proc.stderr
 
 
 # --------------------------------------------------------------------------- #

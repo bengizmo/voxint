@@ -631,7 +631,7 @@ def test_filler_list_unavailable(monkeypatch: pytest.MonkeyPatch, malformed: boo
     detail = (
         "the saved list is not valid; exports that leave out filler words are refused "
         "until it is saved again in settings" if malformed else
-        "settings unavailable; environment only (provisional)"
+        "could not read the saved settings; only the environment's lists are known"
     )
     assert result == CheckResult("filler list", False, False, detail)
     assert exit_code([result]) == 0

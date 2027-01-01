@@ -90,7 +90,7 @@ def enroll_new_speaker(
     if existing is not None:
         if existing.speaker_id is None:
             raise EnrollmentError(
-                "this action conflicts with a previous submission — refresh the page and try again"
+                "This conflicts with an earlier change. Reload the page and try again."
             )
         if (
             existing.pipeline_run_id != run_id
@@ -118,7 +118,8 @@ def enroll_new_speaker(
         # lifecycle-specific guidance instead.
         if is_active(owner):
             raise EnrollmentError(
-                f"speaker {name!r} already exists — use assign-to-existing instead"
+                f"A speaker named {name} already exists. If this is them, choose them"
+                f" from the list instead."
             )
         raise EnrollmentError(describe_name_owner(owner))
 
@@ -138,7 +139,8 @@ def enroll_new_speaker(
             session.add(speaker)  # flushes on savepoint exit; id assigned
     except IntegrityError as exc:
         raise EnrollmentError(
-            f"speaker {name!r} already exists — use assign-to-existing instead"
+            f"A speaker named {name} already exists. If this is them, choose them"
+                f" from the list instead."
         ) from exc
 
     decision = record_decision(

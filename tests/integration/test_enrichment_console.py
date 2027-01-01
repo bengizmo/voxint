@@ -242,7 +242,7 @@ def test_decide_superseded_candidate_conflicts(
         data={"token": token, "nonce": uuid.uuid4().hex, "verdict": "accept"},
     )
     assert resp.status_code == 409
-    assert "superseded" in resp.json()["detail"]
+    assert "replaced by a newer one or already decided" in resp.json()["detail"]
 
 
 def test_foreign_candidate_is_404(

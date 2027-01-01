@@ -712,7 +712,7 @@ flow that genuinely blocks downstream processing; nothing enters it today.)
   chooser, and a metadata rail. Transcript claim-token verification degrades to
   read-only when the token is stale or absent. The page also hosts operator notes,
   enrichment generation controls, and translation forms (all POST; #567).
-- **Cleaned page** (`GET /runs/{id}/cleanup`, issue #758): the single home of
+- **LLM clean-up page** (`GET /runs/{id}/cleanup`, issue #758): the single home of
   the LLM clean-up variant, server-rendered with no island and no JSON API. It
   draws the current generation as a diff (deleted ranges of the frozen source
   in `<del class="cleanup-removed">`), its counts and provenance, a stale
