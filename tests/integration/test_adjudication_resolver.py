@@ -668,7 +668,7 @@ def test_review_needed_python_sql_parity(
 
         for scenario, run_id in runs.items():
             sql_count = session.execute(
-                select(review_needed_label_count(run_id, gates))
+                select(review_needed_label_count(run_id, gates, {}))
             ).scalar()
             states = label_states(session, run_id, gates=gates)
             python_count = len(labels_needing_ruling(session, run_id, states))

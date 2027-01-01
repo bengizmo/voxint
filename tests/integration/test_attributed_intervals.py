@@ -472,3 +472,51 @@ def test_attribution_verified_is_not_review_verified(
         only = attributed_intervals(session, run_id)
         assert only[0].resolution is Resolution.UNRESOLVED
         assert not only[0].is_human_assign
+
+
+def test_an_unruled_split_piece_takes_the_label_of_its_words(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """#935: the second piece's words sit in S1's turn, so its interval carries
+    S1 and S1's speaker; a whole-segment ruling still covers both pieces."""
+    with session_factory() as session:
+        run_id = make_completed_run(session)
+        for index, (label, start, end) in enumerate([("S0", 0.0, 2.0), ("S1", 2.0, 8.0)]):
+            session.add(DiarizationTurn(
+                pipeline_run_id=run_id, turn_index=index, start_seconds=start,
+                end_seconds=end, label=label, embedding=[1.0] + [0.0] * (EMBEDDING_DIM - 1),
+                embedding_space=SPACE,
+            ))
+        seg0 = add_segment(session, run_id, 0, "S0", with_words=True)
+        alice = add_speaker(session, "Alice")
+        bob = add_speaker(session, "Bob")
+        carol = add_speaker(session, "Carol")
+        for label, speaker in (("S0", alice), ("S1", bob)):
+            record_decision(
+                session, pipeline_run_id=run_id, diarization_label=label,
+                decision=Decision.ASSIGN, operator="op", idempotency_key=f"k-{label}",
+                speaker_id=speaker,
+            )
+        session.add(SegmentSplitBoundary(
+            pipeline_run_id=run_id, parent_segment_id=seg0, word_index=2, operator="op",
+        ))
+        session.commit()
+        first, second = attributed_intervals(session, run_id)
+        assert (first.diarization_label, first.speaker_id) == ("S0", alice)
+        assert (second.diarization_label, second.speaker_id) == ("S1", bob)
+        assert (second.scope, second.resolution) == (
+            AttributionScope.LABEL, Resolution.HUMAN_ASSIGN,
+        )
+        lines = attributed_transcript(session, run_id, text=TranscriptText.CORRECTED)
+        assert [line.speaker for line in lines] == ["Alice", "Bob"]
+        assert [line.diarization_label for line in lines] == ["S0", "S1"]
+
+        record_decision(
+            session, pipeline_run_id=run_id, diarization_label="S0",
+            decision=Decision.ASSIGN, operator="op", idempotency_key="k-whole",
+            speaker_id=carol, transcript_segment_id=seg0,
+        )
+        session.commit()
+        first, second = attributed_intervals(session, run_id)
+        assert (first.scope, first.speaker_id) == (AttributionScope.SEGMENT, carol)
+        assert (second.scope, second.speaker_id) == (AttributionScope.SEGMENT, carol)

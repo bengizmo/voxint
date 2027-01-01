@@ -57,6 +57,7 @@ from datetime import datetime
 from sqlalchemy import Select, select
 from sqlalchemy.orm import Session, aliased
 
+from voxint.adjudication.piece_voice import piece_labels, turn_lookups_for_runs
 from voxint.adjudication.resolver import (
     LabelState,
     Resolution,
@@ -577,6 +578,9 @@ class LineRef:
     run_id: uuid.UUID
     segment_id: uuid.UUID
     kwic: tuple[str, str, str] | None = None
+    # Where the hit starts in the line's text, when the reader knows it (an
+    # Explore search); else ``locate`` finds it from the cut.
+    offset: int | None = None
 
 
 # Finds the hit's character offset in a line's text from its KWIC cut, or None
@@ -660,7 +664,8 @@ def line_names(
     :class:`VoiceNames` the recording's own pages use, built from the same
     inputs :func:`run_voice_names` loads: a per-line override first, else its
     label. A split line shows the name of the piece that holds the hit (that
-    piece's own range override, else the line's override, else its label);
+    piece's own range override, else the line's override, else the piece's own
+    voice, #935);
     ``locate`` finds the hit from the ref's KWIC cut. A hit that crosses
     pieces whose voices differ lists their names, and so does one that cannot
     be placed (no cut, or text corrected after the split), over all pieces.
@@ -742,6 +747,17 @@ def line_names(
         else {}
     )
     split_by_id = {seg.id: seg for seg in split_lines}
+    # Each split line's pieces are credited to their own voices (#935), as the
+    # transcript shows them: the turns load only for runs with a split hit.
+    split_set = set(split_ids)
+    lookups_by_run = turn_lookups_for_runs(
+        session,
+        {
+            split_by_id[ref.segment_id].pipeline_run_id
+            for ref in refs
+            if ref.segment_id in split_set
+        },
+    )
 
     refs_by_run: dict[uuid.UUID, list[LineRef]] = {}
     for ref in refs:
@@ -770,20 +786,22 @@ def line_names(
             if pieces is None or len(pieces) < 2:
                 out[ref] = _shown(names, states, line_override, label)
                 continue
-            # A split line: each piece as the transcript shows it.
-            per_piece = [
-                _shown(
-                    names,
-                    states,
-                    ranges.get((ref.segment_id, p.word_start, p.word_end)) or line_override,
-                    label,
+            # A split line: each piece as the transcript shows it, its own
+            # ruling, else the line's, else the piece's own voice.
+            voices = piece_labels(
+                split_by_id[ref.segment_id], pieces, lookups_by_run[run_id], states
+            )
+            per_piece = []
+            for p, voice in zip(pieces, voices, strict=True):
+                override = ranges.get((ref.segment_id, p.word_start, p.word_end)) or line_override
+                per_piece.append(
+                    _shown(names, states, override, label if override is not None else voice)
                 )
-                for p in pieces
-            ]
             # The pieces the hit spans, first to last; None when it cannot
             # be placed.
             span: tuple[int, int] | None = None
-            if locate is not None and ref.kwic is not None and ref.kwic[1]:
+            placeable = locate is not None or ref.offset is not None
+            if placeable and ref.kwic is not None and ref.kwic[1]:
                 parent = split_by_id[ref.segment_id]
                 fixed = corrected.get(ref.segment_id)
                 text = (
@@ -793,7 +811,13 @@ def line_names(
                     if parent.enhanced_text is not None
                     else parent.raw_text
                 )
-                offset = locate(text, ref.kwic)
+                offset = (
+                    ref.offset
+                    if ref.offset is not None
+                    else locate(text, ref.kwic)
+                    if locate is not None
+                    else None
+                )
                 words = splittable_words(parent)
                 if offset is not None and words is not None:
                     # The hit's first and last characters: a phrase can cross

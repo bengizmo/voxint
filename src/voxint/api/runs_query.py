@@ -33,6 +33,7 @@ from voxint.adjudication.resolver import (
     review_needed_label_count,
     review_needed_label_exists,
     speaker_attributed_exists,
+    split_run_review_counts,
 )
 from voxint.adjudication.review_scope import (
     BENCHMARK_SOURCE_PREFIX,
@@ -500,6 +501,8 @@ def list_runs(
     ``run_ids`` narrows that set; None is unrestricted, an empty sequence
     matches nothing.
     """
+    # Runs with a split line have their review counts decided in Python (#935).
+    split = split_run_review_counts(session, gates)
     claim_live = and_(
         PipelineRun.review_claim_expires_at.isnot(None),
         PipelineRun.review_claim_expires_at > func.now(),
@@ -578,7 +581,7 @@ def list_runs(
             PipelineRun.detected_language,
             MediaSourceMetadata.title.label("source_title"),
             MediaFolder.path.label("folder_path"),
-            review_needed_label_count(PipelineRun.id, gates).label("unresolved_count"),
+            review_needed_label_count(PipelineRun.id, gates, split).label("unresolved_count"),
             label_count(PipelineRun.id).label("label_count"),
             claim_live.label("claim_live"),
             is_superseded(PipelineRun).label("superseded"),
@@ -623,7 +626,7 @@ def list_runs(
                 PipelineRun.status == RunStatus.AWAITING_ADJUDICATION.value,
                 and_(
                     counts_toward_review(PipelineRun),
-                    review_needed_label_exists(PipelineRun.id, gates),
+                    review_needed_label_exists(PipelineRun.id, gates, split),
                 ),
             )
         )
@@ -657,12 +660,12 @@ def list_runs(
     if review is ReviewFilter.NEEDED:
         stmt = stmt.where(
             counts_toward_review(PipelineRun),
-            review_needed_label_exists(PipelineRun.id, gates),
+            review_needed_label_exists(PipelineRun.id, gates, split),
         )
     elif review is ReviewFilter.RESOLVED:
         stmt = stmt.where(
             PipelineRun.status == RunStatus.COMPLETED.value,
-            ~review_needed_label_exists(PipelineRun.id, gates),
+            ~review_needed_label_exists(PipelineRun.id, gates, split),
         )
     elif review is ReviewFilter.CLAIMED:
         stmt = stmt.where(claim_live)

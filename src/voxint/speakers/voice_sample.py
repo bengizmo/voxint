@@ -11,8 +11,13 @@ from typing import Literal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from voxint.adjudication.attribution import AttributedInterval, attributed_intervals
-from voxint.db.models import AdjudicationDecision, Decision, DiarizationTurn, MediaItem, PipelineRun
+from voxint.adjudication.attribution import (
+    AttributedInterval,
+    attributed_intervals,
+    load_turn_spans,
+)
+from voxint.adjudication.piece_voice import TurnSpan
+from voxint.db.models import AdjudicationDecision, Decision, MediaItem, PipelineRun
 from voxint.media.reclaim import run_intermediate_reclaimed_at
 from voxint.pipeline.stages.context import StageDataError, normalized_audio_path
 from voxint.speakers.aggregate import canonical_runs
@@ -61,7 +66,7 @@ class SpanIndex:
             index += 1
 
 
-def index_turns(turns: Iterable[DiarizationTurn]) -> dict[str, tuple[SpanIndex, SpanIndex]]:
+def index_turns(turns: Iterable[TurnSpan]) -> dict[str, tuple[SpanIndex, SpanIndex]]:
     """Build same-label and other-label unions once per run."""
     labels: dict[str, list[Span]] = {}
     for turn in turns:
@@ -117,7 +122,7 @@ def best_span(spans: Iterable[Span]) -> Span | None:
 
 
 def choose_run_spans(
-    rows: Iterable[AttributedInterval], turns: Iterable[DiarizationTurn], wanted: set[uuid.UUID]
+    rows: Iterable[AttributedInterval], turns: Iterable[TurnSpan], wanted: set[uuid.UUID]
 ) -> dict[uuid.UUID, Span]:
     """Choose each wanted speaker's best span without stitching different labels."""
     indexes = index_turns(turns)
@@ -142,10 +147,8 @@ def run_clean_spans(
     session: Session, run_id: uuid.UUID, wanted: set[uuid.UUID]
 ) -> dict[uuid.UUID, Span]:
     """One attribution walk and turn index per prefiltered run."""
-    turns = session.scalars(
-        select(DiarizationTurn).where(DiarizationTurn.pipeline_run_id == run_id)
-    )
-    return choose_run_spans(attributed_intervals(session, run_id), turns, wanted)
+    turns = load_turn_spans(session, run_id)
+    return choose_run_spans(attributed_intervals(session, run_id, turns=turns), turns, wanted)
 
 
 @dataclass(frozen=True)
