@@ -47,7 +47,7 @@ from typing import Literal
 from sqlalchemy import and_, or_, select, true
 from sqlalchemy.orm import Session, aliased
 
-from voxint.activity import record_speaker_identified, resolve_run_completed_snapshot
+from voxint.activity import record_speaker_identified
 from voxint.adjudication.enrollment import (
     EnrollmentError,
     NoSpeakerAudioError,
@@ -58,6 +58,7 @@ from voxint.adjudication.ledger import (
     ConflictingReplayError,
     record_decision,
 )
+from voxint.adjudication.placeholder_title import saved_elsewhere
 from voxint.adjudication.resolver import (
     LabelState,
     Resolution,
@@ -65,6 +66,7 @@ from voxint.adjudication.resolver import (
     label_states,
     newest_in_scope,
 )
+from voxint.adjudication.review_scope import media_shown
 from voxint.adjudication.slots import ClaimUnavailableError
 from voxint.adjudication.undo import (
     UndoDriftError,
@@ -80,9 +82,12 @@ from voxint.adjudication.voice_names import (
     run_voice_names,
     unnamed_placeholder_ids,
 )
+from voxint.api.presentation import friendly_media_label, title_from_snapshot
 from voxint.db.models import (
     AdjudicationDecision,
     Decision,
+    MediaItem,
+    MediaSourceMetadata,
     PipelineRun,
     RunEnrichmentAsset,
     Speaker,
@@ -91,7 +96,7 @@ from voxint.db.models import (
     SpeakerNameEventKind,
 )
 from voxint.enrichment import index_speakers
-from voxint.enrichment.run_assets import RunAssetError, load_source, source_content_hash
+from voxint.enrichment.run_assets import RunAssetError, load_sources, source_content_hash
 from voxint.speakers.matching import MatchingGates
 from voxint.speakers.roster import (
     RESERVED_NAME_TEXT,
@@ -350,11 +355,18 @@ def refuse_ambiguous_name(
         for other in plan.others:
             other_states = label_states(session, other.run_id)
             other_names = build_voice_names(session, other_states, (), run_id=other.run_id)
+            # A recording in the trash or deleted is still checked, but never
+            # named or identified (#935).
+            where = (
+                f'"{other.title}" ({other.run_id})'
+                if other.shown
+                else "a recording in the trash or deleted"
+            )
             for state in other_states:
                 if state.label.casefold() == folded:
                     raise NamingError(
-                        f'"{name}" is the label of a voice in "{other.title}" '
-                        f"({other.run_id}), which this rename reaches; give this voice "
+                        f'"{name}" is the label of a voice in {where}, '
+                        "which this rename reaches; give this voice "
                         "a different name"
                     )
                 if other_names.plain(state, state.label).casefold() != folded:
@@ -365,7 +377,7 @@ def refuse_ambiguous_name(
                     continue
                 raise NamingError(
                     f'renaming it "{name}" would make two voices read "{name}" in '
-                    f'"{other.title}" ({other.run_id}); give this voice a different name'
+                    f"{where}; give this voice a different name"
                 )
 
 
@@ -498,6 +510,12 @@ class OtherRecording:
     run_id: uuid.UUID
     title: str
     href: str
+    # False for a recording in the trash or permanently deleted: it is still
+    # affected (and counted), but its name and link are never shown, and
+    # ``title`` and ``href`` are empty.
+    shown: bool = True
+    # A hidden run's recording, so two runs of one recording count once.
+    media_item_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -550,6 +568,10 @@ class NamingPlan:
     # the naming for an unnamed voice checks it is still that voice. The
     # fingerprint already covers it through the label's ruling and resolution.
     current_speaker_id: uuid.UUID | None = None
+    # Where an unnamed voice was saved when that is another recording, "Voice
+    # 1 in e-5min.wav" (#935): the confirm says so instead of its stored
+    # name. Display only, so not in the fingerprint.
+    saved_from: str | None = None
 
     @property
     def asset_runs(self) -> int:
@@ -564,6 +586,24 @@ class NamingPlan:
         return "name" if self.action == "rename" and self.placeholder else self.action
 
     @property
+    def shown_others(self) -> tuple[OtherRecording, ...]:
+        """The other recordings the confirm may name and link: not in the
+        trash, not purged."""
+        return tuple(o for o in self.others if o.shown)
+
+    @property
+    def hidden_recordings(self) -> int:
+        """How many recordings in the trash or deleted the naming reaches,
+        counted by recording: two runs of one recording are one."""
+        return len({o.media_item_id for o in self.others if not o.shown})
+
+    @property
+    def reached_recordings(self) -> int:
+        """The other recordings the naming reaches, as the confirm counts
+        them: each shown run, and each hidden recording once."""
+        return len(self.shown_others) + self.hidden_recordings
+
+    @property
     def needs_confirmation(self) -> bool:
         return self.action == "rename" and self.placeholder
 
@@ -576,12 +616,16 @@ class NamingPlan:
             "speakerId": str(self.speaker_id) if self.speaker_id else None,
             "oldName": self.old_name,
             "shownName": self.shown_name,
+            "savedFrom": self.saved_from,
             "currentSpeakerId": str(self.current_speaker_id) if self.current_speaker_id else None,
             "placeholder": self.placeholder,
             "needsConfirmation": self.needs_confirmation,
             "otherRecordings": [
-                {"runId": str(o.run_id), "title": o.title, "href": o.href} for o in self.others
+                {"runId": str(o.run_id), "title": o.title, "href": o.href}
+                for o in self.shown_others
             ],
+            # Reached recordings in the trash or deleted: counted, never named.
+            "hiddenRecordings": self.hidden_recordings,
             "assetRecordings": self.asset_runs,
             "fingerprint": self.fingerprint,
         }
@@ -666,11 +710,36 @@ def _fingerprint(
 
 
 def _recordings(session: Session, run_ids: Iterable[uuid.UUID]) -> tuple[OtherRecording, ...]:
+    """The recordings a naming reaches, in one query. Each is titled as
+    :func:`resolve_run_completed_snapshot` titles it (sidecar title, then
+    acquisition title, then file name); one in the trash or purged keeps its
+    id, so the naming, its undo and the stale-asset count still cover it,
+    but no title or link."""
+    ids = list(dict.fromkeys(run_ids))
+    if not ids:
+        return ()
     rows = []
-    for run_id in run_ids:
-        title, href = resolve_run_completed_snapshot(session, run_id)
-        rows.append(OtherRecording(run_id, title, href))
-    return tuple(sorted(rows, key=lambda r: (r.title.casefold(), str(r.run_id))))
+    for run_id, media_id, sidecar, source_title, path, shown in session.execute(
+        select(
+            PipelineRun.id,
+            PipelineRun.media_item_id,
+            PipelineRun.sidecar,
+            MediaSourceMetadata.title,
+            MediaItem.source_path,
+            media_shown(MediaItem),
+        )
+        .join(MediaItem, MediaItem.id == PipelineRun.media_item_id)
+        .outerjoin(MediaSourceMetadata, MediaSourceMetadata.media_item_id == MediaItem.id)
+        .where(PipelineRun.id.in_(ids))
+    ):
+        if shown:
+            title = friendly_media_label(title_from_snapshot(sidecar) or source_title, path)
+            rows.append(
+                OtherRecording(run_id, title, f"/media/{media_id}/editor?run={run_id}")
+            )
+        else:
+            rows.append(OtherRecording(run_id, "", "", shown=False, media_item_id=media_id))
+    return tuple(sorted(rows, key=lambda r: (not r.shown, r.title.casefold(), str(r.run_id))))
 
 
 def _asset_states(session: Session, run_ids: Iterable[uuid.UUID]) -> tuple[AssetState, ...]:
@@ -688,15 +757,15 @@ def _asset_states(session: Session, run_ids: Iterable[uuid.UUID]) -> tuple[Asset
             RunEnrichmentAsset.superseded_by_asset_id.is_(None),
         )
     ).all()
-    current: dict[uuid.UUID, str | None] = {}
+    # Every run's source loads at once (#935 delta review): the confirm
+    # reaches any number of recordings.
+    current: dict[uuid.UUID, str | None] = {
+        run: None if isinstance(source, RunAssetError) else source_content_hash(source)
+        for run, source in load_sources(session, {r.pipeline_run_id for r in rows}).items()
+    }
     states = []
     for row in sorted(rows, key=lambda r: (str(r.pipeline_run_id), r.asset_kind, str(r.id))):
         run = row.pipeline_run_id
-        if run not in current:
-            try:
-                current[run] = source_content_hash(load_source(session, run))
-            except RunAssetError:
-                current[run] = None
         states.append(
             AssetState(
                 asset_id=row.id,
@@ -762,6 +831,7 @@ def _label_plan(
     others: set[uuid.UUID] = set()
     old_name: str | None = None
     shown_name: str | None = None
+    saved_from: str | None = None
     if owner is not None:
         if not is_active(owner):
             raise NamingError(describe_name_owner(owner))
@@ -779,6 +849,8 @@ def _label_plan(
         others = other_run_ids(session, run_id, speaker.id)
         shown = run_voice_names(session, run_id).plain(state, state.label)
         shown_name = shown if shown != old_name else None
+        run = session.get_one(PipelineRun, run_id)
+        saved_from = saved_elsewhere(session, run.media_item_id, [speaker.id]).get(speaker.id)
     else:
         action, target = "enroll", None
     if reserve and action in ("rename", "enroll"):
@@ -797,6 +869,7 @@ def _label_plan(
         others=_recordings(session, others),
         assets=assets,
         shown_name=shown_name,
+        saved_from=saved_from,
         current_speaker_id=state.speaker_id,
         fingerprint=_fingerprint(
             run_id=run_id,
@@ -1198,7 +1271,7 @@ def name_label(
                     windows=windows,
                     before_index=before_index,
                 )
-                count = len(plan.others)
+                count = plan.reached_recordings
                 effects.append(
                     f'renamed "{plan.old_name}" -> "{name}" '
                     f"(also appears in {count} other {_noun(count)})"
@@ -1274,7 +1347,7 @@ def rename_speaker_recorded(
             windows=windows,
             before_index=before_index,
         )
-        count = len(plan.others)
+        count = plan.reached_recordings
         return NamingOutcome(
             plan=plan,
             speaker_id=speaker.id,

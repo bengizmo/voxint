@@ -88,7 +88,7 @@ def _row_to_dict(row: KWICRow, savable: frozenset[uuid.UUID]) -> dict[str, Any]:
         "hit": row.hit,
         "right_context": row.right_context,
         "speaker_name": row.speaker_name,
-        "speaker_saved_as": row.speaker_saved_as,
+        "speaker_saved_from": row.speaker_saved_from,
         "speaker_id": str(row.speaker_id) if row.speaker_id else None,
         "run_id": str(row.run_id),
         "media_title": row.media_title,

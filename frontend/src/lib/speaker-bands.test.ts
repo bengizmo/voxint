@@ -721,6 +721,15 @@ describe("a suggested match that is another recording's unnamed saved voice (#87
     expect(suggestionName(make())).toBe("this voice");
   });
 
+  it("reads an unnamed voice saved here by its local number, else as unnamed (#935)", () => {
+    const here = { ...unnamed, candidateFromRecording: null, candidateUnnamed: true };
+    expect(suggestionName(make({ ...here, candidateLocalName: "Voice 2" }))).toBe("Voice 2");
+    expect(suggestionName(make({ ...here, candidateLocalName: null }))).toBe("an unnamed voice");
+    expect(headline(make({ ...here, candidateLocalName: null })).title).toBe(
+      "Possibly an unnamed voice",
+    );
+  });
+
   it("explains a missed match without the bare placeholder name", () => {
     const why = whyExplanation(
       make({
@@ -758,16 +767,19 @@ describe("the saved voice's mark on a suggestion card (#846)", () => {
   });
 });
 
-describe("an auto-saved voice shown by this recording's own number (#880)", () => {
+describe("an auto-saved voice shown by this recording's own number (#880, #935)", () => {
+  // One numbering system: the card never shows the stored "Voice 1". It says
+  // where the voice was saved when that is another recording.
   const saved = {
     label: "SPEAKER_05",
     displayName: "Voice 6",
     speakerId: "spk-auto",
     speakerName: "Voice 1",
-    savedAsName: "Voice 1",
+    unnamedSaved: true,
+    savedFrom: "Voice 1 in e-5min.wav",
   };
 
-  it("says where a confirmable voice is saved, without reading as Voice 1 here", () => {
+  it("says where a confirmable voice was saved, without reading as Voice 1 here", () => {
     const copy = headline(
       make({
         ...saved,
@@ -779,25 +791,56 @@ describe("an auto-saved voice shown by this recording's own number (#880)", () =
     );
     expect(copy.title).toBe("Possibly Blair Roster");
     expect(copy.detail).toBe(
-      "Shown as Voice 6 here, saved automatically as \u201cVoice 1\u201d in your speakers list. Confirm if this is Blair Roster.",
+      "Shown as Voice 6 here, the same voice as Voice 1 in e-5min.wav. Confirm if this is Blair Roster.",
+    );
+    const here = headline(
+      make({
+        ...saved,
+        savedFrom: null,
+        resolution: "auto_enroll",
+        candidatePromptAllowed: true,
+        candidateSpeakerId: "known-1",
+        candidateSpeakerName: "Blair Roster",
+      }),
+    );
+    expect(here.detail).toBe(
+      "Shown as Voice 6 here, saved automatically. Confirm if this is Blair Roster.",
     );
   });
 
-  it("headlines Voice 6 and names the speakers list second, for every ruling", () => {
+  it("headlines Voice 6 and says where it was saved second, for every ruling", () => {
     const auto = headline(make({ ...saved, resolution: "auto_enroll" }));
     expect(auto.title).toBe("Shown as Voice 6");
     expect(auto.detail).toBe(
-      "Saved automatically as \u201cVoice 1\u201d in your speakers list so Voxint can recognise this voice later. To name them, choose Change and type their name.",
+      "Same voice as Voice 1 in e-5min.wav, saved automatically so Voxint can recognise it later. To name them, choose Change and type their name.",
     );
     const matched = headline(make({ ...saved, resolution: "grounded_cosine" }));
     expect(matched.title).toBe("Shown as Voice 6");
-    expect(matched.detail).toMatch(/^Matched by voice to \u201cVoice 1\u201d in your speakers list/);
+    expect(matched.detail).toBe(
+      "Same voice as Voice 1 in e-5min.wav, which has no name yet. To name them, choose Change and type their name.",
+    );
     const ruled = headline(make({ ...saved, resolution: "human_assign" }));
     expect(ruled.title).toBe("Voice 6");
     expect(ruled.detail).toBe(
-      "Your ruling: the voice saved as \u201cVoice 1\u201d in your speakers list, which has no name yet.",
+      "Your ruling: the same voice as Voice 1 in e-5min.wav, which has no name yet.",
     );
     expect(ruled.linkSpeakerId).toBe("spk-auto");
+    for (const copy of [auto, matched, ruled]) {
+      expect(`${copy.title} ${copy.detail}`).not.toMatch(/speakers list|\u201cVoice 1\u201d/);
+    }
+  });
+
+  it("names no recording when the voice was saved here or its recording is hidden", () => {
+    const here = { ...saved, savedFrom: null };
+    expect(headline(make({ ...here, resolution: "auto_enroll" })).detail).toBe(
+      "Saved automatically so Voxint can recognise this voice later. To name them, choose Change and type their name.",
+    );
+    expect(headline(make({ ...here, resolution: "grounded_cosine" })).detail).toBe(
+      "Matched by voice to a voice Voxint saved earlier, which has no name yet. To name them, choose Change and type their name.",
+    );
+    expect(headline(make({ ...here, resolution: "human_assign" })).detail).toBe(
+      "Your ruling: a voice Voxint saved automatically, which has no name yet.",
+    );
   });
 
   it("keeps the old copy once the voice has a real name", () => {

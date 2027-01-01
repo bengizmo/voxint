@@ -914,16 +914,18 @@ def test_voice_suggestions_never_name_a_hidden_recording(
         )
     ]
 
-    def named() -> dict[uuid.UUID, str]:
+    def named() -> str | None:
         with session_factory() as session:
             run = session.get_one(PipelineRun, here_run_id)
-            return unnamed_suggestion_sources(session, run, states)
+            # Still an unnamed voice when hidden (#935): only the recording
+            # goes unnamed.
+            return unnamed_suggestion_sources(session, run, states, {})[voice_id].from_recording
 
-    assert voice_id in named()
+    assert named() is not None
     _hide(session_factory, source_id, how)
-    assert named() == {}
+    assert named() is None
     _restore(session_factory, source_id)
-    assert voice_id in named()
+    assert named() is not None
 
 
 # ---------------------------------------------------------------------------

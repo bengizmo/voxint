@@ -181,7 +181,7 @@ def quote_to_dict(q: SavedQuote, shown: LineName) -> dict[str, Any]:
         "hit": q.hit,
         "right_context": q.right_context,
         "speaker_name": shown.name,
-        "speaker_saved_as": shown.saved_as,
+        "speaker_saved_from": shown.saved_from,
         "media_title": q.media_title,
         "run_id": str(q.run_id),
         "start_seconds": q.start_seconds,

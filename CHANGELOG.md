@@ -129,6 +129,27 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   Every way a person gives a name (console, Speakers page, merge, the
   `speakers name` CLI) refuses one, so a person's name can't be mistaken for
   an unnamed voice.
+- **One number for a voice, and Home keeps the name at the time** (#935).
+  A voice Voxint saved by itself is only ever called by a recording's own
+  number. When it was saved from another recording, its card, the naming
+  question, the speaker pickers, Explore and the quote board say "same voice
+  as Voice 1 in e-5min.wav" instead of its old speakers-list name ("saved as
+  "Voice 5""), and say nothing more once that recording is in the trash or
+  deleted. Home's activity lists a saved voice by where it was saved ("Voice
+  saved automatically: Voice 2 in design-meeting-part1.wav, now Anna") and a
+  speaker someone added by the name they were added with. A suggested match
+  that is an unnamed voice reads by its number here, or as "an unnamed
+  voice", and typing a voice's old speakers-list name in a picker still finds
+  it. When naming a voice reaches recordings in the trash, the question
+  counts them and never names them. For integrations: the label payloads
+  replace `savedAsName` with `unnamedSaved` and `savedFrom`, send an unnamed
+  saved voice's local number as `speakerName` with its stored name in
+  `speakerSearchName`, and add `candidateUnnamed` and `candidateLocalName`;
+  naming plans add `savedFrom` and `hiddenRecordings` and list only shown
+  recordings in `otherRecordings`; Explore rows and saved quotes replace
+  `speaker_saved_as` with `speaker_saved_from`. The Speakers page, the
+  `voxint speakers` CLI and the CSV column `speaker_list_name` still show the
+  stored name for now.
 - **Reload an editor left open across the upgrade** (#935). An editor tab
   opened before this version can't change speakers or verify lines until you
   reload it. It says "This page is out of date. Reload to keep working.

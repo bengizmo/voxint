@@ -184,8 +184,8 @@ automatically**. A card under **Too little speech to identify** says
   check. The reason reads **Not strong enough to confirm without your check.**
   Press **Confirm Jordan** if the match is right. Confirming assigns the existing
   speaker to this recording. It does not add another voice sample.
-- A possible match can also say **Shown as Voice 6 here, saved automatically
-  as "Voice 1" in your speakers list. Confirm if this is Jordan.** Voxint
+- A possible match can also say **Shown as Voice 6 here, the same voice as
+  Voice 1 in interview.wav. Confirm if this is Jordan.** Voxint
   already saved the voice under a temporary name, but the possible match still
   needs your ruling. Its lines use this recording's own number, **Voice 6**
   (see [Name a saved voice](#name-a-saved-voice)).
@@ -322,14 +322,13 @@ needs you, or to the line above the cards when none is left.
 Open **Matched automatically** to see voices already shown as a known person.
 A voice match has a **voice match** pill and reads **Shown as Jordan**, with the
 reason **Matched by voice.** An automatically saved voice has a **saved
-automatically** pill and reads **Saved as Voice 4**. Its reason is **Saved
-automatically so Voxint can recognise this voice later. To name them, choose
-Change and type their name.** When the speakers list numbers that voice
-differently, the card reads **Shown as Voice 6** and the reason starts **Saved
-automatically as "Voice 1" in your speakers list**. A voice matched to a saved
-voice nobody has named yet reads the same way, with **Matched by voice to
-"Voice 1" in your speakers list**. The **Speakers page** link takes you to the
-roster.
+automatically** pill and reads **Shown as Voice 4**, this recording's own
+number for it. Its reason is **Saved automatically so Voxint can recognise this
+voice later. To name them, choose Change and type their name.** When the voice
+was saved from another recording, the reason starts **Same voice as Voice 1 in
+interview.wav**, naming the voice the way that recording numbers it. A voice
+matched to a saved voice nobody has named yet reads the same way. The
+**Speakers page** link takes you to the roster.
 
 You don't need to go back through earlier recordings after you name someone.
 Within a few minutes Voxint compares them with your updated speakers list.
@@ -344,18 +343,17 @@ are left alone.
 
 ### Name a saved voice
 
-A voice Voxint saved automatically keeps its placeholder name, such as
-**Voice 4**, in your speakers list until you name it. Those numbers count across
-all your recordings, so inside a recording the voice keeps that recording's own
-number instead: a voice that is **Voice 6** here and was saved as **Voice 1**
-reads **Voice 6** on its card, on its lines, in the merge list and in every
-download. Its card says **"Voice 1" in your speakers list**, and the download
-menu counts it among the voices with no name yet. In the speaker pickers its
-row reads **Voice 6 · saved as "Voice 1"**. If another row reads Voice 6 too,
-such as a voice from another recording saved as "Voice 6", that row adds
-**in your speakers list**, and so do the picker, the merge preview and the
-message after you choose it. Typing **Voice 1** also finds the voice saved as
-"Voice 1". A voice's own card does not offer the voice itself. When
+A voice Voxint saved automatically has no name until you give it one. Inside a
+recording it always reads by that recording's own number: a voice that is
+**Voice 6** here reads **Voice 6** on its card, on its lines, in the merge list
+and in every download, and the download menu counts it among the voices with no
+name yet. When it was first saved from another recording, its card and its row
+in the speaker pickers also say where, such as **Voice 6 · same voice as
+Voice 1 in interview.wav**. If that recording is in the trash or deleted, they
+say nothing more. If another row reads Voice 6 too, such as a person someone
+named "Voice 6", that row adds **in your speakers list**, and so do the picker,
+the merge preview and the message after you choose it. A voice's own card does
+not offer the voice itself. When
 what you type matches two such rows, Enter picks neither and the picker says
 **Two voices are called Voice 6. Choose one.** Click the one you mean, or move
 to it with the arrow keys and press Enter. Once you name it, the name shows
@@ -386,9 +384,9 @@ they name each voice the way its recording does now. Activity notes keep the
 old name, because they record what was shown at the time.
 
 In Explore and on the quote board, an auto-saved voice reads the way its
-recording numbers it, such as **Voice 6**. Its speakers-list name follows as
-**saved as "Voice 1"**: in Explore it shows when you hover the name, and as
-text on a phone. In the CSV files, `speaker_name` is the name on screen
+recording numbers it, such as **Voice 6**. When it was first saved from another
+recording, **same voice as Voice 1 in interview.wav** follows: in Explore it
+shows when you hover the name, and as text on a phone. In the CSV files, `speaker_name` is the name on screen
 and the last column, `speaker_list_name`, is the name in your speakers list
 ("Voice 1"). One saved voice has the same name there in every recording, so
 sorting or filtering on `speaker_list_name` usually groups a voice across

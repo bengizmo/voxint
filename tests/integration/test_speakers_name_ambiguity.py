@@ -275,3 +275,33 @@ def test_846_refusals_are_json_with_json(
     assert main(["speakers", "name", str(run_b), "SPEAKER_01", "Voice 2", "--json"]) == 2
     payload = json.loads(capsys.readouterr().out)
     assert "which is not a name yet" in json.dumps(payload)
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_a_clash_in_a_trashed_recording_is_refused_without_naming_it(
+    session_factory: sessionmaker[Session],
+    capsys: pytest.CaptureFixture[str],
+    as_json: bool,
+) -> None:
+    """#935 delta review High 2: the rename still refuses a name that is a
+    label in a recording it reaches, but a recording in the trash is never
+    named or identified, in text or JSON."""
+    from voxint.db.models import MediaItem, PipelineRun
+
+    with session_factory() as s:
+        run_a, placeholder, (run_b,) = shared_placeholder_in(s, name="Voice 9", linked_runs=1)
+        media = s.get_one(MediaItem, s.get_one(PipelineRun, run_b).media_item_id)
+        media.trashed_at = datetime.now(UTC)
+        title = media.source_path.rsplit("/", 1)[-1]
+        media_id = media.id
+        s.commit()
+    argv = ["speakers", "name", str(run_a), "SPEAKER_00", "speaker_00", "--everywhere"]
+    code = main([*argv, "--json"] if as_json else argv)
+    out = capsys.readouterr().out
+    assert code == 2
+    message = json.loads(out)["error"] if as_json else out
+    assert '"speaker_00" is the label of a voice in a recording in the trash' in message
+    for secret in (str(run_b), str(media_id), title):
+        assert secret not in out
+    with session_factory() as s:
+        assert s.get(Speaker, placeholder).display_name == "Voice 9"  # type: ignore[union-attr]

@@ -9,9 +9,9 @@ export interface SavedQuoteRow {
   // The quoted line's voice as its recording names it now, not as it was
   // named when the quote was saved (#880).
   speaker_name: string | null;
-  // An auto-saved voice's speakers-list name when the recording numbers it
-  // differently; absent or null otherwise.
-  speaker_saved_as?: string | null;
+  // Where an unnamed auto-saved voice was saved when that is another
+  // recording, "Voice 1 in e-5min.wav" (#935); absent or null otherwise.
+  speaker_saved_from?: string | null;
   media_title: string;
   run_id: string;
   start_seconds: number;
@@ -233,12 +233,12 @@ export function QuoteBoardIsland({
                       {q.speaker_name}
                     </span>
                   ) : null}
-                  {q.speaker_name && q.speaker_saved_as ? (
+                  {q.speaker_name && q.speaker_saved_from ? (
                     <span
                       className="mr-1 text-[var(--ink-3)]"
-                      data-testid="quote-speaker-saved-as"
+                      data-testid="quote-speaker-saved-from"
                     >
-                      {`saved as \u201c${q.speaker_saved_as}\u201d`}
+                      {`same voice as ${q.speaker_saved_from}`}
                     </span>
                   ) : null}
                   <a

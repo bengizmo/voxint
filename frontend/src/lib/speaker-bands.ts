@@ -50,13 +50,26 @@ export interface LabelStateShape {
   // recording's own Voice 3. Null for a named person or a voice saved from
   // this recording.
   candidateFromRecording?: string | null;
+  // Whether the suggested match is a voice nobody has named (#935), and its
+  // number in this recording when it was saved from here ("Voice 2"). With
+  // neither a recording nor a number it reads "an unnamed voice"; its stored
+  // name is never shown.
+  candidateUnnamed?: boolean;
+  candidateLocalName?: string | null;
   // Diarization can split one person into two voices: the voice here this
   // one sounds like, or null (slice 9).
   sameVoiceAs?: SameVoiceShape | null;
-  // The speakers-list name of the unnamed auto-saved voice this one resolves
-  // to, when this recording shows it by its own "Voice N" instead (#880):
-  // "Voice 6" here may be saved as "Voice 1". Null otherwise.
-  savedAsName?: string | null;
+  // For an unnamed saved voice, its stored name as a search key only: typing
+  // it in a picker still finds the voice, but it is never shown (#935).
+  speakerSearchName?: string | null;
+  // Whether this voice is an unnamed voice Voxint saved, shown by this
+  // recording's own "Voice N" (#880). Its stored name is never sent: one
+  // numbering system (#935).
+  unnamedSaved?: boolean;
+  // Where that voice was saved when it is another recording still shown,
+  // "Voice 1 in e-5min.wav" (#935). Null when it was saved here, or its
+  // recording is in the trash, deleted or unknown.
+  savedFrom?: string | null;
   // Why the voice can't be saved as a new person (no voice sample), as a
   // code, or null when it can (#880). See lib/sample-problems.ts.
   sampleProblem?: string | null;
@@ -284,11 +297,20 @@ function voiceName(name: string | null): string {
 }
 
 /** How a card names its suggested match: "an unnamed voice from <recording>"
- *  for another recording's unnamed saved voice (#872), else its name. */
+ *  for another recording's unnamed saved voice (#872), its number here for
+ *  one saved from this recording, "an unnamed voice" when neither is known
+ *  (#935), else its name. */
 export function suggestionName(state: LabelStateShape): string {
-  return state.candidateFromRecording
-    ? `an unnamed voice from ${state.candidateFromRecording}`
-    : voiceName(state.candidateSpeakerName);
+  if (state.candidateFromRecording) return `an unnamed voice from ${state.candidateFromRecording}`;
+  if (state.candidateUnnamed) return state.candidateLocalName ?? "an unnamed voice";
+  return voiceName(state.candidateSpeakerName);
+}
+
+/** Whether the suggested match has no name of its own to put on a button. */
+export function suggestionIsNameless(state: LabelStateShape): boolean {
+  return Boolean(
+    state.candidateFromRecording || (state.candidateUnnamed && !state.candidateLocalName),
+  );
 }
 
 /** The voice's own name as the transcript shows it, "(saved voice)" mark
@@ -296,12 +318,6 @@ export function suggestionName(state: LabelStateShape): string {
 function shownVoiceName(state: LabelStateShape): string {
   const name = voiceName(state.speakerName);
   return state.displayQualifier ? `${name} (${state.displayQualifier})` : name;
-}
-
-/** Where an unnamed auto-saved voice sits in the speakers list, quoted so
- *  it does not read as this recording's own voice of that number (#880). */
-function savedAs(name: string): string {
-  return `\u201c${name}\u201d in your speakers list`;
 }
 
 export function headline(state: LabelStateShape): Headline {
@@ -315,8 +331,8 @@ export function headline(state: LabelStateShape): Headline {
   if (isConfirmable(state) && state.resolution === "auto_enroll") {
     return {
       title: `Possibly ${suggestionName(state)}`,
-      detail: state.savedAsName
-        ? `Shown as ${state.displayName} here, saved automatically as ${savedAs(state.savedAsName)}. Confirm if this is ${suggestionName(state)}.`
+      detail: state.unnamedSaved
+        ? `Shown as ${state.displayName} here, ${state.savedFrom ? `the same voice as ${state.savedFrom}` : "saved automatically"}. Confirm if this is ${suggestionName(state)}.`
         : `Saved as ${shownVoiceName(state)} for now. Confirm if this is ${suggestionName(state)}.`,
       linkSpeakerId: state.candidateSpeakerId,
     };
@@ -330,10 +346,10 @@ export function headline(state: LabelStateShape): Headline {
   }
   // An unnamed auto-saved voice: the headline is this recording's name for
   // it, and where it is saved comes second (#880).
-  if (state.resolution === "grounded_cosine" && state.savedAsName) {
+  if (state.resolution === "grounded_cosine" && state.unnamedSaved) {
     return {
       title: `Shown as ${state.displayName}`,
-      detail: `Matched by voice to ${savedAs(state.savedAsName)}, which has no name yet. To name them, choose Change and type their name.`,
+      detail: `${state.savedFrom ? `Same voice as ${state.savedFrom}` : "Matched by voice to a voice Voxint saved earlier"}, which has no name yet. To name them, choose Change and type their name.`,
       linkSpeakerId: state.speakerId,
     };
   }
@@ -345,10 +361,12 @@ export function headline(state: LabelStateShape): Headline {
       linkSpeakerId: state.speakerId,
     };
   }
-  if (state.resolution === "auto_enroll" && state.savedAsName) {
+  if (state.resolution === "auto_enroll" && state.unnamedSaved) {
     return {
       title: `Shown as ${state.displayName}`,
-      detail: `Saved automatically as ${savedAs(state.savedAsName)} so Voxint can recognise this voice later. To name them, choose Change and type their name.`,
+      detail: state.savedFrom
+        ? `Same voice as ${state.savedFrom}, saved automatically so Voxint can recognise it later. To name them, choose Change and type their name.`
+        : "Saved automatically so Voxint can recognise this voice later. To name them, choose Change and type their name.",
       linkSpeakerId: state.speakerId,
     };
   }
@@ -360,10 +378,10 @@ export function headline(state: LabelStateShape): Headline {
       linkSpeakerId: state.speakerId,
     };
   }
-  if (state.resolution === "human_assign" && state.savedAsName) {
+  if (state.resolution === "human_assign" && state.unnamedSaved) {
     return {
       title: state.displayName,
-      detail: `Your ruling: the voice saved as ${savedAs(state.savedAsName)}, which has no name yet.`,
+      detail: `Your ruling: ${state.savedFrom ? `the same voice as ${state.savedFrom}` : "a voice Voxint saved automatically"}, which has no name yet.`,
       linkSpeakerId: state.speakerId,
     };
   }
