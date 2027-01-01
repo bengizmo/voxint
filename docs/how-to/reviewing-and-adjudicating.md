@@ -213,7 +213,7 @@ moves to the line, turns on split mode, and outlines the word where this voice
 starts or stops, at the pause nearest that point. Click that word (or another one) to make the
 cut, then give the new piece its speaker (see [Split a segment at a
 word](#split-a-segment-at-a-word)). Nothing changes until you click a word.
-A line splits only once, so when the voice talks in the middle of a line, the
+A line can be split only once, so when the voice talks in the middle of a line, the
 piece you cut off also keeps the words after it stops, and the card says so.
 If you changed the words in that line, the card says it can't be split until
 you undo your edit, and its button reads **Go to that line** (see [Split a
@@ -487,7 +487,7 @@ After assigning a speaker, excluding a voice, or ruling "can't tell," an **undo
 toast** appears at the bottom of the screen. Click **Undo** within five minutes
 to reverse the ruling and restore the label to its previous state.
 
-Changing the speaker of a single line (or of one part of a split line) shows the
+Changing the speaker of a single line (or of one piece of a split line) shows the
 same toast. **Undo** takes that change back, so the line shows whatever it
 showed before you changed it.
 
@@ -711,7 +711,7 @@ in the **edit box**. Correct the text and press **Save edit** (or **Ctrl+Enter**
   verify, split, or move to another line (clicking a line or the waveform, a
   navigation key, or a jump from the outline or a note), Voxint warns you once
   rather than silently throwing the edit away. Save it (Ctrl/⌘+Enter), or
-  repeat the action to discard and continue. A click on another line or the
+  verify, split or move to another line again to discard it. A click on another line or the
   waveform still plays it, so you can listen around the line you are editing.
 
 ### Corrections your domain pack made
@@ -837,11 +837,12 @@ speakers changed and need a fresh listen.
 - **Clean-up marks and highlights** stay where they were through a split and a
   join.
 
-A few honest limits: a segment can only be split when its words line up cleanly
-with what was transcribed (Voxint tells you plainly when one can't be split), and
-a segment can be split into two parts, not more, in this release. The guided
-tutorial's sample clip has no word timings, so Split and Clean up only work on
-your own recordings.
+A few honest limits: a line can only be split when its words line up cleanly
+with what was transcribed (Voxint tells you plainly when one can't be split),
+and a line can be split into two pieces, not more, in this release. To cut it
+at a different word, join it back into one line first.
+The guided tutorial's sample clip has no word timings, so Split and Clean up
+only work on your own recordings.
 
 ### Keep a filler word, or leave out a word (clean-up mode)
 
@@ -928,7 +929,7 @@ press Enter to select. If you need a new speaker, type their name and choose
   no name yet, **Just this line** shows the row as **Name this voice “Priya”
   on all 6 lines**. For a voice that already has a name, switch to **All lines
   with this voice** first.
-- **Half of a split segment:** after you split a segment, **each part gets its
+- **A piece of a split line:** after you split a line, **each piece gets its
   own speaker picker** in the transcript. Until you choose, each piece goes to
   whoever spoke its words, and the picker reads "Automatic, from who spoke each
   word:" with those speakers' names. If you assigned a speaker to the whole line
@@ -957,7 +958,7 @@ the arrow keys stay with the audio player.](../images/keyboard-shortcuts.png)
 | **n** | Skip to the next unchecked line |
 | **p** | Replay the current line |
 | **e** | Edit the current line's text |
-| **j** / **k** | Go to and play the next / previous line |
+| **j** / **k** | Move to the next or previous line and play it |
 | **1**–**9** | Assign this line to the 1st–9th speaker on your roster |
 | **s** / **@** | Open the speaker menu for this line |
 | **0** | Reset this line to its detected speaker |
@@ -966,8 +967,8 @@ the arrow keys stay with the audio player.](../images/keyboard-shortcuts.png)
 | **d** | Open the **Download transcript** menu |
 | **w** | Turn auto-advance on or off |
 | **c** | Turn clean-up mode on or off for the current line |
-| **f** | In clean-up mode, keep (or stop keeping) the focused filler word |
-| **o** | In clean-up mode, leave out (or bring back) the focused word |
+| **f** | In clean-up mode, keep (or stop keeping) the filler word you have moved to |
+| **o** | In clean-up mode, leave out (or bring back) the word you have moved to |
 | **Escape** | Leave clean-up mode |
 | **?** | Show the cheat-sheet |
 | **Ctrl/⌘+Enter** | Save an edit (while typing in the edit box) |
@@ -976,8 +977,9 @@ A few deliberate rules:
 
 - **Shortcuts never fire while you're typing** in a text box or menu, so `v`
   types a "v" in the edit box instead of verifying.
-- **Space** (play/pause) and the **arrow keys** (scroll) stay with the audio
-  player, as you'd expect.
+- **Space** plays or pauses once you click the audio player's **Play** button,
+  and the **arrow keys** move through the audio once you click its position
+  bar. In clean-up mode, **←** and **→** move between words.
 - **On a phone or tablet** the key hints on the buttons are hidden, since there
   is no keyboard to press them on. The buttons work the same.
 - **Every shortcut also has a visible, clickable control** on the page; the

@@ -468,7 +468,7 @@ export function SpeakerAssignPopover({
       </div>
       <fieldset
         className="sp-scope"
-        aria-label="Assignment scope"
+        aria-label="Apply to"
         disabled={busy}
       >
         <label>

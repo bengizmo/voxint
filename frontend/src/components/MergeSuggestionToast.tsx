@@ -178,11 +178,11 @@ export function MergeSuggestionToast({
         onClaimLost();
         onDismiss();
       } else if (isBusy(err)) {
-        setError(err instanceof ApiError ? err.detail : "Merge failed.");
+        setError(err instanceof ApiError ? err.detail : "Could not merge these voices.");
       } else if (err instanceof ApiError && err.status === 409) {
         setError(CHANGED_SINCE_SUGGESTED);
       } else {
-        setError(err instanceof ApiError ? err.detail : "Merge failed.");
+        setError(err instanceof ApiError ? err.detail : "Could not merge these voices.");
       }
     } finally {
       busyRef.current = false;

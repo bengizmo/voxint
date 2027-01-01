@@ -458,7 +458,7 @@ describe("UndoToast", () => {
       await vi.advanceTimersByTimeAsync(30_000);
     });
 
-    expect(screen.getByRole("status").textContent).toContain("Undo window expired.");
+    expect(screen.getByRole("status").textContent).toContain("The time to undo this has run out.");
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
     expect(props.onDismiss).not.toHaveBeenCalled();
     expect(apiFetch).toHaveBeenCalledOnce();
@@ -528,7 +528,7 @@ describe("UndoToast", () => {
 
     await waitFor(() => {
       expect(screen.getByRole("status").textContent).toContain(
-        "Undo window expired.",
+        "The time to undo this has run out.",
       );
     });
   });
@@ -601,7 +601,7 @@ describe("UndoToast", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
 
     await waitFor(() => {
-      expect(screen.getByRole("status").textContent).toContain("Undo failed.");
+      expect(screen.getByRole("status").textContent).toContain("Could not undo.");
     });
   });
 
@@ -777,7 +777,7 @@ describe("joinUndoText (#880)", () => {
 
   it("says only that it joined when the server reports no speaker change", () => {
     expect(joinUndoText(null)).toBe("Joined the line.");
-    expect(joinUndoText(null, "parts")).toBe("Joined the two parts.");
+    expect(joinUndoText(null, "parts")).toBe("Joined the two pieces.");
   });
 
   it("names the speaker the line keeps and the piece that changes", () => {
@@ -792,9 +792,9 @@ describe("joinUndoText (#880)", () => {
     );
   });
 
-  it("says it joined two parts when a one-boundary join leaves others", () => {
+  it("says it joined two pieces when a one-boundary join leaves others", () => {
     expect(joinUndoText(change("Alice", ["Bob"], 1), "parts")).toBe(
-      "Joined the two parts. It keeps Alice; Bob's part now reads as Alice.",
+      "Joined the two pieces. It keeps Alice; Bob's piece now reads as Alice.",
     );
   });
 

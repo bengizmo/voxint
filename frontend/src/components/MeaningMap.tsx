@@ -246,12 +246,12 @@ export function MeaningMap({ projectId }: { projectId: string | null }) {
             <p className="text-sm text-[var(--ink-3)]">Building the map…</p>
           ) : fetchState.phase === "error" ? (
             <p className="text-sm text-[var(--ink-3)]">
-              The map could not load. Try again after a refresh.
+              Could not load the map. Refresh the page to try again.
             </p>
           ) : fetchState.phase === "ready" && fetchState.data.state === "off" ? (
             <p className="text-sm text-[var(--ink-3)]">
-              The semantic index is disabled, so there is no map to draw. Enable
-              it in Settings to use this view.
+              Search by meaning is off, so there is no map to draw. Turn it on in
+              Settings → AI, under Search by meaning.
             </p>
           ) : fetchState.phase === "ready" &&
             fetchState.data.state === "insufficient" ? (

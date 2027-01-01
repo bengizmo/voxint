@@ -341,7 +341,7 @@ export function CommandPalette({
                 ref={inputRef}
                 className="palette-input"
                 type="text"
-                placeholder="Search or jump to..."
+                placeholder="Search or jump to…"
                 role="combobox"
                 aria-autocomplete="list"
                 aria-expanded={count > 0}

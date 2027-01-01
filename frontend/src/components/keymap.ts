@@ -46,7 +46,7 @@ export const ASSIGN_DIGIT_MAX = 9;
 // on-screen hints ("Save edit", the unsaved-edit warning), and the cheat-sheet row all
 // read this one label + matcher, so they can never drift the way they used to.
 export const SAVE_EDIT_LABEL = "Ctrl/⌘+↵";
-export const SAVE_EDIT_DESC = "Save the edit you’re typing (while the edit box is focused)";
+export const SAVE_EDIT_DESC = "Save the edit you’re typing (works inside the edit box)";
 
 // True for the key event that saves an in-progress edit from within the box. Accepts any
 // event exposing the modifier flags and `key`, so React synthetic and native events match.
@@ -85,13 +85,13 @@ export interface ReviewShortcut {
 // Ordered for the cheat-sheet modal. Key labels are built from the primitives above so the
 // modal can never disagree with the handler that reads the same constants.
 export const REVIEW_SHORTCUTS: readonly ReviewShortcut[] = [
-  { keys: REVIEW_KEY.verify, desc: "Verify this line and go to the next" },
+  { keys: REVIEW_KEY.verify, desc: "Verify this line (and, with auto-advance on, go to the next unchecked one)" },
   { keys: REVIEW_KEY.skip, desc: "Skip to the next line you have not checked" },
   { keys: REVIEW_KEY.replay, desc: "Replay the current line" },
   { keys: REVIEW_KEY.edit, desc: "Edit the current line’s text" },
   {
     keys: `${REVIEW_KEY.next} / ${REVIEW_KEY.previous}`,
-    desc: "Go to and play the next / previous line",
+    desc: "Move to the next or previous line and play it",
   },
   {
     keys: `${ASSIGN_DIGIT_MIN} – ${ASSIGN_DIGIT_MAX}`,
