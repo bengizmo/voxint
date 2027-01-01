@@ -3460,6 +3460,24 @@ describe("re-matched while open (#935)", () => {
     expect(new URLSearchParams(String(calls("/relabel")[0][1]?.body)).get("rematch_seen")).toBe("4");
   });
 
+  it("gives the rail the time of the latest check, from the page and from later answers", async () => {
+    // "Why no match?" dates its reason from it; a failed check arrives as null.
+    route({
+      "/editor/refresh": [json({ ok: true, rematchSeq: 3, matchedRosterAt: null })],
+    });
+    setup({ rematchSeq: 3, matchedRosterAt: "2027-01-01T09:00:00Z" });
+    expect(rail.props?.matchedRosterAt).toBe("2027-01-01T09:00:00Z");
+
+    act(() => rail.onLabelsChanged!({
+      labels: defaultLabelStates, segments, progress: { verified: 0, total: 1 },
+      rematchSeq: 3, matchedRosterAt: "2027-01-01T10:07:00Z",
+    }));
+    expect(rail.props?.matchedRosterAt).toBe("2027-01-01T10:07:00Z");
+
+    beat();
+    await waitFor(() => expect(rail.props?.matchedRosterAt).toBeNull());
+  });
+
   it("waits for a write in flight before reading the run again", async () => {
     const save = deferred();
     route({

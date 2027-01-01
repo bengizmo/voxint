@@ -175,6 +175,10 @@ interface SpeakerRailProps {
   onShowAllVoices?: (show: boolean) => void;
   // Stacked, the rail's "Go to the lines": the cursor's line, focused.
   onGoToLines?: () => void;
+  // When Voxint last checked this recording's voices against the people it
+  // knows (#935); null when it never has or the last check failed. "Why no
+  // match?" then dates its reason from that check.
+  matchedRosterAt?: string | null;
 }
 
 /** "9 lines, 45s." on a card: lines as the editor counts them (#893). */
@@ -602,6 +606,7 @@ function SpeakerCard({
   anotherNameable = false,
   lineCounts,
   tooShort = false,
+  checkedAt = null,
   onUndoName,
 }: {
   state: LabelStateShape;
@@ -630,12 +635,14 @@ function SpeakerCard({
   lineCounts?: ReadonlyMap<string, number>;
   // Filed under "Too little speech to identify": not asked for (#901).
   tooShort?: boolean;
+  // When Voxint last checked the recording's voices (#935), or null.
+  checkedAt?: string | null;
   // Undoes the naming or rename made here (#935); absent, no undo is shown.
   onUndoName?: (label: string, undo: LabelNameUndo) => void;
 }) {
   const copy = headline(state);
   const pill = cardPill(state, tooShort);
-  const explanation = whyExplanation(state);
+  const explanation = whyExplanation(state, checkedAt);
   const canCreate = canSaveAsNewPerson(state, speakers);
   const problem = canCreate ? null : sampleProblemOf(state);
   const someoneNamed = groups
@@ -1615,6 +1622,7 @@ export function SpeakerRail({
   showAllVoices,
   onShowAllVoices,
   onGoToLines,
+  matchedRosterAt = null,
 }: SpeakerRailProps) {
   const stacked = useStackedEditor();
   const [ownShowAll, setOwnShowAll] = useState(false);
@@ -2245,6 +2253,7 @@ export function SpeakerRail({
             >
               <SpeakerCard
                 state={state}
+                checkedAt={matchedRosterAt}
                 reviewToken={reviewToken}
                 writable={writable}
                 speakers={speakers}
@@ -2329,6 +2338,7 @@ export function SpeakerRail({
             <SpeakerCard
               key={state.label}
               state={state}
+              checkedAt={matchedRosterAt}
               reviewToken={reviewToken}
               writable={writable}
               speakers={speakers}

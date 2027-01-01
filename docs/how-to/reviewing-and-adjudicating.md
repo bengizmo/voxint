@@ -249,7 +249,14 @@ Open **Why this match?** (or **Why no match?** on a card with no candidate) for
 the reason in plain words, for example "When this recording was processed,
 Voxint knew only one person, Ada, and this voice didn't sound like them." The
 sentence describes the check made when the recording was processed. People you
-have added since were not part of it. Under it,
+have added since were not part of it. When you name a voice, Voxint checks your
+other recordings again, and then the sentence gives the time of that check
+instead, for example "When Voxint last checked (10:07), it knew only one
+person, Ada, and this voice didn't sound like them." A check from an earlier
+day shows the date too, such as "31 Dec, 10:07", and one from an earlier year
+adds the year. If a check fails, the card keeps the time of the last one that
+worked. A voice you already ruled on is not checked again, so its card still
+speaks of processing. Under it,
 **Details** lists the raw scores for anyone who wants them: voice similarity,
 the lead over the next closest person, and the agreement across this voice's
 speech. These scores are never shown as percentages.

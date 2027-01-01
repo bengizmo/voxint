@@ -1031,6 +1031,8 @@ def runs(
                 include=search_filters.language,
             ),
             "LifecycleView": LifecycleView,
+            # Rows name who holds a recording open only with several operators.
+            "multi_user": settings.voxint_multi_user,
             "clear_url": runs_url(lifecycle=active_view, archived=show_archived),
             "pipeline_summary": _pipeline_summary(
                 run_status_counts(session),
@@ -1175,6 +1177,7 @@ def runs_live_rows(
             "now": now,
             "csrf_requeue": mint_csrf_token(request.app.state.csrf_secret, CSRF_REQUEUE),
             "finished_ids": _run_ids_with_status(items, _FINISHED_STATUSES),
+            "multi_user": request.app.state.settings.voxint_multi_user,
         },
     )
     response.headers["Cache-Control"] = "no-store"

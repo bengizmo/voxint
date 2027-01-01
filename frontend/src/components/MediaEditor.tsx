@@ -971,9 +971,9 @@ export function MediaEditor({
   // came in after it began and is newer than it must not be lost.
   const readsOutRef = useRef(new Set<{ reported: number | null }>());
   const reportedDuringRef = useRef(new WeakMap<LabelsResult, number>());
-  // When Voxint last checked this recording's voices; for the copy of a
-  // later slice, kept current with every answer that carries it.
-  const matchedRosterAtRef = useRef<string | null>(initialMatchedRosterAt);
+  // When Voxint last checked this recording's voices, kept current with
+  // every answer that carries it: "Why no match?" dates its reason from it.
+  const [matchedRosterAt, setMatchedRosterAt] = useState<string | null>(initialMatchedRosterAt);
   // What a re-match changed, said once in a polite live region, and the
   // cards it changed, ringed for a moment.
   const [rematchText, setRematchText] = useState<string | null>(null);
@@ -1044,7 +1044,7 @@ export function MediaEditor({
           resyncRef.current();
         }
       }
-      if (result.matchedRosterAt !== undefined) matchedRosterAtRef.current = result.matchedRosterAt;
+      if (result.matchedRosterAt !== undefined) setMatchedRosterAt(result.matchedRosterAt);
       if (newer || refused) {
         const notice = rematchNotice(before, result.labels, { refused });
         if (notice !== null) {
@@ -1214,7 +1214,7 @@ export function MediaEditor({
   heartbeatNoteRef.current = (data: unknown) => {
     if (data && typeof data === "object" && "matchedRosterAt" in data) {
       const at = (data as { matchedRosterAt: unknown }).matchedRosterAt;
-      if (typeof at === "string" || at === null) matchedRosterAtRef.current = at;
+      if (typeof at === "string" || at === null) setMatchedRosterAt(at);
     }
     noteSeq(seqOf(data));
   };
@@ -3487,6 +3487,7 @@ export function MediaEditor({
             showAllVoices={showAllVoices}
             onShowAllVoices={setShowAllVoices}
             onGoToLines={goToLines}
+            matchedRosterAt={matchedRosterAt}
           />
         </div>
 
