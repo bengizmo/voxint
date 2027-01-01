@@ -148,7 +148,12 @@ def home(
         "tour_done_copy": STEP_COPY[TutorialStep.DONE],
         "tour_notice": _TOUR_NOTICES.get(request.query_params.get("tour") or ""),
         "activity": group_activity(
-            recent_activity(session, limit=30, gates=gates_from_settings(settings))
+            recent_activity(
+                session,
+                limit=30,
+                gates=gates_from_settings(settings),
+                activity=settings.console_activity_enabled,
+            )
         )[:10],
     }
     return templates.TemplateResponse(request, "home/home.html", context)

@@ -360,7 +360,7 @@ def test_runs_list_and_home_feed_hide_a_hidden_recording(
             page = runs_query.list_runs(
                 session, status=None, review=None, cursor=None, page_size=50, gates=GATES
             )
-            feed = home_query.recent_activity(session, limit=20, gates=GATES)
+            feed = home_query.recent_activity(session, limit=20, gates=GATES, activity=True)
             return {item.run_id for item in page.items}, {
                 item.run_id for item in feed if item.run_id is not None
             }

@@ -9,8 +9,9 @@ what is Home-specific — the recent-activity feed.
 The feed is derived entirely from existing tables (no event/outbox table; that
 is a P7 concern if toasts ship): four bounded newest-first slices — runs
 started, runs that reached a terminal outcome, speakers enrolled,
-watch-folder pickups — merged and trimmed in Python. Each slice is capped at
-the feed limit, so the merge sees at most ``4 * limit`` rows regardless of
+watch-folder pickups — merged and trimmed in Python. A fifth slice reads the
+activity outbox's ``speaker_recognised`` rows (#935). Each slice is capped at
+the feed limit, so the merge sees at most ``5 * limit`` rows regardless of
 table sizes.
 """
 
@@ -23,10 +24,16 @@ from sqlalchemy import select as sa_select
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.resolver import review_needed_label_count, split_run_review_counts
-from voxint.adjudication.review_scope import counts_toward_review, media_shown
+from voxint.adjudication.review_scope import (
+    counts_toward_review,
+    is_current_run,
+    media_shown,
+)
 from voxint.adjudication.voice_names import auto_created_speaker_ids
 from voxint.api.presentation import title_from_snapshot
 from voxint.db.models import (
+    ActivityEvent,
+    ActivityKind,
     MediaItem,
     MediaSourceMetadata,
     PipelineRun,
@@ -42,11 +49,12 @@ class ActivityItem:
     """One recent-activity row: what happened, when, and where to click.
 
     ``kind`` is one of ``run_started`` / ``run_completed`` / ``run_failed`` /
-    ``speaker_enrolled`` / ``watch_pickup``. ``title`` follows the run-listing
-    display precedence (sidecar title over acquisition-metadata title, ``None``
-    otherwise -- the template falls back to a cleaned filename via
-    ``friendly_media_label``); for a speaker it is the display name and
-    ``source_path`` is empty; for a watch pickup it is the frozen folder path.
+    ``speaker_enrolled`` / ``watch_pickup`` / ``speaker_recognised``. ``title``
+    follows the run-listing display precedence (sidecar title over
+    acquisition-metadata title, ``None`` otherwise -- the template falls back
+    to a cleaned filename via ``friendly_media_label``); for a speaker it is
+    the display name and ``source_path`` is empty; for a watch pickup it is the
+    frozen folder path; for a recognition it is the frozen event title.
     """
 
     at: datetime
@@ -190,6 +198,46 @@ def _speaker_rows(session: Session, *, limit: int) -> list[ActivityItem]:
     ]
 
 
+def _recognition_rows(session: Session, *, limit: int) -> list[ActivityItem]:
+    """Voices a speaker re-match recognised by itself (#935): the
+    ``speaker_recognised`` rows of the activity outbox, newest first. The
+    title was frozen when the event was written ("Carla recognised in
+    meeting.wav"). A recording in the trash or purged drops out, like its
+    other feed rows, and so does a run a re-run replaced (its link would open
+    the old run). The caller reads this source only while console activity
+    is on: switched off, past recognitions are not shown either."""
+    rows = session.execute(
+        sa_select(
+            ActivityEvent.id,
+            ActivityEvent.title,
+            ActivityEvent.created_at,
+            PipelineRun.id.label("run_id"),
+            PipelineRun.media_item_id,
+            MediaItem.source_path,
+        )
+        .join(PipelineRun, PipelineRun.id == ActivityEvent.pipeline_run_id)
+        .join(MediaItem, MediaItem.id == PipelineRun.media_item_id)
+        .where(
+            ActivityEvent.kind == ActivityKind.SPEAKER_RECOGNISED.value,
+            media_shown(MediaItem),
+            is_current_run(PipelineRun),
+        )
+        .order_by(ActivityEvent.created_at.desc(), ActivityEvent.id.desc())
+        .limit(limit)
+    ).all()
+    return [
+        ActivityItem(
+            at=row.created_at.astimezone(UTC),
+            kind="speaker_recognised",
+            title=row.title,
+            source_path=row.source_path,
+            run_id=row.run_id,
+            media_item_id=row.media_item_id,
+        )
+        for row in rows
+    ]
+
+
 def _watch_pickup_rows(session: Session, *, limit: int) -> list[ActivityItem]:
     """Grouped watch-folder pickup entries (#478).
 
@@ -229,9 +277,10 @@ def _watch_pickup_rows(session: Session, *, limit: int) -> list[ActivityItem]:
 
 
 def recent_activity(
-    session: Session, *, limit: int = 10, gates: MatchingGates
+    session: Session, *, limit: int = 10, gates: MatchingGates, activity: bool
 ) -> list[ActivityItem]:
-    """The newest ``limit`` activity items across the four source families.
+    """The newest ``limit`` activity items across the source families: five
+    with *activity* (``console_activity_enabled``) on, four with it off.
 
     Deterministic under equal timestamps: ties order by kind then by the row's
     own id (or title for watch-pickup items), so two page loads over unchanged
@@ -242,6 +291,7 @@ def recent_activity(
         *_run_rows(session, limit=limit, terminal=True, gates=gates),
         *_speaker_rows(session, limit=limit),
         *_watch_pickup_rows(session, limit=limit),
+        *(_recognition_rows(session, limit=limit) if activity else ()),
     ]
     merged.sort(
         key=lambda i: (i.at, i.kind, str(i.run_id or i.speaker_id or i.title or "")),

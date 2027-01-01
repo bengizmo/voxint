@@ -61,7 +61,8 @@ export function findMergeCandidates(
 
 /**
  * Whether a suggestion still holds for fresh labels (#935): its voice still
- * belongs to the target and every voice it offers still qualifies by the same
+ * belongs to the target under the ruling that made it, and every voice it
+ * offers still qualifies by the same
  * rules it was made by (a re-match can move a voice's cosine match without
  * touching its speaker). One that no longer holds is dismissed.
  */
@@ -71,6 +72,14 @@ export function suggestionHolds(
 ): boolean {
   const assigned = labels.find((ls) => ls.label === suggestion.assignedLabel);
   if (!assigned || assigned.speakerId !== suggestion.targetSpeakerId) return false;
+  // Ruled again since, even to the same person: the merge would refuse it,
+  // so the suggestion goes now rather than offer a merge that fails.
+  if (
+    suggestion.assignedDecisionId &&
+    (assigned.clearRuling?.decisionId ?? null) !== suggestion.assignedDecisionId
+  ) {
+    return false;
+  }
   const fresh = findMergeCandidates(labels, suggestion.assignedLabel, suggestion.targetSpeakerId);
   if (!fresh) return false;
   const still = new Set(fresh.candidateLabels);

@@ -134,7 +134,9 @@ export function NamingConfirm({
 }
 
 export type NamingResult =
-  | { kind: "done"; data: LabelsResult }
+  // `superseded`: it landed, but newer labels were adopted before its answer
+  // (#935); the editor reads the run again, and only its undo is taken.
+  | { kind: "done"; data: LabelsResult; superseded?: true }
   | { kind: "cancelled" }
   | { kind: "taken"; taken: NameTaken; message: string }
   | { kind: "claim-lost" }
@@ -185,15 +187,15 @@ export function useNamingFlow(
   const rematchRef = useRef(rematch);
   rematchRef.current = rematch;
   const latest = useLatestSeq(rematch);
-  // A plan older than the newest sequence the editor knows of describes
-  // voices that moved (#935).
+  // A plan made at another sequence than the newest the editor knows of
+  // describes voices that moved (#935), a restore that lowered it included.
   const outdated = (plan: NamingPlan): boolean => {
     const known = rematchRef.current?.latest() ?? null;
-    return known !== null && plan.rematchSeq != null && known > plan.rematchSeq;
+    return known !== null && plan.rematchSeq != null && known !== plan.rematchSeq;
   };
-  // A newer sequence while the confirm is open closes it; nothing is sent.
+  // Any other sequence while the confirm is open closes it; nothing is sent.
   useEffect(() => {
-    if (pending && latest !== null && pending.plan.rematchSeq != null && latest > pending.plan.rematchSeq) {
+    if (pending && latest !== null && pending.plan.rematchSeq != null && latest !== pending.plan.rematchSeq) {
       pending.resolve("rematched");
     }
   }, [pending, latest]);
@@ -219,6 +221,8 @@ export function useNamingFlow(
       // re-match names voices the operator has not seen yet.
       const startSeq = channel?.seen() ?? null;
       const failed = (err: unknown): NamingResult => {
+        // Overtaken (a plan included, which wrote nothing): cancelled. The
+        // naming POST's own landed answer is taken below, not here.
         if (err instanceof DroppedResponse) return { kind: "cancelled" };
         if (isRematched(err)) return { kind: "rematched" };
         if (err instanceof ApiError && err.conflictKind === "claim") {
@@ -256,12 +260,13 @@ export function useNamingFlow(
       // on voices that moved: the editor reads them again and says what
       // changed, and nothing is sent.
       const movedSince = async (candidate: NamingPlan): Promise<boolean> => {
-        if (outdated(candidate)) return true;
+        // Moved while it was built: read again and say so. Checked first, as
+        // a plan newer than the page is also "another sequence" below.
         if (answeredAtOther(startSeq, candidate)) {
           await refuseMoved(channel);
           return true;
         }
-        return false;
+        return outdated(candidate);
       };
       if (await movedSince(plan)) return { kind: "rematched" };
       let changed = false;
@@ -318,6 +323,11 @@ export function useNamingFlow(
           );
           return { kind: "done", data };
         } catch (err) {
+          // It landed, but newer labels came first (#935): its undo holds,
+          // though its labels are not shown.
+          if (err instanceof DroppedResponse && err.landed !== undefined) {
+            return { kind: "done", data: err.landed as LabelsResult, superseded: true };
+          }
           const fresh = planFromConflict(err);
           if (!fresh) return failed(err);
           if (await movedSince(fresh)) return { kind: "rematched" };

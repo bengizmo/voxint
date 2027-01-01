@@ -2977,8 +2977,37 @@ Each run records the roster fingerprint it was last matched against
 sample's speaker, source run and vector, the matching gates and a matcher
 version. Renaming a speaker does not change it. A pass re-matches only the
 current run of each recording (not one a re-run replaced, and not an archived
-run), and skips runs that already match today's fingerprint, runs under a live
-review claim, recordings in the trash or purged, and the tutorial recording.
+run), and skips runs that already match today's fingerprint, recordings in the
+trash or purged, and the tutorial recording. A recording open in the editor is
+re-matched too: the editor adopts the new labels at its next heartbeat and says
+which voices changed. With `VOXINT_MULTI_USER=true`, runs under a live review
+claim are skipped instead, checked again under the run lock, because a pass
+cannot tell whose change it carries. A re-match holds the run's lock while it
+works; a console write queued behind one waited about 0.15 s on a
+four-speaker, 40-minute recording and about 0.45 s on one five times longer.
+
+When the activity indicator is on (`CONSOLE_ACTIVITY_ENABLED=true`), each
+label a pass grounds to a person, where it had no one before, writes one
+`speaker_recognised` activity row ("Alice recognised in interview.wav"),
+shown on Home and as a toast. A suggestion writes none. The row's key is a
+digest of the run, label, speaker and roster fingerprint, so a repeated pass
+writes no second row.
+
+To run a pass now instead of waiting for the beat, for example after naming
+voices in a batch:
+
+```bash
+docker compose exec api voxint speakers propagate --once
+```
+
+It runs the same pass in the foreground, with the same 50-run and 10-second
+limits, and prints how many recordings it checked, re-matched, skipped or left
+for the next pass. `--json` prints the counts as JSON. It exits 1 if any
+recording failed. If the worker's own pass is running at that moment, it
+prints "Another re-match pass is running; try again in a minute." and exits 1
+without checking anything. With `VOXINT_MULTI_USER=true`, when every
+recording still to check is open in someone's editor, it says how many and
+exits 0.
 
 A re-match re-derives unresolved and auto-enrolled labels, and a grounded label
 whose speaker was archived. A ruled label keeps its rows, so the harness export

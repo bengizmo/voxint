@@ -7,6 +7,7 @@ import {
   isHandled,
   isSpeakerWritePath,
   type RematchChannel,
+  refuseMoved,
   REMATCHED_DETAIL,
   sendWrite,
   withSeen,
@@ -38,6 +39,7 @@ function channel(over: Partial<RematchChannel> = {}): Fake {
     }),
     fetchLabels: vi.fn(async () => labels(4)),
     note: vi.fn(),
+    resync: vi.fn(),
     ...over,
   } as Fake;
 }
@@ -157,8 +159,67 @@ describe("sendWrite", () => {
       generation += 1;
       throw new ApiError(409, "moved", "rematched", labels(3));
     }, SPEAKER);
-    await expect(stale).rejects.toBeInstanceOf(DroppedResponse);
+    // Refused, not dropped (#935 review item 6); its older labels are still
+    // never adopted.
+    await expect(stale).rejects.toSatisfy(isHandled);
+    expect(ch.adopt).not.toHaveBeenCalledWith(labels(3), expect.anything());
+  });
+
+  it("keeps a superseded answer that landed, and reads the run again", async () => {
+    let generation = 0;
+    const ch = channel({ generation: () => generation });
+    const err = await sendWrite(ch, "T1", async () => {
+      generation += 1;
+      return reply({ undo: "u-1" });
+    }, SPEAKER).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(DroppedResponse);
+    expect((err as DroppedResponse).landed).toEqual({ undo: "u-1" });
+    expect(ch.resync).toHaveBeenCalledOnce();
+  });
+
+  it("retries a busy failure that arrives after a newer adoption under the same claim", async () => {
+    let generation = 0;
+    const ch = channel({ generation: () => generation });
+    const send = vi.fn(async () => {
+      if (send.mock.calls.length === 1) {
+        generation += 1;
+        throw new ApiError(409, BUSY, "busy");
+      }
+      return reply({ saved: true });
+    });
+    await expect(sendWrite(ch, "T1", send, EXEMPT)).resolves.toEqual({ saved: true });
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows a failure that arrives after a newer adoption instead of dropping it", async () => {
+    let generation = 0;
+    const ch = channel({ generation: () => generation });
+    const boom = new ApiError(500, "Saving failed.");
+    const err = await sendWrite(ch, "T1", async () => {
+      generation += 1;
+      throw boom;
+    }, EXEMPT).catch((e: unknown) => e);
+    expect(err).toBe(boom);
+  });
+
+  it("reads the run again for a refusal older than the labels adopted since", async () => {
+    let generation = 0;
+    const ch = channel({ generation: () => generation });
+    await sendWrite(ch, "T1", async () => {
+      generation += 1;
+      throw new ApiError(409, "moved", "rematched", labels(3));
+    }, SPEAKER).catch(() => undefined);
+    expect(ch.fetchLabels).toHaveBeenCalledOnce();
+    expect(ch.adopt).toHaveBeenCalledWith(labels(4), { refused: true, whole: true });
+  });
+});
+
+describe("refuseMoved", () => {
+  it("asks for a read that keeps the refusal notice when its own read fails", async () => {
+    const ch = channel({ fetchLabels: vi.fn(async () => null) });
+    await refuseMoved(ch);
     expect(ch.adopt).not.toHaveBeenCalled();
+    expect(ch.resync).toHaveBeenCalledWith({ refused: true });
   });
 });
 

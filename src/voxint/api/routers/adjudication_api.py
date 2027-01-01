@@ -969,6 +969,10 @@ def merge_preview(
                 session, run_id, labels, gates_from_settings(request.app.state.settings)
             )
     except MergeError as exc:
+        # A refusal built on labels a re-match changed meanwhile may be
+        # obsolete: answer with the fresh labels instead, as the plans do.
+        if (moved := _rematched_since(request, session, run, checked)) is not None:
+            return moved
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     settings: Settings = request.app.state.settings
     expected = json.dumps(

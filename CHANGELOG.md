@@ -6,6 +6,27 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Added
+
+- **An open recording picks up names given elsewhere** (#935). When you name
+  a voice in one recording, Voxint matches your other recordings again. A
+  recording you had open in the editor used to wait until you closed it. Now
+  it updates in place: re-matching runs every 60 seconds and the editor
+  checks in every 60 seconds, so the change usually shows up within two
+  minutes (longer when a pass has more than 50 recordings to check), and a
+  notice says which voice changed and who it is now. Undoing an enrollment,
+  or archiving a person or removing a voice sample on the Speakers page,
+  reaches open recordings at their next check-in. Your undo, a line you are typing and a merge
+  suggestion about other voices stay put. If you click a speaker control at
+  the same moment, nothing is saved and the editor shows the new names first.
+  With `VOXINT_MULTI_USER` on, a recording someone has open still waits.
+- **Home says when Voxint recognised a voice by itself** (#935). With the
+  activity indicator on (`CONSOLE_ACTIVITY_ENABLED`), each voice that
+  re-matching confirmed as a person adds one line, such as "Alice recognised
+  in interview.wav", linking to the recording. Suggestions are not listed.
+- **`voxint speakers propagate --once`** (#935) runs one pass of re-matching
+  now, in the foreground, and prints what it did.
+
 ### Fixed
 
 - **A split piece goes to the person who speaks it** (#935). When you split

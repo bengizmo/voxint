@@ -2059,6 +2059,7 @@
     }
     function toastMessage(kind, title) {
       if (kind === "speaker_identified") { return "Speaker identified: " + title + "."; }
+      if (kind === "speaker_recognised") { return title + "."; }
       return "Transcription finished: " + title + ". Review speakers.";
     }
     function renderToast(event) {
@@ -2075,10 +2076,13 @@
       show(el);
     }
     function coalescedMessage(events) {
-      var n = events.length, allRun = true, allSpk = true;
+      var n = events.length, allRun = true, allSpk = true, allRec = true;
       for (var i = 0; i < n; i++) {
-        if (events[i].kind === "speaker_identified") { allRun = false; } else { allSpk = false; }
+        var k = events[i].kind;
+        if (k === "speaker_identified" || k === "speaker_recognised") { allRun = false; } else { allSpk = false; }
+        if (k !== "speaker_recognised") { allRec = false; }
       }
+      if (allRec) { return n + " voices recognised."; }
       if (allSpk) { return n + " speakers identified."; }
       if (allRun) { return n + " transcriptions finished. Review speakers."; }
       return n + " updates. Open Runs.";

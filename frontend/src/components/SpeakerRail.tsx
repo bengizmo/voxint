@@ -41,6 +41,7 @@ import {
   isBusy,
   isHandled,
   refuseMoved,
+  sendLanded,
   sendWrite,
   seqOf,
   useLatestSeq,
@@ -127,7 +128,9 @@ interface SpeakerRailProps {
   lineOwners: ReadonlySet<string>;
   speakers: Speaker[];
   onClaimLost: () => void;
-  onLabelsChanged: (result: LabelsResult) => void;
+  // `superseded`: the write landed, but newer labels were adopted before its
+  // answer (#935); the editor takes only its undo.
+  onLabelsChanged: (result: LabelsResult, options?: { superseded?: boolean }) => void;
   onAssignment?: (label: string, speakerId: string, freshLabels: LabelStateShape[]) => void;
   onHearVoice?: (label: string) => void;
   hearableLabels?: ReadonlySet<string>;
@@ -1140,7 +1143,8 @@ function MergePanel({
   groups: Groups;
   busy: boolean;
   writeGuard: WriteGuard;
-  onMerge: (data: LabelsResult) => void;
+  // `superseded`: it landed, but newer labels came first; keep only its undo.
+  onMerge: (data: LabelsResult, options?: { superseded?: boolean }) => void;
   onClaimLost: () => void;
   lineCounts?: ReadonlyMap<string, number>;
 }) {
@@ -1164,16 +1168,17 @@ function MergePanel({
   const [error, setError] = useState<string | null>(null);
   const rematch = useRematch();
   const latestSeq = useLatestSeq(rematch);
-  // A preview made before the newest re-match describes voices that moved:
-  // it closes, and the editor's notice says what changed. The typed name
-  // stays (#935).
+  // A preview made at another sequence than the newest known (a later
+  // re-match, or a restore that lowered it) describes voices that moved: it
+  // closes, and the editor's notice says what changed. The typed name stays
+  // (#935).
   const previewOutdated = (candidate: MergePreview | null): boolean => {
     const known = rematch?.latest() ?? null;
     return candidate !== null && known !== null && candidate.rematchSeq != null
-      && known > candidate.rematchSeq;
+      && known !== candidate.rematchSeq;
   };
   useEffect(() => {
-    if (preview && latestSeq !== null && preview.rematchSeq != null && latestSeq > preview.rematchSeq) {
+    if (preview && latestSeq !== null && preview.rematchSeq != null && latestSeq !== preview.rematchSeq) {
       choiceSeqRef.current += 1;
       setPreview(null);
     }
@@ -1278,7 +1283,7 @@ function MergePanel({
       if (preview.naming) body.append("naming_expected", preview.naming.fingerprint);
       for (const l of preview.labels) body.append("labels", l);
       // Confirm posts the preview's sequence, not the page's (#935).
-      const merged = await sendWrite<LabelsResult>(
+      const { data: merged, superseded } = await sendLanded<LabelsResult>(
         rematch,
         reviewToken,
         (seen) =>
@@ -1314,7 +1319,8 @@ function MergePanel({
       setSelected(new Set());
       setTarget("");
       setNewName("");
-      onMerge(data);
+      if (superseded) onMerge(data, { superseded: true });
+      else onMerge(data);
       // The Confirm button is gone with the preview: keep focus in the panel,
       // on its heading, rather than drop it to the page (#893). The toast
       // says what the merge did.
@@ -1621,6 +1627,14 @@ export function SpeakerRail({
     [applyPalette, onLabelsChanged],
   );
 
+  const adoptMerge = useCallback(
+    (data: LabelsResult, options?: { superseded?: boolean }) => {
+      if (options?.superseded) onLabelsChanged(data, { superseded: true });
+      else adoptResult(data);
+    },
+    [adoptResult, onLabelsChanged],
+  );
+
   // Remember where the acting card sat under "Needs you" (0 for any other
   // card), for the focus move after the write.
   const markRefocus = useCallback(
@@ -1661,7 +1675,7 @@ export function SpeakerRail({
           action,
         };
         if (speakerId) body.speaker_id = speakerId;
-        const answer = await sendWrite<LabelsResult>(
+        const { data: answer, superseded } = await sendLanded<LabelsResult>(
           rematch,
           reviewToken,
           (seen) =>
@@ -1680,6 +1694,11 @@ export function SpeakerRail({
           speakerId ? pickedName(speakerGroups, speakers, speakerId) : null,
         );
         draftsRef.current.delete(label);
+        if (superseded) {
+          // Landed, but newer labels came first: keep only its undo.
+          onLabelsChanged(data, { superseded: true });
+          return;
+        }
         markRefocus(label);
         adoptResult(data);
         if (action === "assign" && speakerId) {
@@ -1700,7 +1719,7 @@ export function SpeakerRail({
       }
     },
     [
-      reviewToken, runId, onClaimLost, adoptResult, onAssignment, busyRef, writeGuard, refuse,
+      reviewToken, runId, onClaimLost, adoptResult, onLabelsChanged, onAssignment, busyRef, writeGuard, refuse,
       markRefocus, speakerGroups, speakers, rematch,
     ],
   );
@@ -1729,6 +1748,10 @@ export function SpeakerRail({
         switch (outcome.kind) {
           case "done":
             draftsRef.current.delete(label);
+            if (outcome.superseded) {
+              onLabelsChanged(outcome.data, { superseded: true });
+              return true;
+            }
             markRefocus(label);
             adoptResult(withEnrolledName(outcome.data, label, displayName));
             return true;
@@ -1750,7 +1773,7 @@ export function SpeakerRail({
         writeGuard?.setBusy(false);
       }
     },
-    [reviewToken, claimCsrf, naming, onClaimLost, adoptResult, busyRef, writeGuard, refuse, markRefocus],
+    [reviewToken, claimCsrf, naming, onClaimLost, adoptResult, onLabelsChanged, busyRef, writeGuard, refuse, markRefocus],
   );
 
   // Clear a voice's ruling (#901). No undo comes back: a clear can't be
@@ -2254,7 +2277,7 @@ export function SpeakerRail({
           groups={speakerGroups}
           busy={busy}
           writeGuard={writeGuard ?? { busy, busyRef, setBusy }}
-          onMerge={adoptResult}
+          onMerge={adoptMerge}
           onClaimLost={onClaimLost}
           lineCounts={lineCounts}
         />

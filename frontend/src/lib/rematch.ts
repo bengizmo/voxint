@@ -37,6 +37,11 @@ export interface RematchChannel {
   /** A response reported this sequence without adoptable labels: read the
    *  run again when it is newer. */
   note: (seq: unknown) => void;
+  /** Read the whole run again, whatever the sequence: a write's successful
+   *  answer was dropped because other labels were adopted while it was out,
+   *  so what it saved is not on screen yet. `refused`: a write was refused
+   *  and its own read failed, so the read that lands says nothing was saved. */
+  resync: (options?: { refused?: boolean }) => void;
 }
 
 export const RematchContext = createContext<RematchChannel | null>(null);
@@ -59,7 +64,10 @@ export function useLatestSeq(channel: RematchChannel | null): number | null {
 /** Thrown for a response that answers a claim, or labels, this editor no
  *  longer holds. */
 export class DroppedResponse extends Error {
-  constructor() {
+  /** `landed`: the write's parsed answer, when it landed under this claim
+   *  but describes labels older than those adopted since (#935). Its labels
+   *  are not shown; its undo still holds. */
+  constructor(public readonly landed?: unknown) {
     super("response for an earlier claim or older labels");
     this.name = "DroppedResponse";
   }
@@ -124,9 +132,10 @@ export interface SendOptions {
 /**
  * Send one claim-gated write and read its JSON answer. `send` builds the
  * request from the sequence to post (null without a channel) and must reuse
- * its nonce, so the one busy retry replays the same write. The answer is
- * bound to the claim token and the labels generation it was sent under, up
- * to the moment it is parsed: one that arrives under another is dropped.
+ * its nonce, so the one busy retry replays the same write. Any answer under
+ * another claim is dropped. A successful answer parsed after a newer labels
+ * adoption is dropped too, keeping its data as `landed`, and the run is read
+ * again; a failure under this claim is shown (or retried, if busy) as usual.
  *
  * Busy: read the labels again. For a speaker write, labels that moved mean it
  * was made against the old voices, so it is not retried: the fresh labels are
@@ -142,29 +151,44 @@ export async function sendWrite<T>(
 ): Promise<T> {
   const bound = seen ?? channel?.seen() ?? null;
   let generation = channel?.generation() ?? 0;
-  const stale = () =>
-    channel !== null && (channel.token() !== token || channel.generation() !== generation);
+  const otherClaim = () => channel !== null && channel.token() !== token;
+  const stale = () => otherClaim() || (channel !== null && channel.generation() !== generation);
   const attempt = async (): Promise<T> => {
+    let data: T;
     try {
       const res = await send(bound);
-      const data = (await res.json()) as T;
-      if (stale()) throw new DroppedResponse();
-      return data;
+      data = (await res.json()) as T;
     } catch (err) {
-      if (err instanceof DroppedResponse || stale()) throw new DroppedResponse();
+      // Another claim's answer is not this tab's to show. A failure under
+      // this claim is shown, and a busy one retried, whatever was adopted
+      // meanwhile (#935).
+      if (err instanceof DroppedResponse || otherClaim()) throw new DroppedResponse();
       if (channel && err instanceof ApiError && isRematched(err)) {
         const fresh = labelsBody(err);
-        if (fresh) channel.adopt(fresh, { refused: true, whole: false });
+        // Labels older than those adopted since are never shown: the run
+        // is read again, with the same notice.
+        if (stale()) await refuseMoved(channel);
+        else if (fresh) channel.adopt(fresh, { refused: true, whole: false });
       }
       throw err;
     }
+    if (stale()) {
+      if (otherClaim()) throw new DroppedResponse();
+      // It landed, under this claim, but describes labels older than those
+      // adopted meanwhile (a merge preview's refusal, a saved line). Its
+      // labels are not shown: the whole run is read again to show the write.
+      // Its answer is kept for the undo it carries.
+      channel?.resync();
+      throw new DroppedResponse(data);
+    }
+    return data;
   };
   try {
     return await attempt();
   } catch (err) {
     if (!channel || !isBusy(err)) throw err;
     const fresh = await channel.fetchLabels();
-    if (stale()) throw new DroppedResponse();
+    if (otherClaim()) throw new DroppedResponse();
     const freshSeq = seqOf(fresh);
     if (speakerWrite && fresh && bound !== null && freshSeq !== null && freshSeq !== bound) {
       channel.adopt(fresh, { refused: true, whole: true });
@@ -174,6 +198,28 @@ export async function sendWrite<T>(
     // The adoption above was this write's own; its retry is not stale for it.
     generation = channel.generation();
     return await attempt();
+  }
+}
+
+/**
+ * sendWrite for a write whose undo must survive its answer being overtaken
+ * (#935): one that landed but arrived after newer labels were adopted comes
+ * back `superseded`, for the caller to take only its undo (the run is read
+ * again to show the write). Everything else is as sendWrite.
+ */
+export async function sendLanded<T>(
+  channel: RematchChannel | null,
+  token: string,
+  send: (seen: number | null) => Promise<Response>,
+  options: SendOptions,
+): Promise<{ data: T; superseded: boolean }> {
+  try {
+    return { data: await sendWrite<T>(channel, token, send, options), superseded: false };
+  } catch (err) {
+    if (err instanceof DroppedResponse && err.landed !== undefined) {
+      return { data: err.landed as T, superseded: true };
+    }
+    throw err;
   }
 }
 
@@ -190,6 +236,9 @@ export async function refuseMoved(channel: RematchChannel | null): Promise<void>
   if (!channel) return;
   const fresh = await channel.fetchLabels();
   if (fresh) channel.adopt(fresh, { refused: true, whole: true });
+  // The read failed, or newer labels overtook it: the editor owes itself one,
+  // and keeps the refusal notice for it (#935).
+  else channel.resync({ refused: true });
 }
 
 /** Form headers every console write sends. */

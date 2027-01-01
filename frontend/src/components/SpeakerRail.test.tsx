@@ -1910,15 +1910,20 @@ describe("re-match sequence (#935)", () => {
   function fakeChannel(seen: number) {
     let latest = seen;
     const listeners = new Set<() => void>();
+    let generation = 0;
     const channel: RematchChannel = {
-      seen: () => seen, latest: () => latest, token: () => "token", generation: () => 0,
+      seen: () => seen, latest: () => latest, token: () => "token", generation: () => generation,
       subscribe: (listener) => {
         listeners.add(listener);
         return () => {
           listeners.delete(listener);
         };
       },
-      adopt: vi.fn(), fetchLabels: vi.fn(async () => null), note: vi.fn(),
+      // An adoption moves the generation, as the editor's does.
+      adopt: vi.fn(() => {
+        generation += 1;
+      }),
+      fetchLabels: vi.fn(async () => null), note: vi.fn(), resync: vi.fn(),
     };
     const setLatest = (seq: number) => {
       latest = seq;
@@ -1992,6 +1997,73 @@ describe("re-match sequence (#935)", () => {
     expect(apiFetch).toHaveBeenCalledOnce();
   });
 
+  it("reads the run again when a preview's adoption drops a write's answer", async () => {
+    const { channel } = setupSeq(4);
+    let failPreview: (e: unknown) => void = () => {};
+    let answerDecide: (r: Response) => void = () => {};
+    fireEvent.click(screen.getByText("Are two of these voices the same person?"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 1/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 2/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Who they are" }));
+    fireEvent.click(screen.getByRole("option", { name: "Alice" }));
+    vi.mocked(apiFetch)
+      .mockReturnValueOnce(new Promise<Response>((_resolve, reject) => { failPreview = reject; }))
+      .mockReturnValueOnce(new Promise<Response>((resolve) => { answerDecide = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge…" }));
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
+    // The preview is not a write: a decision goes out while it is.
+    fireEvent.click(screen.getAllByRole("button", { name: "Can't tell" })[0]);
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+
+    // The preview's refusal adopts fresh labels, so the decision's answer
+    // describes older ones and is dropped. It was saved, though: the editor
+    // must read the run again rather than lose it.
+    await act(async () => {
+      failPreview(new ApiError(409, "moved", "rematched", { ...data, rematchSeq: 5 }));
+    });
+    await act(async () => {
+      answerDecide(jsonResponse({ ...data, rematchSeq: 4 }));
+    });
+    expect(channel.resync).toHaveBeenCalledOnce();
+  });
+
+  const landedUndo = { kind: "decide" as const, decisionId: "d-9", expiresAt: "2027-01-01T10:05:00Z" };
+  it("keeps the undo of a decision that landed after newer labels were adopted", async () => {
+    const { props, channel } = setupSeq(4);
+    vi.mocked(apiFetch).mockImplementationOnce(async () => {
+      channel.adopt({ ...data, rematchSeq: 5 }, { refused: false, whole: true });
+      return jsonResponse({ ...data, rematchSeq: 4, undo: landedUndo });
+    });
+    fireEvent.click(screen.getAllByRole("button", { name: "Can't tell" })[0]);
+    await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ undo: expect.objectContaining({ decisionId: "d-9" }) }), { superseded: true },
+    ));
+    expect(channel.resync).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the undo of a confirmed merge that landed after newer labels were adopted", async () => {
+    const { props, channel } = setupSeq(4);
+    fireEvent.click(screen.getByText("Are two of these voices the same person?"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 1/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 2/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Who they are" }));
+    fireEvent.click(screen.getByRole("option", { name: "Alice" }));
+    const mergeUndo = { kind: "merge" as const, mergeNonce: "m-1", expiresAt: "2027-01-01T10:05:00Z" };
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({
+      labels: labels.map((s) => s.label), speakerId: "alice", speakerName: "Alice",
+      turnsMoved: 2, linesMoved: 2, expected: { SPEAKER_00: null, SPEAKER_01: null }, rematchSeq: 4,
+    })).mockImplementationOnce(async () => {
+      channel.adopt({ ...data, rematchSeq: 5 }, { refused: false, whole: true });
+      return jsonResponse({ ...data, rematchSeq: 4, undo: mergeUndo });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm merge" }));
+    await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ undo: expect.objectContaining({ mergeNonce: "m-1" }) }), { superseded: true },
+    ));
+    expect(screen.queryByRole("button", { name: "Confirm merge" })).toBeNull();
+  });
+
   it("keeps a name typed in a card when its voice moves to another group", async () => {
     const { props, rerender, channel } = setupSeq();
     fireEvent.click(screen.getByRole("button", { name: "Name this voice (Voice 1)" }));
@@ -2015,6 +2087,26 @@ describe("re-match sequence (#935)", () => {
 
     const box = await screen.findByRole<HTMLInputElement>("combobox", { name: /Voice 1/ });
     expect(box.value).toBe("Carla");
+  });
+
+  it("closes a merge preview when the known sequence moves down (a restore)", async () => {
+    const { renderAt } = setupSeq();
+    fireEvent.click(screen.getByText("Are two of these voices the same person?"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 1/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 2/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Who they are" }));
+    fireEvent.click(screen.getByRole("option", { name: "Alice" }));
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({
+      labels: labels.map((s) => s.label), speakerId: "alice", speakerName: "Alice",
+      turnsMoved: 2, linesMoved: 2, expected: { SPEAKER_00: null, SPEAKER_01: null }, rematchSeq: 4,
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge…" }));
+    await screen.findByRole("button", { name: "Confirm merge" });
+
+    renderAt(3);
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Confirm merge" })).toBeNull());
+    expect(apiFetch).toHaveBeenCalledOnce();
   });
 
   it("closes a merge preview when a newer sequence arrives, and sends nothing", async () => {

@@ -55,6 +55,7 @@ function fakeChannel(seen: number, over: Partial<RematchChannel> = {}) {
     adopt: vi.fn(),
     fetchLabels: vi.fn(async () => null),
     note: vi.fn(),
+    resync: vi.fn(),
     ...over,
   };
   const setLatest = (seq: number) => {
@@ -187,4 +188,72 @@ it("refuses a plan answered at another sequence than it was asked at (#935)", as
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(apiFetch).toHaveBeenCalledOnce();
   expect(adopt).toHaveBeenCalledWith(fresh, { refused: true, whole: true });
+});
+
+it("closes a confirm when the known sequence moves down (a restore), and sends nothing", async () => {
+  apiFetch.mockResolvedValueOnce(json(plan(4)));
+  render(<Editor seen={4} />);
+  let outcome: Promise<NamingResult> | undefined;
+  act(() => {
+    outcome = harness.submit!();
+  });
+  await screen.findByRole("dialog");
+
+  act(() => harness.setLatest!(3));
+
+  expect((await outcome!).kind).toBe("rematched");
+  expect(apiFetch).toHaveBeenCalledOnce();
+});
+
+it("keeps a naming that landed as done, with its undo, when newer labels overtook its answer (#935)", async () => {
+  let generation = 0;
+  const landed = {
+    labels: [], segments: [], progress: { verified: 0, total: 0 }, rematchSeq: 4,
+    undo: { kind: "name", decisionId: "n-1", expiresAt: "2027-01-01T10:05:00Z" },
+  };
+  apiFetch
+    .mockResolvedValueOnce(json(plan(4, { needsConfirmation: false })))
+    .mockImplementationOnce(async () => {
+      generation += 1;
+      return json(landed);
+    });
+  const resync = vi.fn();
+  function OvertakenEditor() {
+    const [{ channel }] = useState(() => fakeChannel(4, { generation: () => generation, resync }));
+    return (
+      <RematchContext.Provider value={channel}>
+        <Namer />
+      </RematchContext.Provider>
+    );
+  }
+  render(<OvertakenEditor />);
+  let outcome: Promise<NamingResult> | undefined;
+  act(() => {
+    outcome = harness.submit!();
+  });
+  expect(await outcome!).toEqual({ kind: "done", data: landed, superseded: true });
+  expect(resync).toHaveBeenCalledOnce();
+});
+
+it("cancels a naming whose plan newer labels overtook, and sends nothing (#935)", async () => {
+  let generation = 0;
+  apiFetch.mockImplementationOnce(async () => {
+    generation += 1;
+    return json(plan(4, { needsConfirmation: false }));
+  });
+  function OvertakenPlanEditor() {
+    const [{ channel }] = useState(() => fakeChannel(4, { generation: () => generation }));
+    return (
+      <RematchContext.Provider value={channel}>
+        <Namer />
+      </RematchContext.Provider>
+    );
+  }
+  render(<OvertakenPlanEditor />);
+  let outcome: Promise<NamingResult> | undefined;
+  act(() => {
+    outcome = harness.submit!();
+  });
+  expect(await outcome!).toEqual({ kind: "cancelled" });
+  expect(apiFetch).toHaveBeenCalledOnce();
 });

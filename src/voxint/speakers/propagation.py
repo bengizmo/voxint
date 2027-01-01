@@ -33,7 +33,9 @@ What changes, and what never does:
   the speaker FOR UPDATE, so it cannot slip in after that second read.
 - Only the current run of each shown recording is re-matched: not one a
   re-run replaced, an archived run, a recording in the trash or purged, a run
-  under a live review claim, or the tutorial. A lock
+  under a live review claim while multi-user mode is on (single-operator, a
+  claimed run is re-matched and its open editor told through
+  ``rematch_seq``), or the tutorial. A lock
   conflict or deadlock is retried on the next tick. Any other failure marks
   the run ``failed:<fingerprint>`` with the roster it was tried against:
   retried once the roster changes again, never in a tight loop.
@@ -50,8 +52,16 @@ Lock order, binding for every writer of a run's speaker state (#935):
 Propagation try-locks the advisory lock and takes the run row with
 ``lock_timeout``; auto-enroll takes the advisory lock, then the run. Console
 writes take the run row first (``verify_claim(..., for_update=True)``) and
-never the advisory lock. Speakers-page writes (rename, merge, archive,
-delete) take speaker rows and never a run row afterwards. A console write
+never the advisory lock. A write that moves or deletes a speaker's machine
+assignments (archive, merge and sample removal on the Speakers page, and the
+console undos that archive the person they made) locks the runs grounded to
+that speaker first, in id order (``roster.lock_grounded_runs``), then the
+speaker, and bumps those runs' ``rematch_seq``. Under the speaker lock it
+re-reads the run set; a run that gained an assignment since is locked NOWAIT
+and, if held, the write is refused (``RosterBusyError``), never waited for
+while holding the speaker. The console undos already hold their own run, so
+they lock the other runs and the speaker NOWAIT too. Other Speakers-page
+writes (rename) take speaker rows and never a run row afterwards. A console write
 that still loses a deadlock or lock wait is answered 409
 ``X-Voxint-Conflict: busy`` and retried once by the editor with the same
 nonce.
@@ -65,11 +75,12 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import ColumnElement, and_, func, or_, select, text, update
 from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session, sessionmaker
@@ -86,6 +97,10 @@ from voxint.db.models import (
 )
 from voxint.speakers.matching import MatchingGates, counting_roster_samples
 from voxint.speakers.roster import active_speaker_clause
+
+if TYPE_CHECKING:
+    from voxint.adjudication.resolver import LabelState
+    from voxint.config import Settings
 
 logger = logging.getLogger(__name__)
 
@@ -148,28 +163,22 @@ def _live_claim(run: PipelineRun, now: datetime) -> bool:
     )
 
 
-def stale_run_ids(session: Session, fingerprint: str, limit: int) -> list[uuid.UUID]:
+def stale_run_ids(
+    session: Session, fingerprint: str, limit: int, *, multi_user: bool
+) -> list[uuid.UUID]:
     """Completed runs of shown recordings not yet matched against
-    *fingerprint*: never-matched first, then least recently matched."""
-    now = datetime.now(UTC)
+    *fingerprint*: never-matched first, then least recently matched.
+
+    With *multi_user* on, a run under a live review claim is left out, so
+    claimed runs do not take up the batch: the tick cannot tell whose change
+    it carries. Single-operator, a claimed run is re-matched too; its open
+    editor picks the change up through ``rematch_seq`` (#935)."""
+    conditions = _stale_conditions(fingerprint)
+    if multi_user:
+        conditions.append(~_claim_live(datetime.now(UTC)))
     query = (
         select(PipelineRun.id)
-        .where(
-            PipelineRun.status == RunStatus.COMPLETED.value,
-            is_current_run(PipelineRun),
-            run_media_shown(PipelineRun),
-            or_(
-                PipelineRun.matched_roster_fingerprint.is_(None),
-                PipelineRun.matched_roster_fingerprint.not_in(
-                    [fingerprint, FAILED_PREFIX + fingerprint]
-                ),
-            ),
-            or_(
-                PipelineRun.review_claim_token.is_(None),
-                PipelineRun.review_claim_expires_at.is_(None),
-                PipelineRun.review_claim_expires_at <= now,
-            ),
-        )
+        .where(*conditions)
         .order_by(
             PipelineRun.matched_roster_at.is_not(None),
             PipelineRun.matched_roster_at,
@@ -178,6 +187,42 @@ def stale_run_ids(session: Session, fingerprint: str, limit: int) -> list[uuid.U
         .limit(limit)
     )
     return list(session.scalars(query))
+
+
+def _stale_conditions(fingerprint: str) -> list[ColumnElement[bool]]:
+    return [
+        PipelineRun.status == RunStatus.COMPLETED.value,
+        is_current_run(PipelineRun),
+        run_media_shown(PipelineRun),
+        or_(
+            PipelineRun.matched_roster_fingerprint.is_(None),
+            PipelineRun.matched_roster_fingerprint.not_in(
+                [fingerprint, FAILED_PREFIX + fingerprint]
+            ),
+        ),
+    ]
+
+
+def _claim_live(now: datetime) -> ColumnElement[bool]:
+    return and_(
+        PipelineRun.review_claim_token.is_not(None),
+        PipelineRun.review_claim_expires_at.is_not(None),
+        PipelineRun.review_claim_expires_at > now,
+    )
+
+
+def claimed_stale_count(session: Session, gates: MatchingGates) -> int:
+    """Recordings not yet matched against today's roster that multi-user
+    mode leaves out because someone has them open (for the CLI's report)."""
+    fingerprint = roster_fingerprint(session, gates)
+    return int(
+        session.scalar(
+            select(func.count())
+            .select_from(PipelineRun)
+            .where(*_stale_conditions(fingerprint), _claim_live(datetime.now(UTC)))
+        )
+        or 0
+    )
 
 
 @dataclass(frozen=True)
@@ -190,6 +235,10 @@ class PropagateResult:
     labels: int = 0
 
 
+class PassRunning(Exception):
+    """Another propagation pass holds the tick lock."""
+
+
 class RosterMoved(Exception):
     """The roster changed while a run was being re-matched."""
 
@@ -200,12 +249,19 @@ def propagate_run(
     gates: MatchingGates,
     fingerprint: str,
     *,
+    multi_user: bool,
+    activity: bool = False,
     tutorial_run_id: uuid.UUID | None = None,
 ) -> PropagateResult:
     """Re-match one run against the roster *fingerprint* names, in the
     caller's transaction. The caller commits; on an exception it rolls back.
     Raises :class:`RosterMoved` when the roster no longer matches
-    *fingerprint* after the write."""
+    *fingerprint* after the write.
+
+    *multi_user*: skip a run under a live claim (see :func:`stale_run_ids`;
+    rechecked here under the run lock). *activity*: record a
+    ``speaker_recognised`` event for each voice the re-match grounded to a
+    person (:func:`_record_recognitions`)."""
     from voxint.adjudication.resolver import Resolution, label_states
     from voxint.speakers.auto_enroll import LOCK_KEY
     from voxint.speakers.reembed import refresh_run_matches
@@ -226,7 +282,7 @@ def propagate_run(
     if (
         run is None
         or run.status != RunStatus.COMPLETED.value
-        or _live_claim(run, datetime.now(UTC))
+        or (multi_user and _live_claim(run, datetime.now(UTC)))
         or run.matched_roster_fingerprint in (fingerprint, FAILED_PREFIX + fingerprint)
     ):
         return PropagateResult(run_id, "skipped")
@@ -280,10 +336,57 @@ def propagate_run(
         # committed before shows up here.
         if roster_fingerprint(session, gates) != fingerprint:
             raise RosterMoved
+        if activity and changed:
+            _record_recognitions(session, run, states, gates, fingerprint)
     # A re-match that rewrote a label moves the run's rematch_seq, in this
     # transaction, so an open editor refetches; a no-op one does not.
     _stamp(session, run_id, fingerprint, bump=bool(changed))
     return PropagateResult(run_id, "rematched", len(changed))
+
+
+def recognition_key(
+    run_id: uuid.UUID, label: str, speaker_id: uuid.UUID, fingerprint: str
+) -> str:
+    """The activity occurrence key of one recognition: 71 characters however
+    long the label, under the column's 200 limit. A repeat tick against the
+    same roster writes no second row."""
+    digest = hashlib.sha256(
+        json.dumps([str(run_id), label, str(speaker_id), fingerprint]).encode()
+    ).hexdigest()
+    return "rematch:" + digest
+
+
+def _record_recognitions(
+    session: Session,
+    run: PipelineRun,
+    before: Sequence[LabelState],
+    gates: MatchingGates,
+    fingerprint: str,
+) -> None:
+    """One ``speaker_recognised`` event per voice whose effective speaker
+    went from no one to a person this re-match grounded it to. Confirmed
+    matches only: a new suggestion ("may be") is not announced, and neither
+    is a person with no name to show."""
+    from voxint.activity import record_speaker_recognised
+    from voxint.adjudication.resolver import Resolution, label_states
+
+    had = {s.label: s.speaker_id for s in before}
+    for state in label_states(session, run.id, gates=gates):
+        if (
+            state.resolution is Resolution.GROUNDED_COSINE
+            and state.speaker_id is not None
+            and state.speaker_name
+            and state.label in had
+            and had[state.label] is None
+        ):
+            record_speaker_recognised(
+                session,
+                run_id=run.id,
+                occurrence_key=recognition_key(
+                    run.id, state.label, state.speaker_id, fingerprint
+                ),
+                speaker_name=state.speaker_name,
+            )
 
 
 def _stamp(
@@ -339,11 +442,16 @@ def propagate_tick(
     factory: sessionmaker[Session],
     gates: MatchingGates,
     *,
+    multi_user: bool,
+    activity: bool = False,
     tutorial_run_id: uuid.UUID | None = None,
     max_runs: int = BATCH_RUNS,
     max_seconds: float = BATCH_SECONDS,
+    raise_when_locked: bool = False,
 ) -> list[PropagateResult]:
-    """One bounded pass. Returns nothing when another tick holds the lock."""
+    """One bounded pass. Returns nothing when another tick holds the lock,
+    or raises :class:`PassRunning` with *raise_when_locked* (the CLI, which
+    must not report a pass it did not run)."""
     with factory() as lock_session:
         # A session-level lock lives on one connection: this session holds
         # that connection for the whole tick and unlocks it at the end.
@@ -351,9 +459,13 @@ def propagate_tick(
         if not conn.execute(
             text(f"SELECT pg_try_advisory_lock({PROPAGATE_LOCK_KEY})")
         ).scalar_one():
+            if raise_when_locked:
+                raise PassRunning
             return []
         try:
-            return _tick(factory, gates, tutorial_run_id, max_runs, max_seconds)
+            return _tick(
+                factory, gates, tutorial_run_id, max_runs, max_seconds, multi_user, activity
+            )
         finally:
             conn.execute(text(f"SELECT pg_advisory_unlock({PROPAGATE_LOCK_KEY})"))
             lock_session.commit()
@@ -365,10 +477,12 @@ def _tick(
     tutorial_run_id: uuid.UUID | None,
     max_runs: int,
     max_seconds: float,
+    multi_user: bool,
+    activity: bool,
 ) -> list[PropagateResult]:
     with factory() as session:
         fingerprint = roster_fingerprint(session, gates)
-        candidates = stale_run_ids(session, fingerprint, max_runs)
+        candidates = stale_run_ids(session, fingerprint, max_runs, multi_user=multi_user)
     # The budget starts after selection, and the first run always goes, so a
     # slow roster read on a large library cannot stall propagation.
     started = time.monotonic()
@@ -376,7 +490,7 @@ def _tick(
     for run_id in candidates:
         if results and time.monotonic() - started >= max_seconds:
             break
-        result = _one(factory, run_id, gates, fingerprint, tutorial_run_id)
+        result = _one(factory, run_id, gates, fingerprint, tutorial_run_id, multi_user, activity)
         results.append(result)
         if result.outcome in ("moved", "busy"):
             # Today's roster is not the one this tick read: the next tick
@@ -391,11 +505,19 @@ def _one(
     gates: MatchingGates,
     fingerprint: str,
     tutorial_run_id: uuid.UUID | None,
+    multi_user: bool,
+    activity: bool,
 ) -> PropagateResult:
     with factory() as session:
         try:
             result = propagate_run(
-                session, run_id, gates, fingerprint, tutorial_run_id=tutorial_run_id
+                session,
+                run_id,
+                gates,
+                fingerprint,
+                multi_user=multi_user,
+                activity=activity,
+                tutorial_run_id=tutorial_run_id,
             )
             session.commit()
             return result
@@ -415,3 +537,35 @@ def _one(
     except Exception:
         logger.exception("speaker propagation: could not mark run %s failed", run_id)
     return PropagateResult(run_id, "failed")
+
+
+def tick_from_settings(
+    factory: sessionmaker[Session], settings: Settings, *, raise_when_locked: bool = False
+) -> list[PropagateResult]:
+    """One tick as the beat task and ``voxint speakers propagate --once`` run
+    it: the configured gates, multi-user mode and activity setting, and the
+    tutorial run from app settings."""
+    from voxint.speakers.matching import gates_from_settings
+
+    with factory() as session:
+        row = session.get(AppSettings, 1)
+        tutorial_run_id = row.tutorial_run_id if row is not None else None
+    return propagate_tick(
+        factory,
+        gates_from_settings(settings),
+        multi_user=settings.voxint_multi_user,
+        activity=settings.console_activity_enabled,
+        tutorial_run_id=tutorial_run_id,
+        raise_when_locked=raise_when_locked,
+    )
+
+
+def tick_summary(results: Sequence[PropagateResult]) -> dict[str, int]:
+    """Counts for the log line and the CLI."""
+    return {
+        "rematched": sum(r.outcome == "rematched" for r in results),
+        "labels": sum(r.labels for r in results),
+        "failed": sum(r.outcome == "failed" for r in results),
+        "skipped": sum(r.outcome == "skipped" for r in results),
+        "retry": sum(r.outcome in ("retry", "moved", "busy") for r in results),
+    }
