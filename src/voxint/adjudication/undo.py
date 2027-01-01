@@ -383,10 +383,16 @@ def undo_decision(
     }
 
 
-def _check_grace(created_at: datetime, grace_seconds: float, message: str) -> None:
+def _check_grace(
+    created_at: datetime, grace_seconds: float, message: str, *, now: datetime | None = None
+) -> None:
+    """Refuse an undo past its window. ``now`` is the clock to check against;
+    the app's when not given. A caller whose stamp came from the database
+    passes the database's time, so both ends use one clock."""
     if created_at.tzinfo is None:
         created_at = created_at.replace(tzinfo=UTC)
-    if created_at + timedelta(seconds=grace_seconds) <= datetime.now(UTC):
+    current = now if now is not None else datetime.now(UTC)
+    if created_at + timedelta(seconds=grace_seconds) <= current:
         raise UndoExpiredError(message)
 
 

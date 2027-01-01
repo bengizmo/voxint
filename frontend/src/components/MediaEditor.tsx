@@ -17,6 +17,7 @@ import {
   lineIndex,
   linesAt,
   nextTarget,
+  pieceIndexAt,
   siblingCount,
   useBusyGuard,
   useFormPost,
@@ -251,6 +252,8 @@ export function MediaEditor({
   const markUndoFocus = useRef<string | null>(null);
   const markUndoRequest = useRef<number | undefined>(undefined);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // "Join all parts" on a line of three or more parts asks first.
+  const [confirmJoinAll, setConfirmJoinAll] = useState(false);
   const [walkMode, setWalkMode] = useState(
     () => initialProgress.verified < initialProgress.total,
   );
@@ -1379,7 +1382,18 @@ export function MediaEditor({
     if (choice.error) setError(choice.error);
     else if (choice.action) void writeWordMark(focusParentId, unit.start, unit.end, choice.action, word);
   }, [focusParentId, writeWordMark, marksSnapshot]);
-  const isSplitParent = siblingCount(segments, focusParentId) > 1;
+  const pieceCount = siblingCount(segments, focusParentId);
+  const isSplitParent = pieceCount > 1;
+  // A line of three or more parts joins one boundary at a time ("Join with
+  // the line above"), or every part at once after a confirm.
+  const manyParts = pieceCount > 2;
+  // A two-part line's only cut: its Join control joins just that cut, the same
+  // request (and key) as the split's undo toast. A line shown whole (its text
+  // changed after the split) has no derivable cut and joins every cut.
+  const onlyCut = pieceCount === 2
+    ? segments.find((s) => s.sourceSegmentId === focusParentId && (s.wordStart ?? 0) > 0)
+      ?.wordStart ?? undefined
+    : undefined;
   // A line that still has an active cut but renders whole: its text was
   // re-enhanced after the split, so its words no longer derive pieces
   // (issue #833). It is still split for editing, and can be joined.
@@ -1426,6 +1440,7 @@ export function MediaEditor({
     }
     setEditOvertaken(false);
     setConfirmDiscard(false);
+    setConfirmJoinAll(false);
     setAssignStatus(lineStatusRef.current);
     lineStatusRef.current = null;
     setVoiceNotice(null);
@@ -1723,17 +1738,18 @@ export function MediaEditor({
     [postForm, runId, busyRef, setBusy, setSegments],
   );
 
-  // Join the current piece's line back into one line (issue #833). The same
-  // route and nonce as the split's undo toast, so either control joins once.
-  // A refusal (the line changed since) shows the reason and reloads the line.
-  const joinLine = useCallback(async () => {
+  // Join the current piece's line back into one line (issue #833), or, with
+  // `wordIndex`, only the cut before that word: the part joins the one above
+  // it and the line's other parts stay. The same route and nonce as the
+  // split's undo toast, so either control joins once. A refusal (the line
+  // changed since) shows the reason and reloads the line.
+  const joinLine = useCallback(async (wordIndex?: number) => {
     const cur = currentRef.current;
     if (busyRef.current || !claimCsrf || !cur) return;
     const lineId = cur.sourceSegmentId;
     const revision = cur.splitRevision;
     if (lineId == null || revision == null) return;
-    // The pieces as shown, to say which speakers the join drops (#880).
-    const pieces = segments.filter((seg) => seg.sourceSegmentId === lineId);
+    setConfirmJoinAll(false);
     busyRef.current = true;
     setBusy(true);
     setError(null);
@@ -1742,7 +1758,8 @@ export function MediaEditor({
         csrf_token: claimCsrf,
         segment_id: lineId,
         revision,
-        nonce: joinNonce(revision),
+        nonce: joinNonce(revision, wordIndex ?? "all"),
+        ...(wordIndex === undefined ? {} : { word_index: String(wordIndex) }),
       });
       if (!result) {
         lineStatusRef.current = null;
@@ -1752,20 +1769,27 @@ export function MediaEditor({
       setUndoInfo((prev) =>
         prev?.kind === "split" && prev.segmentId === lineId ? null : prev,
       );
-      const index = lineIndex(result.segments, lineId);
+      const index = wordIndex === undefined
+        ? lineIndex(result.segments, lineId)
+        : pieceIndexAt(result.segments, lineId, wordIndex);
       // A replayed join after a re-split leaves the line split: say so rather
       // than announce a join that did not happen.
       const after = index >= 0 ? result.segments[index] : undefined;
       // A join that wrote something offers its undo (#880); the toast says it
       // joined and which speaker the line kept, so no status repeats it.
+      // A one-boundary join that left other parts says it joined two parts.
+      const partial = after != null && after.wordStart != null;
       const undo = result.joined && result.undo?.kind === "join"
-        ? { ...result.undo, summary: joinUndoText(pieces, after?.speaker) }
+        ? {
+          ...result.undo,
+          summary: joinUndoText(result.undo.speakerChange, partial ? "parts" : "line"),
+        }
         : null;
       if (undo) setUndoInfo(undo);
       const status = undo
         ? null
         : result.joined
-          ? "Joined back into one line."
+          ? partial ? "Joined with the line above." : "Joined back into one line."
           : "This line was split again since, so it was not joined.";
       // The line-change reset clears the status, so hand it over only when the
       // line's text changes; otherwise that reset never runs and it would leak.
@@ -1780,7 +1804,7 @@ export function MediaEditor({
       busyRef.current = false;
       setBusy(false);
     }
-  }, [busyRef, setBusy, claimCsrf, postForm, runId, segments, onLabelsChanged, refetchAfterUndoConflict, setCursor, refocusIfLost]);
+  }, [busyRef, setBusy, claimCsrf, postForm, runId, onLabelsChanged, refetchAfterUndoConflict, setCursor, refocusIfLost]);
 
   // True when the line's speaker was written.
   const reassignSegment = useCallback(
@@ -3110,13 +3134,50 @@ export function MediaEditor({
                         : "This line is split into pieces. To change its words, join it back into one line, edit it, then split it again."}
                       {isSplitParent && !lastPiece && " Listen to each piece, then verify the line from its last piece."}
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => void joinLine()}
-                      disabled={busy || !claimCsrf}
-                    >
-                      Join back into one line
-                    </button>
+                    {!manyParts ? (
+                      <button
+                        type="button"
+                        onClick={() => void joinLine(onlyCut)}
+                        disabled={busy || !claimCsrf}
+                      >
+                        Join back into one line
+                      </button>
+                    ) : (
+                      <>
+                        {current.wordStart != null && current.wordStart > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => void joinLine(current.wordStart ?? undefined)}
+                            disabled={busy || !claimCsrf}
+                          >
+                            Join with the line above
+                          </button>
+                        )}{" "}
+                        {confirmJoinAll ? (
+                          <span>
+                            <span>{`Join all ${pieceCount} parts back into one line?`}</span>{" "}
+                            <button
+                              type="button"
+                              onClick={() => void joinLine()}
+                              disabled={busy || !claimCsrf}
+                            >
+                              {`Join all ${pieceCount} parts`}
+                            </button>{" "}
+                            <button type="button" onClick={() => setConfirmJoinAll(false)}>
+                              Cancel
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmJoinAll(true)}
+                            disabled={busy || !claimCsrf}
+                          >
+                            Join all parts
+                          </button>
+                        )}
+                      </>
+                    )}
                   </div>
                 )}
                 {splitMode && !splitLine && (
@@ -3467,13 +3528,14 @@ export function MediaEditor({
             setUndoInfo(null);
             if (undoInfo.kind === "join") {
               // The line is split again (#880): keep the cursor on the line it
-              // was on. The joined line itself maps to its first piece, and a
-              // line after it moves down past the restored pieces.
+              // was on. The joined line (or joined part) maps to the piece
+              // holding its first word, and a line after it moves down past
+              // the restored pieces.
               const cur = current;
               const index = cur == null
                 ? -1
                 : cur.sourceSegmentId === undoInfo.segmentId
-                  ? lineIndex(data.segments, undoInfo.segmentId)
+                  ? pieceIndexAt(data.segments, undoInfo.segmentId, cur.wordStart ?? 0)
                   : data.segments.findIndex(
                     (seg) => seg.sourceSegmentId === cur.sourceSegmentId
                       && seg.wordStart === cur.wordStart,
@@ -3505,10 +3567,11 @@ export function MediaEditor({
               refocusIfLost();
               return;
             }
-            // The pieces are one line again: keep the cursor on it. A stale
-            // toast replayed after a re-split leaves the line split; say so
-            // rather than let the toast vanish as if it had joined.
-            const index = lineIndex(data.segments, undoInfo.segmentId);
+            // The two pieces are one again: keep the cursor on the part they
+            // made. A stale toast replayed after a re-split leaves the line
+            // split; say so rather than let the toast vanish as if it had
+            // joined.
+            const index = pieceIndexAt(data.segments, undoInfo.segmentId, undoInfo.wordIndex);
             const joined = (data as LabelsResult & { joined?: boolean }).joined;
             const status = joined === false
               ? "This line was split again since, so it was not joined."

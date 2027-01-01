@@ -776,7 +776,9 @@ speakers changed and need a fresh listen.
 - **Undo a split.** Right after a split, a note with **Undo** appears in the
   corner. Later, use **Join back into one line** under the edit box on either
   piece. Joining puts the original line back with its text and speaker, and any
-  speaker you gave a piece goes back to following the line. If you change a
+  speaker you gave a piece goes back to following the line. If the join moves any
+  words to a different speaker, the line's verified mark is cleared, so the
+  line comes back for a fresh listen. If you change a
   piece after the note appears, its **Undo** no longer works; join the line
   from the edit box instead. If someone changed the line in another tab,
   Voxint refuses the join and reloads the line so you can try again.

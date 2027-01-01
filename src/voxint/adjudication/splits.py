@@ -86,6 +86,30 @@ class DerivedChild:
 # history, never a piece boundary.
 ACTIVE_CUT: ColumnElement[bool] = SegmentSplitBoundary.joined_at.is_(None)
 
+# Cut provenance. A cut's ``operator`` says who made it: the automatic voice
+# cuts write this value, an operator's cut carries their username (which can
+# never contain ``:``, see ``voxint.users``). A join's undo restores each cut
+# with the ``operator`` it had, so a system cut stays a system cut.
+SYSTEM_CUT_OPERATOR = "system:voice_cuts"
+# The key space of the pipeline's voice cuts. Client nonces in it are refused
+# (``split_join.RESERVED_KEY_PREFIXES``).
+VOICE_CUT_KEY_PREFIX = "voice-cut:"
+
+
+def is_system_cut(operator: str) -> bool:
+    """Whether a cut with this ``operator`` was written by the automatic voice
+    cuts rather than by a person."""
+    return operator == SYSTEM_CUT_OPERATOR
+
+
+def voice_cut_key(
+    run_id: uuid.UUID, segment_id: uuid.UUID, word_index: int, *, cycle: int
+) -> str:
+    """The deterministic idempotency key of an automatic voice cut. It carries
+    the run's processing cycle, so a replayed finalize adds nothing and a later
+    cycle can cut again."""
+    return f"{VOICE_CUT_KEY_PREFIX}v1:{run_id}:{segment_id}:{word_index}:c{cycle}"
+
 
 class SplitReplayConflictError(ValueError):
     """A split idempotency key was replayed for a different line or word."""

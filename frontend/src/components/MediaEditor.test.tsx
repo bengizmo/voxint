@@ -2137,7 +2137,9 @@ describe("split lines (#833)", () => {
     const sent = body();
     expect(sent.get("segment_id")).toBe("seg-0");
     expect(sent.get("revision")).toBe("rev-1");
-    expect(sent.get("nonce")).toBe("join:rev-1");
+    // A two-part line joins its only cut: the same key as the split's toast.
+    expect(sent.get("word_index")).toBe("2");
+    expect(sent.get("nonce")).toBe("join:rev-1:2");
     expect(sent.get("csrf_token")).toBe("claim-csrf");
     expect(await screen.findByText("Joined back into one line.")).toBeTruthy();
     expect(player.cursorIndex).toBe(0);
@@ -2156,13 +2158,125 @@ describe("split lines (#833)", () => {
     expect(vi.mocked(apiFetch).mock.calls[1][0]).toBe("/review/run/labels");
   });
 
+  describe("a line of three parts (voice cuts, slice 2)", () => {
+    const three = [
+      {
+        ...segments[0], text: "Hello", wordStart: 0, wordEnd: 1,
+        lineSpeaker: "Alice", splitRevision: "rev-3",
+      },
+      {
+        ...segments[0], segmentId: "seg-0:1", start: 0.3, text: "there", reviewTarget: false,
+        wordStart: 1, wordEnd: 2, lineSpeaker: "Alice", splitRevision: "rev-3",
+      },
+      {
+        ...segments[0], segmentId: "seg-0:2", start: 0.5, text: "big world", reviewTarget: false,
+        wordStart: 2, wordEnd: 4, lineSpeaker: "Alice", splitRevision: "rev-3",
+      },
+      segments[1],
+    ] satisfies Segment[];
+    const merged = [
+      three[0],
+      { ...three[1], text: "there big world", wordEnd: 4, splitRevision: "rev-4" },
+      segments[1],
+    ];
+
+    it("offers Join with the line above on a later part, and Join all parts", async () => {
+      renderSplit(three);
+      expect(screen.queryByRole("button", { name: "Join with the line above" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Join back into one line" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Join all parts" })).toBeTruthy();
+      act(() => { player.onSegmentSelect?.(1); });
+      expect(await screen.findByRole("button", { name: "Join with the line above" })).toBeTruthy();
+    });
+
+    it("joins one boundary and keeps the cursor on the joined part", async () => {
+      renderSplit(three);
+      act(() => { player.onSegmentSelect?.(2); });
+      respond({
+        segments: merged, progress: { verified: 0, total: 2 }, labels: defaultLabelStates,
+        joined: true,
+      });
+      fireEvent.click(await screen.findByRole("button", { name: "Join with the line above" }));
+      await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
+      expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe("/review/run/undo/split");
+      const sent = body();
+      expect(sent.get("segment_id")).toBe("seg-0");
+      expect(sent.get("word_index")).toBe("2");
+      expect(sent.get("revision")).toBe("rev-3");
+      expect(sent.get("nonce")).toBe("join:rev-3:2");
+      expect(await screen.findByText("Joined with the line above.")).toBeTruthy();
+      await waitFor(() => expect(player.cursorIndex).toBe(1));
+    });
+
+    it("reports a partial join's speaker change with the parts' own voices", async () => {
+      const bobPart = { ...three[1], speaker: "Bob" };
+      renderSplit([three[0], bobPart, three[2], segments[1]]);
+      act(() => { player.onSegmentSelect?.(2); });
+      const expiresAt = new Date(Date.now() + 300_000).toISOString();
+      respond({
+        segments: merged, progress: { verified: 0, total: 2 }, labels: defaultLabelStates,
+        joined: true,
+        undo: {
+          kind: "join", segmentId: "seg-0", joinKey: "join:rev-3:2", revision: "jrev-3",
+          restoreVerified: false, expiresAt,
+          speakerChange: { kept: "Alice", moved: ["Bob"], pieces: 1 },
+        },
+      });
+      fireEvent.click(await screen.findByRole("button", { name: "Join with the line above" }));
+      expect(
+        await screen.findByText("Joined the two parts. It keeps Alice; Bob's part now reads as Alice."),
+      ).toBeTruthy();
+    });
+
+    it("takes a join's speaker change from the server, not the names on screen", async () => {
+      // The screen still shows Bob (another tab renamed the voice since), but
+      // the server says the join moved no word to another speaker.
+      const bobPart = { ...three[1], speaker: "Bob" };
+      renderSplit([three[0], bobPart, three[2], segments[1]]);
+      act(() => { player.onSegmentSelect?.(2); });
+      const expiresAt = new Date(Date.now() + 300_000).toISOString();
+      respond({
+        segments: merged, progress: { verified: 0, total: 2 }, labels: defaultLabelStates,
+        joined: true,
+        undo: {
+          kind: "join", segmentId: "seg-0", joinKey: "join:rev-3:2", revision: "jrev-3",
+          restoreVerified: false, expiresAt, speakerChange: null,
+        },
+      });
+      fireEvent.click(await screen.findByRole("button", { name: "Join with the line above" }));
+      expect(await screen.findByText("Joined the two parts.")).toBeTruthy();
+    });
+
+    it("asks before joining all parts, then joins the whole line", async () => {
+      renderSplit(three);
+      fireEvent.click(screen.getByRole("button", { name: "Join all parts" }));
+      expect(apiFetch).not.toHaveBeenCalled();
+      expect(screen.getByText("Join all 3 parts back into one line?")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByText("Join all 3 parts back into one line?")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Join all parts" }));
+      respond({
+        segments: joined, progress: { verified: 0, total: 2 }, labels: defaultLabelStates,
+        joined: true,
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Join all 3 parts" }));
+      await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
+      const sent = body();
+      expect(sent.get("word_index")).toBeNull();
+      expect(sent.get("revision")).toBe("rev-3");
+      // Its own key: never adopted as, or adopting, a one-boundary join.
+      expect(sent.get("nonce")).toBe("join:rev-3:all");
+      expect(await screen.findByText("Joined back into one line.")).toBeTruthy();
+    });
+  });
+
   it("offers undo after a split and joins through it", async () => {
     renderSplit(segments);
     const expiresAt = new Date(Date.now() + 300_000).toISOString();
     respond({
       segments: [pieces[0], pieces[1], segments[1]],
       progress: { verified: 0, total: 2 },
-      undo: { kind: "split", segmentId: "seg-0", revision: "rev-1", expiresAt },
+      undo: { kind: "split", segmentId: "seg-0", wordIndex: 2, revision: "rev-1", expiresAt },
     });
     act(() => { player.onSplitAt?.("seg-0", 2); });
     await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
@@ -2175,8 +2289,10 @@ describe("split lines (#833)", () => {
     await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
     expect(vi.mocked(apiFetch).mock.calls[1][0]).toBe("/review/run/undo/split");
     const undoBody = new URLSearchParams(String(vi.mocked(apiFetch).mock.calls[1][1]?.body));
-    expect(undoBody.get("nonce")).toBe("join:rev-1");
+    expect(undoBody.get("nonce")).toBe("join:rev-1:2");
     expect(undoBody.get("revision")).toBe("rev-1");
+    // The undo joins only the cut the split made.
+    expect(undoBody.get("word_index")).toBe("2");
     await waitFor(() => expect(screen.queryByText("Line split.")).toBeNull());
     expect(player.cursorIndex).toBe(0);
   });
@@ -2188,6 +2304,7 @@ describe("split lines (#833)", () => {
     const undo = {
       kind: "join", segmentId: "seg-0", joinKey: "join:rev-1", revision: "jrev-1",
       restoreVerified: true, expiresAt,
+      speakerChange: { kept: "Alice", moved: ["Bob"], pieces: 1 },
     };
     respond({
       segments: joined, progress: { verified: 0, total: 2 }, labels: defaultLabelStates,
@@ -2231,6 +2348,7 @@ describe("split lines (#833)", () => {
       undo: {
         kind: "join", segmentId: "seg-0", joinKey: "join:rev-1", revision: "jrev-1",
         restoreVerified: false, expiresAt,
+        speakerChange: { kept: "Alice", moved: ["Bob"], pieces: 1 },
       },
     });
     fireEvent.click(screen.getByRole("button", { name: "Join back into one line" }));
@@ -2258,7 +2376,7 @@ describe("split lines (#833)", () => {
     respond({
       segments: [pieces[0], pieces[1], segments[1]],
       progress: { verified: 0, total: 2 },
-      undo: { kind: "split", segmentId: "seg-0", revision: "rev-1", expiresAt },
+      undo: { kind: "split", segmentId: "seg-0", wordIndex: 2, revision: "rev-1", expiresAt },
     });
     act(() => { player.onSplitAt?.("seg-0", 2); });
     expect(await screen.findByText("Line split.")).toBeTruthy();
@@ -2307,7 +2425,7 @@ describe("split lines after review (#833)", () => {
     const expiresAt = new Date(Date.now() + 300_000).toISOString();
     respond({
       segments: pieces, progress: { verified: 0, total: 2 },
-      undo: { kind: "split", segmentId: "seg-0", revision: "rev-1", expiresAt },
+      undo: { kind: "split", segmentId: "seg-0", wordIndex: 2, revision: "rev-1", expiresAt },
     });
     act(() => { player.onSplitAt?.("seg-0", 2); });
     expect(await screen.findByText("Line split.")).toBeTruthy();
@@ -2369,6 +2487,9 @@ describe("split lines after review (#833)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Join back into one line" }));
     await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
     expect(body().get("revision")).toBe("rev-9");
+    // No cut can be derived, so it joins every cut under the whole-line key.
+    expect(body().get("word_index")).toBeNull();
+    expect(body().get("nonce")).toBe("join:rev-9:all");
     // The text did not change, so the status is set directly and stays.
     await waitFor(() => expect(status()).toBe("Joined back into one line."));
     expect(editBox().disabled).toBe(false);
@@ -3148,7 +3269,7 @@ describe("#893: focus, toasts and the folded rail", () => {
     vi.mocked(apiFetch).mockResolvedValueOnce({
       json: async () => ({
         segments, progress: { verified: 0, total: 2 },
-        undo: { kind: "split", segmentId: "seg-0", revision: "rev-1", expiresAt: new Date(Date.now() + 60_000).toISOString() },
+        undo: { kind: "split", segmentId: "seg-0", wordIndex: 2, revision: "rev-1", expiresAt: new Date(Date.now() + 60_000).toISOString() },
       }),
     } as unknown as Response);
     act(() => (document.activeElement as HTMLElement | null)?.blur());

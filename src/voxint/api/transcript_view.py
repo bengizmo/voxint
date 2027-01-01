@@ -380,7 +380,7 @@ def _island_segments(
 
 
 def _run_reconcile_response(
-    session: Session, run_id: uuid.UUID, *, undo: dict[str, str] | None = None
+    session: Session, run_id: uuid.UUID, *, undo: Mapping[str, str | int] | None = None
 ) -> JSONResponse:
     """The whole-run island reconcile — every segment (split parents expanded) plus
     the run's N-of-M counter — the shape a STRUCTURAL write returns so the console
@@ -397,7 +397,7 @@ def _run_reconcile_response(
         **read_rematch_state(session, run_id).to_json(),
     }
     if undo is not None:
-        payload["undo"] = undo
+        payload["undo"] = dict(undo)
     return JSONResponse(payload)
 
 

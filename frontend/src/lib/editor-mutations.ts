@@ -48,6 +48,22 @@ export function lineIndex(segments: Segment[], sourceSegmentId: string): number 
   return segments.findIndex((s) => s.sourceSegmentId === sourceSegmentId);
 }
 
+// The piece of a line that holds word `wordIndex`, so a join of one boundary
+// keeps the cursor on the part it made. A line shown whole has no pieces:
+// its one row.
+export function pieceIndexAt(
+  segments: Segment[],
+  sourceSegmentId: string,
+  wordIndex: number,
+): number {
+  const piece = segments.findIndex(
+    (s) => s.sourceSegmentId === sourceSegmentId
+      && s.wordStart != null && s.wordEnd != null
+      && s.wordStart <= wordIndex && wordIndex < s.wordEnd,
+  );
+  return piece >= 0 ? piece : lineIndex(segments, sourceSegmentId);
+}
+
 // How many lines the segments at `indexes` belong to. The pieces of a split
 // line count once, as the "N of M lines verified" counter counts them, so a
 // count of lines never runs past that total (issue #880). A segment with no

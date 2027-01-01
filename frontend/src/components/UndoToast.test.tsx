@@ -122,20 +122,20 @@ describe("UndoToast", () => {
       "Kept 'uh'.",
     ],
     [
-      { kind: "split", segmentId: "seg-1", revision: "rev-1", expiresAt: inMinutes(5) },
+      { kind: "split", segmentId: "seg-1", wordIndex: 3, revision: "rev-1", expiresAt: inMinutes(5) },
       "Line split.",
     ],
     [
       {
         kind: "join", segmentId: "seg-1", joinKey: "join:rev-1", revision: "jrev-1",
-        restoreVerified: false, expiresAt: inMinutes(5),
+        restoreVerified: false, speakerChange: null, expiresAt: inMinutes(5),
       },
       "Joined the line.",
     ],
     [
       {
         kind: "join", segmentId: "seg-1", joinKey: "join:rev-1", revision: "jrev-1",
-        restoreVerified: true, expiresAt: inMinutes(5),
+        restoreVerified: true, speakerChange: null, expiresAt: inMinutes(5),
         summary: "Joined the line. It keeps Alice; Bob's piece now reads as Alice.",
       },
       "Joined the line. It keeps Alice; Bob's piece now reads as Alice.",
@@ -167,14 +167,17 @@ describe("UndoToast", () => {
       { decision_id: "dec-3", nonce: "undo:dec-3" },
     ],
     [
-      { kind: "split", segmentId: "seg-1", revision: "rev-1", expiresAt: inMinutes(5) },
+      {
+        kind: "split", segmentId: "seg-1", wordIndex: 3, revision: "rev-1",
+        expiresAt: inMinutes(5),
+      },
       "/review/run-1/undo/split",
-      { segment_id: "seg-1", revision: "rev-1", nonce: "join:rev-1" },
+      { segment_id: "seg-1", word_index: "3", revision: "rev-1", nonce: "join:rev-1:3" },
     ],
     [
       {
         kind: "join", segmentId: "seg-1", joinKey: "join:rev-1", revision: "jrev-1",
-        restoreVerified: true, expiresAt: inMinutes(5),
+        restoreVerified: true, speakerChange: null, expiresAt: inMinutes(5),
       },
       "/review/run-1/undo/join",
       { segment_id: "seg-1", join_key: "join:rev-1", revision: "jrev-1", restore_verified: "true" },
@@ -767,38 +770,34 @@ describe("useUndoneNotice (#880)", () => {
 
 
 describe("joinUndoText (#880)", () => {
-  const piece = (speaker: string, own: boolean) => ({
-    speaker, wordRangeSpeakerId: own ? `id-${speaker}` : null,
+  const change = (kept: string | null, moved: string[], pieces: number) => ({
+    kept, moved, pieces,
   });
 
-  it("says only that it joined when no piece had a speaker of its own", () => {
-    expect(joinUndoText([piece("Alice", false), piece("Alice", false)], "Alice")).toBe(
-      "Joined the line.",
-    );
-  });
-
-  it("ignores a piece whose own speaker is the line's", () => {
-    expect(joinUndoText([piece("Alice", true), piece("Alice", false)], "Alice")).toBe(
-      "Joined the line.",
-    );
+  it("says only that it joined when the server reports no speaker change", () => {
+    expect(joinUndoText(null)).toBe("Joined the line.");
+    expect(joinUndoText(null, "parts")).toBe("Joined the two parts.");
   });
 
   it("names the speaker the line keeps and the piece that changes", () => {
-    expect(joinUndoText([piece("Alice", false), piece("Bob", true)], "Alice")).toBe(
+    expect(joinUndoText(change("Alice", ["Bob"], 1))).toBe(
       "Joined the line. It keeps Alice; Bob's piece now reads as Alice.",
     );
   });
 
-  it("names every dropped speaker once and counts their pieces", () => {
-    expect(
-      joinUndoText(
-        [piece("Bob", true), piece("Carol", true), piece("Bob", true), piece("Dan", true)],
-        "Alice",
-      ),
-    ).toBe("Joined the line. It keeps Alice; Bob's, Carol's and Dan's pieces now read as Alice.");
+  it("names every moved speaker once and counts their pieces", () => {
+    expect(joinUndoText(change("Alice", ["Bob", "Carol", "Dan"], 4))).toBe(
+      "Joined the line. It keeps Alice; Bob's, Carol's and Dan's pieces now read as Alice.",
+    );
+  });
+
+  it("says it joined two parts when a one-boundary join leaves others", () => {
+    expect(joinUndoText(change("Alice", ["Bob"], 1), "parts")).toBe(
+      "Joined the two parts. It keeps Alice; Bob's part now reads as Alice.",
+    );
   });
 
   it("falls back to the plain text when the kept speaker is unknown", () => {
-    expect(joinUndoText([piece("Bob", true)], null)).toBe("Joined the line.");
+    expect(joinUndoText(change(null, ["Bob"], 1))).toBe("Joined the line.");
   });
 });
