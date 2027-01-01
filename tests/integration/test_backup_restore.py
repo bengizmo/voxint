@@ -69,6 +69,36 @@ def _admin_exec(sql: str) -> None:
         eng.dispose()
 
 
+#: Any fixed number; every run on one Postgres server must use the same one.
+_ROLE_LOCK_KEY = 872_0079
+
+
+@pytest.fixture(autouse=True)
+def _role_lock(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Keep a test that creates a role apart from every test that restores.
+
+    Roles belong to the whole Postgres server, not to one database, and restore
+    rolls back if any role changed while it ran. So a role made by another
+    xdist worker, or by another pytest run on the same server, fails a restore
+    here.
+
+    The rule: any test that changes roles, role memberships or database
+    settings must be marked ``@pytest.mark.serverwide_state``. A marked test
+    takes this lock alone; the others share it. It is held in the ``postgres``
+    database because advisory locks are per database.
+    """
+    mode = "" if request.node.get_closest_marker("serverwide_state") else "_shared"
+    eng = create_engine(_url_for("postgres"), isolation_level="AUTOCOMMIT")
+    try:
+        with eng.connect() as conn:  # dispose() below releases the lock
+            # A hung run elsewhere fails this test instead of blocking it forever.
+            conn.execute(text("SET lock_timeout = '5min'"))
+            conn.execute(text(f"SELECT pg_advisory_lock{mode}({_ROLE_LOCK_KEY})"))
+            yield
+    finally:
+        eng.dispose()
+
+
 def _server_major() -> int:
     assert TEST_DB_URL is not None
     eng = create_engine(TEST_DB_URL)
