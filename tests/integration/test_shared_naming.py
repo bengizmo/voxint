@@ -799,6 +799,7 @@ def _form(token: str, **fields: str) -> dict[str, str]:
         "token": token,
         "csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_CLAIM),
         "nonce": uuid.uuid4().hex,
+        "rematch_seen": "0",
         **fields,
     }
 
@@ -812,7 +813,7 @@ def test_console_name_route_confirm_apply_and_undo(
     json_headers = {"accept": "application/json"}
     plan = client.get(
         f"/review/{run}/labels/SPEAKER_00/name-plan",
-        params={"token": token, "display_name": "Priya"},
+        params={"rematch_seen": 0, "token": token, "display_name": "Priya"},
     )
     assert plan.status_code == 200 and plan.json()["needsConfirmation"] is True
     assert plan.json()["otherRecordings"][0]["runId"] == str(others[0])
@@ -897,7 +898,7 @@ def test_popover_person_rename_route(
     token = claim_token(client, run)
     plan = client.get(
         f"/review/{run}/speakers/{sam.id}/rename-plan",
-        params={"token": token, "display_name": "Sam Lee"},
+        params={"rematch_seen": 0, "token": token, "display_name": "Sam Lee"},
     )
     assert plan.status_code == 200
     assert plan.json()["needsConfirmation"] is False and plan.json()["undoSeconds"] == 300

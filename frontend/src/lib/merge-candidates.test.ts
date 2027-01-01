@@ -8,6 +8,7 @@ import {
   keepsUnnamed,
   mergeMovesCopy,
   mergeTargetName,
+  suggestionHolds,
   withKeepUnnamed,
 } from "./merge-candidates";
 
@@ -230,5 +231,39 @@ describe("keeping an unnamed voice in a merge (#901)", () => {
       make({ label: "B", resolution: "human_assign", speakerId: "bo", speakerName: "Bo" }),
     ];
     expect(cannotKeepUnnamed(people, both, named, "")).toBe(false);
+  });
+});
+
+describe("suggestionHolds (#935)", () => {
+  const assigned = make({
+    label: "SPEAKER_00", displayName: "Alice", resolution: "human_assign", speakerId: SPEAKER_ID,
+    speakerName: "Alice", clearRuling: { decisionId: "dec-1", blocked: null },
+  });
+  const labels = [assigned, make({ label: "SPEAKER_01", cosineSpeakerId: SPEAKER_ID })];
+  const suggestion = findMergeCandidates(labels, "SPEAKER_00", SPEAKER_ID)!;
+
+  it("binds the suggestion to the ruling that made it", () => {
+    expect(suggestion.assignedDecisionId).toBe("dec-1");
+  });
+
+  it("holds while every voice still qualifies", () => {
+    expect(suggestionHolds(suggestion, labels)).toBe(true);
+  });
+
+  it("no longer holds when a re-match moved a voice's cosine match", () => {
+    const moved = [assigned, make({ label: "SPEAKER_01", cosineSpeakerId: "someone-else" })];
+    expect(suggestionHolds(suggestion, moved)).toBe(false);
+  });
+
+  it("no longer holds when the voice was grounded elsewhere", () => {
+    const grounded = [assigned, make({
+      label: "SPEAKER_01", cosineSpeakerId: SPEAKER_ID, resolution: "grounded_cosine",
+    })];
+    expect(suggestionHolds(suggestion, grounded)).toBe(false);
+  });
+
+  it("no longer holds when its own voice went to someone else", () => {
+    const reassigned = [{ ...assigned, speakerId: "bob" }, labels[1]];
+    expect(suggestionHolds(suggestion, reassigned)).toBe(false);
   });
 });

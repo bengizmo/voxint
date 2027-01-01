@@ -29,6 +29,7 @@ from voxint.adjudication.corrections_view import (
 )
 from voxint.adjudication.naming import placeholder_speaker_ids
 from voxint.adjudication.review_state import verified_progress
+from voxint.adjudication.slots import read_rematch_state
 from voxint.adjudication.split_join import split_revisions
 from voxint.adjudication.splits import ACTIVE_CUT, child_ranges
 from voxint.adjudication.transcript import TranscriptLine, TranscriptText, attributed_transcript
@@ -386,11 +387,14 @@ def _run_reconcile_response(
     adopts server truth wholesale rather than patching one line. Shared by /split
     and the island /relabel path (a reassignment changes a child's speaker string,
     which a per-segment patch cannot express, so both re-render the whole run).
-    ``undo`` rides along for a fresh relabel (issue #573)."""
+    ``undo`` rides along for a fresh relabel (issue #573). The run's
+    ``rematchSeq`` rides too (#935): the caller holds the run lock, and the
+    console refetches its labels when the value is newer than its own."""
     verified_n, total = verified_progress(session, run_id)
     payload: dict[str, Any] = {
         "segments": _run_island_segments(session, run_id),
         "progress": {"verified": verified_n, "total": total},
+        **read_rematch_state(session, run_id).to_json(),
     }
     if undo is not None:
         payload["undo"] = undo

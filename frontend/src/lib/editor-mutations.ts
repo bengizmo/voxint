@@ -1,6 +1,15 @@
 import { type RefObject, useCallback, useRef, useState } from "react";
 
 import { ApiError, apiFetch } from "./api-client";
+import {
+  FORM_HEADERS,
+  isHandled,
+  isSpeakerWritePath,
+  type RematchChannel,
+  sendWrite,
+  seqOf,
+  withSeen,
+} from "./rematch";
 import type { Segment } from "../components/TranscriptPlayer";
 
 // -- Pure helpers (no hooks) -------------------------------------------------
@@ -85,6 +94,10 @@ export function useFormPost(
   writable: boolean,
   onClaimLost: () => void,
   onError: (msg: string) => void,
+  // The editor's re-match channel (#935): every write sends `rematch_seen`,
+  // a busy 409 is retried once, and a refused or stale answer is dropped
+  // here because the channel already put the fresh labels on screen.
+  rematch: RematchChannel | null = null,
 ) {
   return useCallback(
     async <T,>(
@@ -93,16 +106,25 @@ export function useFormPost(
     ): Promise<T | null> => {
       if (!writable || reviewToken === null) return null;
       try {
-        const res = await apiFetch(path, {
-          method: "POST",
-          headers: {
-            "content-type": "application/x-www-form-urlencoded",
-            accept: "application/json",
-          },
-          body: new URLSearchParams({ token: reviewToken, ...body }).toString(),
-        });
-        return (await res.json()) as T;
+        const form = new URLSearchParams({ token: reviewToken, ...body });
+        const data = await sendWrite<T>(
+          rematch,
+          reviewToken,
+          (seen) =>
+            apiFetch(path, {
+              method: "POST",
+              headers: FORM_HEADERS,
+              body: withSeen(form, seen).toString(),
+            }),
+          { speakerWrite: isSpeakerWritePath(path) },
+        );
+        // A text save, verify, split or relabel answers with the run's
+        // sequence; a newer one schedules a whole-run read once the caller is
+        // done (a labels answer adopted meanwhile makes it a no-op).
+        rematch?.note(seqOf(data));
+        return data;
       } catch (err) {
+        if (isHandled(err)) return null;
         // Every review write marks a lost claim (#728); any other 409 is a
         // state conflict the operator can read and act on.
         if (err instanceof ApiError && err.conflictKind === "claim") {
@@ -113,7 +135,7 @@ export function useFormPost(
         return null;
       }
     },
-    [writable, reviewToken, onClaimLost, onError],
+    [writable, reviewToken, onClaimLost, onError, rematch],
   );
 }
 

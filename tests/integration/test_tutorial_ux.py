@@ -135,7 +135,7 @@ def _token(location: str) -> str:
 def _decide(client: TestClient, run_id: uuid.UUID, label: str, token: str, action: str) -> None:
     resp = client.post(
         f"/review/{run_id}/labels/{label}/decision",
-        data={"token": token, "nonce": uuid.uuid4().hex, "action": action},
+        data={"rematch_seen": 0, "token": token, "nonce": uuid.uuid4().hex, "action": action},
         follow_redirects=False,
     )
     assert resp.status_code in (200, 303), resp.text

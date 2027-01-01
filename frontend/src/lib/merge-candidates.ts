@@ -15,6 +15,10 @@ export interface MergeSuggestion {
   targetSpeakerId: string;
   targetSpeakerName: string;
   assignedLabel: string;
+  // The operator's ruling that gave assignedLabel to the target, when the
+  // labels name it (#935): the merge is refused once that voice was ruled
+  // again, by another tab say. Null when unknown.
+  assignedDecisionId?: string | null;
 }
 
 export function findMergeCandidates(
@@ -25,9 +29,11 @@ export function findMergeCandidates(
   const candidates: string[] = [];
   const names: string[] = [];
   let speakerName: string | null = null;
+  let assignedDecisionId: string | null = null;
 
   for (const ls of labels) {
     if (ls.label === assignedLabel) {
+      assignedDecisionId = ls.clearRuling?.decisionId ?? null;
       // This recording's name for the speaker, as its card and lines show
       // it: an unnamed auto-saved voice reads as its own "Voice N" (#880),
       // and a clashing name keeps its "(saved voice)" mark (#846).
@@ -49,7 +55,26 @@ export function findMergeCandidates(
     targetSpeakerId: assignedSpeakerId,
     targetSpeakerName: speakerName ?? "speaker",
     assignedLabel,
+    ...(assignedDecisionId !== null ? { assignedDecisionId } : {}),
   };
+}
+
+/**
+ * Whether a suggestion still holds for fresh labels (#935): its voice still
+ * belongs to the target and every voice it offers still qualifies by the same
+ * rules it was made by (a re-match can move a voice's cosine match without
+ * touching its speaker). One that no longer holds is dismissed.
+ */
+export function suggestionHolds(
+  suggestion: MergeSuggestion,
+  labels: LabelStateShape[],
+): boolean {
+  const assigned = labels.find((ls) => ls.label === suggestion.assignedLabel);
+  if (!assigned || assigned.speakerId !== suggestion.targetSpeakerId) return false;
+  const fresh = findMergeCandidates(labels, suggestion.assignedLabel, suggestion.targetSpeakerId);
+  if (!fresh) return false;
+  const still = new Set(fresh.candidateLabels);
+  return suggestion.candidateLabels.every((label) => still.has(label));
 }
 
 /**

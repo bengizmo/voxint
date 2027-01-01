@@ -308,7 +308,12 @@ def test_full_review_flow(
     # Enroll the unmatched voice under the hinted name.
     enroll = client.post(
         f"/review/{run_id}/labels/S1/enroll",
-        data={"token": token, "nonce": uuid.uuid4().hex, "display_name": "Norma Newvoice"},
+        data={
+            "rematch_seen": 0,
+            "token": token,
+            "nonce": uuid.uuid4().hex,
+            "display_name": "Norma Newvoice",
+        },
         headers={"HX-Request": "true"},
     )
     assert enroll.status_code == 200
@@ -469,7 +474,7 @@ def test_decision_correction_and_stale_token(
     token = claim_token(client, run_id)
     exclude = client.post(
         f"/review/{run_id}/labels/S1/decision",
-        data={"token": token, "nonce": uuid.uuid4().hex, "action": "exclude"},
+        data={"rematch_seen": 0, "token": token, "nonce": uuid.uuid4().hex, "action": "exclude"},
         headers={"HX-Request": "true"},
     )
     assert exclude.status_code == 200
@@ -479,7 +484,7 @@ def test_decision_correction_and_stale_token(
     # Correction: a later ruling supersedes at read time.
     unknown = client.post(
         f"/review/{run_id}/labels/S1/decision",
-        data={"token": token, "nonce": uuid.uuid4().hex, "action": "unknown"},
+        data={"rematch_seen": 0, "token": token, "nonce": uuid.uuid4().hex, "action": "unknown"},
         headers={"HX-Request": "true"},
     )
     assert unknown.status_code == 200
@@ -490,7 +495,7 @@ def test_decision_correction_and_stale_token(
     assert fresh != token
     stale = client.post(
         f"/review/{run_id}/labels/S1/decision",
-        data={"token": token, "nonce": uuid.uuid4().hex, "action": "exclude"},
+        data={"rematch_seen": 0, "token": token, "nonce": uuid.uuid4().hex, "action": "exclude"},
     )
     assert stale.status_code == 409
 
@@ -498,21 +503,31 @@ def test_decision_correction_and_stale_token(
     assert (
         client.post(
             f"/review/{run_id}/labels/S1/decision",
-            data={"token": fresh, "nonce": uuid.uuid4().hex, "action": "promote"},
+            data={
+                "rematch_seen": 0,
+                "token": fresh,
+                "nonce": uuid.uuid4().hex,
+                "action": "promote",
+            },
         ).status_code
         == 422
     )
     assert (
         client.post(
             f"/review/{run_id}/labels/S1/decision",
-            data={"token": fresh, "nonce": uuid.uuid4().hex, "action": "assign"},
+            data={"rematch_seen": 0, "token": fresh, "nonce": uuid.uuid4().hex, "action": "assign"},
         ).status_code
         == 422
     )
     assert (
         client.post(
             f"/review/{run_id}/labels/NOPE/decision",
-            data={"token": fresh, "nonce": uuid.uuid4().hex, "action": "exclude"},
+            data={
+                "rematch_seen": 0,
+                "token": fresh,
+                "nonce": uuid.uuid4().hex,
+                "action": "exclude",
+            },
         ).status_code
         == 404
     )
@@ -522,6 +537,7 @@ def test_decision_correction_and_stale_token(
         client.post(
             f"/review/{run_id}/labels/S1/decision",
             data={
+                "rematch_seen": 0,
                 "token": fresh,
                 "nonce": uuid.uuid4().hex,
                 "action": "assign",
@@ -544,6 +560,7 @@ def test_assign_to_existing_speaker(
     assign = client.post(
         f"/review/{run_id}/labels/S1/decision",
         data={
+            "rematch_seen": 0,
             "token": token,
             "nonce": uuid.uuid4().hex,
             "action": "assign",
@@ -796,20 +813,26 @@ def test_verify_segment_updates_progress(
     segs = _segment_ids(session_factory, run_id)
     token = claim_token(client, run_id)
 
-    r = client.post(f"/review/{run_id}/segments/{segs[0]}/verify", data={"token": token})
+    r = client.post(f"/review/{run_id}/segments/{segs[0]}/verify", data={
+        "rematch_seen": 0,
+        "token": token,
+    })
     assert r.status_code == 200
     body = r.json()
     assert body["verified"] is True
     assert body["progress"] == {"verified": 1, "total": 3}
 
     # Idempotent: verifying again keeps the count at 1.
-    again = client.post(f"/review/{run_id}/segments/{segs[0]}/verify", data={"token": token})
+    again = client.post(f"/review/{run_id}/segments/{segs[0]}/verify", data={
+        "rematch_seen": 0,
+        "token": token,
+    })
     assert again.json()["progress"]["verified"] == 1
 
     # Unverify.
     off = client.post(
         f"/review/{run_id}/segments/{segs[0]}/verify",
-        data={"token": token, "verified": "false"},
+        data={"rematch_seen": 0, "token": token, "verified": "false"},
     )
     assert off.json()["verified"] is False
     assert off.json()["progress"]["verified"] == 0
@@ -826,7 +849,10 @@ def test_correct_segment_precedence_and_clears_verification(
     segs = _segment_ids(session_factory, run_id)
     token = claim_token(client, run_id)
 
-    client.post(f"/review/{run_id}/segments/{segs[0]}/verify", data={"token": token})
+    client.post(f"/review/{run_id}/segments/{segs[0]}/verify", data={
+        "rematch_seen": 0,
+        "token": token,
+    })
     r = client.post(
         f"/review/{run_id}/segments/{segs[0]}/text",
         data={"token": token, "text": "hello THERE (fixed)"},
@@ -845,7 +871,10 @@ def test_correct_segment_precedence_and_clears_verification(
 
     # Re-verify, then REPLAY the identical correction: an unchanged save is a true
     # no-op and must NOT silently unverify the segment (idempotent state-setting).
-    client.post(f"/review/{run_id}/segments/{segs[0]}/verify", data={"token": token})
+    client.post(f"/review/{run_id}/segments/{segs[0]}/verify", data={
+        "rematch_seen": 0,
+        "token": token,
+    })
     replay = client.post(
         f"/review/{run_id}/segments/{segs[0]}/text",
         data={"token": token, "text": "hello THERE (fixed)"},
@@ -893,7 +922,10 @@ def test_correct_segment_trims_outer_whitespace(
         assert row is not None
         row.corrected_text, row.corrected_at = " hello again", datetime.now(UTC)
         session.commit()
-    client.post(f"/review/{run_id}/segments/{segs[0]}/verify", data={"token": token})
+    client.post(f"/review/{run_id}/segments/{segs[0]}/verify", data={
+        "rematch_seen": 0,
+        "token": token,
+    })
     replay = client.post(url, data={"token": token, "text": "hello again"})
     assert replay.json()["verified"] is True
     with session_factory() as session:
@@ -907,7 +939,10 @@ def test_correct_segment_trims_outer_whitespace(
         assert row is not None
         row.corrected_text = "hello there "
         session.commit()
-    client.post(f"/review/{run_id}/segments/{segs[0]}/verify", data={"token": token})
+    client.post(f"/review/{run_id}/segments/{segs[0]}/verify", data={
+        "rematch_seen": 0,
+        "token": token,
+    })
     legacy = client.post(url, data={"token": token, "text": "hello there"})
     assert legacy.json()["verified"] is True
     with session_factory() as session:
@@ -925,7 +960,7 @@ def test_segment_review_writes_are_claim_gated(
 
     wrong = client.post(
         f"/review/{run_id}/segments/{segs[0]}/verify",
-        data={"token": str(uuid.uuid4())},
+        data={"rematch_seen": 0, "token": str(uuid.uuid4())},
     )
     assert wrong.status_code == 409
 
@@ -940,7 +975,7 @@ def test_segment_review_rejects_cross_run_segment(
     token_a = claim_token(client, run_a)
 
     resp = client.post(
-        f"/review/{run_a}/segments/{seg_b}/verify", data={"token": token_a}
+        f"/review/{run_a}/segments/{seg_b}/verify", data={"rematch_seen": 0, "token": token_a}
     )
     assert resp.status_code == 404
 
@@ -955,7 +990,7 @@ def test_verify_returns_json_with_progress(
 
     resp = client.post(
         f"/review/{run_id}/segments/{segs[0]}/verify",
-        data={"token": token, "verified": "true"},
+        data={"rematch_seen": 0, "token": token, "verified": "true"},
     )
     assert resp.status_code == 200
     body = resp.json()
@@ -1220,6 +1255,7 @@ def test_segment_scope_assign_writes_no_voice_sample(
     relabel = client.post(
         f"/review/{run_id}/segments/{segs[1]}/relabel",  # segment 1 is S1's line
         data={
+            "rematch_seen": 0,
             "token": token,
             "nonce": uuid.uuid4().hex,
             "action": "assign",
@@ -1235,6 +1271,7 @@ def test_segment_scope_assign_writes_no_voice_sample(
     label = client.post(
         f"/review/{run_id}/labels/S1/decision",
         data={
+            "rematch_seen": 0,
             "token": token,
             "nonce": uuid.uuid4().hex,
             "action": "assign",
@@ -1271,6 +1308,7 @@ def test_assign_replay_and_flip_flop_keep_one_sample_per_person(
         response = client.post(
             f"/review/{run_id}/labels/S1/decision",
             data={
+                "rematch_seen": 0,
                 "token": token,
                 "nonce": nonce,
                 "action": "assign",

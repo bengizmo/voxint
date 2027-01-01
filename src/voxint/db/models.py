@@ -167,12 +167,15 @@ class ActivityKind(enum.StrEnum):
     ``RUN_COMPLETED`` announces a run reaching COMPLETED (migration 0042);
     ``SPEAKER_IDENTIFIED`` announces an operator naming a diarization label
     (assign / enroll / merge — migration 0043 widened the CHECK to admit it).
-    Both are run-scoped, so ``pipeline_run_id`` stays NOT NULL and the frozen
+    ``SPEAKER_RECOGNISED`` announces a re-match grounding a voice to a person
+    (migration 0078, #935).
+    All are run-scoped, so ``pipeline_run_id`` stays NOT NULL and the frozen
     ``title``/``href`` snapshot is the whole payload — no per-kind columns.
     """
 
     RUN_COMPLETED = "run_completed"
     SPEAKER_IDENTIFIED = "speaker_identified"
+    SPEAKER_RECOGNISED = "speaker_recognised"
 
 
 class Stage(enum.StrEnum):
@@ -725,6 +728,10 @@ class PipelineRun(Base):
     # and when. Derived bookkeeping, never pipeline state.
     matched_roster_fingerprint: Mapped[str | None] = mapped_column(Text)
     matched_roster_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Bumped by a re-match that rewrote at least one label (migration 0078,
+    # #935), so an open editor knows to refetch. Never the claim CAS: that is
+    # ``revision``.
+    rematch_seq: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     # Frozen domain-pack snapshot for this run (issues #11, #153): the resolved
     # manifest (name/vocabulary/name_seeds/prompt_fragments) as JSON, stamped
     # write-once at submit by per-field resolution off the media row's folder and

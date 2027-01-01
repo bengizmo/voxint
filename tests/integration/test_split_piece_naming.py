@@ -80,7 +80,7 @@ def test_name_an_unnamed_voice_then_give_it_the_piece(
     # Step 1, the shared naming path: a fresh name needs no confirm step.
     plan = client.get(
         f"/review/{run}/labels/SPEAKER_01/name-plan",
-        params={"token": token, "display_name": "Bob"},
+        params={"rematch_seen": 0, "token": token, "display_name": "Bob"},
     )
     assert plan.status_code == 200 and plan.json()["needsConfirmation"] is False
     named = client.post(
@@ -100,6 +100,7 @@ def test_name_an_unnamed_voice_then_give_it_the_piece(
     given = client.post(
         f"/review/{run}/segments/{seg}/relabel",
         data={
+            "rematch_seen": 0,
             "token": token, "nonce": uuid.uuid4().hex, "action": "assign",
             "speaker_id": bob["speakerId"], "start_word_index": "2", "end_word_index": "4",
         },

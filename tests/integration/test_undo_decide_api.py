@@ -63,7 +63,12 @@ def _decide(
     speaker_id: uuid.UUID | None = None,
     nonce: str | None = None,
 ) -> dict[str, object]:
-    data = {"token": token, "nonce": nonce or uuid.uuid4().hex, "action": action}
+    data = {
+        "token": token,
+        "nonce": nonce or uuid.uuid4().hex,
+        "action": action,
+        "rematch_seen": "0",
+    }
     if speaker_id is not None:
         data["speaker_id"] = str(speaker_id)
     resp = client.post(f"/review/{run_id}/labels/{label}/decision", data=data)
@@ -296,12 +301,13 @@ def test_undo_of_a_merge_child_is_a_400(
     token = claim_token(client, run_id)
     preview = client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S0", "S1"], "target": str(known_id)},
+        data={"rematch_seen": 0, "token": token, "labels": ["S0", "S1"], "target": str(known_id)},
     ).json()
 
     merged = client.post(
         f"/review/{run_id}/merge",
         data={
+            "rematch_seen": 0,
             "token": token,
             "nonce": uuid.uuid4().hex,
             "labels": preview["labels"],
@@ -351,7 +357,12 @@ def test_a_decision_cannot_take_a_key_in_the_undo_namespace(
 
     resp = client.post(
         f"/review/{run_id}/labels/S1/decision",
-        data={"token": token, "nonce": f"undo:{uuid.uuid4()}", "action": "exclude"},
+        data={
+            "rematch_seen": 0,
+            "token": token,
+            "nonce": f"undo:{uuid.uuid4()}",
+            "action": "exclude",
+        },
     )
 
     assert resp.status_code == 409
@@ -368,7 +379,12 @@ def test_an_enrollment_cannot_take_a_key_in_the_undo_namespace(
 
     resp = client.post(
         f"/review/{run_id}/labels/S1/enroll",
-        data={"token": token, "nonce": f"undo:{uuid.uuid4()}", "display_name": "Norma Newvoice"},
+        data={
+            "rematch_seen": 0,
+            "token": token,
+            "nonce": f"undo:{uuid.uuid4()}",
+            "display_name": "Norma Newvoice",
+        },
     )
 
     assert resp.status_code == 409

@@ -741,6 +741,7 @@ def _preview(client: TestClient, run: uuid.UUID, token: str) -> Any:
     return client.post(
         f"/review/{run}/merge/preview",
         data={
+            "rematch_seen": 0,
             "token": token,
             "labels": ["SPEAKER_00", "SPEAKER_01"],
             "target": "new",
@@ -756,6 +757,7 @@ def _apply(
     return client.post(
         f"/review/{run}/merge",
         data={
+            "rematch_seen": 0,
             "token": token,
             "nonce": extra.pop("nonce", uuid.uuid4().hex),
             "labels": preview["labels"],
@@ -938,6 +940,7 @@ def test_console_two_placeholders_preview_is_refused(
     preview = client.post(
         f"/review/{run}/merge/preview",
         data={
+            "rematch_seen": 0,
             "token": token,
             "labels": ["SPEAKER_00", "SPEAKER_01", "SPEAKER_02"],
             "target": "new",
@@ -1007,7 +1010,12 @@ def test_console_merge_into_the_placeholder_keeps_it_unnamed(
     token = claim_token(client, run)
     preview = client.post(
         f"/review/{run}/merge/preview",
-        data={"token": token, "labels": ["SPEAKER_00", "SPEAKER_01"], "target": str(voice_id)},
+        data={
+            "rematch_seen": 0,
+            "token": token,
+            "labels": ["SPEAKER_00", "SPEAKER_01"],
+            "target": str(voice_id),
+        },
         headers=JSON,
     )
     assert preview.status_code == 200, preview.text
@@ -1018,6 +1026,7 @@ def test_console_merge_into_the_placeholder_keeps_it_unnamed(
     applied = client.post(
         f"/review/{run}/merge",
         data={
+            "rematch_seen": 0,
             "token": token,
             "nonce": uuid.uuid4().hex,
             "labels": body["labels"],

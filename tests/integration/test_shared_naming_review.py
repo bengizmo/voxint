@@ -216,12 +216,13 @@ def test_popover_rename_of_a_placeholder_rules_the_voice(
     token = claim_token(client, run)
     plan = client.get(
         f"/review/{run}/speakers/{placeholder}/rename-plan",
-        params={"token": token, "display_name": "Priya"},
+        params={"rematch_seen": 0, "token": token, "display_name": "Priya"},
     ).json()
     assert plan["label"] == "SPEAKER_00" and plan["needsConfirmation"] is True
     resp = client.post(
         f"/review/{run}/speakers/{placeholder}/rename",
         data={
+            "rematch_seen": 0,
             "token": token,
             "csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_CLAIM),
             "nonce": uuid.uuid4().hex,
@@ -513,6 +514,7 @@ def _popover_rename(
         "csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_CLAIM),
         "nonce": nonce,
         "display_name": "Priya",
+        "rematch_seen": "0",
     }
     if label:
         data["label"] = label
@@ -532,7 +534,7 @@ def test_a_retried_popover_rename_of_a_placeholder_replays(
     token = claim_token(client, run)
     plan = client.get(
         f"/review/{run}/speakers/{placeholder}/rename-plan",
-        params={"token": token, "display_name": "Priya"},
+        params={"rematch_seen": 0, "token": token, "display_name": "Priya"},
     ).json()
     first = _popover_rename(client, run, placeholder, token, nonce="nonce-pop-1",
                             expected=plan["fingerprint"])
@@ -555,7 +557,7 @@ def test_popover_rename_names_the_voice_it_was_opened_on(
     token = claim_token(client, run)
     plan = client.get(
         f"/review/{run}/speakers/{placeholder}/rename-plan",
-        params={"token": token, "display_name": "Priya", "label": "SPEAKER_01"},
+        params={"rematch_seen": 0, "token": token, "display_name": "Priya", "label": "SPEAKER_01"},
     ).json()
     assert plan["label"] == "SPEAKER_01"
     resp = _popover_rename(client, run, placeholder, token, nonce=uuid.uuid4().hex,
