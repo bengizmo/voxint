@@ -354,7 +354,9 @@ The gate before automatic cuts default to on. The harness now scores with the pr
   - old runs get both the command and a per-recording **Cut by speaker** button;
   - a setting turns automatic cuts off (default on);
   - an edit across a cut means joining first, then editing.
-- Before slice 5: scope the split-run review counts to the requested runs with label_states_for_runs, and batch the speaker-filtered phrase scan under PHRASE_SCAN_CAP (slice 1 delta review).
+- Before slice 5: scope the split-run review counts to the requested runs with label_states_for_runs, and batch the speaker-filtered phrase scan under PHRASE_SCAN_CAP (slice 1 delta review). **Done (2027-01-01, branch `perf/piece-attribution-scope`).**
+  - Review counts. `split_run_review_counts` resolves only the split runs a page can show, or, under a review filter, the runs the other filters leave. It resolves them in one batch. A page's query count no longer grows with split runs: on a library page with 12 split runs it fell from 244 to 13, against 44 with 2. Tests: `tests/integration/test_split_review_scope.py`.
+  - Phrase scan. The capped phrase scan verifies split candidates in batches, in result order, each starting after the last line read (keyset, not offset). It stops once `PHRASE_SCAN_CAP + 1` lines are kept. `line_names` votes each split line once. Lines past the stop point go unnamed. A second batch adds about 17 queries, so a scan that stops early runs fewer queries than one that reads further. Tests: `tests/integration/test_phrase_scan_batches.py`.
 
 ## Review notes
 Plan consult (High): codex (gpt-6.2-sol) and glm (z-ai/glm-5.3), 2 of 2. An earlier direction consult (codex and kimi) split between D and B; Ben chose B, then per-piece editing.
