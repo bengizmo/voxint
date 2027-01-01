@@ -71,6 +71,7 @@ from voxint.api.routers.deps import (
 from voxint.api.routers.jobs import DegradedService, current_service_outage
 from voxint.api.routers.legacy_runs import (
     _ASSET_KIND_TITLES,
+    _finished_job_error,
     _run_assets_state,
 )
 from voxint.api.routers.speaker_writes import NOT_SPEAKER_WRITE
@@ -433,7 +434,6 @@ def media_detail_page(
                     if translate_job is not None
                     and translate_job.status in _TRANSLATION_ACTIVE_STATUSES
                     else None,
-                    "runAnchor": f"#run-translation-{run_id}",
                     "transcriptUrl": f"/runs/{run_id}/transcript",
                     "languageOptions": [
                         {"code": code, "name": name}
@@ -462,6 +462,9 @@ def media_detail_page(
                         "jobActive": entry["job_active"],
                         "jobId": str(entry["job"].id) if entry["job"] is not None else None,
                         "jobStatus": entry["job"].status if entry["job"] is not None else None,
+                        "jobError": _finished_job_error(
+                            entry["job"], active=entry["job_active"]
+                        ),
                     }
                     for entry in assets["kinds"]
                 ],

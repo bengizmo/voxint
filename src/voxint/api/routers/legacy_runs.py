@@ -417,6 +417,17 @@ _ASSET_KIND_TITLES = {
 }
 
 
+def _finished_job_error(job: RunAssetJob | TranslationJob | None, *, active: bool) -> str | None:
+    """A finished job's error text, exactly as ``run_assets.html`` and
+    ``run_translation.html`` show it: only for a job that is neither active
+    nor succeeded, and only when it recorded a non-empty error. The island
+    JSON carries it as ``jobError`` so the editor can say why a job failed."""
+    # Both job enums share their values (tests/contracts/test_job_status_contract.py).
+    if job is None or active or job.status == RunAssetJobStatus.SUCCEEDED.value:
+        return None
+    return job.error or None
+
+
 def _run_assets_state(
     session: Session, settings: Settings, run_id: uuid.UUID, error: str | None = None
 ) -> dict[str, Any]:
@@ -2308,6 +2319,7 @@ def run_assets_fragment(
                     "jobActive": entry["job_active"],
                     "jobId": str(entry["job"].id) if entry["job"] is not None else None,
                     "jobStatus": entry["job"].status if entry["job"] is not None else None,
+                    "jobError": _finished_job_error(entry["job"], active=entry["job_active"]),
                 }
                 for entry in assets["kinds"]
             ],
@@ -2407,6 +2419,7 @@ def run_translation_fragment(
                 else None
             ),
             "jobStatus": state["job"].status if state["job"] is not None else None,
+            "jobError": _finished_job_error(state["job"], active=state["job_active"]),
         })
     return _run_translation_response(request, session, run_id)
 
