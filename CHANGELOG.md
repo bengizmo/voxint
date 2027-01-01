@@ -35,6 +35,17 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   run the restore again. If it happens again, the backup file is the likely
   cause.
 
+- **A failed translation or run-asset job now shows as failed in the
+  editor.** The editor misread the job's status, so a failed translation went
+  back to the Translate button as if it had worked, and a failed summary,
+  topics or entity-mentions job reported "Generated. Reload to see updated
+  content." Both now say the job failed, show the job's own error message
+  when it recorded one, and offer Retry. A job you cancel yourself is not
+  reported as a failure. A job cancelled somewhere else, such as another tab,
+  is reported as stopped rather than done. Regenerating one kind is judged by
+  that kind alone, so an older failure of another kind no longer shows up as
+  an error.
+
 - **Joining a split line clears its verified mark when words change speaker.**
   Since each piece of a split line goes to the voice that speaks most of it,
   joining two pieces in different voices hands one voice's words to the
@@ -113,6 +124,12 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   - Typing `/media/trash` opens the trash instead of an error.
 
 ### Changed
+
+- **Clearer wording across the console's pages.** Setup, sign-in, Home, the
+  media library, Settings, error pages and the run, editor and project pages
+  use plainer words, point to settings as "Settings → Tab", and call the
+  transcript-enhancement switch "AI clean-up" everywhere. A few messages that
+  no longer matched what Voxint does were corrected.
 
 - **Plainer wording in the editor and Explore.** Error messages, undo notes
   and the keyboard-shortcuts sheet now say what happened and what to do next,

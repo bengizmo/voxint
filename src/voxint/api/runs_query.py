@@ -16,7 +16,7 @@ never drop or duplicate a row (``id`` breaks the tie).
 import base64
 import enum
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -29,6 +29,7 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.resolver import (
+    SplitReview,
     label_count,
     review_needed_label_count,
     review_needed_label_exists,
@@ -501,8 +502,6 @@ def list_runs(
     ``run_ids`` narrows that set; None is unrestricted, an empty sequence
     matches nothing.
     """
-    # Runs with a split line have their review counts decided in Python (#935).
-    split = split_run_review_counts(session, gates)
     claim_live = and_(
         PipelineRun.review_claim_expires_at.isnot(None),
         PipelineRun.review_claim_expires_at > func.now(),
@@ -581,7 +580,6 @@ def list_runs(
             PipelineRun.detected_language,
             MediaSourceMetadata.title.label("source_title"),
             MediaFolder.path.label("folder_path"),
-            review_needed_label_count(PipelineRun.id, gates, split).label("unresolved_count"),
             label_count(PipelineRun.id).label("label_count"),
             claim_live.label("claim_live"),
             is_superseded(PipelineRun).label("superseded"),
@@ -614,6 +612,9 @@ def list_runs(
     # A recording in the trash or permanently deleted takes its runs out of
     # both views (#901); restoring it from the trash brings them back.
     stmt = stmt.where(media_shown(MediaItem))
+    # Predicates that read review counts, applied once the split runs they
+    # may reach are decided (below).
+    review_checks: list[Callable[[SplitReview], ColumnElement[bool]]] = []
 
     # Lifecycle tabs are the broad first cut. The existing status/review
     # predicates below remain independent and narrow this set with AND.
@@ -621,8 +622,8 @@ def list_runs(
         # Review work follows the shared rule (UX audit B1): a superseded
         # re-run, or a run of trashed or benchmark media, is not counted here
         # any more than on Home or Media.
-        stmt = stmt.where(
-            or_(
+        review_checks.append(
+            lambda split: or_(
                 PipelineRun.status == RunStatus.AWAITING_ADJUDICATION.value,
                 and_(
                     counts_toward_review(PipelineRun),
@@ -658,14 +659,18 @@ def list_runs(
     # status= (e.g. status=failed&review=needed) they yield an empty page, by
     # design — the filters are composable, not status-independent.
     if review is ReviewFilter.NEEDED:
-        stmt = stmt.where(
-            counts_toward_review(PipelineRun),
-            review_needed_label_exists(PipelineRun.id, gates, split),
+        review_checks.append(
+            lambda split: and_(
+                counts_toward_review(PipelineRun),
+                review_needed_label_exists(PipelineRun.id, gates, split),
+            )
         )
     elif review is ReviewFilter.RESOLVED:
-        stmt = stmt.where(
-            PipelineRun.status == RunStatus.COMPLETED.value,
-            ~review_needed_label_exists(PipelineRun.id, gates, split),
+        review_checks.append(
+            lambda split: and_(
+                PipelineRun.status == RunStatus.COMPLETED.value,
+                ~review_needed_label_exists(PipelineRun.id, gates, split),
+            )
         )
     elif review is ReviewFilter.CLAIMED:
         stmt = stmt.where(claim_live)
@@ -735,6 +740,15 @@ def list_runs(
                 ),
             )
         )
+
+    # Runs with a split line have their review counts decided in Python
+    # (#935): only those this page shows, or, under a review filter, every
+    # one the other filters leave for it to decide.
+    shown = (stmt.order_by(None).limit(None) if review_checks else stmt).subquery()
+    split = split_run_review_counts(session, gates, sa_select(shown.c.id))
+    stmt = stmt.add_columns(
+        review_needed_label_count(PipelineRun.id, gates, split).label("unresolved_count")
+    ).where(*(check(split) for check in review_checks))
 
     rows = session.execute(stmt).all()
     has_more = len(rows) > page_size

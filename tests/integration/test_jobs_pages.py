@@ -271,7 +271,7 @@ def test_runs_ai_off_by_choice_shows_one_muted_note(
     body = response.text
     assert body.count("data-ai-cleanup-off") == 1
     assert "Optional AI clean-up is off." in body
-    assert 'href="http://testserver/settings/ai">Settings &gt; AI</a>' in body
+    assert 'href="http://testserver/settings/ai">Settings → AI</a>' in body
     assert "AI clean-up has no model to use." not in body
     for old in _OLD_BANNERS:
         assert old not in body
@@ -402,7 +402,7 @@ def test_runs_settings_links_are_admin_only(
     client = _member_client(session_factory, tmp_path, role)
     assert client.get("/settings/status").status_code == 403
     body = client.get("/runs").text
-    assert "Optional AI clean-up is off. An admin can turn it on in Settings &gt; AI." in body
+    assert "Optional AI clean-up is off. An admin can turn it on in Settings → AI." in body
     assert 'href="http://testserver/settings/ai"' not in body
     assert 'href="http://testserver/settings/status"' not in body
     assert 'href="/settings/status"' not in body
@@ -414,7 +414,7 @@ def test_runs_settings_links_show_for_admins(
 ) -> None:
     client = _member_client(session_factory, tmp_path, UserRole.ADMIN)
     body = client.get("/runs").text
-    assert 'href="http://testserver/settings/ai">Settings &gt; AI</a>' in body
+    assert 'href="http://testserver/settings/ai">Settings → AI</a>' in body
     assert 'href="http://testserver/settings/status">Pipeline status</a>' in body
 
 

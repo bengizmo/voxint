@@ -849,6 +849,11 @@ def line_names(
     for ref in refs:
         refs_by_run.setdefault(ref.run_id, []).append(ref)
     out: dict[LineRef, LineName] = {}
+    # A split line's pieces, each as shown, its text and its words: voted and
+    # validated once per line, however many of its hits are asked about. Only
+    # per-line inputs go in (a segment is one run's, so ``elsewhere`` is
+    # fixed for it); the span each hit covers is worked out per hit below.
+    split_shown: dict[uuid.UUID, tuple[list[LineName], str, list[WordToken] | None]] = {}
     for run_id, run_refs in refs_by_run.items():
         states = {state.label: state for state in states_by_run.get(run_id, [])}
         overrides = overrides_by_run.get(run_id, {})
@@ -877,29 +882,26 @@ def line_names(
             if pieces is None or len(pieces) < 2:
                 out[ref] = _shown(names, states, line_override, label, elsewhere)
                 continue
-            # A split line: each piece as the transcript shows it, its own
-            # ruling, else the line's, else the piece's own voice.
-            voices = piece_labels(
-                split_by_id[ref.segment_id], pieces, lookups_by_run[run_id], states
-            )
-            per_piece = []
-            for p, voice in zip(pieces, voices, strict=True):
-                override = ranges.get((ref.segment_id, p.word_start, p.word_end)) or line_override
-                per_piece.append(
-                    _shown(
-                        names,
-                        states,
-                        override,
-                        label if override is not None else voice,
-                        elsewhere,
-                    )
-                )
-            # The pieces the hit spans, first to last; None when it cannot
-            # be placed.
-            span: tuple[int, int] | None = None
-            placeable = locate is not None or ref.offset is not None
-            if placeable and ref.kwic is not None and ref.kwic[1]:
+            cached = split_shown.get(ref.segment_id)
+            if cached is None:
+                # A split line: each piece as the transcript shows it, its own
+                # ruling, else the line's, else the piece's own voice.
                 parent = split_by_id[ref.segment_id]
+                voices = piece_labels(parent, pieces, lookups_by_run[run_id], states)
+                per_piece = []
+                for p, voice in zip(pieces, voices, strict=True):
+                    override = (
+                        ranges.get((ref.segment_id, p.word_start, p.word_end)) or line_override
+                    )
+                    per_piece.append(
+                        _shown(
+                            names,
+                            states,
+                            override,
+                            label if override is not None else voice,
+                            elsewhere,
+                        )
+                    )
                 fixed = corrected.get(ref.segment_id)
                 text = (
                     fixed
@@ -908,6 +910,14 @@ def line_names(
                     if parent.enhanced_text is not None
                     else parent.raw_text
                 )
+                cached = (per_piece, text, splittable_words(parent))
+                split_shown[ref.segment_id] = cached
+            per_piece, text, words = cached
+            # The pieces the hit spans, first to last; None when it cannot
+            # be placed.
+            span: tuple[int, int] | None = None
+            placeable = locate is not None or ref.offset is not None
+            if placeable and ref.kwic is not None and ref.kwic[1]:
                 offset = (
                     ref.offset
                     if ref.offset is not None
@@ -915,7 +925,6 @@ def line_names(
                     if locate is not None
                     else None
                 )
-                words = splittable_words(parent)
                 if offset is not None and words is not None:
                     # The hit's first and last characters: a phrase can cross
                     # a split.

@@ -104,7 +104,6 @@ def _run_rows(
     session: Session, *, limit: int, terminal: bool, gates: MatchingGates
 ) -> list[ActivityItem]:
     """Newest runs by start (``terminal=False``) or by last stage finish."""
-    split = split_run_review_counts(session, gates) if terminal else {}
     last_finished = (
         sa_select(func.max(StageRun.finished_at))
         .where(StageRun.pipeline_run_id == PipelineRun.id)
@@ -129,18 +128,6 @@ def _run_rows(
         MediaSourceMetadata.title.label("source_title"),
         at.label("at"),
     ]
-    if terminal:
-        # Only a run that counts toward review carries a "needs review" chip:
-        # a superseded re-run's voices are not work (the shared rule, UX B1).
-        columns.append(
-            case(
-                (
-                    counts_toward_review(PipelineRun),
-                    func.coalesce(review_needed_label_count(PipelineRun.id, gates, split), 0),
-                ),
-                else_=0,
-            ).label("unresolved_count")
-        )
     stmt = (
         sa_select(*columns)
         .join(MediaItem, MediaItem.id == PipelineRun.media_item_id)
@@ -156,6 +143,20 @@ def _run_rows(
     )
     if terminal:
         stmt = stmt.where(PipelineRun.status.in_(_TERMINAL_STATUSES))
+        # Only a run that counts toward review carries a "needs review" chip:
+        # a superseded re-run's voices are not work (the shared rule, UX B1).
+        # Split runs are decided in Python (#935), only those on this page.
+        page = stmt.subquery()
+        split = split_run_review_counts(session, gates, sa_select(page.c.id))
+        stmt = stmt.add_columns(
+            case(
+                (
+                    counts_toward_review(PipelineRun),
+                    func.coalesce(review_needed_label_count(PipelineRun.id, gates, split), 0),
+                ),
+                else_=0,
+            ).label("unresolved_count")
+        )
     items: list[ActivityItem] = []
     for row in session.execute(stmt):
         if terminal:

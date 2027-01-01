@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "fragments/_chips.html" import chip %}
-{% block title %}Voxint — {{ detail.name }}{% endblock %}
+{% block title %}Voxint | {{ detail.name }}{% endblock %}
 
 {% block cb_breadcrumb %}projects / <strong class="cb-name">{{ detail.name }}</strong>{% endblock %}
 {% block cb_summary %}{{ chip("archived" if detail.archived_at else "active") }}{% endblock %}
@@ -117,7 +117,7 @@
   <h3 class="pi-card-title">TEMPORAL TRENDS</h3>
   <p class="tt-fallback-meta">
     {{ trends.range.start }} to {{ trends.range.end }}
-    &middot; {{ trends.range.bucket_unit }} buckets
+    &middot; by {{ trends.range.bucket_unit }}
     &middot; {{ trends.coverage.dated_recordings }} dated recording{{ "s" if trends.coverage.dated_recordings != 1 else "" }}
   </p>
   <p class="tt-fallback-provenance">{{ trends.date_provenance.label }}</p>
@@ -194,18 +194,18 @@
 
   {% if ec.entity_runs < ec.total_runs or ec.topic_runs < ec.total_runs %}
   <p class="oc-muted" style="font-size: var(--t-xs); margin-bottom: var(--space-3);">
-    Enrichment covers {{ ec.entity_runs }} of {{ ec.total_runs }} recordings for entities,
-    {{ ec.topic_runs }} of {{ ec.total_runs }} for topics.
+    Voxint has looked for people, places and organizations in {{ ec.entity_runs }} of {{ ec.total_runs }} recordings,
+    and for topics in {{ ec.topic_runs }} of {{ ec.total_runs }}.
     {% if ec.entity_runs == 0 and ec.topic_runs == 0 %}
-    Enable run enrichment in <a href="/settings">Settings</a> to see themes.
+    Turn on <strong>Summaries and topics</strong> in <a href="/settings#sw-enrichment_run_assets_enabled">Settings → General</a>, under Advanced, to see them.
     {% endif %}
   </p>
   {% endif %}
 
   {% if not insights.entities and not insights.topics and (ec.entity_runs or ec.topic_runs) %}
   <p class="oc-muted" style="font-size: var(--t-xs); margin-bottom: var(--space-3);">
-    Enrichment ran on this project's recordings but found no topics or entity
-    mentions to report.
+    Voxint looked for topics, people, places and organizations in this project's
+    recordings and found none.
   </p>
   {% endif %}
 
@@ -340,18 +340,18 @@
   {% if detail.speakers %}
   <p class="oc-muted">
     This project has {{ detail.speakers|length }} speaker{{ "s" if detail.speakers|length != 1 else "" }}
-    but no enrichment data yet. Enable run enrichment in <a href="/settings">Settings</a> to see
-    entities, topics, and speaker coverage here.
+    but no topics, people, places or organizations yet. Turn on <strong>Summaries and topics</strong> in
+    <a href="/settings#sw-enrichment_run_assets_enabled">Settings → General</a>, under Advanced, to see the people, places, organizations, topics and speaker coverage here.
   </p>
   {% elif detail.folders %}
   <p class="oc-muted">
     No completed recordings yet. Once recordings in this project finish processing,
-    you'll see entities, topics, and speaker coverage here.
+    you'll see the people, places, organizations, topics and speaker coverage here.
   </p>
   {% else %}
   <p class="oc-muted">
-    Link a media folder to this project to get started. Completed recordings will
-    produce entities, topics, and speaker coverage here.
+    Assign a folder to this project to get started. Once its recordings finish,
+    you'll see the people, places, organizations, topics and speaker coverage here.
   </p>
   {% endif %}
 </section>
@@ -396,7 +396,7 @@
       {% endif %}
     </div>
     {% elif detail.vocabulary is not none %}
-    <p class="oc-muted">No terms (explicitly set to none).</p>
+    <p class="oc-muted">No terms. This project is set to use none.</p>
     {% else %}
     <p class="oc-muted">Inheriting from the folder pack or global settings.</p>
     {% endif %}
@@ -425,7 +425,7 @@
     </details>
     {% endif %}
 
-    <p class="oc-muted pd-helper">Applies to the next run — finished transcripts don't change.</p>
+    <p class="oc-muted pd-helper">Applies to the next run. Finished transcripts don't change.</p>
     {% else %}
     <p class="oc-muted pd-helper">Inactive while archived.</p>
     {% endif %}
@@ -446,9 +446,9 @@
       </form>
       {% endif %}
     </div>
-    <p class="oc-muted">fix a repeated mishearing once, it's fixed everywhere</p>
+    <p class="oc-muted">fix a repeated mishearing once, and this project's next runs get it right</p>
     {% if not detail.archived_at and detail.learn_corrections %}
-    <p class="oc-muted" style="font-size:0.8125rem">When on, Voxint watches your transcript edits in this project and suggests a rule once the same fix appears in 3 segments. Suggestions never apply until you accept them. Turning this off stops watching; accepted rules stay.</p>
+    <p class="oc-muted" style="font-size:0.8125rem">When on, Voxint watches your transcript edits in this project and suggests a rule once you make the same fix on 3 lines. Suggestions never apply until you accept them. Turning this off stops watching; accepted rules stay.</p>
     {% endif %}
 
     {% if not detail.archived_at and shell.can_write %}
@@ -478,7 +478,7 @@
         {% endfor %}
       </div>
       {% elif detail.corrections is not none %}
-      <p class="oc-muted">No correction rules (explicitly none).</p>
+      <p class="oc-muted">No correction rules. This project is set to use none.</p>
       {% else %}
       <p class="oc-muted">Inheriting from the folder pack or global corrections.</p>
       {% endif %}
@@ -503,7 +503,7 @@
           <span><code>{{ s.match }}</code></span>
           <span class="pd-arrow">&rarr;</span>
           <span><code>{{ s.replace }}</code></span>
-          <span>{{ s.count }} segments</span>
+          <span>{{ s.count }} line{{ "" if s.count == 1 else "s" }}</span>
           {% if not detail.archived_at %}
           <span style="display:flex;gap:var(--space-2)">
             <form method="post" action="/projects/{{ detail.id }}/suggestions/{{ s.id }}" style="display:inline">
@@ -540,7 +540,7 @@
   <section class="oc-section">
     <div class="oc-section-header">
       <h2 class="oc-section-title">MEDIA FOLDERS</h2>
-      {% if not detail.archived_at and detail.assignable and shell.can_write %}<a href="#" class="oc-section-link" onclick="this.closest('section').querySelector('details.pd-edit-toggle').open=true; return false;">+ link folder</a>{% endif %}
+      {% if not detail.archived_at and detail.assignable and shell.can_write %}<a href="#" class="oc-section-link" onclick="this.closest('section').querySelector('details.pd-edit-toggle').open=true; return false;">+ assign folder</a>{% endif %}
     </div>
     {% if detail.folders %}
     <ul class="pd-sidebar-list">
@@ -549,7 +549,7 @@
         <div class="pd-folder-info">
           <svg class="pd-folder-icon" width="16" height="16" viewBox="0 0 16 16" fill="var(--ink-2)" aria-hidden="true"><path d="M1.5 2A1.5 1.5 0 000 3.5v9A1.5 1.5 0 001.5 14h13a1.5 1.5 0 001.5-1.5V5a1.5 1.5 0 00-1.5-1.5H7.71L6.85 2.64A1.5 1.5 0 005.57 2H1.5z"/></svg>
           <strong>{{ folder_display_name(folder.path) }}</strong>
-          <span class="oc-muted">{{ folder.media_count }} item{{ "" if folder.media_count == 1 else "s" }}</span>
+          <span class="oc-muted">{{ folder.media_count }} recording{{ "" if folder.media_count == 1 else "s" }}</span>
           {% if shell.can_write %}
           <form class="inline" method="post"
                 action="/projects/{{ detail.id }}/folders/{{ folder.id }}/unlink">
@@ -559,7 +559,7 @@
           {% endif %}
         </div>
         {% if folder.domain_pack %}
-        <span class="oc-muted pd-pack-note">{{ folder.domain_pack }} pack{% if not detail.archived_at and detail.has_own_config %} &middot; {{ own_fields }} superseded by this project{% endif %}</span>
+        <span class="oc-muted pd-pack-note">{{ folder.domain_pack }} pack{% if not detail.archived_at and detail.has_own_config %} &middot; this project's own {{ own_fields }} used instead{% endif %}</span>
         {% endif %}
       </li>
       {% endfor %}
@@ -586,7 +586,7 @@
       </form>
     </details>
     {% elif not detail.assignable %}
-    <p class="oc-muted">Every registered folder is already assigned to a project. Register more in <a href="/settings">Settings</a>.</p>
+    <p class="oc-muted">Every registered folder is already assigned to a project. Register more in <a href="/settings/media#folders">Settings → Media</a>.</p>
     {% endif %}
     {% endif %}
   </section>
@@ -615,7 +615,7 @@
         {% else %}
         <span class="pd-spk-status">{{ chip("needs review") }}</span>
         {% endif %}
-        <span class="pd-spk-count num">{{ speaker.run_count }} file{{ "" if speaker.run_count == 1 else "s" }}</span>
+        <span class="pd-spk-count num">{{ speaker.run_count }} recording{{ "" if speaker.run_count == 1 else "s" }}</span>
       </li>
       {% endfor %}
     </ul>

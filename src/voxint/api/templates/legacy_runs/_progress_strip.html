@@ -25,7 +25,7 @@
       </div>
       <div class="ps-counts">
         <span class="ps-count-main">{{ s.active }}</span>
-        {% if s.queued > 0 %}<span class="ps-count-queued">+{{ s.queued }}q</span>{% endif %}
+        {% if s.queued > 0 %}<span class="ps-count-queued">+{{ s.queued }} waiting</span>{% endif %}
       </div>
       {% if s.degraded %}<div class="ps-degraded">paused: {{ s.degraded_reason }}</div>{% endif %}
       {% if s.active > 0 and s.active_started_at %}
@@ -40,7 +40,7 @@
     {% endfor %}
   </div>
   <div class="ps-workload">
-    <span class="ps-wl-count">{{ dashboard.workload.outstanding }} outstanding</span>
+    <span class="ps-wl-count">{{ dashboard.workload.outstanding }} run{{ "" if dashboard.workload.outstanding == 1 else "s" }} queued or running</span>
     {% if dashboard.workload.elapsed_seconds is not none %}
     <span class="ps-wl-sep">&middot;</span>
     <span class="ps-wl-elapsed">{{ format_compact_duration(dashboard.workload.elapsed_seconds|int) }} elapsed</span>

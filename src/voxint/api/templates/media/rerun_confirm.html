@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Voxint — re-run{% endblock %}
+{% block title %}Voxint | re-run{% endblock %}
 {% block body %}
 <style>
   .rerun-list { list-style: none; padding: 0; display: grid; gap: .6rem; margin: 1rem 0; }
@@ -15,9 +15,9 @@
 <div class="card">
   <p>Each fresh run:</p>
   <ul>
-    <li>re-resolves the current vocabulary and corrections for the file's settings folder, so the config shown here is re-checked at the moment you confirm;</li>
-    <li>re-reads the file's sidecar from disk if one is present;</li>
-    <li>does <strong>not</strong> carry the previous run's notes or manual speaker-count hints — those stay with the earlier run.</li>
+    <li>uses the vocabulary and corrections that apply to the file's folder when you confirm, so a change made after this page opened still counts;</li>
+    <li>reads the file's companion <code>.yaml</code> sidecar again, if it has one;</li>
+    <li>does <strong>not</strong> copy the earlier run's notes or the number of speakers you set by hand. Those stay with the earlier run.</li>
   </ul>
   <p class="muted">Your existing runs are left untouched. Files are never moved.</p>
 </div>
@@ -49,7 +49,7 @@
         {% if p.preview.folder_path %}· {% if is_media_root_path(p.preview.folder_path) %}{{ folder_display_name(p.preview.folder_path) }}{% else %}folder <code>{{ p.preview.folder_path }}</code>{% endif %}{% endif %}
         {% if shell.projects_enabled and p.preview.project_name %}· project {{ p.preview.project_name }}{% endif %}
       </p>
-      {% if not p.has_prior_run %}<p class="muted">No earlier run — this will be its first.</p>{% endif %}
+      {% if not p.has_prior_run %}<p class="muted">No earlier run. This will be its first.</p>{% endif %}
       {% endif %}
     </li>
     {% endfor %}

@@ -78,7 +78,7 @@ class DegradedService:
     action_url: str = "/settings/status"
     action_label: str = "View system status"
     # Where an admin would look, for roles that can't open Settings themselves.
-    admin_place: str = "the Status page in Settings"
+    admin_place: str = "Settings → Status"
     # The pipeline step a model-service outage stops runs at; None otherwise.
     stage: str | None = None
 
@@ -220,7 +220,7 @@ def _detect_degraded(
                 ),
                 action_url="/settings/ai",
                 action_label="Open AI settings",
-                admin_place="Settings > AI",
+                admin_place="Settings → AI",
             )
         )
     elif ai_cleanup is AiCleanupState.BUDGET_TOO_LONG:
@@ -236,7 +236,7 @@ def _detect_degraded(
                 ),
                 action_url="/settings/ai",
                 action_label="Open AI settings",
-                admin_place="Settings > AI",
+                admin_place="Settings → AI",
             )
         )
     return degraded

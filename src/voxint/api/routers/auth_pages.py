@@ -103,7 +103,7 @@ async def login_submit(
             "auth/login.html",
             _login_context(
                 request,
-                error="Session expired. Please try again.",
+                error="This sign-in page expired. Try again.",
                 submitted_username=username,
                 next_url=_validate_next(next),
             ),
@@ -153,7 +153,7 @@ async def login_submit(
             "auth/login.html",
             _login_context(
                 request,
-                error="Invalid credentials.",
+                error="Wrong username or password.",
                 submitted_username=username,
                 next_url=_validate_next(next),
             ),

@@ -10,7 +10,7 @@
   <p class="notice" role="alert">{{ folder_error }}</p>
   {% endif %}
 
-  <h3>Watched folders</h3>
+  <h3>Registered folders</h3>
   {% if not folder_rows %}
     <p class="muted">No folders are registered yet. Browse below and add one.</p>
   {% else %}
@@ -111,7 +111,7 @@
     {% if L.parent is not none %}
     <p><a href="{{ folders_nav_prefix }}{{ L.parent | urlencode }}{{ folders_nav_suffix }}"
           hx-get="{{ folders_browse_action }}?path={{ L.parent | urlencode }}"
-          hx-target="#folder-panel" hx-swap="outerHTML">↑ up one level</a></p>
+          hx-target="#folder-panel" hx-swap="outerHTML">↑ Up one level</a></p>
     {% endif %}
 
     {% if L.entries %}
@@ -143,7 +143,7 @@
 
     {% if L.truncated %}
     <p class="muted">Showing the first {{ L.entries|length }} sub-folders. This
-       directory has more. Use “go to folder” below to jump straight to one.</p>
+       folder has more. Use <strong>Go to folder</strong> below to jump straight to one.</p>
     {% endif %}
 
     {# Server-canonicalized jump — also the recovery path when a directory holds

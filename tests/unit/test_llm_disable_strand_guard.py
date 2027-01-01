@@ -35,7 +35,7 @@ def test_disable_blocked_by_run_assets() -> None:
     settings = _settings(llm_enabled=True, enrichment_run_assets_enabled=True)
     message = _llm_disable_strand_error(None, settings)
     assert message is not None
-    assert "“Summaries and topics” (General tab, under Advanced)" in message
+    assert "“Summaries and topics” (Settings → General, under Advanced)" in message
     assert "it needs the AI model" in message  # singular blocker
 
 
@@ -47,7 +47,7 @@ def test_disable_blocked_by_names_llm() -> None:
     )
     message = _llm_disable_strand_error(None, settings)
     assert message is not None
-    assert "“Ask the AI model for names too” (General tab, under Advanced)" in message
+    assert "“Ask the AI model for names too” (Settings → General, under Advanced)" in message
 
 
 def test_disable_blocked_by_web_research_producer() -> None:
@@ -59,7 +59,7 @@ def test_disable_blocked_by_web_research_producer() -> None:
     )
     message = _llm_disable_strand_error(None, settings)
     assert message is not None
-    assert "“Research each recording” (Media tab, under Advanced)" in message
+    assert "“Research each recording” (Settings → Media, under Advanced)" in message
 
 
 def test_multiple_blockers_join_into_one_grammatical_message() -> None:
@@ -76,9 +76,9 @@ def test_multiple_blockers_join_into_one_grammatical_message() -> None:
     assert message is not None
     # Stable validator order: names_llm, web-research, run assets.
     assert (
-        "Turn off “Ask the AI model for names too” (General tab, under Advanced),"
-        " “Research each recording” (Media tab, under Advanced), and"
-        " “Summaries and topics” (General tab, under Advanced)"
+        "Turn off “Ask the AI model for names too” (Settings → General, under Advanced),"
+        " “Research each recording” (Settings → Media, under Advanced), and"
+        " “Summaries and topics” (Settings → General, under Advanced)"
         in message
     )
     assert "they need the AI model" in message  # plural blockers

@@ -374,7 +374,7 @@ def rename_project(
             sa_select(Project).where(Project.name == clean)
         ).scalar_one_or_none()
         guidance = describe_project_name_owner(owner) if owner else (
-            f"A project named {clean!r} already exists."
+            f"A project named “{clean}” already exists."
         )
         detail = project_detail(session, project_id)
         return templates.TemplateResponse(
@@ -420,7 +420,7 @@ def set_project_vocabulary(
                 request,
                 session,
                 detail,
-                vocabulary_error="That submission was not valid (unknown mode).",
+                vocabulary_error="Voxint could not read that form. Reload the page and try again.",
             ),
             status_code=422,
         )
@@ -491,7 +491,7 @@ def set_project_corrections(
     if mode not in ("set", "inherit"):
         # set|inherit only; refuse anything else rather than fall through to a
         # "set" that could replace inherited corrections with an empty list.
-        return _reject("That submission was not valid (unknown mode).", None)
+        return _reject("Voxint could not read that form. Reload the page and try again.", None)
     if mode == "inherit":
         project.corrections = None
         project.learn_corrections = False
@@ -502,7 +502,9 @@ def set_project_corrections(
     try:
         raw_items = json.loads(rules) if rules else []
     except json.JSONDecodeError:
-        return _reject("The corrections payload was not valid JSON.", None)
+        return _reject(
+            "Voxint could not read those corrections. Reload the page and try again.", None
+        )
     try:
         normalized = normalize_operator_corrections(raw_items)
     except OperatorCorrectionError as exc:
@@ -570,9 +572,11 @@ def handle_suggestion(
     project = _active_project_or_error(session, project_id)
     learned = session.get(LearnedCorrection, suggestion_id)
     if learned is None or learned.project_id != project_id:
-        raise HTTPException(status_code=404, detail="no such suggestion")
+        raise HTTPException(status_code=404, detail="That suggestion no longer exists.")
     if learned.status != "suggested":
-        raise HTTPException(status_code=409, detail="suggestion already handled")
+        raise HTTPException(
+            status_code=409, detail="That suggestion was already accepted or dismissed."
+        )
     if decision == "dismiss":
         dismiss_suggestion(session, learned)
         session.commit()

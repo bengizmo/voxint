@@ -20,9 +20,12 @@ _DUMMY_HASH: str = (
 
 def _validate_password(password: str) -> None:
     if not password:
-        raise ValueError("password must not be empty")
+        raise ValueError("The password can't be empty.")
     if len(password.encode("utf-8")) > _MAX_PASSWORD_BYTES:
-        raise ValueError("password must not exceed 1024 UTF-8 bytes")
+        raise ValueError(
+            "The password is too long. The limit is 1024 bytes: about 1024 characters"
+            " of plain English text, fewer with accented letters or symbols."
+        )
 
 
 def hash_password(password: str) -> str:
@@ -49,7 +52,11 @@ def create_user(
     role: UserRole = UserRole.REVIEWER,
 ) -> User:
     if ":" in username or _USERNAME_PATTERN.fullmatch(username) is None:
-        raise ValueError("invalid username")
+        raise ValueError(
+            "Usernames can use lowercase letters, digits, dots, dashes and"
+            " underscores, must start with a letter or digit, and can be at most 64"
+            " characters long."
+        )
     _validate_password(password)
 
     if session.scalar(select(func.count()).select_from(User)) == 0:
@@ -106,12 +113,14 @@ def _assert_not_last_admin(session: Session, user: User, action: str) -> None:
         )
     )
     if active_admins == 1:
-        raise ValueError(f"cannot {action} the last active admin")
+        raise ValueError(
+            f"You can't {action} the only active admin. Make another user an admin first."
+        )
 
 
 def set_role(session: Session, user: User, new_role: UserRole) -> None:
     if new_role is not UserRole.ADMIN:
-        _assert_not_last_admin(session, user, "downgrade")
+        _assert_not_last_admin(session, user, "change the role of")
     if user.role != new_role.value:
         user.role = new_role.value
         session.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
