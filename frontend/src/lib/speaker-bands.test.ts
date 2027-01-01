@@ -18,6 +18,7 @@ import {
   summary,
   TOO_SHORT_REASONS,
   voicesToName,
+  checkedTimeText,
   whyExplanation,
   type LabelStateShape,
   type RailPartition,
@@ -692,6 +693,102 @@ describe("whyExplanation", () => {
 
   it("returns null without a reason or evidence", () => {
     expect(whyExplanation(make())).toBeNull();
+  });
+
+  // #935: a re-match checks the voice again against today's people, so the
+  // reason then dates from that check, not from processing.
+  describe("after Voxint checked the recording again", () => {
+    const now = new Date(2027, 0, 1, 16, 30);
+    const checked = new Date(2027, 0, 1, 10, 7).toISOString();
+
+    it.each<[string, Partial<LabelStateShape>, string]>([
+      [
+        "no known people",
+        { matchDecision: "ineligible", matchReason: "no_roster" },
+        "When Voxint last checked (10:07), it didn't know anyone yet, so there was no one to compare this voice with.",
+      ],
+      [
+        "one known person",
+        { ...known, matchReason: "below_cosine", matchSimilarity: 0, matchVoteAgreement: 1 },
+        "When Voxint last checked (10:07), it knew only one person, Ada, and this voice didn't sound like them.",
+      ],
+      [
+        "one known person, unnamed",
+        { matchDecision: "rejected", matchReason: "below_cosine", matchSimilarity: 0.1 },
+        "When Voxint last checked (10:07), it knew only one person, and this voice didn't sound like them.",
+      ],
+      [
+        "several known people",
+        { ...known, matchReason: "below_cosine", matchSimilarity: 0.4, matchMargin: 0.2 },
+        "When Voxint last checked (10:07), this voice didn't sound enough like anyone Voxint knew. The closest was Ada, and that was not close enough to suggest.",
+      ],
+      [
+        "a close second",
+        { ...known, matchReason: "below_margin", matchSimilarity: 0.8, matchMargin: 0.01 },
+        "When Voxint last checked (10:07), this voice sounded almost as much like another person as it did like Ada, so Voxint didn't guess.",
+      ],
+      [
+        "low agreement",
+        {
+          matchDecision: "rejected",
+          matchReason: "below_vote_agreement",
+          matchSimilarity: 0.8,
+          matchMargin: 0.2,
+          matchVoteAgreement: 0.4,
+        },
+        "When Voxint last checked (10:07), different parts of this voice's speech sounded like different people, so Voxint didn't guess.",
+      ],
+    ])("opens %s with the time of that check", (_case, overrides, expected) => {
+      expect(whyExplanation(make(overrides), checked, now)?.summary).toBe(expected);
+    });
+
+    it("keeps the processing wording when no check has run, or the last one failed", () => {
+      // The server sends null for a failed check, never its time.
+      for (const at of [null, undefined]) {
+        expect(
+          whyExplanation(make({ matchDecision: "ineligible", matchReason: "no_roster" }), at, now)
+            ?.summary,
+        ).toMatch(/^When this recording was processed, Voxint didn't know anyone yet/);
+      }
+    });
+
+    it("keeps the processing wording for a voice the check did not look at again", () => {
+      // A check re-derives only voices without a ruling (unresolved or
+      // auto-saved); a voice you ruled on keeps its evidence from processing.
+      const ruled = make({ ...known, resolution: "human_assign", matchReason: "below_cosine", matchSimilarity: 0.4, matchMargin: 0.2 });
+      expect(whyExplanation(ruled, checked, now)?.summary).toMatch(/^When this recording was processed, /);
+      const saved = make({ ...known, resolution: "auto_enroll", matchReason: "below_cosine", matchSimilarity: 0.4, matchMargin: 0.2 });
+      expect(whyExplanation(saved, checked, now)?.summary).toMatch(/^When Voxint last checked \(10:07\), /);
+    });
+
+    it("leaves sentences that do not date the check alone", () => {
+      expect(whyExplanation(make({ matchReason: "too_little_speech" }), checked, now)?.summary).toBe(
+        "This voice has too little clear speech for Voxint to compare it with the people it knows.",
+      );
+    });
+  });
+});
+
+describe("checkedTimeText", () => {
+  const now = new Date(2027, 0, 1, 16, 30);
+
+  it("gives the time alone for a check made today", () => {
+    expect(checkedTimeText(new Date(2027, 0, 1, 10, 7).toISOString(), now)).toBe("10:07");
+    expect(checkedTimeText(new Date(2027, 0, 1, 0, 5).toISOString(), now)).toBe("00:05");
+  });
+
+  it("adds the day for an earlier check", () => {
+    expect(checkedTimeText(new Date(2027, 0, 1, 23, 59).toISOString(), new Date(2027, 2, 4, 8, 0))).toBe(
+      "1 Jan, 23:59",
+    );
+  });
+
+  it("adds the year for a check from an earlier year", () => {
+    expect(checkedTimeText(new Date(2026, 11, 31, 23, 59).toISOString(), now)).toBe("31 Dec 2026, 23:59");
+  });
+
+  it("gives nothing for a value it cannot read", () => {
+    expect(checkedTimeText("not a time", now)).toBeNull();
   });
 });
 

@@ -353,6 +353,90 @@ def test_a_failed_recording_waits_for_the_next_roster_change(
     assert _state(session_factory, earlier).resolution is Resolution.GROUNDED_COSINE
 
 
+def _checked_at(factory: sessionmaker[Session], run_id: uuid.UUID) -> datetime | None:
+    with factory() as s:
+        run = s.get(PipelineRun, run_id)
+        assert run is not None
+        return run.matched_roster_at
+
+
+def test_a_failed_check_keeps_the_last_good_check_time(
+    session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The editor's "When Voxint last checked" reads this time: a failed
+    attempt rewrote no reasons, so it must not replace (or erase) the time
+    of the check that did (#935 slice 3 review)."""
+    with session_factory() as s:
+        earlier = _earlier_recording(s, _unit(0))
+        _speaker(s, "Alice", _unit(3))
+        _speaker(s, "Carol", _unit(5))
+        s.commit()
+    [result] = propagate_tick(session_factory, GATES, multi_user=False)
+    assert result.outcome == "rematched"
+    good = _checked_at(session_factory, earlier)
+    assert good is not None
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("matcher broke")
+
+    monkeypatch.setattr("voxint.speakers.reembed.refresh_run_matches", boom)
+    with session_factory() as s:
+        _speaker(s, "Dana", _unit(9))
+        s.commit()
+    [result] = propagate_tick(session_factory, GATES, multi_user=False)
+    assert result.outcome == "failed"
+    assert (_stamp(session_factory, earlier) or "").startswith(FAILED_PREFIX)
+    assert _checked_at(session_factory, earlier) == good
+
+
+def test_a_run_that_failed_waits_behind_healthy_ones(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """A failed attempt keeps the last good check's time (often none), which
+    would otherwise sort it first after every roster change: runs that always
+    fail must not take the batch from healthy stale ones (#935 slice 3)."""
+    with session_factory() as s:
+        failing = _earlier_recording(s, _unit(0))
+        healthy = _earlier_recording(s, _unit(0))
+        _speaker(s, "Alice", _unit(3))
+        _speaker(s, "Carol", _unit(5))
+        s.commit()
+        old = roster_fingerprint(s, GATES)
+        for run_id, fingerprint, at in (
+            (failing, FAILED_PREFIX + old, None),
+            (healthy, old, datetime(2027, 1, 1, 9, 0, tzinfo=UTC)),
+        ):
+            run = s.get(PipelineRun, run_id)
+            assert run is not None
+            run.matched_roster_fingerprint = fingerprint
+            run.matched_roster_at = at
+        _speaker(s, "Dana", _unit(9))
+        s.commit()
+
+    [result] = propagate_tick(session_factory, GATES, multi_user=False, max_runs=1)
+    assert result.run_id == healthy
+
+
+def test_the_tutorial_is_stamped_but_never_reads_as_checked(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """The walkthrough keeps its authored reasons, so it gets no check time,
+    and a time 0.56 stamped on it is cleared."""
+    with session_factory() as s:
+        tutorial = _earlier_recording(s, _unit(0))
+        run = s.get(PipelineRun, tutorial)
+        assert run is not None
+        run.matched_roster_fingerprint = "from-0.56"
+        run.matched_roster_at = datetime(2026, 12, 31, 9, 0, tzinfo=UTC)
+        _speaker(s, "Alice", _unit(0))
+        _speaker(s, "Carol", _unit(5))
+        s.commit()
+        fingerprint = roster_fingerprint(s, GATES)
+    propagate_tick(session_factory, GATES, multi_user=False, tutorial_run_id=tutorial)
+    assert _stamp(session_factory, tutorial) == fingerprint
+    assert _checked_at(session_factory, tutorial) is None
+
+
 def test_a_tick_stops_at_its_run_ceiling(session_factory: sessionmaker[Session]) -> None:
     with session_factory() as s:
         runs = [_earlier_recording(s, _unit(0)) for _ in range(3)]

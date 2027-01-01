@@ -2359,3 +2359,32 @@ describe("re-match sequence (#935)", () => {
     expect(apiFetch).toHaveBeenCalledOnce();
   });
 });
+
+describe("Why no match? after Voxint checked the recording again (#935)", () => {
+  const noRoster = labels.map((state) => ({
+    ...state, matchDecision: "ineligible", matchReason: "no_roster",
+  }));
+  function setupWhy(matchedRosterAt: string | null) {
+    const props: ComponentProps<typeof SpeakerRail> = {
+      runId: "run", reviewToken: "token", writable: true, labelStates: noRoster,
+      lineOwners: new Set<string>(), speakers: [], onClaimLost: vi.fn(), onLabelsChanged: vi.fn(),
+      matchedRosterAt,
+    };
+    return render(<SpeakerRail {...props} />);
+  }
+
+  it("opens with the time of the latest check", () => {
+    const at = new Date();
+    at.setHours(10, 7, 0, 0);
+    setupWhy(at.toISOString());
+    expect(screen.getAllByText(
+      "When Voxint last checked (10:07), it didn't know anyone yet, so there was no one to compare this voice with.",
+    ).length).toBeGreaterThan(0);
+  });
+
+  it("speaks of processing when no check has run, or the last one failed", () => {
+    setupWhy(null);
+    expect(screen.getAllByText(/^When this recording was processed, Voxint didn't know anyone yet/).length)
+      .toBeGreaterThan(0);
+  });
+});

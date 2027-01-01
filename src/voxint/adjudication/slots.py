@@ -23,7 +23,6 @@ from sqlalchemy.orm import Session
 
 from voxint.adjudication.review_scope import media_gone, media_gone_text, run_media_shown
 from voxint.db.models import MediaItem, PipelineRun, RunStatus
-from voxint.speakers.propagation import FAILED_PREFIX as REMATCH_FAILED_PREFIX
 
 
 class ClaimUnavailableError(Exception):
@@ -159,7 +158,8 @@ def verify_claim(
 class RematchState:
     """What the editor needs to know about a run's latest re-match (#935):
     the counter a re-match that changed labels bumps, and when the roster
-    was last checked (None when never, or when the last check failed)."""
+    was last checked successfully (None when never; a failed attempt keeps
+    the last good check's time, see ``propagation._stamp``)."""
 
     seq: int
     checked_at: datetime | None
@@ -171,9 +171,6 @@ class RematchState:
         }
 
 
-def _rematch_state(seq: int, fingerprint: str | None, at: datetime | None) -> RematchState:
-    failed = fingerprint is not None and fingerprint.startswith(REMATCH_FAILED_PREFIX)
-    return RematchState(seq=seq, checked_at=None if failed else at)
 
 
 def read_rematch_state(session: Session, run_id: uuid.UUID) -> RematchState:
@@ -182,11 +179,10 @@ def read_rematch_state(session: Session, run_id: uuid.UUID) -> RematchState:
     row = session.execute(
         select(
             PipelineRun.rematch_seq,
-            PipelineRun.matched_roster_fingerprint,
             PipelineRun.matched_roster_at,
         ).where(PipelineRun.id == run_id)
     ).one()
-    return _rematch_state(row[0], row[1], row[2])
+    return RematchState(seq=row[0], checked_at=row[1])
 
 
 _T = TypeVar("_T")
@@ -254,18 +250,17 @@ def refresh_run_claim(
             )
             .returning(
                 PipelineRun.rematch_seq,
-                PipelineRun.matched_roster_fingerprint,
                 PipelineRun.matched_roster_at,
             )
             .execution_options(synchronize_session=False)
         ),
     )
-    row = cast(tuple[int, str | None, datetime | None] | None, result.one_or_none())
+    row = cast(tuple[int, datetime | None] | None, result.one_or_none())
     if row is None:
         raise ClaimMismatchError(
             f"claim on run {run_id} is stale or expired; re-claim"
         )
-    return _rematch_state(row[0], row[1], row[2])
+    return RematchState(seq=row[0], checked_at=row[1])
 
 
 def release_run(session: Session, run_id: uuid.UUID, token: uuid.UUID) -> None:

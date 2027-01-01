@@ -523,6 +523,29 @@ function evidenceDetails(state: LabelStateShape, oneKnown: boolean): string[] {
   return details;
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * When a check happened, in the reader's local time: "10:07" for today,
+ * "31 Dec, 10:07" for an earlier day this year, "31 Dec 2026, 10:07" for an
+ * earlier year. Null for a value that is not a time. `now` is read when the
+ * card renders, so an editor left open past midnight says "10:07" for
+ * yesterday's check until its next re-render.
+ */
+export function checkedTimeText(iso: string, now: Date = new Date()): string | null {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return null;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const time = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+  const sameDay =
+    at.getFullYear() === now.getFullYear() &&
+    at.getMonth() === now.getMonth() &&
+    at.getDate() === now.getDate();
+  if (sameDay) return time;
+  const year = at.getFullYear() === now.getFullYear() ? "" : ` ${at.getFullYear()}`;
+  return `${at.getDate()} ${MONTHS[at.getMonth()]}${year}, ${time}`;
+}
+
 /**
  * Explain a card's match outcome in plain words, from the evidence recorded
  * when the recording was processed. Nothing here changes a threshold.
@@ -534,8 +557,18 @@ function evidenceDetails(state: LabelStateShape, oneKnown: boolean): string[] {
  * the blocker today. The Details numbers are the recorded ones. The
  * confirmable and "two people sound close" cases follow the live band, which
  * applies today's gates to those recorded numbers.
+ *
+ * `checkedAt`: when Voxint last checked the recording's voices against the
+ * people it knows (#935), null when it never has or the last check failed.
+ * A check re-derives the reasons of the voices without a ruling (unresolved
+ * or auto-saved), so theirs then date from it; a ruled voice keeps the
+ * reasons recorded at processing.
  */
-export function whyExplanation(state: LabelStateShape): WhyExplanation | null {
+export function whyExplanation(
+  state: LabelStateShape,
+  checkedAt?: string | null,
+  now: Date = new Date(),
+): WhyExplanation | null {
   // A recorded comparison with no lead means the roster held one person; a run
   // with no match row at all says nothing about the roster.
   const compared = state.matchDecision === "accepted" || state.matchDecision === "rejected";
@@ -543,6 +576,12 @@ export function whyExplanation(state: LabelStateShape): WhyExplanation | null {
   const details = evidenceDetails(state, oneKnown);
   const name = state.candidateSpeakerName === null ? null : suggestionName(state);
   const explain = (summary: string): WhyExplanation => ({ summary, details });
+  const rechecked = state.resolution === "unresolved" || state.resolution === "auto_enroll";
+  const checkedTime = checkedAt && rechecked ? checkedTimeText(checkedAt, now) : null;
+  // "When ..., Voxint" and, after the opener names Voxint, "it".
+  const when = checkedTime
+    ? { opener: `When Voxint last checked (${checkedTime}),`, subject: "it" }
+    : { opener: "When this recording was processed,", subject: "Voxint" };
 
   if (isAmbiguous(state)) {
     return explain("Two people Voxint knows sound close to this voice. Listen, then choose.");
@@ -557,7 +596,7 @@ export function whyExplanation(state: LabelStateShape): WhyExplanation | null {
   switch (state.matchReason) {
     case "no_roster":
       return explain(
-        "When this recording was processed, Voxint didn't know anyone yet, so there was no one to compare this voice with.",
+        `${when.opener} ${when.subject} didn't know anyone yet, so there was no one to compare this voice with.`,
       );
     case "too_few_turns":
     case "too_little_speech":
@@ -571,26 +610,26 @@ export function whyExplanation(state: LabelStateShape): WhyExplanation | null {
       if (oneKnown) {
         return explain(
           name
-            ? `When this recording was processed, Voxint knew only one person, ${name}, and this voice didn't sound like them.`
-            : "When this recording was processed, Voxint knew only one person, and this voice didn't sound like them.",
+            ? `${when.opener} ${when.subject} knew only one person, ${name}, and this voice didn't sound like them.`
+            : `${when.opener} ${when.subject} knew only one person, and this voice didn't sound like them.`,
         );
       }
       return explain(
         name
-          ? `When this recording was processed, this voice didn't sound enough like anyone Voxint knew. The closest was ${name}, and that was not close enough to suggest.`
-          : "When this recording was processed, this voice didn't sound enough like anyone Voxint knew.",
+          ? `${when.opener} this voice didn't sound enough like anyone Voxint knew. The closest was ${name}, and that was not close enough to suggest.`
+          : `${when.opener} this voice didn't sound enough like anyone Voxint knew.`,
       );
     case "below_margin":
       return explain(
         name
-          ? `When this recording was processed, this voice sounded almost as much like another person as it did like ${name}, so Voxint didn't guess.`
-          : "When this recording was processed, this voice sounded almost equally like two people Voxint knew, so Voxint didn't guess.",
+          ? `${when.opener} this voice sounded almost as much like another person as it did like ${name}, so Voxint didn't guess.`
+          : `${when.opener} this voice sounded almost equally like two people Voxint knew, so Voxint didn't guess.`,
       );
     case "below_vote_agreement":
       return explain(
         name
-          ? `When this recording was processed, only part of this voice's speech sounded like ${name}, so Voxint didn't guess.`
-          : "When this recording was processed, different parts of this voice's speech sounded like different people, so Voxint didn't guess.",
+          ? `${when.opener} only part of this voice's speech sounded like ${name}, so Voxint didn't guess.`
+          : `${when.opener} different parts of this voice's speech sounded like different people, so Voxint didn't guess.`,
       );
     default:
       break;
