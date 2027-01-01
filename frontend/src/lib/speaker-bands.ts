@@ -1,3 +1,4 @@
+import type { LabelNameUndo } from "./naming";
 import { overrideSpeakerId, type LineSpeakerIds } from "./speaker-groups";
 
 /** Another voice in this recording that a voice sounds like (slice 9). */
@@ -70,6 +71,9 @@ export interface LabelStateShape {
     autoSaved?: boolean;
     returnsTo?: string | null;
   } | null;
+  // The naming or rename made in this recording that the card can still
+  // undo, or null (#935). It comes with the labels, so it survives a reload.
+  nameUndo?: LabelNameUndo | null;
 }
 
 export interface HeardQuote {

@@ -1100,6 +1100,21 @@ class Speaker(Base):
     merged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # An unnamed voice auto-enrollment saved (migration 0079). Auto-enrollment
+    # sets it on create, naming clears it, undoing a first naming sets it
+    # again (``adjudication.naming``). Nothing else writes it.
+    is_placeholder: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    # The recording and label auto-enrollment saved the voice from; NULL for
+    # anyone else. Kept after the recording is purged (its media row stays as
+    # a tombstone); SET NULL only if the media row itself is deleted.
+    source_media_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("media_items.id", ondelete="SET NULL", name="speakers_source_media_id_fkey"),
+        nullable=True,
+        index=True,
+    )
+    source_label: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class SpeakerEmbedding(Base):

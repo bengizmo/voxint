@@ -671,6 +671,28 @@ it("at Just this line, a saved voice named meanwhile is refused, not enrolled", 
   expect(apiFetch).toHaveBeenCalledOnce(); // the plan only, no write
 });
 
+it("at Just this line, naming a saved voice goes through as a naming (#935)", async () => {
+  // The server says "name" for a first naming of a saved voice, not "rename".
+  vi.mocked(apiFetch).mockResolvedValueOnce(planResponse({
+    action: "name", speakerId: "voice-1", currentSpeakerId: "voice-1", oldName: "Voice 1",
+    placeholder: true,
+  }));
+  setup({
+    segments: segments.map((seg) => ({ ...seg, segmentSpeakerId: null })),
+    speakers: [{ id: "voice-1", displayName: "Voice 1", placeholder: true }],
+    labelStates: [{
+      ...defaultLabelStates[0], resolution: "auto_enroll", speakerId: "voice-1",
+      speakerName: "Voice 1", displayName: "Voice 1",
+    }],
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Just this line" }));
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "Mara" } });
+  fireEvent.click(screen.getByRole("option", { name: "Name this voice \u201cMara\u201d on all 2 lines" }));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(apiFetch).mock.calls[1][0]).toBe("/review/run/labels/VOICE%2FA/name");
+  expect(screen.queryByText(/This voice was named meanwhile/)).toBeNull();
+});
+
 it("at Just this line, a voice another tab named is refused, not enrolled", async () => {
   // Same claim in a second tab: it named the voice Alice. The fresh plan is
   // still "enroll", but the voice now resolves to Alice.
@@ -1751,9 +1773,9 @@ it("keeps the piece-naming handler's identity across renders (review L5)", async
   expect(player.onNameVoiceForPiece).toBe(before);
 });
 
-it("asks before renaming a saved voice, then sends the confirmed plan", async () => {
+it("asks before naming a saved voice, then sends the confirmed plan", async () => {
   const plan = {
-    runId: "run", label: null, name: "Dana", action: "rename", speakerId: "alice",
+    runId: "run", label: null, name: "Dana", action: "name", speakerId: "alice",
     oldName: "Voice 3", placeholder: true, needsConfirmation: true,
     otherRecordings: [{ runId: "r2", title: "standup.wav", href: "/media/m2" }],
     assetRecordings: 1, fingerprint: "fp-9", undoSeconds: 3600,
@@ -1765,6 +1787,11 @@ it("asks before renaming a saved voice, then sends the confirmed plan", async ()
         labels: [{ ...defaultLabelStates[0], displayName: "Dana", speakerName: "Dana" }],
         segments, progress: { verified: 0, total: 2 },
         speakers: [{ id: "alice", displayName: "Dana", placeholder: false }],
+        undo: {
+          kind: "name", action: "name", placeholder: true, eventId: "ev-9",
+          expiresAt: "2099-01-01T00:00:00Z", speakerId: "alice", speakerName: "Dana",
+          oldName: "Voice 3", shownName: null, otherRecordings: 1,
+        },
       }),
     } as Response);
   setup({
@@ -1778,7 +1805,10 @@ it("asks before renaming a saved voice, then sends the confirmed plan", async ()
   expect(screen.getByText("standup.wav")).toBeTruthy();
   expect(screen.getByText(/marked out of date/)).toBeTruthy();
   fireEvent.click(confirm);
-  await screen.findByText("Renamed speaker to Dana.");
+  // The announcement reads as naming (#935), as the toast does.
+  expect((await screen.findAllByText("Named Voice 3: Dana here and in 1 other recording.")).length)
+    .toBeGreaterThan(0);
+  expect(screen.queryByText("Renamed speaker to Dana.")).toBeNull();
   const second = new URLSearchParams(String(vi.mocked(apiFetch).mock.calls[1][1]?.body));
   expect(second.get("expected")).toBe("fp-9");
   expect(rail.props?.labelStates?.[0]).toMatchObject({ displayName: "Dana", speakerName: "Dana" });

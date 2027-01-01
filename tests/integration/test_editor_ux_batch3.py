@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
+from tests.integration.auto_saved import store_auto_save
 from tests.integration.conftest import seed_onboarded
 from voxint.adjudication.ledger import record_decision
 from voxint.adjudication.naming import placeholder_speaker_ids
@@ -124,14 +125,17 @@ def _decide(
 def _auto_enroll(
     session: Session, run_id: uuid.UUID, label: str, speaker: Speaker, evidence: str
 ) -> None:
-    record_decision(
+    store_auto_save(
         session,
-        pipeline_run_id=run_id,
-        diarization_label=label,
-        speaker_id=speaker.id,
-        decision=Decision.AUTO_ENROLL,
-        operator="system:auto_enroll",
-        idempotency_key=auto_enroll_key(run_id, label, 1),
+        record_decision(
+            session,
+            pipeline_run_id=run_id,
+            diarization_label=label,
+            speaker_id=speaker.id,
+            decision=Decision.AUTO_ENROLL,
+            operator="system:auto_enroll",
+            idempotency_key=auto_enroll_key(run_id, label, 1),
+        ),
     )
     session.add(
         AutoEnrollEvidence(

@@ -10,6 +10,7 @@ import uuid
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 from sqlalchemy.orm import Session, sessionmaker
 
 from voxint.db.models import Speaker, SpeakerEmbedding
@@ -24,9 +25,9 @@ def _unit(dim: int, index: int) -> list[float]:
 
 
 def _add_speaker(
-    session: Session, name: str, embedding: list[float]
+    session: Session, name: str, embedding: list[float], *, placeholder: bool = False
 ) -> uuid.UUID:
-    speaker = Speaker(display_name=name)
+    speaker = Speaker(display_name=name, is_placeholder=placeholder)
     session.add(speaker)
     session.flush()
     session.add(
@@ -51,9 +52,9 @@ def test_batch_rollback_on_mid_merge_error(
     from voxint.speakers.roster import RosterError
 
     with session_factory() as session:
-        voice1 = _add_speaker(session, "Voice 1", E0)
+        voice1 = _add_speaker(session, "Voice 1", E0, placeholder=True)
         alice = _add_speaker(session, "Alice", E0_CLOSE)
-        voice2 = _add_speaker(session, "Voice 2", E0)
+        voice2 = _add_speaker(session, "Voice 2", E0, placeholder=True)
         bob = _add_speaker(session, "Bob", E0_CLOSE)
         session.commit()
 
@@ -97,6 +98,56 @@ def test_batch_rollback_on_mid_merge_error(
             )
 
 
+E1 = _unit(192, 5)
+E1_CLOSE = (np.array(E1) * 0.99 + np.array(_unit(192, 6)) * 0.01).tolist()
+
+
+def test_a_voice_shaped_name_that_is_not_a_placeholder_is_never_merged(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """#935: direction comes from the stored flag. A hand-made "Voice 40" and a
+    voice a person renamed to "Voice 41" are people, so neither is merged into
+    the person it sounds like; a real placeholder still is."""
+    from voxint.cli import main
+
+    with session_factory() as session:
+        hand_made = _add_speaker(session, "Voice 40", E0)
+        anna = _add_speaker(session, "Anna", E0_CLOSE)
+        renamed = _add_speaker(session, "Voice 41", E1)
+        bea = _add_speaker(session, "Bea", E1_CLOSE)
+        session.commit()
+    assert main([
+        "speakers", "dedup", "--threshold", "0.50",
+        "--merge", "--merge-threshold", "0.50", "--yes",
+    ]) == 0
+    with session_factory() as session:
+        for sid in (hand_made, anna, renamed, bea):
+            assert session.get_one(Speaker, sid).merged_into_id is None
+
+
+def test_the_direction_is_checked_again_under_the_merge_locks(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """A voice named between the plan and the merge is no longer merged away."""
+    from voxint.speakers.dedup import PlannedMerge, lock_merge_direction
+    from voxint.speakers.matching import DuplicatePair
+    from voxint.speakers.roster import RosterError
+
+    with session_factory() as session:
+        voice = _add_speaker(session, "Voice 3", E0, placeholder=True)
+        anna = _add_speaker(session, "Anna", E0_CLOSE)
+        session.commit()
+    merge = PlannedMerge(voice, anna, DuplicatePair(voice, anna, 0.99))
+    with session_factory() as session:
+        lock_merge_direction(session, merge)
+        session.rollback()
+    with session_factory() as session:
+        session.get_one(Speaker, voice).is_placeholder = False
+        session.commit()
+    with session_factory() as session, pytest.raises(RosterError, match="changed since the plan"):
+        lock_merge_direction(session, merge)
+
+
 def _grounded_run(session: Session, speaker_id: uuid.UUID) -> uuid.UUID:
     """A completed recording whose one voice is grounded to *speaker_id*."""
     from tests.integration.test_auto_enroll import _make_run
@@ -134,9 +185,9 @@ def test_a_batch_merge_takes_every_recording_before_any_speaker(
     e5 = _unit(192, 5)
     e5_near = (np.array(e5) * 0.9 + np.array(_unit(192, 6)) * 0.44).tolist()
     with session_factory() as session:
-        voice1 = _add_speaker(session, "Voice 1", E0)
+        voice1 = _add_speaker(session, "Voice 1", E0, placeholder=True)
         alice = _add_speaker(session, "Alice", E0_CLOSE)  # merged first: closest pair
-        voice2 = _add_speaker(session, "Voice 2", e5)
+        voice2 = _add_speaker(session, "Voice 2", e5, placeholder=True)
         bob = _add_speaker(session, "Bob", e5_near)
         _grounded_run(session, voice1)
         second = _grounded_run(session, voice2)

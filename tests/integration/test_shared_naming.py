@@ -21,6 +21,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
+from tests.integration.auto_saved import renamed_before_the_reservation
 from tests.integration.conftest import seed_onboarded
 from tests.integration.test_review_api import _CSRF_KEY, SPACE, claim_token, unit
 from tests.integration.test_speaker_enrollment import GATES, add_turn, make_completed_run
@@ -41,7 +42,7 @@ from voxint.adjudication.naming import (
 )
 from voxint.adjudication.resolver import Resolution, label_states
 from voxint.adjudication.undo import UndoDriftError, UndoError, UndoExpiredError, undo_enrollment
-from voxint.adjudication.voice_names import run_voice_names
+from voxint.adjudication.voice_names import run_voice_names, unnamed_placeholder_ids
 from voxint.api.app import create_app
 from voxint.api.csrf import CSRF_CLAIM, CSRF_ROSTER_RENAME, mint_csrf_token
 from voxint.cli import main
@@ -114,7 +115,13 @@ def placeholder_in(
     """A run whose SPEAKER_00 auto-enrollment created ``name``, linked (auto
     enroll "linked") into ``linked_runs`` other completed runs."""
     run = _seed_completed_run(session)
-    speaker = Speaker(display_name=name)
+    # What auto-enrollment writes when it saves a voice (migration 0079).
+    speaker = Speaker(
+        display_name=name,
+        is_placeholder=True,
+        source_media_id=session.get_one(PipelineRun, run).media_item_id,
+        source_label="SPEAKER_00",
+    )
     session.add(speaker)
     session.flush()
     rule(session, run, speaker, Decision.AUTO_ENROLL)
@@ -337,6 +344,98 @@ def test_undo_restores_name_ruling_placeholder_and_hashes(
         backdate(s, outcome.event_id, 10)
         s.commit()
         assert undo(s, outcome.event_id).replay
+
+
+def test_naming_clears_the_stored_placeholder_flag_and_undo_sets_it(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """#935: the flag is written where the state changes. Naming a saved voice
+    from its recording clears it; undoing that naming sets it again."""
+    with session_factory() as s:
+        run, placeholder, _others = placeholder_in(s)
+        outcome = confirmed(s, run, "Priya")
+        s.commit()
+        assert s.get_one(Speaker, placeholder).is_placeholder is False
+        undo(s, outcome.event_id, run_id=run)
+        s.commit()
+        assert s.get_one(Speaker, placeholder).is_placeholder is True
+
+
+def test_person_rename_of_a_placeholder_writes_the_flag_too(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """The Speakers page names a saved voice through the same writer."""
+    with session_factory() as s:
+        _run, placeholder, _others = placeholder_in(s)
+        plan = plan_rename(s, placeholder, "Priya", run_id=None)
+        outcome = rename_speaker_recorded(
+            s, placeholder, "Priya", run_id=None, operator="ben", user_id=None,
+            idempotency_key=uuid.uuid4().hex, expected=plan.fingerprint, windows=WINDOWS,
+        )
+        s.commit()
+        assert s.get_one(Speaker, placeholder).is_placeholder is False
+        undo(s, outcome.event_id)
+        s.commit()
+        assert s.get_one(Speaker, placeholder).is_placeholder is True
+
+
+def test_renaming_a_person_never_makes_a_placeholder(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """A person's rename and its undo leave the flag false."""
+    with session_factory() as s:
+        run = _seed_completed_run(s)
+        sam = Speaker(display_name="Sam")
+        s.add(sam)
+        s.flush()
+        rule(s, run, sam)
+        s.commit()
+        outcome = rename_speaker_recorded(
+            s, sam.id, "Sam Lee", run_id=run, operator="ben", user_id=None,
+            idempotency_key=uuid.uuid4().hex, expected=None, windows=WINDOWS,
+        )
+        s.commit()
+        undo(s, outcome.event_id, run_id=run)
+        s.commit()
+        assert s.get_one(Speaker, sam.id).is_placeholder is False
+
+
+def test_the_stored_flag_is_the_placeholder_rule(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Readers go by the stored flag, not by the creating ruling or the
+    rename history: the audit's voice renamed back to its "Voice N" (flag
+    backfilled true) reads unnamed, and a "Voice N" auto-enrollment created
+    whose flag is false reads as named."""
+    with session_factory() as s:
+        run, placeholder, _others = placeholder_in(s)
+        outcome = confirmed(s, run, "Priya")
+        s.commit()
+        # History as 0079 found it: renamed, then renamed back by hand.
+        renamed_before_the_reservation(s, placeholder, "Voice 7")
+        s.execute(
+            text("UPDATE speakers SET is_placeholder = true WHERE id = :id"),
+            {"id": placeholder},
+        )
+        s.commit()
+        assert outcome.event_id is not None
+        restored = s.get_one(Speaker, placeholder)
+        assert restored.display_name == "Voice 7"
+        assert is_placeholder(s, restored)
+        assert unnamed_placeholder_ids(s, [placeholder]) == {placeholder}
+        state = next(x for x in label_states(s, run) if x.label == "SPEAKER_00")
+        # In its own recording it shows its label's number, as unnamed voices do.
+        assert run_voice_names(s, run).label(state, "SPEAKER_00") == "Voice 1"
+
+        other_run, other, _ = placeholder_in(s, name="Voice 8", linked_runs=0)
+        s.execute(
+            text("UPDATE speakers SET is_placeholder = false WHERE id = :id"), {"id": other}
+        )
+        s.commit()
+        assert not is_placeholder(s, s.get_one(Speaker, other))
+        assert unnamed_placeholder_ids(s, [other]) == frozenset()
+        state = next(x for x in label_states(s, other_run) if x.label == "SPEAKER_00")
+        assert run_voice_names(s, other_run).label(state, "SPEAKER_00") == "Voice 8"
 
 
 def test_summary_made_after_the_rename_stays_stale_after_undo(
@@ -581,7 +680,7 @@ def test_search_index_labels_follow_rename_and_undo(
     session_factory: sessionmaker[Session],
 ) -> None:
     with session_factory() as s:
-        speaker = Speaker(display_name="Voice 2")
+        speaker = Speaker(display_name="Voice 2", is_placeholder=True)
         s.add(speaker)
         s.flush()
         run = _three_voice_run(s, speaker, created=True)
@@ -930,7 +1029,8 @@ def test_speakers_page_confirm_rename_and_undo(
     confirm = client.get(sent.headers["location"])
     assert confirm.status_code == 200
     assert "Voice 7 is in 2 recordings" in confirm.text
-    assert "Rename it to Priya everywhere" in confirm.text
+    # Naming a saved voice reads as naming (#935).
+    assert "Name it Priya everywhere" in confirm.text
     expected = re.search(r'name="expected" value="([0-9a-f]+)"', confirm.text)
     nonce = re.search(r'name="nonce" value="([^"]+)"', confirm.text)
     assert expected and nonce and len(others) == 1

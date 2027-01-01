@@ -748,7 +748,17 @@ def seed_browser_run(
     session.add_all(speaker_rows)
     session.flush()
     if fixture == "rail":
-        extra_speakers = [Speaker(display_name=name) for name in ("Cass Roster", "Voice 1")]
+        # "Voice 1" as auto-enrollment saves a voice (migration 0079): an
+        # unnamed placeholder from this recording's S5.
+        extra_speakers = [
+            Speaker(display_name="Cass Roster"),
+            Speaker(
+                display_name="Voice 1",
+                is_placeholder=True,
+                source_media_id=media.id,
+                source_label="S5",
+            ),
+        ]
         session.add_all(extra_speakers)
         session.flush()
         speaker_rows.extend(extra_speakers)

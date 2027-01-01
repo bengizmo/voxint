@@ -93,6 +93,7 @@ from voxint.adjudication.merge import (
 )
 from voxint.adjudication.naming import (
     NameTakenError,
+    NameUndoView,
     NamingConfirmRequired,
     NamingError,
     NamingOutcome,
@@ -101,6 +102,7 @@ from voxint.adjudication.naming import (
     TooLittleSpeechError,
     UndoWindows,
     asset_report_text,
+    live_name_undos,
     name_label,
     placeholder_label,
     plan_naming,
@@ -302,7 +304,7 @@ from voxint.export.service import (
 )
 from voxint.speakers.matching import eligible_label_vectors, gates_from_settings
 from voxint.speakers.roster import is_active as roster_is_active
-from voxint.speakers.roster import new_display_name
+from voxint.speakers.roster import new_person_name
 from voxint.speakers.same_voice import same_voice_shapes
 from voxint.speakers.sample_problems import (
     naming_refusal_text,
@@ -475,6 +477,7 @@ def _label_state_shape(
     sample_problem: str | None = None,
     clear: ClearView | None = None,
     same_voice: dict[str, Any] | None = None,
+    name_undo: NameUndoView | None = None,
 ) -> dict[str, Any]:
     """One label's island/JSON shape (camelCase, matching the frontend SpeakerRail).
 
@@ -488,7 +491,9 @@ def _label_state_shape(
     when it has one (#880, :func:`voice_sample_problems`). ``clear`` is
     whether "Clear my ruling" applies (#901, :func:`clear_views`).
     ``same_voice`` is the voice in this recording it sounds like (slice 9,
-    :func:`same_voice_suggestions`).
+    :func:`same_voice_suggestions`). ``name_undo`` is the naming or rename
+    made here that the card can still undo, after a reload too (#935,
+    :func:`live_name_undos`).
     """
     return {
         "label": s.label,
@@ -521,6 +526,7 @@ def _label_state_shape(
         "sampleProblem": sample_problem,
         "clearRuling": clear_ruling_shape(clear),
         "sameVoiceAs": same_voice,
+        "nameUndo": name_undo.to_json() if name_undo is not None else None,
     }
 
 
@@ -571,6 +577,7 @@ def _labels_payload(request: Request, session: Session, run: PipelineRun) -> dic
     problems = voice_sample_problems(session, run.id, gates, eligible)
     clears = clear_views(session, run.id)
     same = same_voice_shapes(session, states, names, eligible, gates)
+    undos = live_name_undos(session, run.id, states)
     payload: dict[str, Any] = {
         "labels": [
             _label_state_shape(
@@ -579,6 +586,7 @@ def _labels_payload(request: Request, session: Session, run: PipelineRun) -> dic
                 problems.get(s.label),
                 clears.get(s.label),
                 same.get(s.label),
+                undos.get(s.label),
             )
             for s in states
         ],
@@ -945,7 +953,7 @@ def merge_preview(
         if display_name is None:
             raise HTTPException(status_code=400, detail="enter a name for the new speaker")
         try:
-            display_name = new_display_name(display_name)
+            display_name = new_person_name(display_name)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     else:
@@ -1981,8 +1989,12 @@ def _name_undo_payload(outcome: NamingOutcome) -> dict[str, Any] | None:
         return None
     return {
         "kind": "name",
+        # "name" for a first naming of a saved voice, "rename" otherwise (#935).
+        "action": outcome.plan.shown_action,
+        "placeholder": outcome.plan.placeholder,
         "eventId": str(outcome.event_id),
         "expiresAt": outcome.undo_expires_at.isoformat(),
+        "speakerId": str(outcome.speaker_id) if outcome.speaker_id else None,
         "speakerName": outcome.speaker_name,
         "oldName": outcome.plan.old_name,
         "shownName": outcome.plan.shown_name,

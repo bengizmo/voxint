@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from tests.integration.auto_saved import store_auto_save
 from tests.integration.test_adjudication_resolver import (
     DEFAULT_GATES,
     add_candidate,
@@ -42,14 +43,17 @@ def _auto_saved_run(
         for index in range(4):
             add_turn(session, run_id, index, "S0")
         voice = add_speaker(session, name)
-        record_decision(
+        store_auto_save(
             session,
-            pipeline_run_id=run_id,
-            diarization_label="S0",
-            decision=Decision.AUTO_ENROLL,
-            operator="system:auto_enroll",
-            idempotency_key=f"auto_enroll:{run_id}:S0",
-            speaker_id=voice,
+            record_decision(
+                session,
+                pipeline_run_id=run_id,
+                diarization_label="S0",
+                decision=Decision.AUTO_ENROLL,
+                operator="system:auto_enroll",
+                idempotency_key=f"auto_enroll:{run_id}:S0",
+                speaker_id=voice,
+            ),
         )
         session.commit()
     return run_id, voice
@@ -168,14 +172,17 @@ def test_a_named_person_matching_its_own_auto_link_keeps_the_prompt(
         run_id = make_completed_run(session)
         for index in range(4):
             add_turn(session, run_id, index, "S0")
-        record_decision(
+        store_auto_save(
             session,
-            pipeline_run_id=run_id,
-            diarization_label="S0",
-            decision=Decision.AUTO_ENROLL,
-            operator="system:auto_enroll",
-            idempotency_key=f"auto_enroll:{run_id}:S0",
-            speaker_id=alice,
+            record_decision(
+                session,
+                pipeline_run_id=run_id,
+                diarization_label="S0",
+                decision=Decision.AUTO_ENROLL,
+                operator="system:auto_enroll",
+                idempotency_key=f"auto_enroll:{run_id}:S0",
+                speaker_id=alice,
+            ),
         )
         session.commit()
     _top_candidate(session_factory, run_id, alice)
@@ -195,6 +202,8 @@ def test_a_voice_a_person_named_voice_9_keeps_the_prompt(
         row = session.get(Speaker, voice)
         assert row is not None
         row.display_name = "Voice 9"
+        # What the naming path writes with the event below (migration 0079).
+        row.is_placeholder = False
         session.add(
             SpeakerNameEvent(
                 speaker_id=voice,
@@ -226,14 +235,17 @@ def test_a_recording_only_linked_to_the_saved_voice_keeps_the_prompt(
         run_id = make_completed_run(session)
         for index in range(4):
             add_turn(session, run_id, index, "S0")
-        record_decision(
+        store_auto_save(
             session,
-            pipeline_run_id=run_id,
-            diarization_label="S0",
-            decision=Decision.AUTO_ENROLL,
-            operator="system:auto_enroll",
-            idempotency_key=f"auto_enroll:{run_id}:S0",
-            speaker_id=voice,
+            record_decision(
+                session,
+                pipeline_run_id=run_id,
+                diarization_label="S0",
+                decision=Decision.AUTO_ENROLL,
+                operator="system:auto_enroll",
+                idempotency_key=f"auto_enroll:{run_id}:S0",
+                speaker_id=voice,
+            ),
         )
         session.commit()
     _top_candidate(session_factory, run_id, voice)

@@ -327,9 +327,8 @@ def _speakers_of(session: Session, media_id: uuid.UUID) -> list[tuple[uuid.UUID,
 def _unnamed_placeholders(
     session: Session, speakers: list[tuple[uuid.UUID, str]]
 ) -> frozenset[uuid.UUID]:
-    """The unnamed "Voice N" speakers among them. Read before the deletes: the
-    proof that auto-enrollment created a speaker is a ruling, which may be one
-    of this recording's."""
+    """The unnamed "Voice N" speakers among them (the stored
+    ``is_placeholder``, migration 0079)."""
     shaped = [speaker_id for speaker_id, name in speakers if placeholder_name(name)]
     return unnamed_placeholder_ids(session, shaped)
 

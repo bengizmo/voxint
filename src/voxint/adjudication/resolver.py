@@ -22,7 +22,6 @@ with at least one needs-ruling label is in the adjudication queue.
 """
 
 import enum
-import re
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -244,21 +243,11 @@ def unresolved_label_count(run_id: RunIdRef) -> ScalarSelect[int]:
 
 
 def _unnamed_placeholder(speaker: type[Speaker]) -> ColumnElement[bool]:
-    """SQL form of the naming path's placeholder rule
+    """SQL form of the placeholder rule
     (:func:`voxint.adjudication.voice_names.unnamed_placeholder_ids`): the
-    speaker has the ``Voice N`` name shape, auto-enrollment created it, and no
-    person renamed it. *speaker* is :class:`Speaker` or an alias of it."""
-    # Imported here: voice_names imports this module.
-    from voxint.adjudication.voice_names import auto_created_decisions, renamed_by_person
-    from voxint.speakers.auto_enroll import NAME_PREFIX
-
-    created = auto_created_decisions().correlate(None).subquery()
-    renamed = renamed_by_person().correlate(None).subquery()
-    return and_(
-        speaker.display_name.regexp_match("^" + re.escape(NAME_PREFIX) + "[0-9]+$"),
-        select(1).where(created.c.speaker_id == speaker.id).exists(),
-        ~select(1).where(renamed.c.speaker_id == speaker.id).exists(),
-    )
+    speaker's stored ``is_placeholder`` (migration 0079). *speaker* is
+    :class:`Speaker` or an alias of it."""
+    return speaker.is_placeholder.is_(True)
 
 
 def _confirmable_evidence(

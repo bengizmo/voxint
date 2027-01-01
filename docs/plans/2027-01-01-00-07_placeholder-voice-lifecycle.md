@@ -1,6 +1,6 @@
 # Plan: the placeholder-voice lifecycle (#935 findings 3, 5, 9 and 10)
 
-**Status:** draft
+**Status:** in-progress
 **Tier:** High. It deletes name history through an append-only trigger, adds two migrations with a backfill, and changes the label payload and naming API.
 **Base:** `main` at b0567c34. Order: after the claimed-recording re-match plan (which takes migration 0078), before the harness day.
 
@@ -49,7 +49,7 @@ A voice Voxint saved by itself ("Voice N") is not yet a person. Naming it the fi
    - `delete_speaker` sets the list with `set_config(..., true)` and clears it before returning, as purge does (`purge_data.py:407,480`).
    - The guard does not honour 0076's purge setting, for the reason in the review notes. Purge is tested with the guard installed.
    - Update the `deletion.py` docstring and the `_SPEAKER_REFERENCES` note (`purge_data.py:170-187`).
-8. **One numbering system (option B, Ben to confirm).** The recording's own number is the only "Voice N" a person sees.
+8. **One numbering system (option B, Ben confirmed 2027-01-01).** The recording's own number is the only "Voice N" a person sees.
    - In a recording, an unnamed voice shows its label's number, whether it was saved or not (`voice_names.py:402-450`). A voice matched to a placeholder saved elsewhere also shows its own number. Its card reads "Same voice as Voice 1 in e-5min.wav", replacing "Matched to Voice 1" and "Saved as Voice 5" (`SpeakerRail.tsx:1022`, `VoiceNames.saved_as`, `voice_names.py:195`).
    - Outside a recording (Speakers list and page, merge lists, Explore and Quotes `savedAs`, Home, the CLI list, the naming confirm), a placeholder reads "Unnamed voice (Voice 2 in design-meeting-part1.wav)". One helper, `placeholder_title(speaker)`, builds it from the stored provenance. It reads plain "Unnamed voice" when the source is null or the recording is trashed or purged.
    - The stored "Voice 5" stays as the unique key and counter (`auto_enroll.py:115-145`) and is never shown.
@@ -63,6 +63,12 @@ A voice Voxint saved by itself ("Voice N") is not yet a person. Naming it the fi
 - Tombstone name events instead of deleting them (GLM; codex for surviving audit rows): Ben chose removal. Only unused speakers are deleted, so no surviving row needs the identity; `activity_events` titles are frozen text with no speaker FK.
 - Undo decision-linked names directly from the Speakers page: writes another recording's ledger without its claim.
 - A new `name` event kind: a CHECK change for what `placeholder` records; the serializer does the mapping.
+
+## Decisions recorded (Ben, 2027-01-01)
+
+- Numbering is recording-local (option B). Outside its recording, a voice reads "Unnamed voice (Voice 2 in X.wav)". Slice 3.
+- Any unused named speaker can be deleted, merge families included. Slice 4.
+- Deleting an unused voice removes its name events. Slice 4.
 
 ## Acceptance criteria
 
@@ -128,10 +134,21 @@ None (no living spec declared). Contract changes, recorded for the CHANGELOG and
 
 ## Risks and open questions
 
-- **Decision for Ben: numbering.** The plan uses option B, recording-local numbers. Option A is the alternative above.
+- **Numbering: decided.** Ben chose option B, recording-local numbers (2027-01-01). Outside its recording a placeholder reads "Unnamed voice (Voice 2 in X.wav)"; that copy is slice 3.
 - **History deletion is irreversible.** The guard is scoped to one transaction and a listed family, refuses when a ruling names a member, and the deferred check stops partial deletes. High review on 0080 and `deletion.py` together.
 - **Slice 3 is wide.** If it grows past one reviewable diff, split the Speakers-side copy from the recording-side copy.
 - **Backfill under a live server.** Mitigated by the upgrade note and the table lock; the migration fails rather than waits forever if the lock is not granted within `lock_timeout`.
+
+## Implementation notes
+
+- Slice 1: the inline merge rename (#856) lives in `adjudication/merge.py` and goes through `name_label`, so the one writer in `naming._write_rename` covers it, as it covers the Speakers-page rename. `roster.py` writes no flag.
+- Slice 1: a placeholder whose source recording was purged before 0079 cannot be proven auto-created (its creating ruling cascaded away), so it backfills false with null provenance, as the read-time rule already read it. Placeholders saved after 0079 keep their flag and source through a purge.
+- Slice 1: rulings-level provenance readers (`auto_created_decisions` in `resolver`, `voice_suggestions`, `home_query`) still identify the creating ruling; slice 3 decides whether they move to `source_media_id`.
+- Slice 2: the reserved shape is enforced in `roster.new_person_name` (used by `create_speaker`, `enroll_new_speaker`, naming's `_normalize` and the merge preview's new name); `rename_speaker` keeps the plain normalizer because an undo restores a stored "Voice N". `naming.refuse_reserved_name` is the same check for callers holding a normalized name. A contract test pins the routing.
+- Slice 2: `NamingPlan.action` stays `"rename"` internally; `shown_action` maps a placeholder plan to `"name"` in `to_json` and in the name-undo payload only.
+- Slice 2: the confirm is skipped client-side when no other recording uses the voice (`asksFirst`); the server still requires the fingerprint. A skipped confirm still fixes the intent: a fresh plan with another action, identity or old name is refused, not sent. Every card variant (needs you, to name, too short, matched, settled) shows the undo; a refused undo re-reads the labels with `keepUndo`. The Change menu keeps Clear, disabled, with the server's reason pointing at **Undo naming**. Deadlines show in UTC on the card and the Speakers page.
+- Slice 2 (review): the Speakers page finds the newest eligible recording naming on an ordinary load and links to `/media/{id}/editor?run={run}` unless the recording is trashed or purged; its own Undo is gated on `undo_eligibility(session, event, None)`. Naming an unused saved voice there applies the plan directly under its fingerprint. The 0079 `proven` tie-break also requires that no later pass ruled the label again; the operations repair reuses the backfill's grouped selection.
+- Slice 2: the Speakers-page "Undo it in" link goes to the recording's editor (`/media/{id}/editor`), where the card offers the undo.
 
 ## Review notes
 

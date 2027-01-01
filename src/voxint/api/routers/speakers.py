@@ -19,12 +19,14 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Res
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, aliased, selectinload
 
+from voxint.activity import resolve_run_completed_snapshot
 from voxint.adjudication.ledger import ConflictingReplayError
 from voxint.adjudication.naming import (
     NamingConfirmRequired,
     NamingError,
+    NamingOutcome,
     NamingPlanChanged,
     UndoWindows,
     is_placeholder,
@@ -33,8 +35,10 @@ from voxint.adjudication.naming import (
     plan_rename,
     rename_speaker_recorded,
     undo_asset_text,
+    undo_eligibility,
     undo_naming,
 )
+from voxint.adjudication.review_scope import run_media_gone
 from voxint.adjudication.undo import UndoError
 from voxint.adjudication.voice_names import humanize_label
 from voxint.api.csrf import (
@@ -86,6 +90,7 @@ from voxint.db.models import (
     Speaker,
     SpeakerEmbedding,
     SpeakerNameEvent,
+    SpeakerNameEventKind,
     UserRole,
 )
 from voxint.enrichment.queries import (
@@ -476,27 +481,70 @@ def speaker_rename(
     csrf_token: Annotated[str | None, Form()] = None,
     nonce: Annotated[str | None, Form(max_length=64)] = None,
     expected: Annotated[str | None, Form()] = None,
+    shown_name: Annotated[str | None, Form()] = None,
+    shown_placeholder: Annotated[str | None, Form()] = None,
 ) -> Response:
     """Rename a speaker with history and undo (the shared naming path).
 
-    An auto-saved "Voice N" needs the confirm page first: without ``expected``
-    the form is sent there (JSON callers get a 409 with the plan)."""
+    Naming an auto-saved "Voice N" that other recordings use needs the
+    confirm page first: without ``expected`` the form is sent there (JSON
+    callers get a 409 with the plan). One no recording uses is named straight
+    away, under the plan's fingerprint (#935), when the form says what it
+    showed (``shown_name``, ``shown_placeholder``) and that still holds under
+    the speaker's lock: another tab that named the voice meanwhile turns
+    this into a rename of their name, which is refused instead."""
     _require_csrf(request, CSRF_ROSTER_RENAME, csrf_token)
     wants_json = "application/json" in request.headers.get("accept", "")
     if session.get(Speaker, speaker_id) is None:
         raise HTTPException(status_code=404, detail="speaker not found")
-    try:
-        outcome = rename_speaker_recorded(
+
+    def still_shown() -> bool:
+        """Whether the speaker, locked, is still what the form showed."""
+        locked = session.get(Speaker, speaker_id, with_for_update=True, populate_existing=True)
+        return (
+            locked is not None
+            and locked.display_name == shown_name
+            and locked.is_placeholder == (shown_placeholder == "1")
+        )
+
+    def named_meanwhile() -> Response:
+        session.rollback()
+        if wants_json:
+            return JSONResponse({"detail": NAMED_MEANWHILE}, status_code=409)
+        return _roster_response(request, session, error=NAMED_MEANWHILE)
+
+    shown_checked = shown_name is not None
+    if shown_checked and not still_shown():
+        return named_meanwhile()
+    idempotency_key = nonce or str(uuid.uuid4())
+
+    def apply(fingerprint: str | None) -> NamingOutcome:
+        return rename_speaker_recorded(
             session,
             speaker_id,
             display_name,
             run_id=None,
             operator=operator,
             user_id=identity.user_id,
-            idempotency_key=nonce or str(uuid.uuid4()),
-            expected=expected or None,
+            idempotency_key=idempotency_key,
+            expected=fingerprint,
             windows=_roster_windows(request),
         )
+
+    try:
+        try:
+            outcome = apply(expected or None)
+        except NamingConfirmRequired as exc:
+            # Naming a saved voice no recording uses reaches nothing to
+            # check (#935): the page applies the plan it was just given,
+            # fingerprint and all, instead of asking. The undo takes it back.
+            if wants_json or exc.plan.others or expected or not shown_checked:
+                raise
+            session.rollback()
+            # The rollback let go of the lock: check again before applying.
+            if not still_shown():
+                return named_meanwhile()
+            outcome = apply(exc.plan.fingerprint)
     except (NamingConfirmRequired, NamingPlanChanged) as exc:
         session.rollback()
         if wants_json:
@@ -542,6 +590,9 @@ def speaker_rename(
         suffix = f"?renamed={outcome.event_id}" if outcome.event_id else ""
         return RedirectResponse(f"/speakers/{speaker_id}{suffix}", status_code=303)
     return _roster_response(request, session)
+
+
+NAMED_MEANWHILE = "This voice was named in another tab meanwhile. Nothing was changed."
 
 
 @router.get("/speakers/{speaker_id}/rename")
@@ -1422,29 +1473,74 @@ def _name_notice(
             text = f"{event.new_name} is {event.old_name} again{where}."
             assets = undo_asset_text(session, event)
             return {"kind": "undone", "text": f"{text} {assets}" if assets else text}
-        voided = session.scalar(
-            select(SpeakerNameEvent.id).where(SpeakerNameEvent.voids_event_id == event.id)
+        return _renamed_notice(request, session, event)
+    recording = _recording_naming(session, speaker)
+    return _renamed_notice(request, session, recording) if recording is not None else None
+
+
+def _recording_naming(session: Session, speaker: Speaker) -> SpeakerNameEvent | None:
+    """The newest naming or rename of ``speaker`` made in a recording that
+    can still be undone there (#935), so an ordinary visit to the profile
+    shows where to undo it. None when there is none, or its recording is in
+    the trash or deleted."""
+    undo = aliased(SpeakerNameEvent)
+    events = session.scalars(
+        select(SpeakerNameEvent)
+        .where(
+            SpeakerNameEvent.speaker_id == speaker.id,
+            SpeakerNameEvent.kind == SpeakerNameEventKind.RENAME.value,
+            SpeakerNameEvent.decision_id.is_not(None),
+            SpeakerNameEvent.pipeline_run_id.is_not(None),
+            SpeakerNameEvent.undo_expires_at > datetime.now(UTC),
+            ~select(undo.id).where(undo.voids_event_id == SpeakerNameEvent.id).exists(),
         )
-        expires = event.undo_expires_at
-        undoable = (
-            voided is None
-            and expires is not None
-            and expires > datetime.now(UTC)
-            and event.decision_id is None
-        )
-        return {
-            "kind": "renamed",
-            "text": (
-                f"Renamed {event.old_name} to {event.new_name}"
-                + (f" in {others} recording{'s' if others != 1 else ''}" if others else "")
-                + ". Their transcripts and future exports use the new name."
-            ),
-            "event_id": str(event.id),
-            "undoable": undoable,
-            "expires": expires,
-            "csrf_rename": mint_csrf_token(request.app.state.csrf_secret, CSRF_ROSTER_RENAME),
-        }
+        .order_by(SpeakerNameEvent.created_at.desc(), SpeakerNameEvent.id.desc())
+    ).all()
+    for event in events:
+        assert event.pipeline_run_id is not None
+        if run_media_gone(session, event.pipeline_run_id) is not None:
+            continue
+        if undo_eligibility(session, event, event.pipeline_run_id) is None:
+            return event
     return None
+
+
+def _renamed_notice(
+    request: Request, session: Session, event: SpeakerNameEvent
+) -> dict[str, Any]:
+    """The notice for a naming or rename: what changed and where to undo it.
+    The Speakers page undoes a rename made here; one made in a recording
+    wrote that recording's ruling, so it is undone there, under its claim
+    (#935), and the notice links to that recording while it can be."""
+    others = len(event.affected_run_ids)
+    undoable = event.decision_id is None and undo_eligibility(session, event, None) is None
+    undo_in: dict[str, str] | None = None
+    if (
+        event.decision_id is not None
+        and event.pipeline_run_id is not None
+        and run_media_gone(session, event.pipeline_run_id) is None
+        and undo_eligibility(session, event, event.pipeline_run_id) is None
+    ):
+        run = session.get_one(PipelineRun, event.pipeline_run_id)
+        title, _ = resolve_run_completed_snapshot(session, run.id)
+        # Pinned to the run: a newer run of the same recording has its own
+        # ledger, without this undo.
+        undo_in = {"title": title, "href": f"/media/{run.media_item_id}/editor?run={run.id}"}
+    in_recordings = f" in {others} recording{'s' if others != 1 else ''}" if others else ""
+    text = (
+        f"Named {event.old_name}: {event.new_name}{in_recordings}."
+        if event.placeholder
+        else f"Renamed {event.old_name} to {event.new_name}{in_recordings}."
+    )
+    return {
+        "kind": "renamed",
+        "text": f"{text} Their transcripts and future exports use the new name.",
+        "event_id": str(event.id),
+        "undoable": undoable,
+        "undo_in": undo_in,
+        "expires": event.undo_expires_at,
+        "csrf_rename": mint_csrf_token(request.app.state.csrf_secret, CSRF_ROSTER_RENAME),
+    }
 
 
 @router.get(

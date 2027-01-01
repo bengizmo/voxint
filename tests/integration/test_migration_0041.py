@@ -15,6 +15,7 @@ import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from alembic import command
@@ -172,14 +173,19 @@ def test_backfill_newest_accept_wins_and_canonicalizes(
     factory = sessionmaker(engine, expire_on_commit=False)
     base = datetime(2026, 1, 1, tzinfo=UTC)
     with factory() as session:
-        a = Speaker(display_name="A")
-        b = Speaker(display_name="B")
-        c = Speaker(display_name="C")
-        session.add_all([a, b, c])
-        session.flush()
+        # Plain SQL: the pre-0041 schema lacks speakers columns the ORM model
+        # now has (0079's is_placeholder and source columns).
+        a, b, c = (SimpleNamespace(id=uuid.uuid4()) for _ in range(3))
+        for row, name in ((a, "A"), (b, "B"), (c, "C")):
+            session.execute(
+                text("INSERT INTO speakers (id, display_name) VALUES (:id, :name)"),
+                {"id": row.id, "name": name},
+            )
         # A was merged into B: A's accepted claims must land under B.
-        a.merged_into_id = b.id
-        a.merged_at = base
+        session.execute(
+            text("UPDATE speakers SET merged_into_id = :b, merged_at = :at WHERE id = :a"),
+            {"a": a.id, "b": b.id, "at": base},
+        )
         # bio: an older accept on A, a newer accept on B — B's value wins.
         _decision(
             session, _candidate(session, a.id, "bio", "old bio via A"), created_at=base

@@ -664,6 +664,10 @@ def auto_enroll_run(
         else:
             roster.pop(speaker_id, None)
 
+    # The recording a voice saved here came from, stored on the speaker.
+    source_media_id = session.scalar(
+        select(PipelineRun.media_item_id).where(PipelineRun.id == run_id)
+    )
     for label in candidate_labels:
         space, centroid, entries = centroids_by_label[label]
         eligible_turns = len(entries)
@@ -784,7 +788,15 @@ def auto_enroll_run(
                         name = f"{NAME_PREFIX}{_next_voice_number(session)}"
                         try:
                             with session.begin_nested():
-                                speaker = Speaker(display_name=name)
+                                # An unnamed voice saved from this recording and
+                                # label (migration 0079): the state and its source
+                                # are stored here, at the cause.
+                                speaker = Speaker(
+                                    display_name=name,
+                                    is_placeholder=True,
+                                    source_media_id=source_media_id,
+                                    source_label=label,
+                                )
                                 session.add(speaker)
                                 session.flush()
                             break

@@ -35,7 +35,7 @@ from tests.integration.test_voice_name_clash import (
     client,  # noqa: F401
 )
 from voxint.adjudication.ledger import record_decision
-from voxint.adjudication.naming import plan_naming
+from voxint.adjudication.naming import RESERVED_NAME_TEXT, plan_naming
 from voxint.adjudication.resolver import label_states
 from voxint.adjudication.transcript import TranscriptText
 from voxint.adjudication.turns import attributed_turns
@@ -211,9 +211,9 @@ def test_the_cli_names_the_saved_voice_by_its_shown_name(
         saved = _ada_and_saved(s, run)
         before = snapshot(s)
     assert main(["speakers", "name", str(run), "SPEAKER_02", "Voice 2"]) == 2
-    assert '"Voice 2" already means another voice in this recording (SPEAKER_01)' in (
-        capsys.readouterr().out
-    )
+    # "Voice N" is kept for saved voices (#935): refused before the clash
+    # check that used to answer this.
+    assert RESERVED_NAME_TEXT in capsys.readouterr().out
     with session_factory() as s:
         assert snapshot(s) == before
     # Renaming an auto-saved voice asks first, naming it as listed here.
@@ -290,10 +290,8 @@ def test_naming_a_saved_voice_the_number_it_shows_says_where_it_comes_from(
         before = snapshot(s)
     assert main(["speakers", "name", str(run), "SPEAKER_01", "Voice 3", "--everywhere"]) == 2
     out = capsys.readouterr().out
-    assert (
-        'SPEAKER_01 only shows "Voice 3" as this recording\'s name for an unnamed saved '
-        "voice, which is not a name yet"
-    ) in out
+    # "Voice N" is kept for saved voices (#935).
+    assert RESERVED_NAME_TEXT in out
     assert "from its label number" not in out
     with session_factory() as s:
         assert snapshot(s) == before

@@ -537,7 +537,7 @@ it("names voices in the merge tool by this recording's names, never raw labels",
 
 describe("merging into a new name renames an auto-saved voice (#856)", () => {
   const renamePlan = {
-    runId: "run", label: "SPEAKER_00", name: "Priya", action: "rename", speakerId: "v7",
+    runId: "run", label: "SPEAKER_00", name: "Priya", action: "name", speakerId: "v7",
     oldName: "Voice 7", placeholder: true, needsConfirmation: true,
     otherRecordings: [{ runId: "r2", title: "talk-2.wav", href: "/media/m2" }],
     assetRecordings: 0, fingerprint: "fp-merge", undoSeconds: 3600,
@@ -561,7 +561,7 @@ describe("merging into a new name renames an auto-saved voice (#856)", () => {
   it("shows the rename and the other recordings, and sends the confirmed plan", async () => {
     const { props } = setup();
     await previewNewName(renamePlan);
-    const confirm = await screen.findByRole("button", { name: "Rename Voice 7 everywhere and merge" });
+    const confirm = await screen.findByRole("button", { name: "Name Voice 7 everywhere and merge" });
     expect(screen.getByText("Voice 7 is also in 1 other recording:")).toBeTruthy();
     expect(screen.getByRole("link", { name: "talk-2.wav" }).getAttribute("href")).toBe("/media/m2");
     expect(screen.getByText(/You can undo the merge for 1 hour/)).toBeTruthy();
@@ -588,7 +588,7 @@ describe("merging into a new name renames an auto-saved voice (#856)", () => {
   it("asks for a fresh preview when no voice is renamed now (null plan)", async () => {
     const { props } = setup();
     await previewNewName(renamePlan);
-    const confirm = await screen.findByRole("button", { name: "Rename Voice 7 everywhere and merge" });
+    const confirm = await screen.findByRole("button", { name: "Name Voice 7 everywhere and merge" });
     vi.mocked(apiFetch).mockRejectedValueOnce(
       new ApiError(409, "This voice changed since you previewed.", "naming-plan", { plan: null }),
     );
@@ -605,7 +605,7 @@ describe("merging into a new name renames an auto-saved voice (#856)", () => {
     const { props } = setup();
     await previewNewName({ ...renamePlan, otherRecordings: [], undoSeconds: 300 });
     const confirm = await screen.findByRole("button", { name: "Confirm merge" });
-    expect(screen.getByText(/Merging renames it to Priya, so there is one Priya, not two\./)).toBeTruthy();
+    expect(screen.getByText(/Merging names it Priya, so there is one Priya, not two\./)).toBeTruthy();
     vi.mocked(apiFetch).mockRejectedValueOnce(
       new ApiError(409, "changed", "naming-plan", { plan: renamePlan }),
     );
@@ -665,7 +665,7 @@ describe("heard-name suggestion (#833)", () => {
   });
 
   const plan = {
-    runId: "run", label: "SPEAKER_00", name: "Priya", action: "rename", speakerId: "v7",
+    runId: "run", label: "SPEAKER_00", name: "Priya", action: "name", speakerId: "v7",
     oldName: "Voice 7", placeholder: true, needsConfirmation: true,
     otherRecordings: [{ runId: "r2", title: "standup.wav", href: "/media/m2" }],
     assetRecordings: 0, fingerprint: "fp-1", undoSeconds: 3600,
@@ -1254,9 +1254,11 @@ describe("focus after rail actions (#893)", () => {
   });
 
   it("moves to the next voice after It's Priya renames a saved voice through the confirm", async () => {
+    // Another recording uses Voice 7, so the confirm is shown (#935).
     const plan = {
-      ...enrollPlan, name: "Priya", action: "rename", speakerId: "v7", oldName: "Voice 7",
+      ...enrollPlan, name: "Priya", action: "name", speakerId: "v7", oldName: "Voice 7",
       placeholder: true, needsConfirmation: true, fingerprint: "fp-1", undoSeconds: 300,
+      otherRecordings: [{ runId: "r2", title: "standup.wav", href: "/media/m2" }],
     };
     vi.mocked(apiFetch)
       .mockResolvedValueOnce(jsonResponse(plan))
@@ -1267,7 +1269,7 @@ describe("focus after rail actions (#893)", () => {
       heardNames={new Map([["SPEAKER_00", { ...heard, placeholder: true }]])}
     />);
     fireEvent.click(screen.getByRole("button", { name: "It\u2019s Priya" }));
-    const confirm = await screen.findByRole("button", { name: "Name it Priya" });
+    const confirm = await screen.findByRole("button", { name: "Name it Priya everywhere" });
     fireEvent.pointerDown(confirm);
     confirm.focus();
     fireEvent.click(confirm);
@@ -1516,6 +1518,153 @@ describe("the merge preview and an unnamed voice (#901)", () => {
     const body = new URLSearchParams(vi.mocked(apiFetch).mock.calls[1][1]?.body as string);
     expect(body.get("speaker_id")).toBe("v1");
     expect(body.get("display_name")).toBeNull();
+  });
+});
+
+describe("the card's undo of a naming (#935)", () => {
+  const named = (placeholder: boolean): LabelStateShape[] => [
+    {
+      ...labels[0],
+      resolution: "human_assign",
+      speakerId: "v7",
+      speakerName: "Priya",
+      displayName: "Priya",
+      clearRuling: {
+        decisionId: "d-1",
+        blocked: "Your ruling named this voice. Use Undo naming to take it back.",
+      },
+      nameUndo: {
+        eventId: "ev-7", expiresAt: "2099-01-01T14:05:00Z", oldName: placeholder ? "Voice 7" : "Pri",
+        shownName: null, placeholder,
+      },
+    },
+    labels[1],
+  ];
+  // The editor's channel: its fetchLabels is the guarded re-read.
+  const fetchLabels = vi.fn<() => Promise<LabelsResult | null>>(async () => null);
+  const channel: RematchChannel = {
+    seen: () => 0, latest: () => 0, token: () => "token", generation: () => 0,
+    subscribe: () => () => {}, adopt: vi.fn(), fetchLabels, note: vi.fn(), resync: vi.fn(),
+  };
+  function renderNamed(states: LabelStateShape[]) {
+    fetchLabels.mockReset();
+    fetchLabels.mockResolvedValue(null);
+    const props: ComponentProps<typeof SpeakerRail> = {
+      runId: "run", reviewToken: "token", writable: true, labelStates: states,
+      lineOwners: new Set<string>(), speakers: [{ id: "alice", displayName: "Alice" }],
+      onClaimLost: vi.fn(), claimCsrf: "csrf", onLabelsChanged: vi.fn(),
+    };
+    render(
+      <RematchContext.Provider value={channel}>
+        <SpeakerRail {...props} />
+      </RematchContext.Provider>,
+    );
+    fireEvent.click(screen.getByText(/Voices you settled/));
+    return props;
+  }
+
+  it("offers Undo naming until its time, from the labels, and posts the event", async () => {
+    const props = renderNamed(named(true));
+    const button = screen.getByRole("button", { name: /^Undo naming, until / });
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse(data));
+    fireEvent.click(button);
+    await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalled());
+    const [url, init] = vi.mocked(apiFetch).mock.calls[0];
+    expect(url).toBe("/review/run/undo/name");
+    const body = new URLSearchParams(String(init?.body));
+    expect(body.get("event_id")).toBe("ev-7");
+    expect(body.get("csrf_token")).toBe("csrf");
+    expect(body.get("token")).toBe("token");
+  });
+
+  it("says Undo rename for a person's rename", () => {
+    renderNamed(named(false));
+    expect(screen.getByRole("button", { name: "Undo rename" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Undo naming/ })).toBeNull();
+  });
+
+  it("shows the server's reason on a refusal and reads the voices again", async () => {
+    const props = renderNamed(named(true));
+    const reason = "Can't undo: Priya was renamed again since.";
+    vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(409, reason));
+    fetchLabels.mockResolvedValueOnce({
+      ...data, labels: named(true).map((s) => ({ ...s, nameUndo: null })),
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Undo naming, until / }));
+    await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalled());
+    expect(fetchLabels).toHaveBeenCalledOnce();
+    expect(apiFetch).toHaveBeenCalledOnce(); // the undo; the re-read is the editor's
+    expect(screen.getByText(reason)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Undo naming/ })).toBeNull();
+  });
+
+  it("shows the deadline in UTC, as the Speakers page does", () => {
+    renderNamed(named(true));
+    expect(screen.getByRole("button", { name: "Undo naming, until 14:05 UTC" })).toBeTruthy();
+  });
+
+  it("offers the undo on a matched card too, after a reload (#935)", async () => {
+    // Renamed from the popover: the label stays a voice match, so the card
+    // sits under Matched automatically, not under Voices you settled.
+    const matched: LabelStateShape[] = [
+      {
+        ...labels[0], resolution: "grounded_cosine", speakerId: "sam", speakerName: "Sam Lee",
+        displayName: "Sam Lee", cosineGrounded: true, cosineSpeakerId: "sam",
+        cosineSpeakerName: "Sam Lee",
+        nameUndo: {
+          eventId: "ev-8", expiresAt: "2099-01-01T14:05:00Z", oldName: "Sam", shownName: null,
+          placeholder: false,
+        },
+      },
+      labels[1],
+    ];
+    const props: ComponentProps<typeof SpeakerRail> = {
+      runId: "run", reviewToken: "token", writable: true, labelStates: matched,
+      lineOwners: new Set<string>(), speakers: [{ id: "sam", displayName: "Sam Lee" }],
+      onClaimLost: vi.fn(), claimCsrf: "csrf", onLabelsChanged: vi.fn(),
+    };
+    render(<SpeakerRail {...props} />);
+    fireEvent.click(screen.getByText(/Matched automatically/));
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse(data));
+    fireEvent.click(screen.getByRole("button", { name: "Undo rename" }));
+    await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalled());
+    const [url, init] = vi.mocked(apiFetch).mock.calls[0];
+    expect(url).toBe("/review/run/undo/name");
+    expect(new URLSearchParams(String(init?.body)).get("event_id")).toBe("ev-8");
+  });
+
+  it("reads the voices again on a 400 refusal too, keeping other undo toasts", async () => {
+    const props = renderNamed(named(true));
+    const reason = "Can't undo: this name came from a merge. Undo the merge instead.";
+    vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(400, reason));
+    fetchLabels.mockResolvedValueOnce({
+      ...data, labels: named(true).map((s) => ({ ...s, nameUndo: null })),
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Undo naming, until / }));
+    await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalled());
+    expect(fetchLabels).toHaveBeenCalledOnce();
+    expect(vi.mocked(props.onLabelsChanged).mock.calls[0][1]).toMatchObject({ keepUndo: true });
+    expect(screen.getByText(reason)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Undo naming/ })).toBeNull();
+  });
+
+  it("drops an overtaken re-read after a refusal (null from the editor)", async () => {
+    const props = renderNamed(named(true));
+    const reason = "Can't undo: Priya was renamed again since.";
+    vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(409, reason));
+    fireEvent.click(screen.getByRole("button", { name: /^Undo naming, until / }));
+    expect(await screen.findByText(reason)).toBeTruthy();
+    await waitFor(() => expect(fetchLabels).toHaveBeenCalledOnce());
+    await act(async () => {});
+    expect(props.onLabelsChanged).not.toHaveBeenCalled();
+    expect(apiFetch).toHaveBeenCalledOnce();
+  });
+
+  it("points the Change menu's clear at the undo while it lasts", () => {
+    renderNamed(named(true));
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    expect((screen.getByRole("button", { name: "Clear my ruling" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/Use Undo naming to take it back/)).toBeTruthy();
   });
 });
 
@@ -1835,10 +1984,32 @@ describe("Name the voices (slice 10)", () => {
     expect(onHearVoice).toHaveBeenCalledWith("SPEAKER_00");
   });
 
-  it("names a voice through the shared rename, with its confirm", async () => {
+  it("names a voice no other recording uses straight away, with the plan's fingerprint", async () => {
+    // Nothing outside this recording changes, and the card's undo takes it
+    // back, so no confirm is shown (#935). The server still checks the plan.
     const rename = {
-      runId: "run", label: "SPEAKER_00", name: "Priya", action: "rename", speakerId: "v3",
+      runId: "run", label: "SPEAKER_00", name: "Priya", action: "name", speakerId: "v3",
       oldName: "Voice 3", placeholder: true, needsConfirmation: true, otherRecordings: [],
+      assetRecordings: 0, fingerprint: "fp-r", undoSeconds: 300,
+    };
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse(rename))
+      .mockResolvedValueOnce(jsonResponse(data));
+    const { props } = setupToName();
+    fireEvent.click(within(group()).getByRole("button", { name: "Name this voice (Voice 1)" }));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Priya" } });
+    fireEvent.click(screen.getByRole("option", { name: 'Create "Priya"' }));
+    await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalledOnce());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const body = new URLSearchParams(String(vi.mocked(apiFetch).mock.calls[1][1]?.body));
+    expect(body.get("expected")).toBe("fp-r");
+  });
+
+  it("names a voice other recordings use through the shared rename, with its confirm", async () => {
+    const rename = {
+      runId: "run", label: "SPEAKER_00", name: "Priya", action: "name", speakerId: "v3",
+      oldName: "Voice 3", placeholder: true, needsConfirmation: true,
+      otherRecordings: [{ runId: "r2", title: "standup.wav", href: "/media/m2" }],
       assetRecordings: 0, fingerprint: "fp-r", undoSeconds: 300,
     };
     vi.mocked(apiFetch)

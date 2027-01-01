@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from tests.integration.auto_saved import store_auto_save
 from tests.integration.conftest import seed_onboarded
 from tests.integration.test_explore_tags import _add_annotation, _add_tag
 from tests.integration.test_explore_tags import _seed_run as _seed_tagged_run
@@ -799,14 +800,17 @@ def test_auto_enrolled_chip_follows_the_shown_recordings(
         matched_run = _labelled_run(
             session, matched_media, at=BASE + timedelta(days=1), labels=("S0",)
         )
-        record_decision(
+        store_auto_save(
             session,
-            pipeline_run_id=enrolled_run,
-            diarization_label="S0",
-            speaker_id=speaker.id,
-            decision=Decision.AUTO_ENROLL,
-            operator="system:auto_enroll",
-            idempotency_key=auto_enroll_key(enrolled_run, "S0", 1),
+            record_decision(
+                session,
+                pipeline_run_id=enrolled_run,
+                diarization_label="S0",
+                speaker_id=speaker.id,
+                decision=Decision.AUTO_ENROLL,
+                operator="system:auto_enroll",
+                idempotency_key=auto_enroll_key(enrolled_run, "S0", 1),
+            ),
         )
         _ground(session, matched_run, "S0", speaker.id)
         session.commit()

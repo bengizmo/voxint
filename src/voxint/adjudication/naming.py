@@ -21,10 +21,10 @@ Every rename writes a ``speaker_name_events`` row and can be undone
 needs confirmation: the caller passes the plan's ``fingerprint`` as
 ``expected``, and any difference between that plan and a fresh one under the
 locks is refused with the fresh plan (:class:`NamingPlanChanged`), whatever the
-action. A placeholder is a speaker auto-enrollment CREATED (an evidence row
-with decision ``created`` joined to the ``AUTO_ENROLL`` ruling that names it),
-whose name still looks like ``Voice N`` and that no person has renamed (an
-unvoided rename event).
+action. A placeholder is a speaker whose stored ``is_placeholder`` is true
+(migration 0079): auto-enrollment sets it when it saves a voice, a rename of a
+placeholder clears it (:func:`_write_rename`), and undoing that rename sets it
+again (:func:`undo_naming`).
 
 Locks: the caller locks the run first (``verify_claim(for_update=True)`` in
 the console, ``require_unclaimed`` in the CLI); this module then locks the
@@ -75,9 +75,7 @@ from voxint.adjudication.undo import (
 )
 from voxint.adjudication.voice_names import (
     VoiceNames,
-    auto_created_decisions,
     build_voice_names,
-    placeholder_name,
     placeholder_shown_name,
     run_voice_names,
     unnamed_placeholder_ids,
@@ -96,12 +94,14 @@ from voxint.enrichment import index_speakers
 from voxint.enrichment.run_assets import RunAssetError, load_source, source_content_hash
 from voxint.speakers.matching import MatchingGates
 from voxint.speakers.roster import (
+    RESERVED_NAME_TEXT,
     RosterConflictError,
     RosterError,
     alias_ids,
     describe_name_owner,
     describe_saved_voice,
     is_active,
+    is_reserved_name,
     new_display_name,
     rename_speaker,
 )
@@ -441,33 +441,14 @@ def other_run_ids(
     return set(session.scalars(live.union(machine)).all())
 
 
-def _auto_created(session: Session, speaker_id: uuid.UUID) -> bool:
-    """Creation provenance belongs to the identity, not its current label."""
-    return bool(
-        session.scalar(
-            select(
-                auto_created_decisions()
-                .where(AdjudicationDecision.speaker_id == speaker_id)
-                .exists()
-            )
-        )
-    )
-
-
 def placeholder_speaker_ids(session: Session, speakers: Iterable[Speaker]) -> set[uuid.UUID]:
-    """The speakers that are still unnamed auto-enrolled placeholders.
-
-    The module docstring's rule, in batch: auto-enrollment created the speaker,
-    its name still looks like ``Voice N``, and no person renamed it.
-    """
-    candidates = [speaker.id for speaker in speakers if placeholder_name(speaker.display_name)]
-    return set(unnamed_placeholder_ids(session, candidates))
+    """The speakers that are still unnamed auto-enrolled placeholders: the
+    stored ``speakers.is_placeholder`` (migration 0079), read in one query."""
+    return set(unnamed_placeholder_ids(session, [speaker.id for speaker in speakers]))
 
 
 def is_placeholder(session: Session, speaker: Speaker) -> bool:
-    return placeholder_name(speaker.display_name) and bool(
-        unnamed_placeholder_ids(session, [speaker.id])
-    )
+    return bool(unnamed_placeholder_ids(session, [speaker.id]))
 
 
 # ---- Plans -----------------------------------------------------------------
@@ -576,6 +557,13 @@ class NamingPlan:
         return len({a.run_id for a in self.assets if a.fresh})
 
     @property
+    def shown_action(self) -> str:
+        """The action as callers see it: naming a voice Voxint saved by itself
+        is naming, not renaming (#935). Internally it stays ``"rename"``, so
+        the rename and merge branches are unchanged."""
+        return "name" if self.action == "rename" and self.placeholder else self.action
+
+    @property
     def needs_confirmation(self) -> bool:
         return self.action == "rename" and self.placeholder
 
@@ -584,7 +572,7 @@ class NamingPlan:
             "runId": str(self.run_id) if self.run_id else None,
             "label": self.label,
             "name": self.name,
-            "action": self.action,
+            "action": self.shown_action,
             "speakerId": str(self.speaker_id) if self.speaker_id else None,
             "oldName": self.old_name,
             "shownName": self.shown_name,
@@ -721,6 +709,12 @@ def _asset_states(session: Session, run_ids: Iterable[uuid.UUID]) -> tuple[Asset
     return tuple(states)
 
 
+def refuse_reserved_name(name: str) -> None:
+    """Refuse a person's name with the saved-voice shape ("Voice 3")."""
+    if is_reserved_name(name):
+        raise NamingError(RESERVED_NAME_TEXT)
+
+
 def _normalize(name: str) -> str:
     try:
         return new_display_name(name)
@@ -760,6 +754,7 @@ def _label_plan(
     existing: ExistingPolicy,
     owner: Speaker | None,
     speaker: Speaker | None,
+    reserve: bool = True,
 ) -> NamingPlan:
     action: NamingAction
     target: Speaker | None
@@ -786,6 +781,10 @@ def _label_plan(
         shown_name = shown if shown != old_name else None
     else:
         action, target = "enroll", None
+    if reserve and action in ("rename", "enroll"):
+        # Typing an existing voice's "Voice 3" picks that voice (assign or
+        # no-op); giving the shape as a new name is refused (#935).
+        refuse_reserved_name(name)
     assets = _asset_states(session, {run_id} | others) if action == "rename" else ()
     return NamingPlan(
         run_id=run_id,
@@ -843,6 +842,8 @@ def _person_plan(
     if owner is not None and owner.id != speaker.id:
         raise NamingError(describe_name_owner(owner))
     noop = name == speaker.display_name
+    if not noop:
+        refuse_reserved_name(name)
     placeholder = not noop and is_placeholder(session, speaker)
     others = set() if noop else other_run_ids(session, run_id, speaker.id)
     action: NamingAction = "noop" if noop else "rename"
@@ -957,6 +958,9 @@ def _write_rename(
         user_id=user_id,
         idempotency_key=idempotency_key,
     )
+    if plan.placeholder:
+        # Naming a saved voice makes it a person (migration 0079).
+        speaker.is_placeholder = False
     session.add(event)
     session.flush()
     index_speakers.relabel(session, before_index)
@@ -988,10 +992,9 @@ def _decision_time(session: Session, decision_id: uuid.UUID | None) -> datetime 
     return row.created_at if row is not None else None
 
 
-def _event_plan(session: Session, event: SpeakerNameEvent) -> NamingPlan:
-    """The plan a rename event applied, for its replay. A placeholder's name as
-    the recording showed it comes back from the ledger, so a replayed undo
-    toast names the voice as the first response did (#880)."""
+def _event_shown_name(session: Session, event: SpeakerNameEvent) -> str | None:
+    """What a placeholder read as in its recording when ``event`` named it,
+    from the ledger (#880), or None when that was its ``old_name``."""
     shown = (
         placeholder_shown_name(
             session,
@@ -1005,6 +1008,13 @@ def _event_plan(session: Session, event: SpeakerNameEvent) -> NamingPlan:
         and event.diarization_label is not None
         else None
     )
+    return shown if shown != event.old_name else None
+
+
+def _event_plan(session: Session, event: SpeakerNameEvent) -> NamingPlan:
+    """The plan a rename event applied, for its replay. A placeholder's name as
+    the recording showed it comes back from the ledger, so a replayed undo
+    toast names the voice as the first response did (#880)."""
     return NamingPlan(
         run_id=event.pipeline_run_id,
         label=event.diarization_label,
@@ -1015,7 +1025,7 @@ def _event_plan(session: Session, event: SpeakerNameEvent) -> NamingPlan:
         placeholder=event.placeholder,
         others=_recordings(session, (uuid.UUID(r) for r in event.affected_run_ids)),
         assets=(),
-        shown_name=shown if shown != event.old_name else None,
+        shown_name=_event_shown_name(session, event),
         fingerprint="",
     )
 
@@ -1103,7 +1113,7 @@ def name_label(
             replayed_state = _state(session, run_id, label)
             replayed_plan = _label_plan(
                 session, run_id, replayed_state, name, existing="assign",
-                owner=None, speaker=None,
+                owner=None, speaker=None, reserve=False,
             )
             return NamingOutcome(
                 plan=replayed_plan,
@@ -1384,6 +1394,216 @@ def _used_since(
     return bool(ruled) or bool(merged)
 
 
+@dataclass(frozen=True)
+class _UndoCheck:
+    refusal: UndoError | None
+    speaker: Speaker | None = None
+    decision: AdjudicationDecision | None = None
+
+
+def _undo_check(
+    session: Session,
+    event: SpeakerNameEvent,
+    run_id: uuid.UUID | None,
+    *,
+    allow_decision: bool,
+    merge_children: frozenset[uuid.UUID] | None,
+    lock: bool,
+) -> _UndoCheck:
+    """Every reason an undo of ``event`` is refused, in the order the undo
+    reports them; with none, the speaker and the ruling the undo revokes.
+    ``lock`` takes the speaker and the old name's holder, as the undo does."""
+    if run_id is not None and event.pipeline_run_id != run_id:
+        return _UndoCheck(UndoError("this rename was made in another recording; undo it there"))
+    if event.decision_id is not None and not allow_decision:
+        return _UndoCheck(UndoError("undo this rename from the recording it was made in"))
+    expires = event.undo_expires_at
+    assert expires is not None  # CHECK: every rename row carries its deadline
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=UTC)
+    if datetime.now(UTC) >= expires:
+        return _UndoCheck(
+            UndoExpiredError(
+                f"Can't undo: the time to undo has passed. To change the name back, "
+                f"rename {event.new_name} on the Speakers page."
+            )
+        )
+    # After the window the expiry above is the true reason; within it, the
+    # rename of a merge goes with that merge (#856).
+    prefix = merge_key_prefix(event)
+    if (
+        merge_children is None
+        and prefix is not None
+        and _merge_children_live(session, event, prefix)
+    ):
+        return _UndoCheck(
+            UndoError(
+                f"Can't undo: this name came from a merge. Undo the merge instead, or "
+                f"rename {event.new_name} on the Speakers page."
+            )
+        )
+    speaker = _speaker(session, event.speaker_id, lock=lock)
+    assert speaker is not None
+    if event.pipeline_run_id is not None and session.get(
+        PipelineRun, event.pipeline_run_id
+    ) is None:
+        return _UndoCheck(
+            UndoDriftError(
+                f"Can't undo: the recording this rename was made in has been deleted. "
+                f"To change the name back, rename {event.new_name} on the Speakers page."
+            )
+        )
+    if _voiding(session, event.id) is not None:
+        return _UndoCheck(UndoError("Can't undo: this change was already undone."))
+    name = event.new_name
+    hint = f"To change the name back, rename {name} on the Speakers page."
+    if not is_active(speaker):
+        return _UndoCheck(
+            UndoDriftError(f"Can't undo: {name} was merged or archived since. {hint}")
+        )
+    later = session.scalar(
+        select(
+            select(SpeakerNameEvent.id)
+            .where(
+                SpeakerNameEvent.speaker_id == speaker.id,
+                SpeakerNameEvent.kind == SpeakerNameEventKind.RENAME.value,
+                SpeakerNameEvent.created_at > event.created_at,
+            )
+            .exists()
+        )
+    )
+    if speaker.display_name != name or later:
+        return _UndoCheck(UndoDriftError(f"Can't undo: {name} was renamed again since."))
+    holder = _owner(session, event.old_name, lock=lock)
+    if holder is not None and holder.id != speaker.id:
+        return _UndoCheck(
+            UndoDriftError(f"Can't undo: another voice is now called {event.old_name}.")
+        )
+    decision: AdjudicationDecision | None = None
+    composite = merge_children if merge_children is not None else frozenset()
+    if event.decision_id is not None and event.decision_id not in composite:
+        decision = session.get(AdjudicationDecision, event.decision_id)
+        if decision is None or event.pipeline_run_id is None:
+            return _UndoCheck(
+                UndoDriftError(
+                    "Can't undo: the ruling this rename came from has been deleted. "
+                    f"To change the name back, rename {event.new_name} on the Speakers page."
+                )
+            )
+        current = effective_decisions(session, event.pipeline_run_id).get(
+            decision.diarization_label
+        )
+        if current is None or current.id != decision.id:
+            return _UndoCheck(
+                UndoDriftError(
+                    "Can't undo: this voice was changed again in this recording since."
+                )
+            )
+    if _used_since(session, speaker, event, composite):
+        return _UndoCheck(UndoDriftError(f"Can't undo: this name has been used since. {hint}"))
+    # A recording linked to the speaker since the rename (a pipeline match or
+    # an auto-enroll link) was never in the warning: undoing would silently
+    # rename it too, so refuse instead.
+    warned = {uuid.UUID(r) for r in event.affected_run_ids}
+    if event.pipeline_run_id is not None:
+        warned.add(event.pipeline_run_id)
+    if other_run_ids(session, event.pipeline_run_id, speaker.id) - warned:
+        return _UndoCheck(
+            UndoDriftError(
+                f"Can't undo: {name} has been matched in another recording since. {hint}"
+            )
+        )
+    return _UndoCheck(None, speaker, decision)
+
+
+def undo_eligibility(
+    session: Session, event: SpeakerNameEvent, run_id: uuid.UUID | None
+) -> UndoError | None:
+    """Why an undo of ``event`` asked from ``run_id`` (None: the Speakers page)
+    would be refused now, or None when it would go through. The one rule the
+    card's undo and :func:`undo_naming` share: voided, expired, renamed
+    since, a live merge, a changed or deleted ruling, a deleted recording, a
+    merged or archived speaker, the name used or matched elsewhere since.
+    Reads only, without locks; the undo checks again under them."""
+    return _undo_check(
+        session, event, run_id, allow_decision=True, merge_children=None, lock=False
+    ).refusal
+
+
+@dataclass(frozen=True)
+class NameUndoView:
+    """The undo a voice card offers after a reload (``nameUndo``)."""
+
+    event_id: uuid.UUID
+    expires_at: datetime
+    old_name: str
+    shown_name: str | None
+    placeholder: bool
+
+    def to_json(self) -> dict[str, object]:
+        return {
+            "eventId": str(self.event_id),
+            "expiresAt": self.expires_at.isoformat(),
+            "oldName": self.old_name,
+            "shownName": self.shown_name,
+            "placeholder": self.placeholder,
+        }
+
+
+def live_name_undos(
+    session: Session, run_id: uuid.UUID, states: Iterable[LabelState] | None = None
+) -> dict[str, NameUndoView]:
+    """Per label of ``run_id``, the newest naming or rename made in this
+    recording that can still be undone: a label's own naming, or a rename of
+    the person the label shows made from this recording. Labels with none
+    are left out. ``states`` are the run's label states when already read."""
+    now = datetime.now(UTC)
+    undo = aliased(SpeakerNameEvent)
+    events = session.scalars(
+        select(SpeakerNameEvent)
+        .where(
+            SpeakerNameEvent.pipeline_run_id == run_id,
+            SpeakerNameEvent.kind == SpeakerNameEventKind.RENAME.value,
+            SpeakerNameEvent.undo_expires_at > now,
+            ~select(undo.id).where(undo.voids_event_id == SpeakerNameEvent.id).exists(),
+        )
+        .order_by(SpeakerNameEvent.created_at.desc(), SpeakerNameEvent.id.desc())
+    ).all()
+    if not events:
+        return {}
+    label_states_now = list(states) if states is not None else label_states(session, run_id)
+    labels_of: dict[uuid.UUID, list[str]] = {}
+    for state in label_states_now:
+        if state.speaker_id is not None:
+            labels_of.setdefault(state.speaker_id, []).append(state.label)
+    out: dict[str, NameUndoView | None] = {}
+    for event in events:
+        labels = (
+            [event.diarization_label]
+            if event.diarization_label is not None
+            else labels_of.get(event.speaker_id, [])
+        )
+        labels = [label for label in labels if label not in out]
+        if not labels:
+            continue
+        refusal = undo_eligibility(session, event, run_id)
+        view: NameUndoView | None = None
+        if refusal is None:
+            assert event.undo_expires_at is not None
+            view = NameUndoView(
+                event_id=event.id,
+                expires_at=event.undo_expires_at,
+                old_name=event.old_name,
+                shown_name=_event_shown_name(session, event),
+                placeholder=event.placeholder,
+            )
+        for label in labels:
+            # The newest event decides a label: an older one behind it is
+            # never offered (undoing it would skip the newer name).
+            out.setdefault(label, view)
+    return {label: view for label, view in out.items() if view is not None}
+
+
 def undo_naming(
     session: Session,
     event_id: uuid.UUID,
@@ -1427,94 +1647,24 @@ def undo_naming(
     previous = _voiding(session, event_id)
     if previous is not None:
         return replayed(previous)
-    if run_id is not None and event.pipeline_run_id != run_id:
-        raise UndoError("this rename was made in another recording; undo it there")
-    if event.decision_id is not None and not allow_decision:
-        raise UndoError("undo this rename from the recording it was made in")
-    expires = event.undo_expires_at
-    assert expires is not None  # CHECK: every rename row carries its deadline
-    if expires.tzinfo is None:
-        expires = expires.replace(tzinfo=UTC)
-    if datetime.now(UTC) >= expires:
-        raise UndoExpiredError(
-            f"Can't undo: the time to undo has passed. To change the name back, "
-            f"rename {event.new_name} on the Speakers page."
-        )
-    # After the window the expiry above is the true reason; within it, the
-    # rename of a merge goes with that merge (#856).
-    prefix = merge_key_prefix(event)
-    if (
-        merge_children is None
-        and prefix is not None
-        and _merge_children_live(session, event, prefix)
-    ):
-        raise UndoError(
-            f"Can't undo: this name came from a merge. Undo the merge instead, or "
-            f"rename {event.new_name} on the Speakers page."
-        )
-    speaker = _speaker(session, event.speaker_id, lock=True)
+    check = _undo_check(
+        session,
+        event,
+        run_id,
+        allow_decision=allow_decision,
+        merge_children=merge_children,
+        lock=True,
+    )
+    if check.refusal is not None:
+        # A concurrent undo of the same rename may have committed while this
+        # one waited for the speaker lock: it is a replay, not drift.
+        previous = _voiding(session, event_id)
+        if previous is not None:
+            return replayed(previous)
+        raise check.refusal
+    speaker, decision = check.speaker, check.decision
     assert speaker is not None
-    gone = (
-        f"Can't undo: the recording this rename was made in has been deleted. "
-        f"To change the name back, rename {event.new_name} on the Speakers page."
-    )
-    if event.pipeline_run_id is not None and session.get(
-        PipelineRun, event.pipeline_run_id
-    ) is None:
-        raise UndoDriftError(gone)
-    # A concurrent undo of the same rename may have committed while this one
-    # waited for the speaker lock: it is a replay, not drift.
-    previous = _voiding(session, event_id)
-    if previous is not None:
-        return replayed(previous)
     name = event.new_name
-    hint = f"To change the name back, rename {name} on the Speakers page."
-    if not is_active(speaker):
-        raise UndoDriftError(f"Can't undo: {name} was merged or archived since. {hint}")
-    later = session.scalar(
-        select(
-            select(SpeakerNameEvent.id)
-            .where(
-                SpeakerNameEvent.speaker_id == speaker.id,
-                SpeakerNameEvent.kind == SpeakerNameEventKind.RENAME.value,
-                SpeakerNameEvent.created_at > event.created_at,
-            )
-            .exists()
-        )
-    )
-    if speaker.display_name != name or later:
-        raise UndoDriftError(f"Can't undo: {name} was renamed again since.")
-    holder = _owner(session, event.old_name, lock=True)
-    if holder is not None and holder.id != speaker.id:
-        raise UndoDriftError(f"Can't undo: another voice is now called {event.old_name}.")
-    decision: AdjudicationDecision | None = None
-    composite = merge_children if merge_children is not None else frozenset()
-    if event.decision_id is not None and event.decision_id not in composite:
-        decision = session.get(AdjudicationDecision, event.decision_id)
-        if decision is None or event.pipeline_run_id is None:
-            raise UndoDriftError(
-                "Can't undo: the ruling this rename came from has been deleted. "
-                f"To change the name back, rename {event.new_name} on the Speakers page."
-            )
-        current = effective_decisions(session, event.pipeline_run_id).get(
-            decision.diarization_label
-        )
-        if current is None or current.id != decision.id:
-            raise UndoDriftError(
-                "Can't undo: this voice was changed again in this recording since."
-            )
-    if _used_since(session, speaker, event, composite):
-        raise UndoDriftError(f"Can't undo: this name has been used since. {hint}")
-    # A recording linked to the speaker since the rename (a pipeline match or
-    # an auto-enroll link) was never in the warning: undoing would silently
-    # rename it too, so refuse instead.
-    warned = {uuid.UUID(r) for r in event.affected_run_ids}
-    if event.pipeline_run_id is not None:
-        warned.add(event.pipeline_run_id)
-    if other_run_ids(session, event.pipeline_run_id, speaker.id) - warned:
-        raise UndoDriftError(
-            f"Can't undo: {name} has been matched in another recording since. {hint}"
-        )
     plan = NamingPlan(
         run_id=event.pipeline_run_id,
         label=event.diarization_label,
@@ -1544,6 +1694,11 @@ def undo_naming(
             idempotency_key=undo_key(decision.id),
             user_id=user_id,
         )
+    # The undone event recorded whether it named a placeholder: undoing a
+    # first naming makes the voice unnamed again, and undoing any other rename
+    # leaves a person (a rename back to "Voice N" backfilled as a placeholder
+    # by 0079 included).
+    speaker.is_placeholder = event.placeholder
     undo = SpeakerNameEvent(
         speaker_id=speaker.id,
         kind=SpeakerNameEventKind.UNDO.value,

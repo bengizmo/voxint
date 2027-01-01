@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from tests.integration.auto_saved import store_auto_save
 from tests.integration.test_cli_commands import _seed_completed_run
 from tests.integration.test_speaker_enrollment import add_turn, make_completed_run
 from voxint.adjudication.ledger import record_decision
@@ -61,7 +62,7 @@ def rule(
     label: str = "SPEAKER_00",
     evidence: str = "created",
 ) -> None:
-    record_decision(
+    row = record_decision(
         session,
         pipeline_run_id=run,
         diarization_label=label,
@@ -76,6 +77,7 @@ def rule(
     )
 
     if decision == Decision.AUTO_ENROLL:
+        store_auto_save(session, row)
         session.add(
             AutoEnrollEvidence(
                 pipeline_run_id=run,

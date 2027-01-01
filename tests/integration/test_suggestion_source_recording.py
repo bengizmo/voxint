@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from tests.integration.auto_saved import renamed_before_the_reservation
 from tests.integration.test_editor_ux_batch3 import (
     CREDS,
     _auto_enroll,
@@ -19,8 +20,6 @@ from tests.integration.test_editor_ux_batch3 import (
     _props,
     _seed,
 )
-from tests.integration.test_shared_naming import WINDOWS
-from voxint.adjudication.naming import plan_rename, rename_speaker_recorded
 from voxint.db.models import MatchCandidate, MediaItem, Speaker
 
 
@@ -86,11 +85,8 @@ def test_a_renamed_saved_voice_is_a_person_again(session_factory: sessionmaker[S
     with session_factory() as session:
         media_id, run_id, ids = _seed(session)
         _suggest(session, run_id, "SPEAKER_00", ids["placeholder"])
-        rename_speaker_recorded(
-            session, ids["placeholder"], "Voice 12", run_id=None, operator="test",
-            user_id=None, idempotency_key=uuid.uuid4().hex, windows=WINDOWS,
-            expected=plan_rename(session, ids["placeholder"], "Voice 12").fingerprint,
-        )
+        # Before #935 reserved the shape, a person could choose "Voice 12".
+        renamed_before_the_reservation(session, ids["placeholder"], "Voice 12")
         session.commit()
     state = _states(session_factory, media_id)["SPEAKER_00"]
     assert state["candidateSpeakerName"] == "Voice 12"

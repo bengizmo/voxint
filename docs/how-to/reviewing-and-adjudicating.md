@@ -361,6 +361,9 @@ what you type matches two such rows, Enter picks neither and the picker says
 to it with the arrow keys and press Enter. Once you name it, the name shows
 everywhere.
 
+If no other recording uses the voice, naming it just saves the name, with
+**Undo naming** on its card (see [Undo a ruling](#undo-a-ruling)).
+
 The saved voice can already be linked to other recordings, so naming it here
 renames it in all of them. Before anything
 changes, Voxint asks you to check:
@@ -394,6 +397,10 @@ voices, such as "Ada / Priya", where a search hit falls across a split line.
 
 Renaming someone who already has a real name, from a line's speaker menu, needs
 no check: it is an ordinary rename, with the same undo.
+
+Names like "Voice 3" are kept for voices Voxint saved by itself. Voxint
+refuses one you type anywhere you give a name: a voice's card, a line's
+speaker menu, the merge panel, the **Speakers** page and the command line.
 
 If you type a name that someone on your list already has, Voxint does not
 create a second person with that name. It offers a **Choose Priya** button
@@ -488,9 +495,13 @@ The undo window is enforced on the server: if the label or line was changed
 again before you click Undo, the toast tells you so. Closing the toast, waiting
 past the deadline, or making another ruling dismisses it.
 
-Naming a saved voice shows the same toast, for example **Renamed Voice 7 to
-Priya here and in 2 other recordings.** An undo of a name can be refused, and
-the toast says why:
+Naming a saved voice shows the same toast, for example **Named Voice 7:
+Priya here and in 2 other recordings.** Renaming a person reads **Renamed
+Sam to Sam Lee.** The voice's card also keeps the undo, so it is still there
+after you reload the page: **Undo naming, until 14:05 UTC** for a naming,
+**Undo rename** for a rename. While it lasts, **Clear my ruling** on that card
+points you to it. An undo of a name can be refused, and the toast or the card
+says why:
 
 - the voice was renamed again since;
 - the new name has been used since, for example another voice was assigned to
@@ -504,7 +515,9 @@ the toast says why:
 - the time to undo has passed.
 
 In each case, rename the person on the **Speakers** page to change the name
-back.
+back. A naming you made in a recording is undone in that recording: while
+the undo lasts, the person's **Speakers** page says **Named Voice 7: Priya**
+and links **Undo it in** that recording.
 
 After an undo, the note says what happened to the recording's summaries and
 topic lists. Ones made before the rename are up to date again. Ones made again

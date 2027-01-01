@@ -783,7 +783,8 @@ def test_console_preview_confirm_apply_and_one_undo(
     assert set(body["resolutions"]) == {"SPEAKER_00", "SPEAKER_01"}
     assert all(isinstance(value, str) for value in body["resolutions"].values())
     naming = body["naming"]
-    assert naming["action"] == "rename" and naming["oldName"] == "Voice 7"
+    # Naming a saved voice reads "name", not "rename" (#935).
+    assert naming["action"] == "name" and naming["oldName"] == "Voice 7"
     assert naming["needsConfirmation"] is True and naming["undoSeconds"] == 3600
     assert [o["runId"] for o in naming["otherRecordings"]] == [str(others[0])]
 
@@ -981,7 +982,7 @@ def test_console_preview_counts_only_lines_off_the_renamed_placeholder(
     preview = _preview(client, run, token)
     assert preview.status_code == 200, preview.text
     body = preview.json()
-    assert body["naming"]["action"] == "rename"
+    assert body["naming"]["action"] == "name"  # a saved voice's naming (#935)
     assert body["linesMoved"] == 3
 
 

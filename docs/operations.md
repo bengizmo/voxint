@@ -682,6 +682,41 @@ image: `docker compose up -d` again. Note this is startup ordering, not a
 zero-downtime upgrade protocol: an `up` that doesn't recreate an
 already-running API/worker won't restart them around the migration.
 
+Some revisions rewrite existing rows. Revision 0079 stores whether each
+speaker is an unnamed voice Voxint saved by itself, and which recording and
+label it came from, working both out from the ledger as it upgrades.
+
+**Before upgrading to 0079, stop the worker and beat** (and the api). A worker
+still running the old version saves new voices without the flag, and they read
+as named people from then on:
+
+```bash
+docker compose stop api worker beat
+docker compose up -d     # runs migrate, then starts the new api, worker and beat
+```
+
+The migration locks the speakers table while it works, and fails instead of
+waiting if it cannot get the lock within 30 seconds; run it again once nothing
+else is writing.
+
+If an old worker did run during the upgrade, this lists the voices it saved
+without the flag (a `Voice N` created by auto-enrollment that nobody has
+named and that has no stored source):
+
+```bash
+docker compose exec postgres psql -U voxint -d voxint -c \
+  "SELECT DISTINCT s.id, s.display_name FROM speakers s JOIN adjudication_decisions d ON d.speaker_id = s.id AND d.operator = 'system:auto_enroll' AND d.decision = 'auto_enroll' AND d.transcript_segment_id IS NULL AND d.created_at = s.created_at WHERE NOT s.is_placeholder AND s.source_label IS NULL AND s.display_name ~ '^Voice [0-9]+$' AND NOT EXISTS (SELECT 1 FROM speaker_name_events e WHERE e.speaker_id = s.id)"
+```
+
+and this stores what the new worker would have. It picks the recording and
+label the way the upgrade does: when one pass ruled two labels onto the new
+voice and its records can't tell which label saved it, the label stays empty.
+
+```bash
+docker compose exec postgres psql -U voxint -d voxint -c \
+  "WITH creating AS (SELECT s.id AS speaker_id, d.pipeline_run_id, d.diarization_label, EXISTS (SELECT 1 FROM auto_enroll_evidence e WHERE e.pipeline_run_id = d.pipeline_run_id AND e.diarization_label = d.diarization_label AND e.decision = 'created' AND e.created_at = d.created_at) AND NOT EXISTS (SELECT 1 FROM adjudication_decisions later WHERE later.pipeline_run_id = d.pipeline_run_id AND later.diarization_label = d.diarization_label AND later.decision = 'auto_enroll' AND later.operator = 'system:auto_enroll' AND later.transcript_segment_id IS NULL AND later.created_at > d.created_at) AS proven FROM speakers s JOIN adjudication_decisions d ON d.speaker_id = s.id AND d.operator = 'system:auto_enroll' AND d.decision = 'auto_enroll' AND d.transcript_segment_id IS NULL AND d.created_at = s.created_at WHERE NOT s.is_placeholder AND s.source_label IS NULL AND s.display_name ~ '^Voice [0-9]+$' AND NOT EXISTS (SELECT 1 FROM speaker_name_events ev WHERE ev.speaker_id = s.id)), chosen AS (SELECT speaker_id, count(DISTINCT pipeline_run_id) AS runs, min(pipeline_run_id::text)::uuid AS run_id, CASE WHEN count(*) = 1 THEN min(diarization_label) WHEN count(*) FILTER (WHERE proven) = 1 THEN min(diarization_label) FILTER (WHERE proven) END AS label FROM creating GROUP BY speaker_id) UPDATE speakers s SET is_placeholder = true, source_media_id = CASE WHEN c.runs = 1 THEN r.media_item_id END, source_label = CASE WHEN c.runs = 1 THEN c.label END FROM chosen c LEFT JOIN pipeline_runs r ON r.id = c.run_id WHERE c.speaker_id = s.id"
+```
+
 Troubleshooting:
 
 ```bash
@@ -2809,6 +2844,10 @@ docker compose exec api voxint speakers name <run-id> SPEAKER_01 "Sam Ortiz"  # 
 docker compose exec api voxint speakers name <run-id> "Voice 3" "Sam Ortiz"   # the current name works too
 ```
 
+The new name can't have the saved-voice shape (`Voice` and a number, such as
+"Voice 3"): those names are kept for voices Voxint saves by itself, and every
+naming path (console, Speakers page, merge, CLI) refuses one.
+
 With only a run id, the command prints each diarization label, its current
 name, how that name was decided (`human_assign`, `auto_enroll`,
 `grounded_cosine`, `unresolved`, and so on) and its talk time. The name is the
@@ -2836,7 +2875,8 @@ With a voice and a name it runs one transaction and reports each effect:
 - The name belongs to an active speaker on the roster: the label is assigned to
   that speaker. Naming a voice with the name it already has changes nothing.
 - The voice is a placeholder, a `Voice N` speaker that Voxint created
-  automatically (not one it merely matched) and nobody has renamed: the
+  automatically (not one it merely matched) and nobody has named since
+  (undoing that naming makes it a placeholder again): the
   speaker is renamed and the label gets a human assignment, whichever way
   the label reached that speaker. Because the rename reaches every recording
   that carries the speaker, the command first prints those recordings and

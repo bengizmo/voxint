@@ -1228,6 +1228,40 @@ def _enrolled_run(session_factory: sessionmaker[Session], vector: list[float]) -
     return run_id
 
 
+def test_created_voice_stores_placeholder_state_and_provenance(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """#935: the pass that saves a voice stores, on the speaker, that it is an
+    unnamed placeholder and the recording and label it came from. A voice it
+    only links keeps its own values."""
+    with session_factory() as session:
+        run_id = _make_run(session)
+        media_id = session.get_one(PipelineRun, run_id).media_item_id
+        person = _enroll_speaker(session, "Anna", _unit(9))
+        _add_turns(session, run_id, "S0", vector=_unit(0))
+        _add_turns(session, run_id, "S1", vector=_unit(9), start_index=10)
+        session.commit()
+    with session_factory() as session:
+        result = auto_enroll_run(session, run_id, GATES)
+        session.commit()
+    assert (result.created, result.matched) == (1, 1)
+    with session_factory() as session:
+        (created_row,) = _ae_rows(session, run_id, "S0")
+        assert created_row.speaker_id is not None
+        saved = session.get_one(Speaker, created_row.speaker_id)
+        assert (saved.is_placeholder, saved.source_media_id, saved.source_label) == (
+            True,
+            media_id,
+            "S0",
+        )
+        linked = session.get_one(Speaker, person)
+        assert (linked.is_placeholder, linked.source_media_id, linked.source_label) == (
+            False,
+            None,
+            None,
+        )
+
+
 def test_auto_enroll_key_carries_the_processing_cycle(
     session_factory: sessionmaker[Session],
 ) -> None:

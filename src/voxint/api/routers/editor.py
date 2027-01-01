@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.clear_ruling import clear_ruling_shape, clear_views
+from voxint.adjudication.naming import live_name_undos
 from voxint.adjudication.resolver import label_states
 from voxint.adjudication.review_scope import media_gone, media_gone_text
 from voxint.adjudication.review_state import verified_progress
@@ -305,6 +306,7 @@ def media_detail_page(
                 sample_problems = voice_sample_problems(session, run_id, gates, eligible)
                 clears = clear_views(session, run_id)
                 same_voice = same_voice_shapes(session, states, names, eligible, gates)
+                name_undos = live_name_undos(session, run_id, states)
                 island_props["labelStates"] = [
                     {
                         "label": s.label,
@@ -352,6 +354,11 @@ def media_detail_page(
                         "clearRuling": clear_ruling_shape(clears.get(s.label)),
                         # The voice here it sounds like (slice 9), or None.
                         "sameVoiceAs": same_voice.get(s.label),
+                        # The naming or rename made here the card can still
+                        # undo, after a reload too (#935).
+                        "nameUndo": (
+                            name_undos[s.label].to_json() if s.label in name_undos else None
+                        ),
                     }
                     for s in states
                 ]

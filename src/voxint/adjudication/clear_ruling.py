@@ -178,11 +178,12 @@ def _refusals(session: Session, rulings: Sequence[AdjudicationDecision]) -> dict
             )
         ).scalars()
     )
-    renamed = set(
-        session.execute(
-            select(SpeakerNameEvent.decision_id).where(SpeakerNameEvent.decision_id.in_(ids))
-        ).scalars()
-    )
+    renamed = {
+        event.decision_id: event
+        for event in session.scalars(
+            select(SpeakerNameEvent).where(SpeakerNameEvent.decision_id.in_(ids))
+        )
+    }
     out: dict[uuid.UUID, str] = {}
     for row in rulings:
         if row.decision not in _OPERATOR_RULINGS:  # pragma: no cover - _plan stops first
@@ -196,12 +197,29 @@ def _refusals(session: Session, rulings: Sequence[AdjudicationDecision]) -> dict
                 "Your ruling saved this voice as a new person, and clearing it would"
                 " leave their voice sample behind."
             )
+        elif row.id in renamed and renamed[row.id].placeholder:
+            reason = _naming_reason(session, renamed[row.id])
         elif row.id in renamed:
             reason = "Your ruling came with renaming a person."
         else:
             continue
         out[row.id] = f"Can't clear this ruling. {reason}{_STILL_WORKS}"
     return out
+
+
+def _naming_reason(session: Session, event: SpeakerNameEvent) -> str:
+    """Why a ruling that named a saved voice isn't cleared (#935): its undo
+    takes it back while it can, and after that the Speakers page."""
+    # Imported here: naming imports the resolver, which this module's
+    # callers load first.
+    from voxint.adjudication.naming import undo_eligibility
+
+    if undo_eligibility(session, event, event.pipeline_run_id) is None:
+        return "Your ruling named this voice. Use Undo naming to take it back."
+    return (
+        "Your ruling named this voice, and it can't be undone any more. To change "
+        f"the name, rename {event.new_name} on the Speakers page."
+    )
 
 
 @dataclass(frozen=True)

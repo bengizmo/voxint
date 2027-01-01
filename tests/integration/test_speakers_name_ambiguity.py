@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from tests.integration.test_shared_naming import _seed_completed_run as shared_seed_completed_run
 from tests.integration.test_shared_naming import placeholder_in as shared_placeholder_in
 from tests.integration.test_speakers_name_cli import cli_db, rule  # noqa: F401
+from voxint.adjudication.naming import RESERVED_NAME_TEXT
 from voxint.adjudication.resolver import label_states
 from voxint.cli import main
 from voxint.db.models import Decision, DiarizationTurn, Speaker, TranscriptSegment
@@ -181,7 +182,8 @@ def test_846_naming_a_voice_its_own_label_number_name_is_refused(
         s.commit()
     assert main(["speakers", "name", str(run), "SPEAKER_00", "Voice 1"]) == 2
     out = capsys.readouterr().out
-    assert 'SPEAKER_00 only shows "Voice 1" from its label number, which is not a name yet.' in out
+    # "Voice N" is kept for saved voices (#935).
+    assert RESERVED_NAME_TEXT in out
     assert "join" not in out
     with session_factory() as s:
         assert s.scalar(select(Speaker).where(Speaker.display_name == "Voice 1")) is None
@@ -242,8 +244,9 @@ def test_846_a_rename_that_would_clash_in_another_recording_is_refused(
     code = main(["speakers", "name", str(run_a), "SPEAKER_00", "Voice 3", "--everywhere"])
     out = capsys.readouterr().out
     assert code == 2
-    assert 'renaming it "Voice 3" would make two voices read "Voice 3" in' in out
-    assert str(run_b) in out
+    # "Voice N" is kept for saved voices (#935), so the rename never reaches
+    # the clash check that named the other recording.
+    assert RESERVED_NAME_TEXT in out
     with session_factory() as s:
         assert (_states(s, run_a), _states(s, run_b)) == (before_a, before_b)
         assert s.get(Speaker, placeholder).display_name == "Voice 9"  # type: ignore[union-attr]

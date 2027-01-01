@@ -85,7 +85,7 @@ import {
   UndoToast, UndoneNotice, joinNonce, joinUndoText, pieceUndoText, undoneText, useUndoneNotice, wordMarkUndoText,
 } from "./UndoToast";
 import { useNamingFlow } from "./NamingConfirm";
-import type { NamingPlan } from "../lib/naming";
+import { nameUndoText, type NamingPlan } from "../lib/naming";
 import { findMergeCandidates, suggestionHolds, type MergeSuggestion } from "../lib/merge-candidates";
 import { MergeSuggestionToast } from "./MergeSuggestionToast";
 import { ExportTurnsNote } from "./ExportTurnsNote";
@@ -2158,7 +2158,7 @@ export function MediaEditor({
     const label = popoverSegment.label;
     const state = labelStates.find((ls) => ls.label === label);
     const expected = speakers.some((sp) => sp.id === state?.speakerId && sp.placeholder)
-      ? "rename"
+      ? "name"
       : "enroll";
     // The plan must also still see the voice as the editor did: a second tab
     // on the same claim may have named it since.
@@ -2187,13 +2187,21 @@ export function MediaEditor({
     // "Voice N" from here names that voice, even when two voices share it.
     const fields: Record<string, string> = { display_name: newName };
     if (popoverSegment.label) fields.label = popoverSegment.label;
-    const renamed = await runNaming(
+    const result = await runNamingResult(
       `/speakers/${encodeURIComponent(popoverSpeakerId)}/rename-plan`,
       `/speakers/${encodeURIComponent(popoverSpeakerId)}/rename`,
       fields,
     );
-    if (renamed) setAssignStatus(`Renamed speaker to ${newName.trim()}.`);
-  }, [popoverSpeakerId, popoverSegment, writable, busyRef, closePopover, runNaming]);
+    if (result === null || result === "taken") return;
+    // A first naming of a saved voice reads as naming (#935). A naming that
+    // landed behind newer labels ("superseded") still landed.
+    const undo = result === "superseded" ? undefined : result.undo;
+    setAssignStatus(
+      undo?.kind === "name" && undo.placeholder
+        ? nameUndoText(undo)
+        : `Renamed speaker to ${newName.trim()}.`,
+    );
+  }, [popoverSpeakerId, popoverSegment, writable, busyRef, closePopover, runNamingResult]);
 
   // Lazily fetch split words when split mode is engaged.
   useEffect(() => {

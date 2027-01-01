@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Rename {{ speaker.display_name }} - Voxint{% endblock %}
+{% block title %}{% if plan and plan.placeholder %}Name{% else %}Rename{% endif %} {{ speaker.display_name }} - Voxint{% endblock %}
 {% block body %}
 {% if error %}
 <h1>Rename {{ speaker.display_name }}</h1>
@@ -10,7 +10,11 @@
 <p>This speaker is already called {{ plan.name }}. Nothing to change.</p>
 <p><a href="{{ back_href }}">Back</a></p>
 {% else %}
+{% if plan.placeholder %}
+<h1>Name {{ plan.old_name }} {{ plan.name }}?</h1>
+{% else %}
 <h1>Rename {{ plan.old_name }} to {{ plan.name }}?</h1>
+{% endif %}
 {% if changed %}
 <p class="notice" role="status">Something changed while you were deciding. Check the list again.</p>
 {% endif %}
@@ -23,7 +27,7 @@
   {% endfor %}
   {% if plan.others|length > 5 %}<li>and {{ plan.others|length - 5 }} more</li>{% endif %}
 </ul>
-<p>Renaming it changes the name in their transcripts and future exports too.</p>
+<p>{% if plan.placeholder %}Naming it {{ plan.name }}{% else %}Renaming it{% endif %} changes the name in their transcripts and future exports too.</p>
 {% else %}
 <p>{% if plan.placeholder %}{{ plan.old_name }} is a voice Voxint saved automatically. {% endif %}Voxint
 finds no recording that uses it now. Recordings that match this voice later will
@@ -40,7 +44,7 @@ at the time. Saved quotes show the new name.</p>
   <input type="hidden" name="csrf_token" value="{{ csrf_rename }}">
   <input type="hidden" name="display_name" value="{{ plan.name }}">
   <input type="hidden" name="expected" value="{{ plan.fingerprint }}">
-  <button type="submit">Rename it to {{ plan.name }} everywhere</button>
+  <button type="submit">{% if plan.placeholder %}Name it {{ plan.name }} everywhere{% else %}Rename it to {{ plan.name }} everywhere{% endif %}</button>
   <a href="{{ back_href }}">Cancel</a>
 </form>
 </div>
