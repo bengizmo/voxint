@@ -354,6 +354,7 @@ The gate before automatic cuts default to on. The harness now scores with the pr
   - old runs get both the command and a per-recording **Cut by speaker** button;
   - a setting turns automatic cuts off (default on);
   - an edit across a cut means joining first, then editing.
+- Shipped: slice 1 in #938, the slice 0 measurement in #940, slice 2 in #942. Slices 3 and 4 are next.
 - Before slice 5: scope the split-run review counts to the requested runs with label_states_for_runs, and batch the speaker-filtered phrase scan under PHRASE_SCAN_CAP (slice 1 delta review).
 
 ## Review notes

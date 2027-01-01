@@ -46,6 +46,10 @@ instead.
 When it finishes, the card links to the transcript page, where the
 translation appears.
 
+If the translation fails, the card says **Translation failed.** followed by
+the error Voxint recorded, if there is one. If it was cancelled, the card
+says so. Click **Dismiss**, then **Translate** to try again.
+
 You can also start a translation right after reviewing: once you have checked
 every line on the review screen, a **Translate** action appears next to
 "Open the transcript to export."
