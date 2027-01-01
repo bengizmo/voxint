@@ -48,6 +48,7 @@ from voxint.api.routers.auth_pages import router as auth_router
 from voxint.api.routers.deps import (
     _APP_ASSET_MEDIA_TYPES,
     _APP_ASSETS_DIR,
+    CSRF_REJECTED_DETAIL,
     OperatorDep,
     _configure_template_loader,
     _get_session,
@@ -332,7 +333,7 @@ def _wants_html(request: Request) -> bool:
 # gets its own title.
 _CSRF_DETAILS: frozenset[str] = frozenset(
     {
-        "this form is invalid or expired — reload the page and try again",
+        CSRF_REJECTED_DETAIL.casefold(),
         "invalid csrf token",
     }
 )

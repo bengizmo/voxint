@@ -607,6 +607,6 @@ def test_expired_form_gets_the_plain_error_page(
     assert resp.status_code == 403
     assert "This page expired" in resp.text
     assert "This form expired. Go back, reload the page, and try again." in resp.text
-    assert "this form is invalid or expired" not in resp.text
+    assert "out of date or not valid" not in resp.text
     assert "Not allowed" not in resp.text
     assert _folders(session_factory) == []
