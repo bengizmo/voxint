@@ -2,6 +2,24 @@ import { useEffect, useRef, useState } from "react";
 
 import { apiFetch } from "../lib/api-client";
 
+/**
+ * A translation or run-asset job's status as the server sends it: the values
+ * of `TranslationJobStatus` and `RunAssetJobStatus` in `voxint.db.models`
+ * (lowercase). `tests/contracts/test_job_status_contract.py` pins this union
+ * to both enums.
+ */
+export type JobStatus =
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "cancelled";
+
+/** True when a job ended without producing its result. */
+export function jobEndedUnsuccessfully(status: JobStatus | null): boolean {
+  return status === "failed" || status === "cancelled";
+}
+
 export interface PollableAssetState {
   gatesOpen: boolean;
   sourceProblem: string | null;
@@ -13,7 +31,9 @@ export interface PollableAssetState {
     stale: boolean;
     jobActive: boolean;
     jobId: string | null;
-    jobStatus: string | null;
+    jobStatus: JobStatus | null;
+    // The finished job's error text, as the server's run fragments show it.
+    jobError: string | null;
   }[];
 }
 
@@ -21,7 +41,8 @@ export interface PollableTranslateState {
   active: boolean;
   hasTranslation: boolean;
   activeJobId: string | null;
-  jobStatus: string | null;
+  jobStatus: JobStatus | null;
+  jobError: string | null;
 }
 
 interface UseEnrichmentPollingOptions {

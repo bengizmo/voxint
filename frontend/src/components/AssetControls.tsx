@@ -8,15 +8,7 @@ export interface AssetControlsProps {
   gatesOpen: boolean;
   sourceProblem: string | null;
   anyActive: boolean;
-  kinds: {
-    kind: string;
-    title: string;
-    hasAsset: boolean;
-    stale: boolean;
-    jobActive: boolean;
-    jobId: string | null;
-    jobStatus: string | null;
-  }[];
+  kinds: PollableAssetState["kinds"];
   csrfGenerate: string;
   csrfCancel: string;
   polledState?: PollableAssetState | null;
@@ -24,6 +16,60 @@ export interface AssetControlsProps {
 }
 
 type AssetPhase = "idle" | "generating" | "generated" | "completed" | "error";
+
+type GenerationOutcome =
+  | { kind: "completed" }
+  | { kind: "idle" }
+  | { kind: "error"; message: string };
+
+type AssetKindState = PollableAssetState["kinds"][number];
+
+/** The sentence, then each job's own error text where it recorded one. */
+function withJobErrors(sentence: string, entries: AssetKindState[]): string {
+  const details = entries
+    .filter((entry) => entry.jobError)
+    .map((entry) => `${entry.title}: ${entry.jobError}`);
+  return details.length > 0 ? `${sentence} ${details.join("; ")}` : sentence;
+}
+
+/**
+ * How the jobs this panel started ended, once polling reports none active.
+ * A single-kind regenerate is judged by that kind alone, since the poll still
+ * reports older jobs of the other kinds. A job the user cancelled here is
+ * not a failure; one cancelled elsewhere is reported as stopped.
+ */
+function generationOutcome(
+  kinds: PollableAssetState["kinds"],
+  retryKind: string | undefined,
+  userCancelled: Record<string, unknown>,
+): GenerationOutcome {
+  const started = kinds.filter(
+    (entry) => retryKind === undefined || entry.kind === retryKind,
+  );
+  const judged = started.filter(
+    (entry) => !(entry.jobId !== null && entry.jobId in userCancelled),
+  );
+  const failed = judged.filter((entry) => entry.jobStatus === "failed");
+  if (failed.length > 0)
+    return {
+      kind: "error",
+      message: withJobErrors("One or more assets failed to generate.", failed),
+    };
+  const stopped = judged.filter((entry) => entry.jobStatus === "cancelled");
+  if (stopped.length > 0) {
+    const subject = stopped.length === 1 ? "it was" : "they were";
+    const titles = stopped.map((entry) => entry.title).join(", ");
+    return {
+      kind: "error",
+      message: withJobErrors(
+        `Stopped before finishing because ${subject} cancelled: ${titles}.`,
+        stopped,
+      ),
+    };
+  }
+  if (started.length > 0 && judged.length === 0) return { kind: "idle" };
+  return { kind: "completed" };
+}
 
 export function AssetControls({
   runId,
@@ -51,17 +97,15 @@ export function AssetControls({
 
   useEffect(() => {
     if (phase === "generated" && polledState && !polledState.anyActive) {
-      const failed = polledState.kinds.some(
-        (k) => k.jobStatus === "FAILED" || k.jobStatus === "CANCELLED",
-      );
-      if (failed) {
-        setError("One or more run assets did not finish. Reload the page to see why, then try again.");
+      const outcome = generationOutcome(polledState.kinds, retryKind, cancelStates);
+      if (outcome.kind === "error") {
+        setError(outcome.message);
         setPhase("error");
       } else {
-        setPhase("completed");
+        setPhase(outcome.kind);
       }
     }
-  }, [phase, polledState]);
+  }, [phase, polledState, retryKind, cancelStates]);
 
   const generate = useCallback(
     async (kind?: string) => {
