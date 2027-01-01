@@ -217,7 +217,7 @@ class TestValidation:
 
         resp = _post_password(client, "wrong-password", "new-pw")
         assert resp.status_code == 400
-        assert "incorrect" in resp.text.lower()
+        assert "That isn&#39;t your current password." in resp.text
 
         with session_factory() as db:
             user = db.get(User, admin_id)
@@ -234,7 +234,7 @@ class TestValidation:
 
         resp = _post_password(client, _ADMIN_PW, "new-pw", confirm="different")
         assert resp.status_code == 400
-        assert "do not match" in resp.text.lower()
+        assert "The two new passwords don&#39;t match." in resp.text
 
     def test_empty_new_password(
         self, session_factory: sessionmaker[Session]

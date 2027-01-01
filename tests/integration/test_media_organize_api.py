@@ -308,7 +308,7 @@ def test_register_missing_folder_rerenders_with_message(
         follow_redirects=False,
     )
     assert resp.status_code == 400
-    assert "existing directory" in resp.text
+    assert "There is no folder at that path: &#39;does-not-exist&#39;" in resp.text
     with session_factory() as session:
         assert session.execute(select(MediaFolder)).first() is None
 

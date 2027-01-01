@@ -148,7 +148,7 @@ export function AssetControls({
   if (!gatesOpen)
     return (
       <p className="muted text-sm">
-        Run assets are off. They need two settings on: “Turn on AI clean-up”
+        Summaries and topics are off. They need two settings on: “Turn on AI clean-up”
         (Settings → AI) and “Summaries and topics” (Settings → General, under
         Advanced).
       </p>

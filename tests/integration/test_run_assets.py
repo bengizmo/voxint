@@ -335,7 +335,10 @@ class TestJobs:
         # "Generate all" is unaffected — it keeps summary+entities and drops topics.
         with session_factory() as session:
             run_id = seed_run(session)
-            with pytest.raises(RunAssetJobError, match="Topics need a bring-your-own"):
+            with pytest.raises(
+                RunAssetJobError,
+                match=r"Topics need your own AI endpoint: the bundled local model can't",
+            ):
                 create_jobs(
                     session,
                     pipeline_run_id=run_id,

@@ -56,7 +56,7 @@ describe("asset controls", () => {
   it("gates generation and shows source problems", () => {
     const { rerender } = render(<AssetControls {...props} gatesOpen={false} />);
     expect(
-      screen.getByText("Run assets are off. They need two settings on: “Turn on AI clean-up” (Settings → AI) and “Summaries and topics” (Settings → General, under Advanced)."),
+      screen.getByText("Summaries and topics are off. They need two settings on: “Turn on AI clean-up” (Settings → AI) and “Summaries and topics” (Settings → General, under Advanced)."),
     ).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
     rerender(<AssetControls {...props} sourceProblem="Transcript missing" />);

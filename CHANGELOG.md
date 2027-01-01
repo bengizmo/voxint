@@ -108,6 +108,12 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Changed
 
+- **Clearer wording across the console's pages.** Setup, sign-in, Home, the
+  media library, Settings, error pages and the run, editor and project pages
+  use plainer words, point to settings as "Settings → Tab", and call the
+  transcript-enhancement switch "AI clean-up" everywhere. A few messages that
+  no longer matched what Voxint does were corrected.
+
 - **Plainer wording in the editor and Explore.** Error messages, undo notes
   and the keyboard-shortcuts sheet now say what happened and what to do next,
   a split line's parts are called pieces everywhere, and the run-assets and

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "fragments/_chips.html" import chip, needs_review_chip %}
-{% block title %}Voxint — media{% endblock %}
+{% block title %}Voxint | media{% endblock %}
 
 {% block cb_breadcrumb %}media /{% endblock %}
 {% block cb_summary %}
@@ -134,13 +134,13 @@
 
 {% if trashed %}
 <p class="oc-muted" style="margin-bottom:var(--space-3)">
-  Trashed files awaiting permanent deletion.
-  <a href="{{ trash_toggle_url }}">← Back to active media</a>
+  Recordings in the trash stay here until you restore them or empty the trash.
+  <a href="{{ trash_toggle_url }}">← Back to the library</a>
 </p>
 {% elif archived %}
 <p class="oc-muted" style="margin-bottom:var(--space-3)">
-  Archived runs are hidden from the active library.
-  <a href="{{ archived_toggle_url }}">← Back to active media</a>
+  Archived runs are hidden from the library.
+  <a href="{{ archived_toggle_url }}">← Back to the library</a>
 </p>
 {% endif %}
 
@@ -151,7 +151,7 @@
 {% if not archived and not trashed and shell.can_write %}
 {% if submitted %}
 <p class="notice" role="status">
-  {% if submitted == "deferred" %}Added to the library. Transcription will start when the worker is available.
+  {% if submitted == "deferred" %}Added to the library. Voxint couldn't reach its job queue, so the recording stays queued and starts on its own once the job queue is back, within about an hour.
   {% else %}Added to the library and sent for transcription. The library below shows how it is going.{% endif %}
 </p>
 {% endif %}
@@ -183,12 +183,12 @@
 <div id="server-panel" class="add-media-panel"{% if open_panel != "server" %} hidden{% endif %}>
   <section class="folder-panel" aria-labelledby="folders-h">
     <h3 id="folders-h">Registered folders</h3>
-    <p class="oc-muted">Registered folders share vocabulary and corrections across their files. Registering or unregistering a folder never moves any file.</p>
+    <p class="oc-muted">Files in a registered folder use that folder's vocabulary and corrections. Registering or unregistering a folder never moves a file.</p>
     {% if folder_options %}
     <ul class="lib-folders">
       {% for opt in folder_options %}
       <li>
-        <span>{% if is_media_root_path(opt.path) %}{{ folder_display_name(opt.path) }}{% else %}<code>{{ opt.path }}</code>{% endif %}{% if shell.projects_enabled and opt.project_name %} <span class="oc-muted">— {{ opt.project_name }}{% if opt.project_archived %} (archived){% endif %}</span>{% endif %}</span>
+        <span>{% if is_media_root_path(opt.path) %}{{ folder_display_name(opt.path) }}{% else %}<code>{{ opt.path }}</code>{% endif %}{% if shell.projects_enabled and opt.project_name %} <span class="oc-muted">({{ opt.project_name }}{% if opt.project_archived %}, archived{% endif %})</span>{% endif %}</span>
         <form method="post" action="/media/folders">
           <input type="hidden" name="csrf_token" value="{{ csrf_media_folders }}">
           <input type="hidden" name="action" value="remove">
@@ -236,7 +236,7 @@
     first. The operations guide explains it under
     &ldquo;URL ingestion &amp; egress security&rdquo;.</p>
     {% else %}
-    <p class="oc-muted">Fetching from a URL is turned off. Turn it on in <a href="/settings" data-panel-focus{% if open_panel == "fetch" %} autofocus{% endif %}>Settings</a>.</p>
+    <p class="oc-muted">Fetching from a URL is turned off. Turn on <strong>Download media from a URL</strong> in <a href="/settings#sw-ytdlp_enabled" data-panel-focus{% if open_panel == "fetch" %} autofocus{% endif %}>Settings</a>.</p>
     {% endif %}
   </form>
 </div>
@@ -392,7 +392,7 @@
 {% if trashed %}
 <p class="oc-muted">Trash is empty.</p>
 {% elif archived %}
-<p class="oc-muted">No archived runs. Archive a run from the <a href="{{ archived_toggle_url }}">active library</a> to see it here.</p>
+<p class="oc-muted">No archived runs. To archive one, open its run page and click <strong>Archive run</strong>. <a href="{{ archived_toggle_url }}">Back to the library</a></p>
 {% elif is_filtered %}
 <p class="oc-muted">No recordings match{% if search %} "{{ search }}"{% endif %}{% if status %} with that filter{% endif %}. <a href="/media?sort={{ sort }}&view={{ view }}">Clear search</a></p>
 {% else %}
@@ -707,7 +707,7 @@
         entry.message.textContent = entry.status === 'uploading' ? 'Uploading (' + (entry.percent || 0) + '%)' :
           entry.status === 'finalizing' ? 'Saving to the library…' :
           entry.status === 'queued' ? (entry.deferred ?
-            'Saved. Voxint could not reach its job queue, so transcription will start on its own later.' :
+            'Saved. Voxint couldn\'t reach its job queue, so it stays queued and starts on its own once the job queue is back, within about an hour.' :
             'Sent for transcription') :
           entry.status === 'failed' ? entry.error : 'Pending';
         entry.link.hidden = !(entry.status === 'queued' && entry.mediaId);
@@ -861,7 +861,7 @@
             queued++;
           } else if (xhr.status >= 200 && xhr.status < 300) {
             entry.status = 'failed';
-            entry.error = 'Unexpected server response (not JSON)';
+            entry.error = 'Upload failed (the server sent an unexpected reply)';
             failed++;
           } else {
             entry.status = 'failed';

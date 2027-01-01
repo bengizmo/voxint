@@ -793,7 +793,10 @@ def test_upload_panel_copy_is_plain(client: TestClient) -> None:
     assert "waiting for the worker" not in page.text
     # One added file is "it", not "them"; the deferred row ends with a period.
     assert "' The library below now lists it.'" in page.text
-    assert "so transcription will start on its own later.'" in page.text
+    assert (
+        "so it stays queued and starts on its own once the job queue is back,"
+        " within about an hour.'" in page.text
+    )
     assert "(queued - waiting) + ' of ' + batch.length + ' sent for transcription'" in page.text
 
 

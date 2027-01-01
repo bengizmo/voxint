@@ -79,7 +79,7 @@ def test_verify_password_rejects_tampered_hash() -> None:
 
 
 def test_empty_password_rejected() -> None:
-    with pytest.raises(ValueError, match="must not be empty"):
+    with pytest.raises(ValueError, match=r"The password can't be empty\."):
         hash_password("")
 
 

@@ -333,7 +333,8 @@ def test_media_fetch_panel_focuses_settings_when_fetching_is_off(
     targets = re.findall(r"<[a-z]+ [^>]*\bdata-panel-focus\b[^>]*>", panel)
     assert len(targets) == 2, targets
     assert "disabled" in targets[0] and "autofocus" not in targets[0]
-    assert targets[1].startswith('<a href="/settings"') and "autofocus" in targets[1]
+    assert targets[1].startswith('<a href="/settings#sw-ytdlp_enabled"')
+    assert "autofocus" in targets[1]
 
 
 def test_media_page_points_at_the_egress_overlay_when_enabled(

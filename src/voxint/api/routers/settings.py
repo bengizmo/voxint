@@ -187,12 +187,12 @@ router = APIRouter(dependencies=[Depends(require_onboarded), Depends(_require_ad
 # or traceback.
 _TUTORIAL_SEED_STORAGE_ERROR = (
     "Could not set up the tutorial: the media folder is not writable. "
-    "Check that the app can write to its media directory, then try again."
+    "Give Voxint permission to write to its media folder, then try again."
 )
 _TUTORIAL_SEED_ASSET_ERROR = (
     "Could not set up the tutorial: its bundled sample data is missing or "
-    "unreadable. This is likely a broken installation. Reinstall, or reach out "
-    "for help."
+    "unreadable, which usually means the installation is broken. Reinstall "
+    "Voxint, or ask for help."
 )
 
 
@@ -323,15 +323,15 @@ def _setup_context(
 _LLM_DEPENDENCY_LABELS: dict[str, str] = {
     "enrichment_names_llm_enabled requires llm_enabled=true — the "
     "LLM name pass reuses the configured enhancement endpoint": (
-        "“Ask the AI model for names too” (General tab, under Advanced)"
+        "“Ask the AI model for names too” (Settings → General, under Advanced)"
     ),
     "enrichment_run_assets_enabled requires llm_enabled=true — the"
     " asset generators reuse the configured enhancement endpoint": (
-        "“Summaries and topics” (General tab, under Advanced)"
+        "“Summaries and topics” (Settings → General, under Advanced)"
     ),
     "enrichment_web_research_enabled requires llm_enabled=true — the"
     " producer reuses the configured enhancement endpoint": (
-        "“Research each recording” (Media tab, under Advanced)"
+        "“Research each recording” (Settings → Media, under Advanced)"
     ),
 }
 
@@ -585,7 +585,7 @@ def _persist_llm_settings(
         # Contradictory: the operator both typed a replacement and asked to remove.
         # Reject as a format error so neither intent is silently applied.
         raise SetupValidationError(
-            "Choose either a new LLM API key or “remove saved key”, not both."
+            "Enter a new API key or remove the saved one, not both."
         )
     # Issue #77: refuse a deliberate disable that would strand a feature depending on
     # LLM, BEFORE any mutation — write nothing (no get_or_create), keep LLM on rather
@@ -673,11 +673,11 @@ _FEATURE_FLAG_META: tuple[tuple[str, str, str], ...] = (
     (
         "llm_bundled_enabled",
         "Use the bundled local model",
-        "Send AI clean-up and the summaries and mentions to the bundled local"
-        " model, so they work with no external API key. It covers only those two:"
-        " topics, web research, and AI name suggestions still need your own AI"
-        " endpoint and key. Needs AI clean-up to be on and the bundled model"
-        " service to be running (compose.llm.yaml).",
+        "Send AI clean-up, translation, and the summaries and mentions to the"
+        " bundled local model, so they work with no external API key. Topics, web"
+        " research, and AI name suggestions still need your own AI endpoint and"
+        " key. Needs AI clean-up to be on and the bundled model service to be"
+        " running (compose.llm.yaml).",
     ),
     (
         "ytdlp_enabled",
@@ -850,7 +850,7 @@ _DOCTOR_REMEDIATION: dict[str, str] = {
         " here, so nothing can be submitted until it's up."
     ),
     "redis": (
-        "Start Redis, then re-check. It's the task queue: submissions wait here to"
+        "Start Redis, then re-check. It's the job queue: submissions wait here to"
         " be picked up, so the pipeline can't run without it."
     ),
     "models": (
@@ -862,7 +862,7 @@ _DOCTOR_REMEDIATION: dict[str, str] = {
     "llm": (
         "AI clean-up is on but its endpoint didn't answer (or rejected the check)."
         " Check the AI tab in Settings. Transcription and diarization"
-        " still run; enhancement is simply skipped until the endpoint is reachable."
+        " still run; AI clean-up is skipped until the endpoint answers."
     ),
     # The bundled lane fails differently from the BYO one: the fix is to start
     # the bundled model service (or turn the bundle off), never to edit the BYO
@@ -870,8 +870,9 @@ _DOCTOR_REMEDIATION: dict[str, str] = {
     "llm bundled": (
         "The bundled AI model is turned on but isn't answering. Start its service"
         " (the compose LLM overlay, or the native launcher's model services), or"
-        " turn the bundled model off in Settings. Transcription and diarization"
-        " still run; enhancement is simply skipped until it's reachable."
+        " turn off Use the bundled local model (Settings → General, under"
+        " Advanced). Transcription and diarization"
+        " still run; AI clean-up is skipped until the model answers."
     ),
     # GPU sharing (#748): the model services and the language model take turns
     # on one GPU, so one of them being stopped is the normal state.
@@ -918,7 +919,7 @@ def _doctor_category(name: str) -> str:
 # first thing a new operator reads is what each part does and whether it runs.
 _WIZARD_LABELS: dict[str, str] = {
     "postgres": "Database",
-    "redis": "Task queue",
+    "redis": "Job queue",
     "transcription": "Transcription",
     "diarization": "Voice separation",
     "speaker embedding": "Voice identity",
@@ -939,7 +940,7 @@ _WIZARD_FIX: dict[str, str] = {
         " check again. Advanced details below says how."
     ),
     "redis": (
-        "Recordings can't be processed until the task queue runs. Start it, then"
+        "Recordings can't be processed until the job queue runs. Start it, then"
         " check again. Advanced details below says how."
     ),
     "models": (
@@ -948,11 +949,11 @@ _WIZARD_FIX: dict[str, str] = {
         " below says how to start it."
     ),
     "llm": (
-        "Text clean-up is skipped until your AI model answers. Transcription still"
-        " works. Check its address and key on the Text clean-up step of this setup."
+        "AI clean-up is skipped until your AI model answers. Transcription still"
+        " works. Check its address and key on the AI clean-up step of this setup."
     ),
     "llm bundled": (
-        "Text clean-up is skipped until the bundled AI model runs. Transcription"
+        "AI clean-up is skipped until the bundled AI model runs. Transcription"
         " still works."
     ),
     # Only for a service GPU sharing stopped on purpose (expected_stop).
@@ -1111,7 +1112,7 @@ def _doctor_checks(request: Request, session: Session) -> list[dict[str, Any]]:
 
 _COMPONENT_LABELS: dict[str, str] = {
     "postgres": "Database",
-    "redis": "Task queue",
+    "redis": "Job queue",
     "transcription": "Transcriber",
     "diarization": "Voice separation",
     "speaker embedding": "Voice identity",
@@ -1831,7 +1832,7 @@ def _persist_web_research(
     # replacement still reports it in the same pass (a normalize failure nulls
     # new_key, which would otherwise hide the contradiction until a second attempt).
     if remove_key and typed_key:
-        errors.append("Choose either a new web-search API key or “remove saved key”, not both.")
+        errors.append("Enter a new search provider API key or remove the saved one, not both.")
     if remove_key:
         cand_key: str | None = None
     elif new_key is not None:
@@ -2983,13 +2984,13 @@ def settings_service_row(service_key: str, request: Request, admin: AdminDep) ->
                     "restart",
                     "secondary",
                     f"Restart {service.label}? This takes 10-20 seconds while the model reloads. "
-                    "Jobs using it may fail and retry.",
+                    "Work in progress on it may fail and be retried.",
                 ),
                 (
                     "stop",
                     "danger",
                     f"Stop {service.label}? It stays off until you start it again. "
-                    "Jobs that need it will fail.",
+                    "Recordings that need it will fail while it is off.",
                 ),
             )
             if state == ServiceState.RUNNING
@@ -3952,7 +3953,7 @@ def settings_users_create(
                 request,
                 session,
                 admin,
-                users_error="Passwords do not match.",
+                users_error="The two passwords don't match.",
             ),
         )
     try:
@@ -4027,7 +4028,7 @@ def settings_users_role(
             "settings/_users_row.html",
             _users_context(request, session, admin, u=user),
         )
-    return _users_redirect(f"Changed {user.username} role to {role}.")
+    return _users_redirect(f"Changed {user.username}'s role to {role}.")
 
 
 @router.post(

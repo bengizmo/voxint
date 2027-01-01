@@ -24,12 +24,13 @@
 {% else %}
   <p class="notice">No API key is set for your own AI model. Before turning this on,
      enter its address and key under <strong>Advanced</strong> at the bottom of this
-     page, or use the bundled local model (General tab, Advanced).</p>
+     page, or use the bundled local model (Settings → General, under Advanced).</p>
 {% endif %}
 {% if not llm_budget_ok %}
-  <p class="notice">The configured AI time budget doesn't fit the time limit for the
-     Enhance &amp; match step, so AI clean-up can't be turned on until that's
-     adjusted.</p>
+  <p class="notice">AI clean-up can't be turned on: its time budget, plus the time its
+     retries can take, is longer than the time limit for the Enhance &amp; match step.
+     In Voxint's <code>.env</code> file, lower <code>LLM_RUN_BUDGET_SECONDS</code> or
+     raise <code>STAGE_LEASE_SECONDS</code>, then restart Voxint.</p>
 {% endif %}
   <div class="switch-row">
     <div class="switch-header">
