@@ -8,6 +8,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import uuid
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -491,6 +492,68 @@ def test_cuts_score_per_speaker_lines_against_the_reference() -> None:
     assert (smooth.lines, smooth.wrong, smooth.replies_owned) == (2, 1, 0)
 
 
+def test_cuts_write_each_policys_lines_under_the_product_piece_vote() -> None:
+    from tools.speaker_eval import cuts
+    from tools.speaker_eval.lines import TurnResult
+
+    words = [{"word": f" w{i}", "start": float(i), "end": i + 0.9} for i in range(6)]
+    segments = [
+        {"start_seconds": 0.0, "end_seconds": 6.0, "text": "".join(w["word"] for w in words),
+         "words": words}
+    ]
+    turns = (TurnResult(0.0, 3.0, "L0"), TurnResult(3.0, 4.0, "L1"), TurnResult(4.0, 6.0, "L0"))
+    reference = [(0.0, 3.0, "ann"), (3.0, 4.0, "bob"), (4.0, 6.0, "ann")]
+    rows: dict[str, list[dict[str, object]]] = {}
+    cuts.score_recording(turns, segments, reference, None, lines_out=rows, recording="r1")
+    assert [(r["speaker"], r["words"]) for r in rows["parent"]] == [("L0", "w0 w1 w2 w3 w4 w5")]
+    assert [(r["speaker"], r["words"]) for r in rows["shipped"]] == [
+        ("L0", "w0 w1 w2"),
+        ("L1", "w3"),
+        ("L0", "w4 w5"),
+    ]
+    first = rows["shipped"][0]
+    assert first["session_id"] == "r1"
+    assert (first["start_time"], first["end_time"]) == (0.0, 2.9)
+    assert first["word_times"] == [[0.0, 0.9], [1.0, 1.9], [2.0, 2.9]]
+
+
+def _cut_words(texts: list[str]) -> list[object]:
+    from tools.speaker_eval.cuts import _Word
+
+    return [_Word(0, i, float(i), i + 0.9, None, t) for i, t in enumerate(texts)]
+
+
+def test_ends_sentence_reads_through_closing_quotes() -> None:
+    from tools.speaker_eval.cuts import ends_sentence
+
+    assert ends_sentence(" done.")
+    assert ends_sentence(' right?"')
+    assert ends_sentence(" wow!) ")
+    assert not ends_sentence(" well,")
+    assert not ends_sentence(" Mr")
+
+
+def test_punct_nudge_moves_a_cut_to_the_nearest_sentence_end() -> None:
+    from tools.speaker_eval.cuts import punct_nudge
+
+    seg = uuid.uuid4()
+    words = _cut_words([" So", " yes.", " I", " think", " no.", " Then", " we", " go"])
+    of = {seg: words}.__getitem__
+    # A cut one word late moves back to follow "yes."
+    assert punct_nudge({seg: (3,)}, of, 1) == {seg: (2,)}
+    # Already after a sentence end: it stays.
+    assert punct_nudge({seg: (2,)}, of, 2) == {seg: (2,)}
+    # No sentence end within reach: it stays.
+    assert punct_nudge({seg: (7,)}, of, 1) == {seg: (7,)}
+    # Reach 2 finds "no." two words back; reach 1 does not.
+    assert punct_nudge({seg: (7,)}, of, 2) == {seg: (5,)}
+    # Two cuts landing on one boundary become one cut.
+    assert punct_nudge({seg: (1, 3)}, of, 1) == {seg: (2,)}
+    # Equidistant sentence ends: the earlier one wins.
+    tie = _cut_words([" a", " b.", " c", " d.", " e", " f"])
+    assert punct_nudge({seg: (3,)}, {seg: tie}.__getitem__, 1) == {seg: (2,)}
+
+
 def test_cut_matching_is_one_to_one() -> None:
     from tools.speaker_eval.cuts import match_one_to_one
 
@@ -528,3 +591,332 @@ def test_cut_matching_is_maximum() -> None:
                 best = n
                 break
         assert match_one_to_one(cuts, changes, slack=1) == best
+
+
+# ---------------------------------------------------------------- two-speaker set
+
+
+def test_two_speaker_script_alternates_and_returns_after_a_reply() -> None:
+    import random
+
+    from tools.speaker_eval.synth2spk import REPLY_WORDS, Utterance, pair_speakers, script
+
+    def pool(speaker: str, words: str, n: int) -> list[Utterance]:
+        return [Utterance(speaker, Path(f"{speaker}-{words[:1]}{i}.flac"), words) for i in range(n)]
+
+    long_words = " ".join(["word"] * (REPLY_WORDS + 1))
+    longs = {s: pool(s, long_words, 40) for s in ("a", "b")}
+    shorts = {s: pool(s, "yes", 10) for s in ("a", "b")}
+    order = script(random.Random(3), ("a", "b"), longs, shorts, lambda u: 10.0)
+    assert sum(u.short for u in order) > 0
+    assert len({u.path for u in order}) == len(order)  # no utterance twice
+    for before, reply, after in zip(order, order[1:], order[2:], strict=False):
+        if reply.short:
+            # A short reply comes from the other speaker, who hands straight back.
+            assert before.speaker != reply.speaker
+            assert after.speaker == before.speaker and not after.short
+    speakers = [u.speaker for u in order]
+    assert set(speakers) == {"a", "b"}
+
+    pairs = pair_speakers(random.Random(1), [str(i) for i in range(10)])
+    assert len({frozenset(p) for p in pairs}) == len(pairs)
+    assert all(a != b for a, b in pairs)
+
+
+# ---------------------------------------------------------------- reference words
+
+
+def test_normalize_lowercases_strips_punctuation_and_splits_hyphens() -> None:
+    from tools.speaker_eval.refwords import normalize
+
+    assert normalize(' "Well, uh-huh. Don\'t!"') == ["well", "uh", "huh", "don't"]
+    assert normalize(" ...") == []
+
+
+def test_seglst_words_splits_timed_lines_and_normalises_untimed_rows() -> None:
+    from tools.speaker_eval.refwords import seglst_words
+
+    base = {"session_id": "m", "speaker": "L0", "start_time": 1.0, "end_time": 3.0}
+    timed = {
+        **base,
+        "words": "Hello, there. ...",
+        "word_tokens": ["Hello,", "there.", "..."],
+        "word_times": [[1, 1.5], [1.6, 2], [2, 3]],
+    }
+    assert seglst_words([timed]) == [
+        {**base, "start_time": 1, "end_time": 1.5, "words": "hello"},
+        {**base, "start_time": 1.6, "end_time": 2, "words": "there"},
+    ]
+    assert seglst_words([{**base, "words": "SO IT GOES."}]) == [{**base, "words": "so it goes"}]
+    assert seglst_words([{**base, "words": "--"}]) == []
+    with pytest.raises(ValueError, match="whitespace"):
+        seglst_words([{**timed, "word_tokens": ["Hello,", "the re", "..."]}])
+    with pytest.raises(ValueError, match="word times"):
+        seglst_words([{**timed, "word_times": [[1, 1.5]]}])
+
+
+def test_word_offsets_pair_only_runs_of_matching_words() -> None:
+    from tools.speaker_eval.refwords import word_offsets
+
+    def ref(word: str, start: float, speaker: str) -> dict[str, object]:
+        return {"session_id": "m", "speaker": speaker, "start_time": start,
+                "end_time": start + 0.2, "words": word}
+
+    reference = [
+        ref("the", 0.0, "a"), ref("cat", 0.3, "a"), ref("sat", 0.6, "a"),
+        ref("yes", 1.0, "b"), ref("the", 5.0, "a"), ref("dog", 5.3, "a"),
+    ]
+    hypothesis = [
+        (0.05, 0.25, " The"), (0.3, 0.5, " cat"), (0.7, 0.8, " sat,"), (1.1, 1.3, " yes."),
+        (4.0, 4.5, " and"), (5.0, 5.2, " the"), (5.3, 5.4, " fox"),
+    ]
+    offsets = word_offsets(reference, hypothesis)
+    # "the cat sat yes" pair; "the" at 5.0 stands alone in a run of 1.
+    assert [round(o.start, 2) for o in offsets] == [0.05, 0.0, 0.1, 0.1]
+    assert [o.after_change for o in offsets] == [False, False, False, True]
+    # A backchannel overlapping the word before it is not a change of speaker.
+    overlapped = [*reference[:3], {**reference[3], "start_time": 0.7, "end_time": 0.9}]
+    assert [o.after_change for o in word_offsets(overlapped, hypothesis)] == [False] * 4
+    # A UEM leaves words outside it unpaired.
+    assert len(word_offsets(reference, hypothesis, (0.0, 0.9))) == 3
+
+
+def test_ami_reference_words_reads_timed_words_under_global_names(tmp_path: Path) -> None:
+    from tools.speaker_eval.refwords import ami_reference_words, ami_speakers
+
+    (tmp_path / "words").mkdir()
+    (tmp_path / "corpusResources").mkdir()
+    (tmp_path / "corpusResources" / "meetings.xml").write_text(
+        '<root><meeting observation="X1a">'
+        '<speaker nxt_agent="A" global_name="FEE01"/><speaker nxt_agent="B" global_name="MEE02"/>'
+        "</meeting></root>"
+    )
+    ns = 'xmlns:nite="http://nite.sourceforge.net/"'
+    (tmp_path / "words" / "X1a.A.words.xml").write_text(
+        f"<nite:root {ns}>"
+        '<w starttime="1.0" endtime="1.2">Hello</w>'
+        '<w starttime="1.2" endtime="1.2" punc="true">.</w>'
+        '<vocalsound starttime="1.3" endtime="1.5"/>'
+        "<w>untimed</w></nite:root>"
+    )
+    (tmp_path / "words" / "X1a.B.words.xml").write_text(
+        f'<nite:root {ns}><w starttime="0.5" endtime="0.9">Hi</w></nite:root>'
+    )
+    (tmp_path / "words" / "X1a.C.words.xml").write_text(
+        f'<nite:root {ns}><w starttime="0.1" endtime="0.2">ghost</w></nite:root>'
+    )
+    speakers = ami_speakers(tmp_path / "corpusResources" / "meetings.xml")
+    rows = ami_reference_words(tmp_path, "X1a", speakers)
+    assert [(r["speaker"], r["words"], r["start_time"]) for r in rows] == [
+        ("MEE02", "Hi", 0.5),
+        ("FEE01", "Hello", 1.0),
+    ]
+
+
+def test_cuts_keep_an_unsplittable_line_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.speaker_eval import cuts
+    from tools.speaker_eval.lines import TurnResult
+
+    words = [{"word": f" w{i}", "start": float(i), "end": i + 0.9} for i in range(6)]
+    segments = [
+        {"start_seconds": 0.0, "end_seconds": 6.0, "text": "".join(w["word"] for w in words),
+         "words": words}
+    ]
+    turns = (TurnResult(0.0, 3.0, "L0"), TurnResult(3.0, 4.0, "L1"), TurnResult(4.0, 6.0, "L0"))
+    reference = [(0.0, 3.0, "ann"), (3.0, 4.0, "bob"), (4.0, 6.0, "ann")]
+    # The product refuses to split this line: every policy shows it whole.
+    monkeypatch.setattr(cuts, "derive_children", lambda seg, indices: None)
+    scores = cuts.score_recording(turns, segments, reference, None)
+    for name in cuts.POLICIES:
+        assert (scores[name].lines, scores[name].cuts, scores[name].wrong) == (1, 0, 1), name
+
+
+def test_cuts_give_each_voiceless_line_its_own_speaker_and_skip_words_outside_the_uem() -> None:
+    from tools.speaker_eval import cuts
+    from tools.speaker_eval.lines import TurnResult
+
+    def seg(start: float) -> dict[str, object]:
+        ws = [{"word": f" v{i}", "start": start + i, "end": start + i + 0.9} for i in range(2)]
+        return {"start_seconds": start, "end_seconds": start + 2, "text": " v0 v1", "words": ws}
+
+    # No turn covers either line, so neither has a voice.
+    turns = (TurnResult(50.0, 60.0, "L0"),)
+    rows: dict[str, list[dict[str, object]]] = {}
+    cuts.score_recording(
+        turns, [seg(0.0), seg(10.0)], [(0.0, 20.0, "ann")], (0.0, 11.0),
+        lines_out=rows, recording="r",
+    )
+    parent = rows["parent"]
+    assert [r["speaker"] for r in parent] == ["unknown:r:0:0", "unknown:r:1:0"]
+    # v1 of the second line (11.0 to 11.9) lies outside the UEM.
+    assert [r["word_tokens"] for r in parent] == [["v0", "v1"], ["v0"]]
+
+
+def test_long_replies_counts_runs_up_to_six_words() -> None:
+    from tools.speaker_eval import cuts
+    from tools.speaker_eval.synth2spk import REPLY_WORDS
+
+    assert cuts.LONG_REPLY_WORDS == REPLY_WORDS
+
+
+def _fake_librispeech(root: Path, speakers: int) -> Path:
+    for s in range(speakers):
+        chapter = root / f"{s}" / "1"
+        chapter.mkdir(parents=True)
+        lines = [f"{s}-1-{i:04d} " + " ".join(["WORD"] * (8 if i < 30 else 2)) for i in range(36)]
+        (chapter / f"{s}-1.trans.txt").write_text("\n".join(lines) + "\n")
+    return root
+
+
+def test_two_speaker_synthesis_is_seeded_and_refs_agree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import itertools
+    import json
+    import zlib
+
+    from tools.speaker_eval import synth2spk
+    from tools.speaker_eval.data import parse_rttm
+
+    def fake_load(ffmpeg: str, flac: Path) -> np.ndarray:
+        rng = np.random.default_rng(zlib.crc32(flac.name.encode()))
+        seconds = 0.6 if flac.stem.endswith(("30", "31", "32", "33", "34", "35")) else 2.0
+        return rng.uniform(-0.1, 0.1, int(seconds * 16000)).astype(np.float32)
+
+    monkeypatch.setattr(synth2spk, "_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(synth2spk, "_load", fake_load)
+    monkeypatch.setattr(synth2spk, "N_CONVERSATIONS", 4)
+    monkeypatch.setattr(synth2spk, "SECONDS_PER_CONVERSATION", 30.0)
+    monkeypatch.setattr(synth2spk, "OVERLAP_SHARE", 0.5)
+    source = _fake_librispeech(tmp_path / "src", 5)
+    outs = []
+    for name in ("one", "two"):
+        synth2spk.synthesise_two_speaker(source, tmp_path / name)
+        base = tmp_path / name
+        outs.append(
+            {p.relative_to(base).as_posix(): p.read_bytes() for p in base.rglob("*") if p.is_file()}
+        )
+    assert outs[0] == outs[1]
+    assert len([k for k in outs[0] if k.endswith(".wav")]) == 4
+    overlaps = 0
+    for key, body in outs[0].items():
+        if not key.endswith(".rttm"):
+            continue
+        turns = parse_rttm(body.decode())
+        rows = json.loads(outs[0][key.replace(".rttm", ".words.json")])
+        assert [spk for _, _, spk in turns] == [r["speaker"] for r in rows]
+        assert [t for a, b, _ in turns for t in (a, b)] == pytest.approx(
+            [t for r in rows for t in (r["start_time"], r["end_time"])], abs=0.002
+        )
+        assert len({spk for _, _, spk in turns}) == 2
+        overlaps += sum(b[0] < a[1] for a, b in itertools.pairwise(turns))
+    assert overlaps > 0
+
+
+def test_two_speaker_pairs_refuse_too_few_speakers() -> None:
+    import random
+
+    from tools.speaker_eval.synth2spk import pair_speakers
+
+    with pytest.raises(ValueError, match="distinct pairs"):
+        pair_speakers(random.Random(1), ["a", "b", "c", "d"])
+
+
+def _tiny_workdir(root: Path, recordings: tuple[str, ...]) -> Path:
+    import json
+
+    words = ["the", "cat", "sat", "down", "yes", "it", "did"]
+    for rec in recordings:
+        for sub in ("refs/ami", "runs/ami", "transcripts/ami"):
+            (root / sub).mkdir(parents=True, exist_ok=True)
+        (root / "refs/ami" / f"{rec}.rttm").write_text(
+            format_rttm(rec, [(0.0, 4.0, "FEE01"), (4.0, 7.0, "MEE02")])
+        )
+        turns = [
+            {"start_seconds": 0.0, "end_seconds": 4.0, "label": "L0"},
+            {"start_seconds": 4.0, "end_seconds": 7.0, "label": "L1"},
+        ]
+        (root / "runs/ami" / f"{rec}.json").write_text(json.dumps({"turns": turns}))
+        hyp = [{"word": f" {w}", "start": float(i), "end": i + 0.8} for i, w in enumerate(words)]
+        segment = {"start_seconds": 0.0, "end_seconds": 7.0,
+                   "text": "".join(w["word"] for w in hyp), "words": hyp}
+        (root / "transcripts/ami" / f"{rec}.json").write_text(json.dumps({"segments": [segment]}))
+    return root
+
+
+def _tiny_annotations(root: Path, recordings: tuple[str, ...]) -> Path:
+    (root / "words").mkdir(parents=True)
+    (root / "corpusResources").mkdir()
+    meetings = "".join(
+        f'<meeting observation="{rec}"><speaker nxt_agent="A" global_name="FEE01"/>'
+        f'<speaker nxt_agent="B" global_name="MEE02"/></meeting>'
+        for rec in recordings
+    )
+    (root / "corpusResources" / "meetings.xml").write_text(f"<root>{meetings}</root>")
+    ns = 'xmlns:nite="http://nite.sourceforge.net/"'
+    words = ["the", "cat", "sat", "down", "yes", "it", "did"]
+    for rec in recordings:
+        for agent, span in (("A", range(0, 4)), ("B", range(4, 7))):
+            body = "".join(
+                f'<w starttime="{i}.05" endtime="{i}.7">{words[i]}</w>' for i in span
+            )
+            (root / "words" / f"{rec}.{agent}.words.xml").write_text(
+                f"<nite:root {ns}>{body}</nite:root>"
+            )
+    return root
+
+
+def test_subcommands_write_reference_words_offsets_and_seglst(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    from tools.speaker_eval.__main__ import main
+
+    wd = _tiny_workdir(tmp_path / "wd", ("m1", "m2"))
+    ann = _tiny_annotations(tmp_path / "ann", ("m1",))
+    assert main(["--workdir", str(wd), "ami-words", "--annotations", str(ann)]) == 0
+    # m2 has no annotation files: an empty reference list.
+    assert json.loads((wd / "refs/ami/m2.words.json").read_text()) == []
+    (wd / "refs/ami/m2.words.json").unlink()
+    rows = json.loads((wd / "refs/ami/m1.words.json").read_text())
+    assert [(r["speaker"], r["words"]) for r in rows][3:5] == [("FEE01", "down"), ("MEE02", "yes")]
+
+    out = tmp_path / "wt.json"
+    assert main(["--workdir", str(wd), "word-times", "--subset", "ami", "--json", str(out)]) == 0
+    times = json.loads(out.read_text())
+    assert times["pairs"] == 7
+    assert times["after_change_pairs"] == 1
+    assert times["signed_start"]["median"] == pytest.approx(-0.05)
+
+    seg = tmp_path / "seg"
+    assert main(["--workdir", str(wd), "cuts", "--tag", "ami", "--seglst-dir", str(seg)]) == 0
+    shipped = json.loads((seg / "shipped.json").read_text())
+    ref = json.loads((seg / "ref.json").read_text())
+    # Only m1 has reference words, so only m1's lines are written.
+    assert {r["session_id"] for r in shipped} == {"m1"} == {r["session_id"] for r in ref}
+    assert [r["speaker"] for r in shipped] == ["L0"] * 4 + ["L1"] * 3
+    assert "left out, no reference words: m2" in capsys.readouterr().out
+
+    # With no reference words at all, a stale ref.json goes.
+    (wd / "refs/ami/m1.words.json").unlink()
+    assert main(["--workdir", str(wd), "cuts", "--tag", "ami", "--seglst-dir", str(seg)]) == 0
+    assert not (seg / "ref.json").exists()
+    assert {r["session_id"] for r in json.loads((seg / "shipped.json").read_text())} == {
+        "m1",
+        "m2",
+    }
+
+
+def test_word_times_refuses_turn_level_references(tmp_path: Path) -> None:
+    import json
+
+    from tools.speaker_eval.__main__ import main
+
+    wd = _tiny_workdir(tmp_path / "wd", ("m1",))
+    (wd / "refs/ami/m1.words.json").write_text(json.dumps([
+        {"session_id": "m1", "speaker": "FEE01", "start_time": 0.0, "end_time": 4.0,
+         "words": "the cat sat down"},
+    ]))
+    with pytest.raises(SystemExit, match="single words"):
+        main(["--workdir", str(wd), "word-times", "--subset", "ami"])
