@@ -135,7 +135,7 @@ export function SpeakerTimelineIsland({
   }, [timeline, width]);
 
   if (!timeline.lanes.length) {
-    return <p className="oc-muted">No voice-separation data available</p>;
+    return <p className="oc-muted">No speaker timeline is available for this recording.</p>;
   }
 
   const hoveredX = hovered

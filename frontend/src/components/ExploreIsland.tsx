@@ -102,8 +102,8 @@ interface SimilarResponse {
 }
 
 const SIMILAR_STATE_COPY: Record<string, string> = {
-  off: "The semantic index is disabled, so similar passages are unavailable.",
-  unavailable: "The semantic model is not installed, so similar passages are unavailable.",
+  off: "Search by meaning is off, so similar passages are unavailable. Turn it on in Settings → AI, under Search by meaning.",
+  unavailable: "The model behind Search by meaning is not installed, so similar passages are unavailable.",
   indexing: "Passages are still being indexed. Try again once processing finishes.",
   not_found: "This line no longer exists.",
   empty_text: "This row has no text to match against.",
@@ -153,7 +153,7 @@ function SimilarPanel({
   if (failed) {
     content = (
       <p className="text-sm text-[var(--ink-3)]">
-        Similar passages could not load. Try again after a refresh.
+        Could not load similar passages. Refresh the page to try again.
       </p>
     );
   } else if (!response) {
@@ -288,7 +288,7 @@ function SaveButton({
           : state === "no-project"
             ? (errorMsg.current ?? "Recording not in a project")
             : state === "error"
-              ? "Save failed"
+              ? "Could not save this quote"
               : "Save to quote board";
 
   return (

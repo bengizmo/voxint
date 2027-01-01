@@ -98,7 +98,7 @@ function NoteCell({
         />
         {error ? (
           <span className="text-[length:var(--t-micro)] text-[var(--warn)]">
-            Save failed
+            Could not save the note.
           </span>
         ) : null}
       </div>
@@ -120,7 +120,7 @@ function NoteCell({
       onClick={() => setEditing(true)}
       title="Click to edit note"
     >
-      {lastSaved || "add note…"}
+      {lastSaved || "Add a note…"}
     </button>
   );
 }

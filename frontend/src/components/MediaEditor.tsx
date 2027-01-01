@@ -364,7 +364,7 @@ export function MediaEditor({
       window.history.replaceState(null, "", `?${p}`);
       if (refresh) await syncAfterClaim();
     } catch (err) {
-      setError(err instanceof ApiError ? err.detail : "Could not claim.");
+      setError(err instanceof ApiError ? err.detail : "Could not claim this recording for editing.");
     } finally {
       claimingRef.current = false;
       setClaiming(false);
@@ -1790,7 +1790,7 @@ export function MediaEditor({
         ? null
         : result.joined
           ? partial ? "Joined with the line above." : "Joined back into one line."
-          : "This line was split again since, so it was not joined.";
+          : "This line was split again in the meantime, so it was not joined.";
       // The line-change reset clears the status, so hand it over only when the
       // line's text changes; otherwise that reset never runs and it would leak.
       if (after && after.text !== cur.text) lineStatusRef.current = status;
@@ -1872,7 +1872,8 @@ export function MediaEditor({
         if (!result) return false;
         onLabelsChanged(result);
         const shown = name ?? speakers.find((speaker) => speaker.id === speakerId)?.displayName;
-        setAssignStatus(`Assigned ${count} ${count === 1 ? "line" : "lines"} to ${shown ?? "speaker"}.`);
+        const lines = `${count} ${count === 1 ? "line" : "lines"}`;
+        setAssignStatus(shown ? `Assigned ${lines} to ${shown}.` : `Assigned ${lines}.`);
         setMergeSuggestion(findMergeCandidates(result.labels, label, speakerId));
         return true;
       } finally {
@@ -1949,7 +1950,7 @@ export function MediaEditor({
       refuse?: (plan: NamingPlan) => string | null,
     ): Promise<LabelsResult | "taken" | "superseded" | null> => {
       if (!claimCsrf) {
-        setError("Could not name this voice: reload the editor to refresh the security token.");
+        setError("Could not name this voice. Reload the page, then try again.");
         return null;
       }
       busyRef.current = true;
@@ -2365,7 +2366,7 @@ export function MediaEditor({
         translateState.jobStatus === "FAILED" ||
         translateState.jobStatus === "CANCELLED";
       if (failed) {
-        setTranslateError("Translation failed. Reload for details, then retry.");
+        setTranslateError("Translation stopped before it finished. The run page has the details.");
         setTranslatePhase("error");
       } else {
         setTranslatePhase("idle");
@@ -2900,7 +2901,7 @@ export function MediaEditor({
             ) : translatePhase === "started" ? (
               <span className="muted text-sm">
                 {translateState?.jobStatus
-                  ? `Translating (${translateState.jobStatus})...`
+                  ? `Translating (${translateState.jobStatus})…`
                   : "Translation started."}{" "}
                 The result appears on the{" "}
                 <a href={translate.transcriptUrl}>transcript page</a>.
@@ -2925,7 +2926,7 @@ export function MediaEditor({
                   onClick={() => setTranslatePhase("idle")}
                   className="text-sm"
                 >
-                  Retry
+                  Dismiss
                 </button>{" "}
                 <a href={`/runs/${runId}`}>Open the run page</a>
               </span>
@@ -3163,13 +3164,13 @@ export function MediaEditor({
                         )}{" "}
                         {confirmJoinAll ? (
                           <span>
-                            <span>{`Join all ${pieceCount} parts back into one line?`}</span>{" "}
+                            <span>{`Join all ${pieceCount} pieces back into one line?`}</span>{" "}
                             <button
                               type="button"
                               onClick={() => void joinLine()}
                               disabled={busy || !claimCsrf}
                             >
-                              {`Join all ${pieceCount} parts`}
+                              {`Join all ${pieceCount} pieces`}
                             </button>{" "}
                             <button type="button" onClick={() => setConfirmJoinAll(false)}>
                               Cancel
@@ -3181,7 +3182,7 @@ export function MediaEditor({
                             onClick={() => setConfirmJoinAll(true)}
                             disabled={busy || !claimCsrf}
                           >
-                            Join all parts
+                            Join all pieces
                           </button>
                         )}
                       </>
@@ -3317,8 +3318,8 @@ export function MediaEditor({
                 {confirmDiscard && (
                   <p role="alert" className="text-sm">
                     You have an unsaved edit. Press{" "}
-                    <kbd>{SAVE_EDIT_LABEL}</kbd> to save it, or repeat the
-                    action to discard the edit and continue.
+                    <kbd>{SAVE_EDIT_LABEL}</kbd> to save it. To discard it,
+                    verify, split or move to another line again.
                   </p>
                 )}
                 {voiceNotice && (
@@ -3513,13 +3514,13 @@ export function MediaEditor({
           onClose={() => setHelpOpen(false)}
           hasRoster={lineChoices.some((choice) => !choice.unavailable)}
           extraShortcuts={[
-            { keys: REVIEW_KEY.cleanup, desc: "Toggle clean-up mode (leaves split mode)" },
-            { keys: REVIEW_KEY.keepFiller, desc: "Toggle keep on the focused filler in clean-up mode" },
-            { keys: REVIEW_KEY.omitWord, desc: "Toggle omit on the focused word in clean-up mode" },
+            { keys: REVIEW_KEY.cleanup, desc: "Turn clean-up mode on or off (this also leaves split mode)" },
+            { keys: REVIEW_KEY.keepFiller, desc: "In clean-up mode, keep (or stop keeping) the filler word you have moved to" },
+            { keys: REVIEW_KEY.omitWord, desc: "In clean-up mode, leave out (or bring back) the word you have moved to" },
             { keys: "Escape", desc: "Leave clean-up mode" },
             {
               keys: REVIEW_KEY.walkMode,
-              desc: "Turn auto-advance on or off (verifying a line moves to the next unchecked one)",
+              desc: "Turn auto-advance on or off (when on, verifying a line moves to the next unchecked one)",
             },
           ]}
         />
@@ -3583,7 +3584,7 @@ export function MediaEditor({
             const index = pieceIndexAt(data.segments, undoInfo.segmentId, undoInfo.wordIndex);
             const joined = (data as LabelsResult & { joined?: boolean }).joined;
             const status = joined === false
-              ? "This line was split again since, so it was not joined."
+              ? "This line was split again in the meantime, so it was not joined."
               : null;
             setAssignStatus(null);
             const after = index >= 0 ? data.segments[index] : undefined;

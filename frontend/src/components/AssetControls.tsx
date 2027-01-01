@@ -55,7 +55,7 @@ export function AssetControls({
         (k) => k.jobStatus === "FAILED" || k.jobStatus === "CANCELLED",
       );
       if (failed) {
-        setError("One or more assets failed to generate. Reload for details, then retry.");
+        setError("One or more run assets did not finish. Reload the page to see why, then try again.");
         setPhase("error");
       } else {
         setPhase("completed");
@@ -89,7 +89,7 @@ export function AssetControls({
         if (result.error || !result.started || result.created === 0) {
           setError(
             result.error ||
-              "No generation jobs started. Reload to check active jobs, then retry.",
+              "Nothing started. Reload the page to see what is already running, then try again.",
           );
           setPhase("error");
         } else {
@@ -133,7 +133,7 @@ export function AssetControls({
           [jobId]:
             err instanceof ApiError
               ? err.detail
-              : "Cancellation failed. Try again.",
+              : "Could not cancel. Try again.",
         }));
         setCancelStates((states) => {
           const next = { ...states };
@@ -148,7 +148,9 @@ export function AssetControls({
   if (!gatesOpen)
     return (
       <p className="muted text-sm">
-        Run assets are off. Enable in Settings → Features.
+        Run assets are off. They need two settings on: “Turn on AI clean-up”
+        (Settings → AI) and “Summaries and topics” (Settings → General, under
+        Advanced).
       </p>
     );
   if (sourceProblem !== null)
@@ -170,19 +172,19 @@ export function AssetControls({
       )}
       {(phase === "generating" || (phase === "idle" && displayActive)) && (
         <p className="muted" role="status">
-          Generating...
+          Generating…
         </p>
       )}
       {phase === "generated" && (
         <p className="notice" role="status">
           {displayActive
-            ? "Generating..."
-            : "Generated. Reload to see updated content."}
+            ? "Generating…"
+            : "Done. Reload the page to see the new content."}
         </p>
       )}
       {phase === "completed" && (
         <p className="notice" role="status">
-          Generated. Reload to see updated content.{" "}
+          Done. Reload the page to see the new content.{" "}
           <button
             type="button"
             className="inline"
@@ -196,14 +198,14 @@ export function AssetControls({
         <p className="notice" role="alert">
           {error}{" "}
           <button type="button" onClick={() => void generate(retryKind)}>
-            Retry
+            Try again
           </button>
         </p>
       )}
       {displayKinds.map((entry) =>
         entry.jobActive ? (
           <p key={entry.kind}>
-            {entry.title}: {entry.jobStatus || "Generating..."}{" "}
+            {entry.title}: {entry.jobStatus || "Generating…"}{" "}
             {entry.jobId && (
               <>
                 <button
@@ -214,13 +216,13 @@ export function AssetControls({
                   aria-label={`Cancel ${entry.title}`}
                 >
                   {cancelStates[entry.jobId] === "pending"
-                    ? "Cancelling..."
+                    ? "Cancelling…"
                     : "Cancel"}
                 </button>
                 {cancelStates[entry.jobId] === "requested" && (
                   <span className="muted" role="status">
                     {" "}
-                    Cancellation requested. Reload to check status.
+                    Cancel requested. Reload the page to see whether it stopped.
                   </span>
                 )}
                 {cancelErrors[entry.jobId] && (

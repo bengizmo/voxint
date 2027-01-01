@@ -108,6 +108,10 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Changed
 
+- **Plainer wording in the editor and Explore.** Error messages, undo notes
+  and the keyboard-shortcuts sheet now say what happened and what to do next,
+  a split line's parts are called pieces everywhere, and the run-assets and
+  search-by-meaning notes name the exact settings to turn on.
 - **Naming a saved voice is naming, and its undo survives a reload** (#935).
   Giving a name to a voice Voxint saved by itself now reads "Named Voice 2:
   Anna" instead of "Renamed Voice 2 to Anna", and asks first only when other

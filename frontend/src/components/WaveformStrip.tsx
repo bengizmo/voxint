@@ -509,7 +509,7 @@ export function WaveformStrip({
               onClick={() => onPlaySelection(selection.start, selection.end)}
               disabled={!seekEnabled}
               title={
-                seekEnabled ? "Play selected range" : "Seeking is unavailable"
+                seekEnabled ? "Play selected range" : "Jumping in the audio is unavailable"
               }
             >
               ▶ Play selection
