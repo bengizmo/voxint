@@ -761,8 +761,12 @@ diarizer drew the boundary in the wrong place. You can cut it at the right word:
 2. The current line's words become clickable. **Click the word where the new
    speaker starts**, and Voxint cuts the segment just before it.
 
-The two pieces then stand on their own, and you can give each one the correct
-speaker (below). Splitting clears the line's "verified" mark, because its
+The two pieces then stand on their own. Each piece goes to the voice that
+speaks most of its words, so the second speaker usually shows on their piece
+straight away, with their name and colour, in the speakers panel's line counts
+and everywhere else. If a piece is still wrong, give it the correct speaker
+(below). A speaker you chose for the whole line before you split it stays on
+every piece until you choose one for a piece. Splitting clears the line's "verified" mark, because its
 speakers changed and need a fresh listen.
 
 - **Checking a split line.** The review loop stops on each piece. On an earlier

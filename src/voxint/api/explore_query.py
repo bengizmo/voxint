@@ -6,6 +6,7 @@ import hashlib
 import logging
 import re
 import uuid
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Literal
@@ -21,6 +22,7 @@ from voxint.adjudication.review_scope import (
     newer_completed_run_exists,
     run_media_shown,
 )
+from voxint.adjudication.splits import ACTIVE_CUT, WORD_TIME_TOLERANCE
 from voxint.adjudication.voice_names import LineRef, line_names
 from voxint.api.presentation import friendly_media_label, title_from_snapshot
 from voxint.api.term_stats import TermStat, compute_tfidf, source_hash
@@ -39,6 +41,7 @@ from voxint.db.models import (
     MediaSourceMetadata,
     PipelineRun,
     SegmentReviewState,
+    SegmentSplitBoundary,
     SpeakerAssignment,
     TranscriptAnnotation,
     TranscriptSegment,
@@ -98,6 +101,9 @@ class KWICRow:
     speaker_list_name: str | None = None
     # Every piece's speaker, for a split line whose hit cannot be placed.
     piece_speakers: frozenset[uuid.UUID] = frozenset()
+    # Where the hit starts in the line's text, when known: it places the hit
+    # in a split line's piece even where its context repeats. Not shown.
+    hit_offset: int | None = None
 
 
 @dataclass
@@ -173,11 +179,15 @@ def _py_phrase_pattern(words: list[str]) -> re.Pattern[str]:
     return re.compile(r"(?<!\w)" + r"\W+".join(parts) + r"(?!\w)", re.IGNORECASE)
 
 
-def _headline_span(headline: str) -> tuple[str, tuple[int, int] | None]:
-    """The plain text of a HighlightAll headline and its first hit span.
+def _headline_spans(
+    headline: str, exclude: Sequence[tuple[int, int]] = ()
+) -> tuple[str, list[tuple[int, int]]]:
+    """The plain text of a HighlightAll headline and its hit spans, in order.
 
-    Neighbouring marked lexemes separated only by spaces or punctuation merge
-    into one span, so ``budget questions`` highlights as one hit.
+    Marks overlapping an ``exclude`` span (an exact occurrence already taken)
+    are dropped. Neighbouring marked lexemes separated only by spaces or
+    punctuation then merge into one span, so ``budget questions`` highlights
+    as one hit.
     """
     plain: list[str] = []
     spans: list[tuple[int, int]] = []
@@ -194,16 +204,19 @@ def _headline_span(headline: str) -> tuple[str, tuple[int, int] | None]:
             plain.append(char)
             pos += 1
     text = "".join(plain)
-    if not spans:
-        return text, None
-    first_start, first_end = spans[0]
-    for next_start, next_end in spans[1:]:
-        gap = text[first_end:next_start]
-        if gap and re.fullmatch(r"[\W_]+", gap):
-            first_end = next_end
-        else:
-            break
-    return text, (first_start, first_end)
+    spans = [
+        (start, end) for start, end in spans
+        if all(end <= s or start >= e for s, e in exclude)
+    ]
+    merged: list[tuple[int, int]] = []
+    for span_start, span_end in spans:
+        if merged:
+            gap = text[merged[-1][1]:span_start]
+            if gap and re.fullmatch(r"[\W_]+", gap):
+                merged[-1] = (merged[-1][0], span_end)
+                continue
+        merged.append((span_start, span_end))
+    return text, merged
 
 
 def _trim_left(text: str) -> str:
@@ -220,26 +233,93 @@ def _trim_right(text: str) -> str:
     return " ".join(words)
 
 
+@dataclass(frozen=True)
+class _Cut:
+    """One hit of a line: its KWIC parts, and where the hit starts in the
+    line's text (None when the hit came from a headline whose text differs)."""
+
+    parts: tuple[str, str, str]
+    offset: int | None
+
+
+def _kwic_cuts(text: str, headline: str | None, phrase: re.Pattern[str] | None) -> list[_Cut]:
+    """Every hit of one line, the exact phrase's first.
+
+    The exact phrase's occurrences come first (so ``had one question``
+    highlights all three words, though word search ignores "had"), then the
+    full-text marks that overlap none of them: a stemmed hit (``budgets`` for
+    ``budget``) is a hit too, and may be the one a filtered speaker says. A
+    line with no hit span gives one cut with an empty hit.
+    """
+    spans: list[tuple[int, int]] = []
+    if phrase is not None:
+        spans = [found.span() for found in phrase.finditer(text)]
+    located = True
+    if headline is not None:
+        plain, marks = _headline_spans(headline, exclude=spans)
+        if plain == text:
+            spans = [*spans, *marks]
+        elif not spans:
+            # Offsets into the headline's text do not place a hit in the
+            # line's; the cut alone must then find it.
+            text, spans, located = plain, marks, False
+    if not spans:
+        return [_Cut(("", "", _trim_right(text)), None)]
+    return [
+        _Cut(
+            (_trim_left(text[:start]), text[start:end], _trim_right(text[end:])),
+            start if located else None,
+        )
+        for start, end in spans
+    ]
+
+
 def _kwic_parts(
     text: str, headline: str | None, phrase: re.Pattern[str] | None
 ) -> tuple[str, str, str]:
-    """Split one line into (left context, hit, right context).
+    """A line's first hit (:func:`_kwic_cuts`)."""
+    return _kwic_cuts(text, headline, phrase)[0].parts
 
-    The exact phrase wins when the line contains it (so ``had one question``
-    highlights all three words, though word search ignores "had"); otherwise
-    the full-text marks give the hit.
+
+def _cut_ref(row: Any, cut: _Cut) -> LineRef:
+    return LineRef(row.run_id, row.segment_id, cut.parts, offset=cut.offset)
+
+
+def _speaker_hits(
+    session: Session, filters: KWICFilters, split_stmt: Any, phrase: re.Pattern[str] | None
+) -> dict[uuid.UUID, _Cut]:
+    """The split lines (``split_stmt``, the first pass of :func:`_scoped_rows`)
+    with a hit the filter speaker says, each with that hit's cut.
+
+    Each hit is named as the transcript names its piece (:func:`line_names`),
+    placed by its own offset, so two hits with the same context are told
+    apart. A line keeps its first hit the speaker owns, so a line where
+    another voice says the words first still shows the speaker's own hit.
+    Every candidate is read, without a cap: a split line is a line someone
+    cut, or a line of one recording's meetings, so the set stays small for
+    one operator's library.
     """
-    span: tuple[int, int] | None = None
-    if phrase is not None:
-        found = phrase.search(text)
-        if found is not None:
-            span = found.span()
-    if span is None and headline is not None:
-        text, span = _headline_span(headline)
-    if span is None:
-        return "", "", _trim_right(text)
-    start, end = span
-    return _trim_left(text[:start]), text[start:end], _trim_right(text[end:])
+    assert filters.speaker_id is not None
+    wanted = canonicalize(filters.speaker_id, merge_map(session))
+    candidates = [
+        (row, _kwic_cuts(row.text or "", getattr(row, "headline", None), phrase))
+        for row in session.execute(split_stmt)
+    ]
+    names = line_names(
+        session,
+        (_cut_ref(row, cut) for row, cuts in candidates for cut in cuts),
+        locate=kwic_offset,
+    )
+    chosen: dict[uuid.UUID, _Cut] = {}
+    for row, cuts in candidates:
+        for cut in cuts:
+            shown = names.get(_cut_ref(row, cut))
+            if shown is not None and (
+                shown.speaker_id == wanted or wanted in shown.piece_speakers
+            ):
+                chosen[row.segment_id] = cut
+                break
+    return chosen
 
 
 def kwic_search(
@@ -280,11 +360,10 @@ def kwic_search(
     result = _search(session, filters, limit=limit, offset=offset, aliases=aliases)
     result.rows = _name_voices(session, result.rows)
     if filters.speaker_id is not None:
-        # Only a split line can match in SQL yet name another voice here (its
-        # hit falls in a piece ruled to someone else), or a line whose newest
-        # piece ruling outlived a joined split (newest_in_scope keeps it; the
-        # line reads as one voice now). This runs after LIMIT/OFFSET, so the
-        # count above still includes such lines and a page can come up short.
+        # The two passes of _scoped_rows already keep only lines (and, on a
+        # split line, the hit) the speaker says, before the count and the
+        # page. This check guards a line whose ruling changed between the
+        # passes and the naming above; only then can a page come up short.
         wanted = canonicalize(filters.speaker_id, merge_map(session))
         result.rows = [row for row in result.rows if _speaks(row, wanted)]
     return result
@@ -313,7 +392,12 @@ def kwic_offset(text: str, parts: tuple[str, str, str]) -> int | None:
 
 
 def _ref(row: KWICRow) -> LineRef:
-    return LineRef(row.run_id, row.segment_id, (row.left_context, row.hit, row.right_context))
+    return LineRef(
+        row.run_id,
+        row.segment_id,
+        (row.left_context, row.hit, row.right_context),
+        offset=row.hit_offset,
+    )
 
 
 def _name_voices(session: Session, rows: list[KWICRow]) -> list[KWICRow]:
@@ -395,6 +479,53 @@ def _effective_text() -> Any:
     )
 
 
+def _label_resolution(run_id: Any, label: Any, owner: Any, name: str) -> tuple[Any, Any]:
+    """The SQL mirror of a label's resolved speaker, for a label column of
+    ``owner`` (a row the lateral correlates to): the lateral to join, and the
+    speaker id expression. The newest active label ruling first (an assign or
+    auto-enroll names its speaker, any other ruling none), else a grounded
+    voice match."""
+    label_decision = (
+        select(
+            AdjudicationDecision.decision.label("decision"),
+            AdjudicationDecision.speaker_id.label("speaker_id"),
+        )
+        .where(
+            AdjudicationDecision.pipeline_run_id == run_id,
+            AdjudicationDecision.diarization_label == label,
+            active_label_ruling(AdjudicationDecision),
+        )
+        .order_by(
+            AdjudicationDecision.created_at.desc(),
+            AdjudicationDecision.id.desc(),
+        )
+        .limit(1)
+        .correlate(owner)
+        .lateral(name)
+    )
+    grounded_match = (
+        select(SpeakerAssignment.speaker_id)
+        .where(
+            SpeakerAssignment.pipeline_run_id == run_id,
+            SpeakerAssignment.diarization_label == label,
+            SpeakerAssignment.method == AssignmentMethod.COSINE.value,
+            SpeakerAssignment.grounded.is_(True),
+        )
+        .correlate(owner)
+        .limit(1)
+        .scalar_subquery()
+    )
+    speaker_id = case(
+        (
+            label_decision.c.decision.in_([Decision.ASSIGN.value, Decision.AUTO_ENROLL.value]),
+            label_decision.c.speaker_id,
+        ),
+        (label_decision.c.decision.is_not(None), None),
+        else_=grounded_match,
+    )
+    return label_decision, speaker_id
+
+
 def _line_speaker() -> tuple[Any, Any, Any]:
     """The SQL mirror of a whole line's resolved speaker: the two laterals it
     reads (to join) and the speaker id expression."""
@@ -416,35 +547,11 @@ def _line_speaker() -> tuple[Any, Any, Any]:
         .correlate(TranscriptSegment)
         .lateral("segment_decision")
     )
-    label_decision = (
-        select(
-            AdjudicationDecision.decision.label("decision"),
-            AdjudicationDecision.speaker_id.label("speaker_id"),
-        )
-        .where(
-            AdjudicationDecision.pipeline_run_id == TranscriptSegment.pipeline_run_id,
-            AdjudicationDecision.diarization_label == TranscriptSegment.diarization_label,
-            active_label_ruling(AdjudicationDecision),
-        )
-        .order_by(
-            AdjudicationDecision.created_at.desc(),
-            AdjudicationDecision.id.desc(),
-        )
-        .limit(1)
-        .correlate(TranscriptSegment)
-        .lateral("label_decision")
-    )
-    grounded_match = (
-        select(SpeakerAssignment.speaker_id)
-        .where(
-            SpeakerAssignment.pipeline_run_id == TranscriptSegment.pipeline_run_id,
-            SpeakerAssignment.diarization_label == TranscriptSegment.diarization_label,
-            SpeakerAssignment.method == AssignmentMethod.COSINE.value,
-            SpeakerAssignment.grounded.is_(True),
-        )
-        .correlate(TranscriptSegment)
-        .limit(1)
-        .scalar_subquery()
+    label_decision, label_resolved = _label_resolution(
+        TranscriptSegment.pipeline_run_id,
+        TranscriptSegment.diarization_label,
+        TranscriptSegment,
+        "label_decision",
     )
     has_turn = (
         select(1)
@@ -460,12 +567,7 @@ def _line_speaker() -> tuple[Any, Any, Any]:
         # turns are indexed by run only, so the check would scan the run's.
         (TranscriptSegment.diarization_label.is_(None), None),
         (~has_turn, None),
-        (
-            label_decision.c.decision.in_([Decision.ASSIGN.value, Decision.AUTO_ENROLL.value]),
-            label_decision.c.speaker_id,
-        ),
-        (label_decision.c.decision.is_not(None), None),
-        else_=grounded_match,
+        else_=label_resolved,
     )
     effective_speaker_id = case(
         (
@@ -477,8 +579,57 @@ def _line_speaker() -> tuple[Any, Any, Any]:
     return segment_decision, label_decision, effective_speaker_id
 
 
+def _has_cut() -> Any:
+    """The line has an active cut (it may show as pieces)."""
+    return (
+        select(1)
+        .where(SegmentSplitBoundary.parent_segment_id == TranscriptSegment.id, ACTIVE_CUT)
+        .correlate(TranscriptSegment)
+        .exists()
+    )
+
+
+def _piece_voiced(segment_decision: Any, aliases: frozenset[uuid.UUID]) -> Any:
+    """A split line whose pieces may follow a filter speaker's voice (#935).
+
+    An unruled piece is credited to the label holding most of its words' time
+    (:mod:`voxint.adjudication.piece_voice`), which SQL does not compute. This
+    matches a superset: no whole-line assign, and some diarization turn that
+    touches the line's interval carries a label that resolves to the speaker.
+    The bounds are closed and widened by the words' validation tolerance, so
+    a zero-length last word at the line's end, inside a turn that starts
+    there, still counts. :func:`_speaker_hits` keeps only the hits whose
+    piece really is that voice.
+    """
+    turn = aliased(DiarizationTurn)
+    turn_decision, turn_speaker_id = _label_resolution(
+        turn.pipeline_run_id, turn.label, turn, "turn_label_decision"
+    )
+    voiced = (
+        select(1)
+        .select_from(turn)
+        .join(turn_decision, true(), isouter=True)
+        .where(
+            turn.pipeline_run_id == TranscriptSegment.pipeline_run_id,
+            turn.start_seconds <= TranscriptSegment.end_seconds + WORD_TIME_TOLERANCE,
+            turn.end_seconds >= TranscriptSegment.start_seconds - WORD_TIME_TOLERANCE,
+            turn_speaker_id.in_(list(aliases)),
+        )
+        .correlate(TranscriptSegment)
+        .exists()
+    )
+    return and_(
+        segment_decision.c.decision.is_distinct_from(Decision.ASSIGN.value),
+        voiced,
+    )
+
+
 def _scoped_rows(
-    filters: KWICFilters, *columns: Any, aliases: frozenset[uuid.UUID] = frozenset()
+    filters: KWICFilters,
+    *columns: Any,
+    aliases: frozenset[uuid.UUID] = frozenset(),
+    split_pass: bool = False,
+    verified_split: Collection[uuid.UUID] = (),
 ) -> Any:
     """The concordance row select over lines in scope, before any match.
 
@@ -488,8 +639,16 @@ def _scoped_rows(
     rulings they void (:func:`active_label_ruling`); else, with no ruling, a
     grounded voice match. A label with no diarization turn has no state and
     so no speaker. ``aliases`` is the filter speaker with every id merged into
-    it. A split line also matches when one of its pieces is ruled to the
-    speaker; :func:`kwic_search` then keeps only hits whose piece is.
+    it.
+
+    That SQL is exact for a line with no active cut. A line with one shows as
+    pieces, each with its own voice (#935), which SQL cannot decide, so it is
+    settled in two passes. ``split_pass`` selects only such lines that may
+    hold the speaker: a piece ruled to them, a line whose speaker they are,
+    or a piece their voice may speak (:func:`_piece_voiced`).
+    :func:`_speaker_hits` checks each of those hits in Python. The second
+    pass keeps unsplit lines by the SQL and split lines only when their id is
+    in ``verified_split``, so counts and pages are exact.
     """
     effective_date = func.coalesce(
         MediaSourceMetadata.upload_date,
@@ -552,7 +711,22 @@ def _scoped_rows(
             .correlate(TranscriptSegment)
             .exists()
         )
-        stmt = stmt.where(or_(effective_speaker_id.in_(list(aliases)), piece_ruled))
+        if split_pass:
+            stmt = stmt.where(
+                _has_cut(),
+                or_(
+                    effective_speaker_id.in_(list(aliases)),
+                    piece_ruled,
+                    _piece_voiced(segment_decision, aliases),
+                ),
+            )
+        else:
+            stmt = stmt.where(
+                or_(
+                    and_(~_has_cut(), effective_speaker_id.in_(list(aliases))),
+                    TranscriptSegment.id.in_(list(verified_split)),
+                )
+            )
     if filters.date_from is not None:
         stmt = stmt.where(effective_date >= filters.date_from)
     if filters.date_to is not None:
@@ -564,9 +738,12 @@ def _scoped_rows(
     return stmt
 
 
-def _to_row(row: Any, phrase: re.Pattern[str] | None) -> KWICRow:
-    headline = getattr(row, "headline", None)
-    left, hit, right = _kwic_parts(row.text or "", headline, phrase)
+def _to_row(row: Any, phrase: re.Pattern[str] | None, cut: _Cut | None = None) -> KWICRow:
+    """One result row; ``cut`` is the hit :func:`_speaker_hits` chose, else
+    the line's first."""
+    if cut is None:
+        cut = _kwic_cuts(row.text or "", getattr(row, "headline", None), phrase)[0]
+    left, hit, right = cut.parts
     # The run's display name, in the precedence every console surface uses
     # (run_source_title): sidecar title, source title, cleaned file name.
     title = title_from_snapshot(row.sidecar) or row.source_title
@@ -583,6 +760,7 @@ def _to_row(row: Any, phrase: re.Pattern[str] | None) -> KWICRow:
         start_seconds=row.start_seconds,
         confidence=row.confidence,
         suspect=row.suspect,
+        hit_offset=cut.offset,
     )
 
 
@@ -621,23 +799,34 @@ def _word_search(
         (TranscriptSegment.enhanced_text.isnot(None), func.ts_rank(enhanced_vector, tsquery)),
         else_=func.ts_rank(raw_vector, tsquery),
     )
-    stmt = _scoped_rows(
-        filters,
-        search.ts_headline(_effective_text(), tsquery, _HEADLINE_OPTIONS).label("headline"),
-        relevance.label("relevance"),
-        aliases=aliases,
-    ).where(matches)
-    if require_phrase and words is not None:
-        stmt = stmt.where(_effective_text().regexp_match(_pg_phrase_pattern(words), "i"))
+    phrase = _py_phrase_pattern(words) if words is not None else None
+
+    def build(**scope: Any) -> Any:
+        stmt = _scoped_rows(
+            filters,
+            search.ts_headline(_effective_text(), tsquery, _HEADLINE_OPTIONS).label("headline"),
+            relevance.label("relevance"),
+            aliases=aliases,
+            **scope,
+        ).where(matches)
+        if require_phrase and words is not None:
+            stmt = stmt.where(_effective_text().regexp_match(_pg_phrase_pattern(words), "i"))
+        return stmt
+
+    chosen = (
+        _speaker_hits(session, filters, build(split_pass=True), phrase)
+        if filters.speaker_id is not None
+        else {}
+    )
+    stmt = build(verified_split=chosen)
 
     total_stmt = select(func.count()).select_from(stmt.order_by(None).subquery())
     total = int(session.execute(total_stmt).scalar_one())
     result_rows = session.execute(
         stmt.order_by(relevance.desc(), TranscriptSegment.id).limit(limit).offset(offset)
     )
-    phrase = _py_phrase_pattern(words) if words is not None else None
     return KWICResult(
-        rows=[_to_row(row, phrase) for row in result_rows],
+        rows=[_to_row(row, phrase, chosen.get(row.segment_id)) for row in result_rows],
         total=total,
         query=filters.query,
         filters=filters,
@@ -656,9 +845,19 @@ def _phrase_search(
 ) -> KWICResult:
     """Lines containing the words in order, newest recording first, capped."""
     cap = PHRASE_SCAN_CAP
-    stmt = _scoped_rows(filters, aliases=aliases).where(
-        _effective_text().regexp_match(_pg_phrase_pattern(words), "i")
+    phrase = _py_phrase_pattern(words)
+
+    def build(**scope: Any) -> Any:
+        return _scoped_rows(filters, aliases=aliases, **scope).where(
+            _effective_text().regexp_match(_pg_phrase_pattern(words), "i")
+        )
+
+    chosen = (
+        _speaker_hits(session, filters, build(split_pass=True), phrase)
+        if filters.speaker_id is not None
+        else {}
     )
+    stmt = build(verified_split=chosen)
     counted = int(
         session.execute(
             select(func.count()).select_from(stmt.order_by(None).limit(cap + 1).subquery())
@@ -668,7 +867,6 @@ def _phrase_search(
     page_limit = max(0, min(limit, cap - offset))
     rows: list[KWICRow] = []
     if page_limit:
-        phrase = _py_phrase_pattern(words)
         result_rows = session.execute(
             stmt.order_by(
                 PipelineRun.created_at.desc(),
@@ -679,7 +877,7 @@ def _phrase_search(
             .limit(page_limit)
             .offset(offset)
         )
-        rows = [_to_row(row, phrase) for row in result_rows]
+        rows = [_to_row(row, phrase, chosen.get(row.segment_id)) for row in result_rows]
     return KWICResult(
         rows=rows,
         total=total,

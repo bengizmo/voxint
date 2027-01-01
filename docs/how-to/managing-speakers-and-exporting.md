@@ -278,9 +278,10 @@ line under the line, for example *Transcript downloads split this line:
 Alex, then Sam from “thanks” (0:01.8).* To keep the line whole, assign a speaker to **Just
 this line**; to move where it divides, split the line yourself. After you
 change a line's text, the note comes back the next time the page loads. A piece
-of a split line gets the same note when its words belong to someone other than
-the line's own speaker, for example *Transcript downloads give this piece to
-Audit Person, who spoke its words.* The
+of a split line shows the voice that speaks most of its words, in the editor
+and everywhere else, so it needs no note. It gets one only when its words still
+hold someone else as well, for example *Transcript downloads split this piece:
+Audit Person, then Voice 2 from “Pearl” (0:01.2).* The
 editor's downloads leave out the words you mark Omit, and the note follows
 them: if you omit every word one person says in the line, the downloads print
 it whole under the other person and the note goes away.

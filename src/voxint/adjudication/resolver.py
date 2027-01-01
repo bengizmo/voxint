@@ -27,7 +27,7 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TypeAlias, TypeVar
+from typing import TYPE_CHECKING, TypeAlias, TypeVar, cast
 
 from sqlalchemy import (
     ColumnElement,
@@ -72,6 +72,9 @@ from voxint.speakers.matching import (
 )
 from voxint.speakers.policy import BandResult, MatchBand, band_for
 from voxint.speakers.roster import canonicalize, merge_map
+
+if TYPE_CHECKING:
+    from voxint.adjudication.piece_voice import TurnLookup
 
 # A run-id the correlated SQL predicates accept: either a literal UUID (single
 # run) or an outer column such as ``PipelineRun.id`` (correlated per row).
@@ -461,7 +464,9 @@ def _label_follows_a_line(
     ``raw_text`` beyond outer whitespace, renders the line whole. The
     structural checks on ``words`` against ``raw_text`` stay a documented
     approximation: no restart rewrites either column, and the split writer
-    refuses cuts when they fail.
+    refuses cuts when they fail. So is a piece's voice: SQL credits an unruled
+    piece to its line's label, where Python credits it to the label holding
+    most of its words' time (#935).
     """
     seg = aliased(TranscriptSegment)
     word_count = func.jsonb_array_length(seg.words)
@@ -610,8 +615,37 @@ def _label_review_needed(
     )
 
 
-def review_needed_label_exists(run_id: RunIdRef, gates: MatchingGates) -> Exists:
-    """EXISTS a diarization-turn label of ``run_id`` that needs review."""
+SplitReview: TypeAlias = Mapping[uuid.UUID, int]
+"""Open-label counts decided in Python for each run with an active cut
+(:func:`split_run_review_counts`)."""
+
+
+def split_run_review_counts(session: Session, gates: MatchingGates) -> dict[uuid.UUID, int]:
+    """How many labels need review, per run with an active split line.
+
+    A split piece is credited to the voice that speaks most of its words
+    (#935), which SQL does not compute, so :func:`_label_follows_a_line`
+    cannot say which voices such a run's lines show. These runs are decided
+    here with :func:`labels_needing_ruling`, the editor's and the queue's own
+    rule; :func:`review_needed_label_count` and
+    :func:`review_needed_label_exists` read the result for them and their SQL
+    for every other run, so the library badge, its filters and the queue
+    agree. One :func:`label_states` per split run.
+    """
+    run_ids = session.scalars(
+        select(distinct(SegmentSplitBoundary.pipeline_run_id)).where(
+            SegmentSplitBoundary.joined_at.is_(None)
+        )
+    ).all()
+    return {
+        run_id: len(
+            labels_needing_ruling(session, run_id, label_states(session, run_id, gates=gates))
+        )
+        for run_id in run_ids
+    }
+
+
+def _sql_review_needed_exists(run_id: RunIdRef, gates: MatchingGates) -> Exists:
     return (
         select(1)
         .where(
@@ -622,15 +656,51 @@ def review_needed_label_exists(run_id: RunIdRef, gates: MatchingGates) -> Exists
     )
 
 
-def review_needed_label_count(run_id: RunIdRef, gates: MatchingGates) -> ScalarSelect[int]:
-    """Count of distinct turn-labels for ``run_id`` that need review."""
-    return (
+def _sql_review_needed_count(run_id: RunIdRef, gates: MatchingGates) -> ColumnElement[int | None]:
+    count: ScalarSelect[int] = (
         select(func.count(distinct(DiarizationTurn.label)))
         .where(
             DiarizationTurn.pipeline_run_id == run_id,
             _label_review_needed(run_id, DiarizationTurn.label, gates),
         )
         .scalar_subquery()
+    )
+    return cast(ColumnElement[int | None], count)
+
+
+def review_needed_label_exists(
+    run_id: RunIdRef, gates: MatchingGates, split: SplitReview
+) -> ColumnElement[bool]:
+    """Whether a diarization-turn label of ``run_id`` needs review: ``split``'s
+    count for a run with a split line, else the SQL mirror."""
+    if isinstance(run_id, uuid.UUID):
+        if run_id in split:
+            return literal(split[run_id] > 0)
+        return _sql_review_needed_exists(run_id, gates)
+    if not split:
+        return _sql_review_needed_exists(run_id, gates)
+    column = cast(ColumnElement[uuid.UUID], run_id)
+    return or_(
+        column.in_([rid for rid, count in split.items() if count > 0]),
+        and_(column.not_in(list(split)), _sql_review_needed_exists(run_id, gates)),
+    )
+
+
+def review_needed_label_count(
+    run_id: RunIdRef, gates: MatchingGates, split: SplitReview
+) -> ColumnElement[int | None]:
+    """Count of distinct turn-labels for ``run_id`` that need review:
+    ``split``'s count for a run with a split line, else the SQL mirror."""
+    if isinstance(run_id, uuid.UUID):
+        if run_id in split:
+            return literal(split[run_id])
+        return _sql_review_needed_count(run_id, gates)
+    if not split:
+        return _sql_review_needed_count(run_id, gates)
+    column = cast(ColumnElement[uuid.UUID], run_id)
+    return case(
+        (column.in_(list(split)), case(dict(split), value=column, else_=0)),
+        else_=_sql_review_needed_count(run_id, gates),
     )
 
 
@@ -796,30 +866,57 @@ def needs_ruling(state: LabelState, *, follows_a_line: bool) -> bool:
     )
 
 
-def labels_lines_follow(session: Session, run_id: uuid.UUID, labels: Collection[str]) -> set[str]:
+def labels_lines_follow(
+    session: Session,
+    run_id: uuid.UUID,
+    labels: Collection[str],
+    *,
+    states: Sequence[LabelState] | None = None,
+) -> set[str]:
     """Which of ``labels`` a transcript line or split piece of the run shows as
     its voice.
 
     A line follows its diarization label unless it has an active speaker
     override: a whole-segment assign, or for a split piece its own word-range
-    assign. The same rule as the editor's ``lineOwners`` for a voice with no
-    speaker yet, over the same walk as :func:`walk_attributions` (split pieces
-    from :func:`derive_children`; a parent that derives fewer than two pieces
-    shows whole). :func:`_label_follows_a_line` is the SQL mirror.
+    assign. An unruled split piece follows its own voice (#935,
+    :func:`~voxint.adjudication.piece_voice.piece_labels`), which may be a
+    label no whole line carries. The same rule as the editor's ``lineOwners``
+    for a voice with no speaker yet, over the same walk as
+    :func:`walk_attributions` (split pieces from :func:`derive_children`; a
+    parent that derives fewer than two pieces shows whole). ``states`` is the
+    run's :func:`label_states` (loaded when not given and a split line needs
+    a vote).
 
-    Three queries, all limited to the segments of ``labels``: the segments,
-    their segment-scope rulings and their active cuts. An override is active
-    when the newest ruling of its exact scope is an ``assign`` with a speaker,
-    the reduction :func:`segment_states` and :func:`word_range_states` share
-    (:func:`_active_overrides`); only its presence matters here.
+    :func:`_label_follows_a_line` is the SQL mirror. It still credits a split
+    piece to its line's label: the word vote is not mirrored in SQL, so the
+    library's "needs review" filter can disagree with the editor for a voice
+    with too little speech that owns only a piece of another voice's line.
+
+    The segments of ``labels`` and the run's split segments, their
+    segment-scope rulings and active cuts, and the turns when a split line is
+    present. An override is active when the newest ruling of its exact scope
+    is an ``assign`` with a speaker, the reduction :func:`segment_states` and
+    :func:`word_range_states` share (:func:`_active_overrides`); only its
+    presence matters here.
     """
+    # Imported here: piece_voice reads this module's LabelState.
+    from voxint.adjudication.piece_voice import piece_labels, turn_lookups_for_runs
+
     if not labels:
         return set()
+    wanted = set(labels)
+    split_ids = select(SegmentSplitBoundary.parent_segment_id).where(
+        SegmentSplitBoundary.pipeline_run_id == run_id,
+        SegmentSplitBoundary.joined_at.is_(None),
+    )
     segments = (
         session.execute(
             select(TranscriptSegment).where(
                 TranscriptSegment.pipeline_run_id == run_id,
-                TranscriptSegment.diarization_label.in_(list(labels)),
+                or_(
+                    TranscriptSegment.diarization_label.in_(list(wanted)),
+                    TranscriptSegment.id.in_(split_ids),
+                ),
             )
         )
         .scalars()
@@ -857,22 +954,37 @@ def labels_lines_follow(session: Session, run_id: uuid.UUID, labels: Collection[
         .order_by(SegmentSplitBoundary.parent_segment_id, SegmentSplitBoundary.word_index)
     ):
         cuts.setdefault(parent_id, []).append(word_index)
+    pieces_by_segment = {
+        segment.id: derive_children(segment, cuts[segment.id])
+        for segment in segments
+        if segment.id in cuts
+    }
+    voice_inputs: tuple[TurnLookup, dict[str, LabelState]] | None = None
     followed: set[str] = set()
     for segment in segments:
-        label = segment.diarization_label
-        assert label is not None  # the query keeps the given labels only
-        if label in followed or (segment.id, None, None) in overridden:
+        if (segment.id, None, None) in overridden:
             continue
-        segment_cuts = cuts.get(segment.id)
-        pieces = derive_children(segment, segment_cuts) if segment_cuts else None
-        if (
-            pieces is None
-            or len(pieces) < 2
-            or any(
-                (segment.id, piece.word_start, piece.word_end) not in overridden for piece in pieces
+        pieces = pieces_by_segment.get(segment.id)
+        if pieces is None or len(pieces) < 2:
+            if segment.diarization_label in wanted:
+                followed.add(segment.diarization_label)
+            continue
+        unruled = [
+            piece
+            for piece in pieces
+            if (segment.id, piece.word_start, piece.word_end) not in overridden
+        ]
+        if not unruled:
+            continue
+        if voice_inputs is None:
+            rows = states if states is not None else label_states(session, run_id)
+            voice_inputs = (
+                turn_lookups_for_runs(session, [run_id])[run_id],
+                {state.label: state for state in rows},
             )
-        ):
-            followed.add(label)
+        for voice in piece_labels(segment, unruled, *voice_inputs):
+            if voice in wanted:
+                followed.add(voice)
     return followed
 
 
@@ -883,7 +995,10 @@ def labels_needing_ruling(
     :func:`label_states`. Reads the transcript only for voices with too little
     speech to identify, the one case where their lines matter."""
     followed = labels_lines_follow(
-        session, run_id, [state.label for state in states if too_little_speech(state)]
+        session,
+        run_id,
+        [state.label for state in states if too_little_speech(state)],
+        states=states,
     )
     return [
         state for state in states if needs_ruling(state, follows_a_line=state.label in followed)

@@ -63,21 +63,25 @@ import itertools
 import re
 import unicodedata
 import uuid
-from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, field, replace
-from typing import Literal, Protocol
+from typing import Literal
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.attribution import (
     AttributionScope,
     Emission,
+    load_turn_spans,
     walk_attributions,
     winning_attribution,
 )
-from voxint.adjudication.resolver import LabelState, Resolution, label_states
+from voxint.adjudication.piece_voice import TurnLookup as _TurnLookup
+from voxint.adjudication.piece_voice import TurnSpan as TurnSpan
+from voxint.adjudication.piece_voice import Unit as _Unit
+from voxint.adjudication.piece_voice import label_identity_key
+from voxint.adjudication.piece_voice import word_units as _word_units
+from voxint.adjudication.resolver import LabelState, label_states
 from voxint.adjudication.splits import (
     WordToken,
     reconcatenates,
@@ -93,7 +97,6 @@ from voxint.adjudication.transcript import (
     transcript_lines,
 )
 from voxint.adjudication.voice_names import VoiceNames
-from voxint.db.models import DiarizationTurn
 
 
 class PieceRule(enum.StrEnum):
@@ -219,22 +222,6 @@ class SpeakerTurn:
     pieces: tuple[TurnPiece, ...]
 
 
-class TurnSpan(Protocol):
-    """The read-only timing columns needed from a diarization turn."""
-
-    @property
-    def turn_index(self) -> int: ...
-
-    @property
-    def start_seconds(self) -> float: ...
-
-    @property
-    def end_seconds(self) -> float: ...
-
-    @property
-    def label(self) -> str: ...
-
-
 def join_pieces(pieces: Iterable[TurnPiece]) -> str:
     """Join verbatim, adding a space only at an unspaced emission boundary."""
     out: list[str] = []
@@ -256,27 +243,14 @@ def _label_identity(
     names: VoiceNames, state: LabelState | None, label: str | None
 ) -> _Identity:
     """Mirror the label branch of winning_attribution with display annotations."""
-    key: IdentityKey
-    resolution = state.resolution if state else Resolution.UNRESOLVED
-    if (
-        state is not None
-        and state.speaker_id is not None
-        and resolution
-        in (Resolution.HUMAN_ASSIGN, Resolution.GROUNDED_COSINE, Resolution.AUTO_ENROLL)
-    ):
-        key = ("speaker", str(state.speaker_id))
-    else:
-        key = ("label", label or "", resolution.value)
-    return key, names.label(state, label)
+    return label_identity_key(state, label), names.label(state, label)
 
 
 def _existing_identity(emission: Emission) -> _Identity:
     """Use range > segment > label precedence for an emission's fallback."""
     scope, _, speaker_id, _ = winning_attribution(emission)
     if scope is AttributionScope.LABEL:
-        return _label_identity(
-            emission.names, emission.label_state, emission.seg.diarization_label
-        )
+        return _label_identity(emission.names, emission.label_state, emission.label)
     override = emission.range_override or emission.seg_override
     if override is None:
         raise RuntimeError("an override scope won without an override on the emission")
@@ -287,93 +261,6 @@ def emission_identity(emission: Emission) -> tuple[IdentityKey, str]:
     """The identity and display name a segment-level export prints for one
     emission: the same key a turn carries, so both layouts compare alike."""
     return _existing_identity(emission)
-
-
-@dataclass(frozen=True)
-class _Unit:
-    """Verbatim grouped tokens with a half-open range in the parent's words."""
-
-    start: float
-    end: float
-    text: str
-    token_start: int
-    token_end: int
-
-
-def _word_units(words: list[WordToken], *, token_start: int = 0) -> list[_Unit]:
-    """Keep glued tokens together and retain leading and trailing whitespace.
-
-    A unit's text is every constituent token verbatim. Its interval is the
-    envelope of the tokens that carry text: validation only orders token starts,
-    so a glued token can end before the word it attaches to, and a
-    whitespace-only token's timing says nothing about who spoke the word.
-    """
-    groups: list[list[WordToken]] = []
-    has_text = False
-    for word in words:
-        if not groups or (
-            has_text and (word.text[0].isspace() or groups[-1][-1].text[-1].isspace())
-        ):
-            groups.append([])
-            has_text = False
-        groups[-1].append(word)
-        has_text = has_text or bool(word.text.strip())
-    if len(groups) > 1 and not has_text:
-        groups[-2].extend(groups.pop())
-    units: list[_Unit] = []
-    for group in groups:
-        spoken = [w for w in group if w.text.strip()] or group
-        units.append(
-            _Unit(
-                spoken[0].start,
-                max(w.end for w in spoken),
-                "".join(w.text for w in group),
-                token_start,
-                token_start + len(group),
-            )
-        )
-        token_start += len(group)
-    return units
-
-
-class _TurnLookup:
-    """Bisect starts and prefix maximum ends, independent of unit time order."""
-
-    def __init__(self, turns: Sequence[TurnSpan]) -> None:
-        self.turns = sorted(turns, key=lambda t: t.start_seconds)
-        self.starts = [t.start_seconds for t in self.turns]
-        self.ends: list[float] = []
-        maximum = float("-inf")
-        for turn in self.turns:
-            maximum = max(maximum, turn.end_seconds)
-            self.ends.append(maximum)
-
-    def covering(self, unit: _Unit) -> list[TurnSpan]:
-        """Turns with positive overlap, or half-open containment for a point unit."""
-        point = unit.start == unit.end
-        lo = bisect_right(self.ends, unit.start)
-        hi = bisect_right(self.starts, unit.start) if point else bisect_left(self.starts, unit.end)
-        out: list[TurnSpan] = []
-        for i in range(lo, hi):
-            turn = self.turns[i]
-            overlap = min(unit.end, turn.end_seconds) - max(unit.start, turn.start_seconds)
-            if turn.start_seconds <= unit.start < turn.end_seconds if point else overlap > 0:
-                out.append(turn)
-        return out
-
-    def label(self, unit: _Unit, covering: Sequence[TurnSpan] | None = None) -> str | None:
-        """The covering turn with the greatest overlap, ties to the lowest index."""
-        best: TurnSpan | None = None
-        score = -1.0
-        for turn in self.covering(unit) if covering is None else covering:
-            overlap = min(unit.end, turn.end_seconds) - max(unit.start, turn.start_seconds)
-            if (
-                best is None
-                or overlap > score
-                or (overlap == score and turn.turn_index < best.turn_index)
-            ):
-                best, score = turn, overlap
-        return best.label if best is not None else None
 
 
 def _line_touched(
@@ -1209,14 +1096,5 @@ def load_turn_inputs(
 ) -> tuple[dict[str, LabelState], Sequence[TurnSpan], list[Emission]]:
     """Materialise one attribution walk for projection and emission consumers."""
     states = {s.label: s for s in label_states(session, run_id)}
-    turns = session.execute(
-        select(
-            DiarizationTurn.turn_index,
-            DiarizationTurn.start_seconds,
-            DiarizationTurn.end_seconds,
-            DiarizationTurn.label,
-        )
-        .where(DiarizationTurn.pipeline_run_id == run_id)
-        .order_by(DiarizationTurn.turn_index)
-    ).all()
-    return states, turns, list(walk_attributions(session, run_id, states=states))
+    turns = load_turn_spans(session, run_id)
+    return states, turns, list(walk_attributions(session, run_id, states=states, turns=turns))

@@ -46,6 +46,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from voxint.adjudication.attribution import restate
 from voxint.adjudication.enrollment import (
     EnrollmentError,
     enroll_new_speaker,
@@ -74,6 +75,7 @@ from voxint.adjudication.transcript import TranscriptLine, TranscriptText
 from voxint.adjudication.turns import (
     IdentityKey,
     LineKey,
+    emission_identity,
     line_key,
     load_turn_inputs,
     project_turns,
@@ -318,23 +320,16 @@ def merge_moves(
     in place (#856), or None for a brand-new speaker. Reads only; one walk and
     two projections, whatever the number of voices merged.
 
-    Known overcounts, both rare and accepted (#901 item 8 review): an unruled
-    split piece of a merged voice whose words all belong to an unmerged voice
-    prints under that voice before and after, but still counts as a moved
-    line; and a passage made only of words marked Omit counts, though a
-    download with marks applied drops those words."""
+    A split piece counts by its own voice (#935): one credited to an unmerged
+    voice is not a moved line, though its line's label is merged. In the
+    "after" walk every piece votes again, since the merged voices pool their
+    time, so a piece the merged voices win together is a moved line too.
+
+    Known overcount, rare and accepted (#901 item 8 review): a passage made
+    only of words marked Omit counts, though a download with marks applied
+    drops those words."""
     merged = set(labels)
     states, spans, emissions = load_turn_inputs(session, run_id)
-    moved_lines: set[LineKey] = set()
-    for emission in emissions:
-        if emission.seg.diarization_label not in merged:
-            continue
-        if emission.seg_override is not None or emission.range_override is not None:
-            continue
-        current = emission.label_state.speaker_id if emission.label_state else None
-        if survivor_id is None or current != survivor_id:
-            moved_lines.add(line_key(emission))
-
     # A brand-new speaker has no id yet: any id no voice holds stands in.
     target = survivor_id if survivor_id is not None else uuid.uuid4()
     after_states = {
@@ -345,12 +340,19 @@ def merge_moves(
         )
         for label, state in states.items()
     }
-    after_emissions = [
-        replace(emission, label_state=after_states.get(emission.seg.diarization_label or ""))
-        if emission.seg.diarization_label in merged
-        else emission
-        for emission in emissions
-    ]
+    # Every piece votes again: the merged voices pool their time (#935).
+    after_emissions = restate(emissions, after_states, spans)
+    # A line moves when no ruling holds it and the speaker it shows changes.
+    # Its labels before and after need not be merged ones: pooling the merged
+    # voices' time with a voice the survivor already holds can carry a piece
+    # from a third voice to the survivor under that other label.
+    moved_lines: set[LineKey] = set()
+    for emission, after_emission in zip(emissions, after_emissions, strict=True):
+        if emission.seg_override is not None or emission.range_override is not None:
+            continue
+        if emission_identity(emission)[0] != emission_identity(after_emission)[0]:
+            moved_lines.add(line_key(emission))
+
     text = TranscriptText.CORRECTED
     before = walk_lines(emissions, project_turns(emissions, spans, states, text=text), text=text)
     after = walk_lines(

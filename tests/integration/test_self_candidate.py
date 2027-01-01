@@ -79,7 +79,7 @@ def _needs(session: Session, run_id: uuid.UUID) -> tuple[int, int]:
     """(Python, SQL) count of labels needing review."""
     states = label_states(session, run_id, gates=DEFAULT_GATES)
     python = len(labels_needing_ruling(session, run_id, states))
-    sql = session.execute(select(review_needed_label_count(run_id, DEFAULT_GATES))).scalar_one()
+    sql = session.execute(select(review_needed_label_count(run_id, DEFAULT_GATES, {}))).scalar_one()
     return python, sql
 
 

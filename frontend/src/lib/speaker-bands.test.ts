@@ -206,6 +206,13 @@ describe("lineOwners", () => {
     ]);
   });
 
+  it("credits an unruled split piece to its own voice, which the payload sends as its label (#935)", () => {
+    // The line is SPEAKER_00's; its second piece is spoken by SPEAKER_01, a
+    // voice with no other line. The server labels each piece with its voice.
+    const pieces = [line({ label: "SPEAKER_00" }), line({ label: "SPEAKER_01" })];
+    expect([...lineOwners(pieces, states)].sort()).toEqual(["SPEAKER_00", "SPEAKER_01"]);
+  });
+
   it("credits a line given to someone else to that voice, not its label", () => {
     expect([
       ...lineOwners([line({ label: "SPEAKER_01", segmentSpeakerId: "alice" })], states),

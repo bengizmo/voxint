@@ -27,10 +27,10 @@ Done means:
 Six parts, landed in an order that never ships an uneditable cut line or a lossy join.
 
 1. **Piece attribution first (slice 1).**
-   - `attribution.py` `walk_attributions` gives an unruled piece the label holding the most time across its own words (the rule `_ordinary_piece` already uses for downloads) instead of the parent's label.
+   - `attribution.py` `walk_attributions` gives an unruled piece the label holding the most time across its own words instead of the parent's label. This is a new rule: `_ordinary_piece` in downloads only handles a piece whose words are all one foreign voice. It is implemented once in `adjudication/piece_voice.py`.
    - The vote is over canonical identities (two labels resolved to one person count as one). Only turn-supported words vote, weighted by intersected time. Ties go to the lowest turn index, as the unit rule does. A piece with no supported word keeps the parent's label. A mixed piece (where doubt blocked a cut) keeps its voice note.
    - Precedence becomes: range ruling > segment ruling > piece label > parent label. A segment ruling made before an operator split still covers every piece: it is the operator's explicit word on the whole line. This is documented and tested. System cuts are written before any ruling can exist.
-   - **Existing data.** Today's operator splits change attribution immediately, to agree with their downloads, and the CHANGELOG says so. Aggregates are computed at read time. Stored paragraph embeddings for runs with active cuts are rebuilt by `voxint embed backfill --runs-with-cuts`, which runs at upgrade. This slice stands even if the slice 0 gate fails, since it fixes existing splits.
+   - **Existing data.** Today's operator splits change attribution immediately, to agree with their downloads, and the CHANGELOG says so. Aggregates are computed at read time. Stored paragraph embeddings for runs with active cuts are rebuilt by the plain `voxint embed backfill`, whose content hash includes each paragraph's speaker, so no new flag is needed. This slice stands even if the slice 0 gate fails, since it fixes existing splits.
    - Every reader then agrees: the editor badge and palette (`transcript_view.py` `_island_segment`), the rail's `lineOwners` (`speaker-bands.ts:164`), `attributed_intervals`, `speakers/aggregate.py` and Heard in, `voice_names.py` `line_names` and `explore_query.py`, `voice_sample.py`, `speaker_insights.py`, `segment_embeddings.py` paragraphs, and translated or clean-up downloads (`coarse_turns`).
    - This also fixes today's operator splits, which credit the parent everywhere except plain downloads.
 2. **Per-piece corrections (slices 3 and 4).**
@@ -280,6 +280,46 @@ Each slice lands with its own docs, CHANGELOG entry and browser-lane passes for 
 - **Browser lane.** New passes for a meeting fixture: piece badges, piece edit, the quiet voice's line, Join and undo. All existing passes keep passing.
 - **Measurement.** Slice 0 and slice 4 AMI runs, scored against RTTM.
 
+## Direction check (2026-12-31)
+
+**Who weighed in.** A codex and a Claude research agent, then Astra (gpt-6.3-astra) and Fable. All four agree:
+- the approach matches how WhisperX, whisper-diarization, AssemblyAI, Deepgram and Trint produce speaker lines;
+- slice 1 should land now;
+- per-turn ASR re-runs are rejected;
+- community-1 and forced alignment go on a measured later list.
+
+**Ben's decisions (2026-12-31):**
+- **Trust fixes are a hard gate on slice 5.** The #935 findings 2 (carry-over blocked by claims), 3 (naming undo lost on reload), 5 (named voices can't be deleted) and 9 (two numbering systems) are fixed right after slice 1, alongside slices 2 to 4. Automatic cuts don't ship before them.
+  - **Finding 2:** re-match claimed recordings under the claim lock, then the open editor refetches and says what changed. The stale-piece checks of slice 4 rely on this rule.
+  - **Findings 3, 5 and 9:** one fix at the cause. A placeholder voice is not yet a person: its first naming is not a rename, and an unused named voice can be deleted with its name events removed.
+- **Verification per displayed line.** Migration 0078 also stores verified state per piece, so "N of M lines verified" counts what the user sees. A cut, a join or a piece edit clears the state of the pieces it changes. Slice 3 owns the state, slice 4 the counter. This replaces the parent-based denominator above and the "Verify all N parts" scenario.
+- **Slice 6 ships with slice 5.** About 38% of speaker changes are missed, so adding a cut on an already-cut line must work the day automatic cuts arrive.
+- **Restart clears verified** on a kept line when the voices under it change, and returns it to the queue.
+- **Harness day before slice 5** (tools only, Low):
+  - score slice 0 again with the shipped piece vote;
+  - add a two-speaker held-out set (the LibriSpeech mixes);
+  - test a punctuation nudge, adopted only if precision rises and wrong-speaker words do not;
+  - compare Whisper word times with AMI's reference word times, to size the forced-alignment question;
+  - add tcpWER through MeetEval where reference words exist.
+  Automatic cuts default to on only if the two-speaker set also clears the gate.
+- **Kept:** `VOICE_CUTS_ENABLED` and the **Cut by speaker** button (Astra and Fable, against the Claude report's trim).
+
+**Also noted, from Astra:**
+- piece text writes need their own revision, so two tabs editing one piece can't overwrite each other;
+- a lossless join of two corrected pieces can exceed the 20,000-character limit, so settle that before promising lossless joins.
+
+**Revised order:**
+1. slice 1;
+2. finding 2;
+3. the placeholder-voice lifecycle;
+4. the harness day;
+5. slice 2;
+6. slices 3 and 4;
+7. slices 5 and 6 together;
+8. slice 7.
+
+Reports: the research and consult replies (kept outside the repo).
+
 ## Rollout / risks / open questions
 - **Risk: false cuts on noisy diarization.** These would fragment the transcript. Mitigation: the slice 0 go gate and the doubt rule. A join is one click and sticky.
 - **Risk: per-piece text has a wide blast radius** (search, embeddings, captions, marks). Mitigation: one effective-text function, with the attribution-consistency and export golden tests.
@@ -295,6 +335,7 @@ Each slice lands with its own docs, CHANGELOG entry and browser-lane passes for 
   - old runs get both the command and a per-recording **Cut by speaker** button;
   - a setting turns automatic cuts off (default on);
   - an edit across a cut means joining first, then editing.
+- Before slice 5: scope the split-run review counts to the requested runs with label_states_for_runs, and batch the speaker-filtered phrase scan under PHRASE_SCAN_CAP (slice 1 delta review).
 
 ## Review notes
 Plan consult (High): codex (gpt-6.2-sol) and glm (z-ai/glm-5.3), 2 of 2. An earlier direction consult (codex and kimi) split between D and B; Ben chose B, then per-piece editing.

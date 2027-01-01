@@ -22,7 +22,7 @@ from sqlalchemy import case, func
 from sqlalchemy import select as sa_select
 from sqlalchemy.orm import Session
 
-from voxint.adjudication.resolver import review_needed_label_count
+from voxint.adjudication.resolver import review_needed_label_count, split_run_review_counts
 from voxint.adjudication.review_scope import counts_toward_review, media_shown
 from voxint.adjudication.voice_names import auto_created_speaker_ids
 from voxint.api.presentation import title_from_snapshot
@@ -89,6 +89,7 @@ def _run_rows(
     session: Session, *, limit: int, terminal: bool, gates: MatchingGates
 ) -> list[ActivityItem]:
     """Newest runs by start (``terminal=False``) or by last stage finish."""
+    split = split_run_review_counts(session, gates) if terminal else {}
     last_finished = (
         sa_select(func.max(StageRun.finished_at))
         .where(StageRun.pipeline_run_id == PipelineRun.id)
@@ -120,7 +121,7 @@ def _run_rows(
             case(
                 (
                     counts_toward_review(PipelineRun),
-                    func.coalesce(review_needed_label_count(PipelineRun.id, gates), 0),
+                    func.coalesce(review_needed_label_count(PipelineRun.id, gates, split), 0),
                 ),
                 else_=0,
             ).label("unresolved_count")

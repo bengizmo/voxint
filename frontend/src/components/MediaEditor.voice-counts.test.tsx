@@ -320,3 +320,27 @@ it("counts a split line once when assigning every line of a voice (#880)", async
   fireEvent.click(screen.getByRole("option", { name: "Alice" }));
   expect(await screen.findByText("Assigned 2 lines to Alice.")).toBeTruthy();
 });
+
+it("counts a quiet voice's split piece as its line in the banner and the rail (#935)", () => {
+  // Alice's line is split; its second piece is spoken by Voice 2, whose only
+  // speech it is. The server labels each piece with its own voice, so Voice 2
+  // owns that piece: it needs you, in 1 line, rather than "too little speech".
+  const ownPiece = lineAt(0, "SPEAKER_01", "Voice 2", {
+    segmentId: "seg-0", sourceSegmentId: "seg-0", wordStart: 3, wordEnd: 6, reviewTarget: false,
+  });
+  const segments = [
+    lineAt(0, "SPEAKER_00", "Alice", { wordStart: 0, wordEnd: 3 }), ownPiece,
+    lineAt(1, "SPEAKER_00", "Alice"),
+  ];
+  render(<MediaEditor
+    mediaId="media" runId="run" mediaUrl="/audio" segments={segments}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 20 }}
+    lowConfidenceThreshold={0.5} reviewToken="claim" initialProgress={progress}
+    speakers={[{ id: "alice", displayName: "Alice" }]}
+    labelStates={[alice, voice2]} claimCsrf="csrf"
+  />);
+  expect(banner()).toContain("1 voice needs you, in 1 line");
+  expect(railSummary()).toBe("1 voice needs you.");
+  expect(railHeading()).toMatch(/Needs you \(1\)/);
+  expect(screen.getByRole("group", { name: "Voice 2" }).textContent).toContain("1 line,");
+});

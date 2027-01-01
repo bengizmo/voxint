@@ -8,6 +8,21 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Fixed
 
+- **A split piece goes to the person who speaks it** (#935). When you split
+  a line where two people talk, a piece with no speaker of its own now goes
+  to the voice that speaks most of its words, everywhere: its name and colour
+  in the editor, the speaker list's line counts, each person's page and
+  speaking time, Explore, voice samples, insights, search, and every
+  download, translated and cleaned-up ones included. Before, the piece went
+  to the speaker of the whole line. Plain downloads already printed each
+  word under the voice whose turn holds it, but they change in two cases: a
+  word no turn covers now prints under its piece's voice, not the whole
+  line's, and the JSON download lists a piece two people speak under the one
+  who says most of it. Lines you split before this release change too, the
+  next time you open them. A speaker you chose for the whole line, or for the
+  piece, still wins. To bring semantic search up to date, run
+  `voxint embed backfill`: it rebuilds only the recordings whose text or
+  speakers changed.
 - **Line playback works when the last line runs a little past the audio**
   (#935). Whisper's last line on a recording that stops mid-sentence often
   ends a few tenths of a second after the audio does. That alone turned off

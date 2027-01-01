@@ -132,14 +132,17 @@ def validated_words(seg: TranscriptSegment, *, min_words: int) -> list[WordToken
         # Monotonic non-decreasing starts, and within the parent interval — so
         # every derived child gets a finite, ordered, contained span. A small
         # numeric epsilon guards float round-trips at the interval edges.
-        if start < prev_start or start < lo - _EPS or end > hi + _EPS:
+        if start < prev_start or start < lo - WORD_TIME_TOLERANCE or end > hi + WORD_TIME_TOLERANCE:
             return None
         prev_start = start
         out.append(WordToken(start=start, end=end, text=text))
     return out
 
 
-_EPS = 1e-6
+# How far (seconds) a word may sit outside its line's interval and still be
+# one of its words. Explore's split-line prefilter widens its turn bounds by
+# the same amount, so it never drops a word this check keeps.
+WORD_TIME_TOLERANCE = 1e-6
 
 
 def trace_has_entries(trace: object) -> bool:
