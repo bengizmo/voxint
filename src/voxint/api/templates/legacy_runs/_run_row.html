@@ -1,5 +1,5 @@
 {% from "fragments/_chips.html" import chip, needs_review_chip %}
-{% macro run_row(it, progress, now, csrf_requeue, oob=false, just_finished=false) %}
+{% macro run_row(it, progress, now, csrf_requeue, oob=false, just_finished=false, show_claim=false) %}
   {#- not_counted (UX audit B1): a completed run outside the review counts
       (a newer run replaced it, or its recording is in the trash or is
       benchmark media) shows a muted note instead of "N voices need review". -#}
@@ -31,7 +31,9 @@
       {% elif it.status == "failed" and it.error %}
       <span class="oc-muted" style="font-size:var(--t-sm)">{{ humanize_error(it.error) or "—" }}</span>
       {% else %}<span class="oc-muted">—</span>{% endif %}
-      {% if it.claim_live %}<span class="pill grounded">claimed{% if it.claimed_by %} · {{ it.claimed_by }}{% endif %}</span>{% endif %}
+      {#- The claim pill names who holds a recording open: only with several
+          operators (#935). One operator's claim is their own open editor. -#}
+      {% if show_claim and it.claim_live %}<span class="pill grounded">claimed{% if it.claimed_by %} · {{ it.claimed_by }}{% endif %}</span>{% endif %}
     </span>
     <span>{% if it.language %}{{ language_label(it.language) }}{% else %}<span class="oc-muted">—</span>{% endif %}</span>
     <span data-label="Took">

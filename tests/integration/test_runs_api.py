@@ -13,6 +13,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
+from secrets import token_urlsafe
 from typing import Any
 
 import pytest
@@ -30,6 +31,7 @@ from voxint.adjudication.resolver import (
 )
 from voxint.adjudication.transcript import TranscriptText, parse_transcript_text
 from voxint.api.app import create_app
+from voxint.api.auth import SESSION_COOKIE, create_session, new_session_token
 from voxint.api.presentation import friendly_media_label
 from voxint.api.runs_query import Cursor, list_runs
 from voxint.config import Settings
@@ -50,6 +52,7 @@ from voxint.db.models import (
 from voxint.export import format_timespan
 from voxint.export.filler_lists import DEFAULT_FILLER_LIST
 from voxint.speakers.matching import MatchingGates
+from voxint.users import create_user
 
 _GATES = MatchingGates()
 
@@ -396,7 +399,90 @@ def test_claimed_filter_only_live_claims(
     body = client.get("/runs", params={"review": "claimed"}).text
     assert str(live)[:8] in body
     assert str(expired)[:8] not in body
-    assert "claimed" in body
+    # Single operator: the row is listed, but carries no claim pill (#935).
+    assert _row(body, live) is not None
+    assert not CLAIM_PILL.search(_row(body, live) or "")
+
+
+CLAIM_PILL = re.compile(r'<span class="pill grounded">claimed(?: · reviewer)?</span>')
+
+
+def _row(body: str, run_id: uuid.UUID) -> str | None:
+    """The HTML of one run row, up to the next row (or the end)."""
+    start = body.find(f'id="run-row-{run_id}"')
+    if start < 0:
+        return None
+    end = body.find('id="run-row-', start + 1)
+    return body[start:] if end < 0 else body[start:end]
+
+
+def _multi_user_client(session_factory: sessionmaker[Session], tmp_path: Path) -> TestClient:
+    seed_onboarded(session_factory)
+    with session_factory() as session:
+        admin = create_user(session, username="owner", password=token_urlsafe(16))
+        session.commit()
+        cookie = new_session_token()
+        create_session(session, user_id=admin.id, token=cookie, ttl_seconds=3600)
+        session.commit()
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        voxint_multi_user=True,
+        voxint_user="ignored",
+        voxint_password="ignored",
+        media_root=tmp_path,
+    )
+    return TestClient(
+        create_app(settings=settings, session_factory=session_factory),
+        cookies={SESSION_COOKIE: cookie},
+        follow_redirects=False,
+    )
+
+
+# Every place a run row renders: the list, the Failed tab's singleton row,
+# and the live-rows poll (which re-renders a row once after it finishes).
+_ROW_PATHS = {
+    "list": (RunStatus.COMPLETED, "/runs"),
+    "failed singleton": (RunStatus.FAILED, "/runs?view=failed"),
+    "live rows": (RunStatus.COMPLETED, "/runs/live-rows?ids={run_id}"),
+}
+
+
+@pytest.mark.parametrize("where", list(_ROW_PATHS))
+def test_single_operator_runs_show_no_claim_pill(
+    client: TestClient, session_factory: sessionmaker[Session], where: str
+) -> None:
+    """#935: with one operator, a live claim is only their own open editor,
+    and re-matching no longer waits for it, so Runs does not mention it."""
+    status, path = _ROW_PATHS[where]
+    with session_factory() as session:
+        live = make_run(session, status=status, labels=["S0"], grounded=["S0"], claim="live")
+        session.commit()
+
+    response = client.get(path.format(run_id=live))
+    assert response.status_code == 200
+    row = _row(response.text, live)
+    assert row is not None
+    assert not CLAIM_PILL.search(row)
+    assert "claimed · reviewer" not in row
+
+
+@pytest.mark.parametrize("where", list(_ROW_PATHS))
+def test_multi_user_runs_keep_the_claim_pill(
+    session_factory: sessionmaker[Session], tmp_path: Path, where: str
+) -> None:
+    """Another operator may hold the claim, so the pill still says who."""
+    status, path = _ROW_PATHS[where]
+    multi = _multi_user_client(session_factory, tmp_path)
+    with session_factory() as session:
+        live = make_run(session, status=status, labels=["S0"], grounded=["S0"], claim="live")
+        session.commit()
+
+    response = multi.get(path.format(run_id=live))
+    assert response.status_code == 200
+    row = _row(response.text, live)
+    assert row is not None
+    assert CLAIM_PILL.search(row)
+    assert "claimed · reviewer" in row
 
 
 def test_list_runs_elapsed_excludes_queue_wait_and_keeps_fallback(

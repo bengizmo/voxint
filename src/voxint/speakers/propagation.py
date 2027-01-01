@@ -78,7 +78,7 @@ import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from sqlalchemy import ColumnElement, and_, func, or_, select, text, update
 from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
@@ -167,7 +167,10 @@ def stale_run_ids(
     session: Session, fingerprint: str, limit: int, *, multi_user: bool
 ) -> list[uuid.UUID]:
     """Completed runs of shown recordings not yet matched against
-    *fingerprint*: never-matched first, then least recently matched.
+    *fingerprint*: never successfully checked first, then least recently
+    checked. A run whose last attempt failed goes last: it keeps its last
+    good check's time (often none), and runs that always fail must not take
+    the batch from healthy ones after every roster change.
 
     With *multi_user* on, a run under a live review claim is left out, so
     claimed runs do not take up the batch: the tick cannot tell whose change
@@ -180,6 +183,9 @@ def stale_run_ids(
         select(PipelineRun.id)
         .where(*conditions)
         .order_by(
+            func.coalesce(
+                PipelineRun.matched_roster_fingerprint.startswith(FAILED_PREFIX), False
+            ),
             PipelineRun.matched_roster_at.is_not(None),
             PipelineRun.matched_roster_at,
             PipelineRun.id,
@@ -300,7 +306,7 @@ def propagate_run(
     if run_id in (tutorial_run_id, session.scalar(select(AppSettings.tutorial_run_id))):
         # The walkthrough's examples stay as authored; stamp it so it is not
         # picked again.
-        _stamp(session, run_id, fingerprint)
+        _stamp(session, run_id, fingerprint, checked_at="clear")
         return PropagateResult(run_id, "skipped")
     states = label_states(session, run_id, gates=gates)
     grounded = {s.speaker_id for s in states if s.resolution is Resolution.GROUNDED_COSINE}
@@ -340,7 +346,7 @@ def propagate_run(
             _record_recognitions(session, run, states, gates, fingerprint)
     # A re-match that rewrote a label moves the run's rematch_seq, in this
     # transaction, so an open editor refetches; a no-op one does not.
-    _stamp(session, run_id, fingerprint, bump=bool(changed))
+    _stamp(session, run_id, fingerprint, checked_at="now", bump=bool(changed))
     return PropagateResult(run_id, "rematched", len(changed))
 
 
@@ -390,16 +396,30 @@ def _record_recognitions(
 
 
 def _stamp(
-    session: Session, run_id: uuid.UUID, fingerprint: str | None, *, bump: bool = False
+    session: Session,
+    run_id: uuid.UUID,
+    fingerprint: str,
+    *,
+    checked_at: Literal["now", "keep", "clear"],
+    bump: bool = False,
 ) -> None:
     """Bookkeeping only: ``updated_at`` keeps its value, since media reclaim
     and run durations read it. *bump* moves ``rematch_seq``, the editor's
-    signal that the labels changed (never the claim ``revision``)."""
+    signal that the labels changed (never the claim ``revision``).
+
+    *checked_at* sets ``matched_roster_at``, which the editor's "When Voxint
+    last checked" reads (#935): ``now`` after a re-match that re-derived the
+    labels; ``keep`` after a failed attempt, which re-derived nothing, so the
+    last good check's time stands; ``clear`` for the tutorial, whose authored
+    reasons no check ever wrote (clearing also mends a 0.56 stamp)."""
     values: dict[str, object] = {
         "matched_roster_fingerprint": fingerprint,
-        "matched_roster_at": None if fingerprint is None else datetime.now(UTC),
         "updated_at": PipelineRun.updated_at,
     }
+    if checked_at == "now":
+        values["matched_roster_at"] = datetime.now(UTC)
+    elif checked_at == "clear":
+        values["matched_roster_at"] = None
     if bump:
         values["rematch_seq"] = PipelineRun.rematch_seq + 1
     session.execute(
@@ -423,7 +443,7 @@ def mark_failed(session: Session, run_id: uuid.UUID, fingerprint: str) -> None:
         select(PipelineRun.status).where(PipelineRun.id == run_id).with_for_update()
     )
     if status == RunStatus.COMPLETED.value:
-        _stamp(session, run_id, FAILED_PREFIX + fingerprint)
+        _stamp(session, run_id, FAILED_PREFIX + fingerprint, checked_at="keep")
 
 
 def _retryable(exc: BaseException) -> bool:

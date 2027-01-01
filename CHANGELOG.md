@@ -133,6 +133,20 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   opened before this version can't change speakers or verify lines until you
   reload it. It says "This page is out of date. Reload to keep working.
   Nothing was saved." Other edits, such as fixing words, still save.
+- **"Why no match?" says when Voxint last checked** (#935). After Voxint
+  checks a recording again against the people it knows, the reason on a voice
+  card starts with the time of that check, such as "When Voxint last checked
+  (10:07), this voice didn't sound enough like anyone Voxint knew." Before, it
+  always spoke of when the recording was processed, even when a later check
+  gave the reason. If a check fails, the card keeps the time of the last one
+  that worked. One exception: a check that failed before this version left
+  its own time behind, and the card shows that time until a later check of
+  the recording succeeds. A voice you ruled on keeps the processing wording,
+  since it is not checked again.
+- **Runs no longer shows "claimed" with one operator** (#935). The pill named
+  who had a recording open in the editor. With one operator that is always
+  you, and re-matching no longer waits for it, so it only shows with
+  `VOXINT_MULTI_USER` on.
 
 ## [0.56.0] - 2026-12-31
 
