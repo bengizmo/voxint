@@ -826,6 +826,14 @@ def test_lines_moved_counts_each_split_piece(
             {"start": 10.5, "end": 10.9, "word": " back", "confidence": 0.9},
         ]
         seg_id = seg.id
+        # The seeded turn under this S1 line is S0's; a split piece follows
+        # the voice of its own words (#935), so give the line's words to S1.
+        turn = session.execute(
+            select(DiarizationTurn).where(
+                DiarizationTurn.pipeline_run_id == run_id, DiarizationTurn.turn_index == 1
+            )
+        ).scalar_one()
+        turn.label = "S1"
         session.commit()
     token = claim_token(client, run_id)
     split = client.post(
@@ -942,8 +950,9 @@ def test_passages_moved_skips_a_piece_with_its_own_speaker(
         f"/review/{run_id}/segments/{seg_id}/split", data={"token": token, "word_index": 1}
     )
     assert split.status_code == 200, split.text
-    # Unruled, the piece "there" is S2's words, and the merge moves them.
-    assert _moves(client, run_id, token, ["S1", "S2"], str(known_id)) == (1, 1)
+    # Unruled, the piece "there" is S2's words, so the piece is S2's own line
+    # (#935): the merge moves it as a line, not as a passage inside S0's.
+    assert _moves(client, run_id, token, ["S1", "S2"], str(known_id)) == (2, 0)
 
     other = _add_speaker(session_factory, "Other Person")
     _relabel(client, run_id, seg_id, token, other, start_word_index=1, end_word_index=2)
@@ -1035,3 +1044,109 @@ def test_the_preview_counts_match_the_json_download_after_apply(
     assert inside_changed[0]["text"] == "hello there"
     assert [v["speaker"] for v in inside_changed[0]["voices"]] == ["Known Voice", "S2"]
     assert "voices" not in after[0] and after[0]["speaker"] == "Known Voice"
+
+
+def test_a_piece_the_merged_voices_win_together_is_a_moved_line(
+    client: TestClient, session_factory: sessionmaker[Session], media_root: Path
+) -> None:
+    """#935 review: S1's line "hi back to you" is cut after "hi". Its second
+    piece's words are S0's for 45% of their time, S2's for 30% and S3's for
+    25%, so it shows S0's Known Voice. Merging S2 and S3 into Other Person
+    pools 55%: the merge moves that piece to Other Person, and the preview
+    counts it as a moved line, not as a passage."""
+    with session_factory() as session:
+        run_id = seed_run(session, media_root)
+        first = session.execute(
+            select(DiarizationTurn).where(
+                DiarizationTurn.pipeline_run_id == run_id, DiarizationTurn.turn_index == 1
+            )
+        ).scalar_one()
+        first.end_seconds = 13.25  # S0 holds "hi" and "back" (2.25 s of the piece)
+        for index, (label, start, end) in enumerate(
+            [("S2", 13.25, 14.75), ("S3", 14.75, 16.0)], start=4
+        ):
+            session.add(DiarizationTurn(
+                pipeline_run_id=run_id, turn_index=index, start_seconds=start,
+                end_seconds=end, label=label, embedding=unit(index), embedding_space=SPACE,
+            ))
+        seg = session.execute(
+            select(TranscriptSegment).where(
+                TranscriptSegment.pipeline_run_id == run_id,
+                TranscriptSegment.segment_index == 1,
+            )
+        ).scalar_one()
+        seg.raw_text = "hi back to you"
+        seg.words = [
+            {"start": 10.0, "end": 11.0, "word": "hi", "confidence": 0.9},
+            {"start": 11.0, "end": 13.25, "word": " back", "confidence": 0.9},
+            {"start": 13.25, "end": 14.75, "word": " to", "confidence": 0.9},
+            {"start": 14.75, "end": 16.0, "word": " you", "confidence": 0.9},
+        ]
+        seg_id = seg.id
+        session.commit()
+    other = _add_speaker(session_factory, "Other Person")
+    token = claim_token(client, run_id)
+    split = client.post(
+        f"/review/{run_id}/segments/{seg_id}/split", data={"token": token, "word_index": 1}
+    )
+    assert split.status_code == 200, split.text
+    pieces = [s for s in split.json()["segments"] if s["sourceSegmentId"] == str(seg_id)]
+    assert [p["label"] for p in pieces] == ["S0", "S0"]
+    assert _moves(client, run_id, token, ["S2", "S3"], str(other)) == (1, 0)
+
+
+def test_a_piece_the_survivor_wins_under_an_unmerged_label_is_a_moved_line(
+    client: TestClient, session_factory: sessionmaker[Session], media_root: Path
+) -> None:
+    """#935 delta review: the second piece of S1's cut line is S0's for 48% of
+    its words' time, S4's for 37% (S4 is already Other Person's), and S2's
+    and S3's for 7% each. Merging S2 and S3 into Other Person gives Other
+    Person 52%, won under S4, a label the merge does not touch: the piece
+    still moves from Known Voice to Other Person, so it counts."""
+    from voxint.adjudication.ledger import record_decision
+    from voxint.db.models import Decision
+
+    other = _add_speaker(session_factory, "Other Person")
+    with session_factory() as session:
+        run_id = seed_run(session, media_root)
+        first = session.execute(
+            select(DiarizationTurn).where(
+                DiarizationTurn.pipeline_run_id == run_id, DiarizationTurn.turn_index == 1
+            )
+        ).scalar_one()
+        first.end_seconds = 15.0  # S0 holds "hi" and "xray"
+        for index, (label, start, end) in enumerate(
+            [("S4", 15.0, 18.5), ("S2", 18.5, 19.2), ("S3", 19.2, 19.9)], start=4
+        ):
+            session.add(DiarizationTurn(
+                pipeline_run_id=run_id, turn_index=index, start_seconds=start,
+                end_seconds=end, label=label, embedding=unit(index), embedding_space=SPACE,
+            ))
+        record_decision(session, pipeline_run_id=run_id, diarization_label="S4",
+                        decision=Decision.ASSIGN, speaker_id=other, operator="test",
+                        idempotency_key=str(uuid.uuid4()))
+        seg = session.execute(
+            select(TranscriptSegment).where(
+                TranscriptSegment.pipeline_run_id == run_id,
+                TranscriptSegment.segment_index == 1,
+            )
+        ).scalar_one()
+        seg.end_seconds = 19.9
+        seg.raw_text = "hi xray yankee alpha bravo"
+        seg.words = [
+            {"start": 10.0, "end": 10.5, "word": "hi", "confidence": 0.9},
+            {"start": 10.5, "end": 15.0, "word": " xray", "confidence": 0.9},
+            {"start": 15.0, "end": 18.5, "word": " yankee", "confidence": 0.9},
+            {"start": 18.5, "end": 19.2, "word": " alpha", "confidence": 0.9},
+            {"start": 19.2, "end": 19.9, "word": " bravo", "confidence": 0.9},
+        ]
+        seg_id = seg.id
+        session.commit()
+    token = claim_token(client, run_id)
+    split = client.post(
+        f"/review/{run_id}/segments/{seg_id}/split", data={"token": token, "word_index": 1}
+    )
+    assert split.status_code == 200, split.text
+    pieces = [s for s in split.json()["segments"] if s["sourceSegmentId"] == str(seg_id)]
+    assert [p["label"] for p in pieces] == ["S0", "S0"]
+    assert _moves(client, run_id, token, ["S2", "S3"], str(other))[0] == 1

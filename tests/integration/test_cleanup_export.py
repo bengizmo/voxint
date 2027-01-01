@@ -630,3 +630,26 @@ def test_defaults_are_byte_identical_with_or_without_a_cleaned_variant(
     # The coexisting translation and the cleaned variant stay independent.
     assert client.get(f"/review/{run_id}/export.txt", params={"lang": "es"}).status_code == 200
     assert "I think it's fine." in _cleaned(client, run_id, "txt")
+
+
+def test_a_split_piece_downloads_under_its_own_voice(
+    session_factory: sessionmaker[Session], client: TestClient,
+) -> None:
+    """#935: Alex's line is cut before "you"; the second piece's words are all
+    in Sam's turn, so the cleaned segment downloads give that piece to Sam,
+    as the reviewed ones do."""
+    with session_factory() as session:
+        run_id = _seed_two_speakers(session)
+        record_split(session, parent=_segment(session, run_id, 0), word_index=3, operator="test")
+        session.commit()
+    _generate(session_factory, run_id, {0: "hello there,", 1: "my friend."})
+    reviewed = client.get(f"/review/{run_id}/export.txt").text
+    assert reviewed == (
+        "[     0.00      1.50] Alex: Um, hello there,\n"
+        "[     1.50      3.50] Sam: you know, my friend.\n"
+    )
+    # Before #935 the second piece printed as Alex's here.
+    assert _cleaned(client, run_id, "txt") == (
+        "[     0.00      1.50] Alex: Hello there,\n"
+        "[     1.50      3.50] Sam: My friend.\n"
+    )

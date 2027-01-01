@@ -243,7 +243,12 @@ def _island_segment(
     carries it when its words hold two or more voices. A split piece with no
     speaker ruling of its own and none on its line is projected over its own
     words (#901), so it carries it when those words hold any voice other than
-    the line's, even just one.
+    the piece's own (#935: usually two or more, since the piece already shows
+    the voice that speaks most of its words).
+
+    ``label`` and ``paletteIndex`` are the line's effective voice: on a split
+    piece with no ruling, the voice that speaks most of its words (#935), which
+    the rail's line counts and ``lineOwners`` read.
 
     On a split piece (issue #833), ``lineSpeaker`` is the line's speaker: the
     whole-line ruling's when there is one (what the picker names then), else

@@ -13,6 +13,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.attribution import Emission, walk_attributions, winning_attribution
+from voxint.adjudication.piece_voice import ATTRIBUTION_RULE_VERSION
 from voxint.adjudication.resolver import Resolution
 from voxint.api.speaker_stats import (
     compute_ego_transitions,
@@ -58,7 +59,8 @@ def _insights_fingerprint(
     session: Session,
     run_ids: list[uuid.UUID] | None = None,
 ) -> str:
-    """Return a global fingerprint covering insight inputs and speaker identity."""
+    """Return a global fingerprint covering insight inputs, speaker identity and
+    the attribution rule's version."""
     if run_ids is None:
         run_ids = [run_id for run_id, _, _ in _canonical_runs(session)]
 
@@ -109,6 +111,9 @@ def _insights_fingerprint(
         for row in roster_rows
     ])
     return source_hash([
+        # The rule that credits each line and split piece to a voice (#935):
+        # a new rule changes the statistics with no other input changing.
+        ("attribution", ATTRIBUTION_RULE_VERSION),
         ("adjudication", str(latest_decision or "")),
         ("corpus", corpus_fingerprint),
         ("roster", roster_fingerprint),

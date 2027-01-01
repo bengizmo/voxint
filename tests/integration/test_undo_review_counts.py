@@ -26,6 +26,7 @@ from voxint.adjudication.resolver import (
     review_needed_label_count,
     review_needed_label_exists,
     speaker_attributed_exists,
+    split_run_review_counts,
     unresolved_label_count,
     unresolved_label_exists,
 )
@@ -276,10 +277,15 @@ def _assert_surfaces_agree(session: Session, scenario: Scenario, stage: str) -> 
     python_unresolved = sum(1 for state in states if state.resolution is Resolution.UNRESOLVED)
     run_id = scenario.run_id
 
-    assert session.scalar(select(review_needed_label_count(run_id, GATES))) == python_open, stage
-    assert session.scalar(select(review_needed_label_exists(run_id, GATES))) is (
-        python_open > 0
-    ), stage
+    split = split_run_review_counts(session, GATES)
+    for ref in (run_id, PipelineRun.id):
+        # A literal run id and the correlated column both take split runs
+        # from Python and every other run from SQL (#935).
+        where = [PipelineRun.id == run_id] if ref is PipelineRun.id else []
+        count = select(review_needed_label_count(ref, GATES, split)).where(*where)
+        exists = select(review_needed_label_exists(ref, GATES, split)).where(*where)
+        assert session.scalar(count) == python_open, stage
+        assert session.scalar(exists) is (python_open > 0), stage
     assert session.scalar(select(unresolved_label_count(run_id))) == python_unresolved, stage
     assert session.scalar(select(unresolved_label_exists(run_id))) is (
         python_unresolved > 0

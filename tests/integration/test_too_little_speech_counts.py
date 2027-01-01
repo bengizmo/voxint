@@ -32,11 +32,13 @@ from voxint.adjudication.splits import record_split
 from voxint.api.media_query import media_library
 from voxint.db.models import Decision, MatchCandidate, MediaItem, Speaker, TranscriptSegment
 
+# Inside S1's first turn (10 to 18 s): a split piece follows the voice of its
+# own words (#935), so the line's words must be S1's for its pieces to be.
 WORDS = [
-    {"word": " Hey,", "start": 0.0, "end": 0.4},
-    {"word": " Pearl", "start": 0.5, "end": 0.9},
-    {"word": " saw", "start": 1.0, "end": 1.3},
-    {"word": " it.", "start": 1.4, "end": 1.8},
+    {"word": " Hey,", "start": 10.0, "end": 10.4},
+    {"word": " Pearl", "start": 10.5, "end": 10.9},
+    {"word": " saw", "start": 11.0, "end": 11.3},
+    {"word": " it.", "start": 11.4, "end": 11.8},
 ]
 
 
@@ -46,8 +48,8 @@ def _segment(
     segment = TranscriptSegment(
         pipeline_run_id=run_id,
         segment_index=index,
-        start_seconds=0.0 if words else float(index * 10),
-        end_seconds=2.0 if words else float(index * 10 + 5),
+        start_seconds=10.0 if words else float(index * 10),
+        end_seconds=12.0 if words else float(index * 10 + 5),
         raw_text="".join(w["word"] for w in WORDS) if words else f"line {index}",
         diarization_label=label,
         words=WORDS if words else None,
@@ -310,3 +312,54 @@ def test_a_candidate_merged_into_an_archived_speaker_is_not(
         target.deleted_at = target.created_at
         session.commit()
         assert _assert_surfaces_agree(session, scenario, "archived target") == 0
+
+
+def _cut_line(
+    session: Session, scenario: Scenario, label: str, times: list[tuple[float, float]]
+) -> TranscriptSegment:
+    """A ``label`` line of four words at ``times``, cut before the third."""
+    words = [
+        {"word": w["word"], "start": start, "end": end}
+        for w, (start, end) in zip(WORDS, times, strict=True)
+    ]
+    segment = TranscriptSegment(
+        pipeline_run_id=scenario.run_id,
+        segment_index=5,
+        start_seconds=times[0][0],
+        end_seconds=times[-1][1],
+        raw_text="".join(w["word"] for w in WORDS),
+        diarization_label=label,
+        words=words,
+    )
+    session.add(segment)
+    session.flush()
+    assert record_split(session, parent=segment, word_index=2, operator="ben")
+    session.flush()
+    return segment
+
+
+def test_a_short_voice_owning_only_a_piece_of_another_voices_line_keeps_it_open(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """#935: S0's line is cut, and its second piece's words are in S1's turn
+    (10 to 18 s). S1 has no line of its own, but that piece is S1's, so the
+    editor asks for S1, and so must every library surface."""
+    with session_factory() as session:
+        scenario = _short_voice(session)
+        session.commit()
+        assert _assert_surfaces_agree(session, scenario, "no piece yet") == 0
+        _cut_line(session, scenario, "S0", [(6.0, 6.5), (7.0, 7.5), (10.5, 11.0), (11.5, 12.0)])
+        session.commit()
+        assert _assert_surfaces_agree(session, scenario, "a piece of S0's line") == 1
+
+
+def test_a_short_voices_line_whose_every_piece_votes_elsewhere_does_not(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """#935: S1's own line is cut, but all its words are in S0's turn (0 to
+    8 s), so both pieces show S0 and no line shows S1."""
+    with session_factory() as session:
+        scenario = _short_voice(session)
+        _cut_line(session, scenario, "S1", [(0.0, 0.4), (0.5, 0.9), (1.0, 1.3), (1.4, 1.8)])
+        session.commit()
+        assert _assert_surfaces_agree(session, scenario, "every piece S0's") == 0

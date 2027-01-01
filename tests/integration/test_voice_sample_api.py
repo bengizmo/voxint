@@ -4,6 +4,7 @@ import io
 import struct
 import uuid
 import wave
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -551,6 +552,7 @@ def test_prefilter_skips_decoys(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from voxint.adjudication.attribution import AttributedInterval, attributed_intervals
+    from voxint.adjudication.piece_voice import TurnSpan
     from voxint.speakers import voice_sample
 
     with session_factory() as session:
@@ -587,9 +589,11 @@ def test_prefilter_skips_decoys(
     walked: list[uuid.UUID] = []
     original = attributed_intervals
 
-    def spy(session: Session, run_id: uuid.UUID) -> list[AttributedInterval]:
+    def spy(
+        session: Session, run_id: uuid.UUID, *, turns: Sequence[TurnSpan] | None = None
+    ) -> list[AttributedInterval]:
         walked.append(run_id)
-        return original(session, run_id)
+        return original(session, run_id, turns=turns)
 
     monkeypatch.setattr(voice_sample, "attributed_intervals", spy)
     clip = client.get(url(current, speaker))

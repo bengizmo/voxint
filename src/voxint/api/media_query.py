@@ -27,7 +27,11 @@ from sqlalchemy import select as sa_select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select, Subquery
 
-from voxint.adjudication.resolver import review_needed_label_count
+from voxint.adjudication.resolver import (
+    SplitReview,
+    review_needed_label_count,
+    split_run_review_counts,
+)
 from voxint.adjudication.review_scope import counts_toward_review, is_current_run
 from voxint.api.presentation import format_total_duration
 from voxint.db.models import (
@@ -358,8 +362,11 @@ def _media_base_stmt(
     search: str | None = None,
     status: str | None = None,
     gates: MatchingGates,
+    split: SplitReview,
 ) -> tuple[Select[*tuple[Any, ...]], Subquery, tuple[Any, ...]]:
-    """Build the filtered library query without ordering or pagination."""
+    """Build the filtered library query without ordering or pagination.
+    ``split`` is :func:`split_run_review_counts`, read for runs with a split
+    line."""
     order_by = _SORTS.get(sort, _SORTS[DEFAULT_SORT])
 
     # Latest run per media item within the chosen view (non-archived by default,
@@ -406,7 +413,7 @@ def _media_base_stmt(
         # Correlated via PipelineRun (joined below), NOT latest.c.run_id or an
         # alias: _label_unresolved's .correlate(PipelineRun, DiarizationTurn)
         # would re-add the subquery or alias into each nested EXISTS.
-        func.coalesce(review_needed_label_count(PipelineRun.id, gates), 0).label(
+        func.coalesce(review_needed_label_count(PipelineRun.id, gates, split), 0).label(
             "unresolved_count"
         ),
     )
@@ -461,7 +468,7 @@ def _media_base_stmt(
         )
 
     if status and status in _STATUS_FILTER_KEYS:
-        unresolved = func.coalesce(review_needed_label_count(PipelineRun.id, gates), 0)
+        unresolved = func.coalesce(review_needed_label_count(PipelineRun.id, gates, split), 0)
         if status == "needs_review":
             # awaiting_adjudication OR a current run that counts toward review
             # with labels left to rule on: the same rule as Home and Runs.
@@ -508,6 +515,7 @@ def media_library(
         search=search,
         status=status,
         gates=gates,
+        split=split_run_review_counts(session, gates),
     )
     if cursor is not None and cursor.sort_key == sort:
         older = or_(
@@ -658,6 +666,7 @@ def media_library_count(
         search=search,
         status=status,
         gates=gates,
+        split=split_run_review_counts(session, gates),
     )
     count_stmt = sa_select(func.count()).select_from(stmt.subquery())
     return session.execute(count_stmt).scalar_one()

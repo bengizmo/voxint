@@ -429,3 +429,34 @@ def test_zero_duration_interval_counts_nothing(
         agg = aggregate_speakers(session).by_speaker[zed]
         assert agg.segments == 1
         assert agg.seconds == 8.0
+
+
+def test_an_unruled_split_piece_counts_for_the_voice_of_its_words(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """#935: the line is S0's, but its second piece's words are all in S1's
+    turn, so that piece's seconds count for S1's speaker, not S0's."""
+    with session_factory() as session:
+        media = make_media(session, created_at=BASE)
+        run = make_run(session, media, created_at=BASE)
+        alice = add_speaker(session, "Alice")
+        bob = add_speaker(session, "Bob")
+        for index, (label, start, end) in enumerate([("S0", 0.0, 4.0), ("S1", 4.0, 8.0)]):
+            session.add(DiarizationTurn(
+                pipeline_run_id=run, turn_index=index, start_seconds=start,
+                end_seconds=end, label=label, embedding=[1.0] + [0.0] * (EMBEDDING_DIM - 1),
+                embedding_space=SPACE,
+            ))
+        seg = add_segment(session, run, 0, "S0", with_words=True)
+        assign(session, run, "S0", alice)
+        assign(session, run, "S1", bob)
+        session.add(
+            SegmentSplitBoundary(
+                pipeline_run_id=run, parent_segment_id=seg, word_index=2, operator="op"
+            )
+        )
+        session.commit()
+
+        result = aggregate_speakers(session)
+        assert (result.by_speaker[alice].seconds, result.by_speaker[alice].segments) == (4.0, 1)
+        assert (result.by_speaker[bob].seconds, result.by_speaker[bob].segments) == (4.0, 1)

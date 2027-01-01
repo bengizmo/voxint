@@ -76,7 +76,9 @@ class TranscriptLine:
     end_seconds: float
     speaker: str
     text: str
-    diarization_label: str | None = None  # raw label (identity key for #50 colors)
+    # The effective diarization label (identity key for #50 colors): a split
+    # piece's own voice (#935), else the segment's raw label.
+    diarization_label: str | None = None
     # ASR confidence (exp(avg_logprob), a transformed likelihood — NOT a
     # calibrated probability). None when unknown; the #53 review console flags
     # low-confidence segments. Carried on the resolved line so the JS-off
@@ -119,8 +121,9 @@ class TranscriptLine:
     # its speaker by this id, never by the shown name, which can carry the
     # "(saved voice)" qualifier.
     segment_speaker_id: uuid.UUID | None = None
-    # On a split child (issue #833): the speaker the whole line resolves to, which
-    # the child follows when it has no word-range override. ``None`` elsewhere.
+    # On a split child (issue #833): the speaker the whole line resolves to. The
+    # child follows it under a whole-line ruling; without one the child follows
+    # its own voice (#935), shown in ``speaker``. ``None`` elsewhere.
     line_speaker: str | None = None
     # Deterministic domain-pack correction provenance (#83). Carried straight from
     # the segment so the console can show which pack/rule produced each edit. Set
@@ -286,10 +289,14 @@ def transcript_lines(
         segment_speaker_id = (
             emission.seg_override.speaker_id if emission.seg_override is not None else None
         )
+        # A split piece follows its own voice (#935, Emission.label) when no
+        # ruling covers it; line_speaker below keeps the whole line's.
         if emission.seg_override is not None:
             speaker = names.override(emission.seg_override, seg)
+            line_speaker = speaker
         else:
-            speaker = names.label(emission.label_state, seg.diarization_label)
+            speaker = names.label(emission.label_state, emission.label)
+            line_speaker = names.label(emission.line_state, seg.diarization_label)
         verified = rs is not None and rs.verified_at is not None
         # Reflects whether a correction EXISTS, independent of which variant is
         # rendered — so a ?text=raw view still badges "this segment was corrected"
@@ -307,7 +314,7 @@ def transcript_lines(
                     end_seconds=child.end_seconds,
                     speaker=child_speaker,
                     text=child.text,
-                    diarization_label=seg.diarization_label,
+                    diarization_label=emission.label,
                     confidence=seg.confidence,
                     # Verify/correct/split all target the immutable parent;
                     # segment_id stays the parent id so a child's write lands
@@ -328,7 +335,7 @@ def transcript_lines(
                     word_range_speaker_id=(
                         child_override.speaker_id if child_override is not None else None
                     ),
-                    line_speaker=speaker,
+                    line_speaker=line_speaker,
                     segment_speaker_id=segment_speaker_id,
                 )
             )
