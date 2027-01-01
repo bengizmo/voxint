@@ -64,8 +64,12 @@ including the quieter ones, is in the groups below.
 
 The heading's **verified by you** count only includes speakers you confirmed
 during review. When Voxint saves a new voice by itself, the **Home** page lists
-it as **Voice saved automatically**. A speaker someone added by name is listed
-as **Speaker added**. Neither counts as verified. If two or more
+it as **Voice saved automatically**, with where it was saved, such as
+**Voice 2 in design-meeting-part1.wav** (or **Unnamed voice** once that
+recording is in the trash or deleted). A speaker someone added by name is
+listed as **Speaker added**, with the name they were added with. Once a voice
+or speaker gets a new name, the row adds it: **Voice 2 in
+design-meeting-part1.wav, now Anna**. Neither counts as verified. If two or more
 speakers look like they might be the same person (high voice-match similarity),
 a **Possible duplicates** card appears below the TO DO strip, prompting you to
 review and merge them if appropriate.

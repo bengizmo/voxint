@@ -70,7 +70,7 @@ class TestConsole:
             run_id = seed_run(session)
         page = client.get(f"/runs/{run_id}")
         assert page.status_code == 200
-        assert "Run assets" not in page.text
+        assert "Summaries and topics" not in page.text
         assert "Open in editor" in page.text
 
     def test_gates_off_message(self, session_factory: sessionmaker[Session]) -> None:
@@ -82,8 +82,9 @@ class TestConsole:
         # Plain-language remediation pointing at the in-UI Settings toggles, not a
         # raw env var (issue #62).
         assert "ENRICHMENT_RUN_ASSETS_ENABLED" not in fragment.text
-        assert "Run assets are off" in fragment.text
-        assert "/settings#features" in fragment.text
+        assert "Summaries and topics are off" in fragment.text
+        assert "/settings#sw-enrichment_run_assets_enabled" in fragment.text
+        assert "/settings/ai#llm" in fragment.text
 
     def test_generate_all_creates_three_jobs_and_publishes(
         self, session_factory: sessionmaker[Session], published: list[uuid.UUID]
@@ -263,4 +264,4 @@ class TestConsoleHardening:
             run_id = seed_run(session)
         resp = _generate(client, run_id)
         assert resp.status_code == 200
-        assert "broker unavailable" in resp.text
+        assert "couldn&#39;t reach its job queue" in resp.text

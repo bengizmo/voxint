@@ -689,6 +689,18 @@ describe("heard-name suggestion (#833)", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("says it names the voice as shown here, never its stored name (#935)", () => {
+    const shown = {
+      ...labels[0], resolution: "auto_enroll", displayName: "Voice 6",
+      speakerId: "p", speakerName: "Voice 1", unnamedSaved: true, savedFrom: null,
+    };
+    setupHeard({ placeholder: true }, { labelStates: [shown, ...labels.slice(1)] });
+    const button = screen.getByRole("button", { name: "It\u2019s Priya" });
+    expect(button.getAttribute("title")).toBe(
+      "Names Voice 6 as Priya in every recording it is saved in. You can undo it.",
+    );
+  });
+
   it("writes nothing when the confirm is cancelled", async () => {
     vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse(plan));
     const { props } = setupHeard({ placeholder: true });
@@ -915,6 +927,38 @@ describe("a suggestion that is another recording's unnamed saved voice (#872)", 
   });
 });
 
+describe("a suggestion that is an unnamed voice with no recording to name (#935)", () => {
+  function suggest(over: Partial<LabelStateShape>) {
+    const { props } = setup();
+    cleanup();
+    const suggested = {
+      ...labels[0], candidatePromptAllowed: true, candidateSpeakerId: "placeholder-9",
+      candidateSpeakerName: "Voice 9", candidateFromRecording: null, candidateUnnamed: true,
+      band: "review", matchDecision: "accepted", matchSimilarity: 0.7, ...over,
+    };
+    render(<SpeakerRail {...props} labelStates={[suggested, labels[1]]} />);
+  }
+
+  it("names a voice saved here by its local number, never the stored one", () => {
+    suggest({ candidateLocalName: "Voice 2" });
+    expect(screen.getByText("Possibly Voice 2")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Confirm Voice 2" })).toBeTruthy();
+    expect(screen.getAllByLabelText("Someone else for Voice 1, not Voice 2").length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toContain("Voice 9");
+  });
+
+  it("reads a voice from a hidden recording as an unnamed voice", () => {
+    suggest({ candidateLocalName: null });
+    expect(screen.getByText("Possibly an unnamed voice")).toBeTruthy();
+    const confirm = screen.getByRole("button", { name: "Confirm this match: an unnamed voice" });
+    expect(confirm.textContent).toBe("Confirm this match");
+    expect(
+      screen.getAllByLabelText("Someone else for Voice 1, not an unnamed voice").length,
+    ).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toContain("Voice 9");
+  });
+});
+
 describe("refusals show in the card that caused them (#880)", () => {
   const refusal =
     "Voxint took no voice samples from this recording. This voice can't be saved as a new person, so choose someone already named instead.";
@@ -1132,7 +1176,7 @@ describe("a speakers-list voice that reads like a voice here (#880 browser lane)
   // another recording's unnamed voice stored as "Voice 6".
   const voice6 = {
     ...labels[0], label: "SPEAKER_05", displayName: "Voice 6", resolution: "auto_enroll",
-    speakerId: "p", speakerName: "Voice 1", savedAsName: "Voice 1",
+    speakerId: "p", speakerName: "Voice 1", unnamedSaved: true,
   };
   const states: LabelStateShape[] = [...labels, voice6];
   const roster = [
@@ -1167,7 +1211,7 @@ describe("a speakers-list voice that reads like a voice here (#880 browser lane)
     const undo = { kind: "decide" as const, decisionId: "dec-1", expiresAt: "2099-01-01T00:00:00Z" };
     const after = states.map((s) =>
       s.label === "SPEAKER_00"
-        ? { ...s, resolution: "human_assign", speakerId: "q", speakerName: "Voice 6", savedAsName: "Voice 6" }
+        ? { ...s, resolution: "human_assign", speakerId: "q", speakerName: "Voice 6", unnamedSaved: true }
         : s);
     vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({ ...data, labels: after, undo }));
     const props = mount();
@@ -1916,7 +1960,7 @@ describe("Name the voices (slice 10)", () => {
   // to Alice: nothing needs a ruling, but two still read "Voice N".
   const saved = (label: string, id: string, name: string): LabelStateShape => ({
     ...labels[0], label, displayName: name, resolution: "auto_enroll",
-    speakerId: id, speakerName: name,
+    speakerId: id, speakerName: name, unnamedSaved: true, savedFrom: null,
   });
   const states: LabelStateShape[] = [
     saved("SPEAKER_00", "v3", "Voice 3"),
@@ -1956,7 +2000,22 @@ describe("Name the voices (slice 10)", () => {
     // Alice stays under Matched automatically, alone.
     expect(screen.getByText(/Matched automatically/).textContent).toContain("(1)");
     expect(inGroup.queryByText("Alice")).toBeNull();
-    expect(inGroup.getByText("Saved as Voice 3")).toBeTruthy();
+    // Never the stored "Voice 3" (#935): both voices were saved here.
+    expect(inGroup.getAllByText("No name yet")).toHaveLength(2);
+    expect(inGroup.queryByText(/Saved as Voice/)).toBeNull();
+  });
+
+  it("says where a voice was saved when that is another recording (#935)", () => {
+    setupToName({
+      labelStates: [
+        { ...states[0], savedFrom: "Voice 2 in e-5min.wav" },
+        { ...states[1], resolution: "grounded_cosine", savedFrom: "Voice 1 in talk.wav" },
+        states[2],
+      ],
+    });
+    const inGroup = within(group());
+    expect(inGroup.getByText("Same voice as Voice 2 in e-5min.wav")).toBeTruthy();
+    expect(inGroup.getByText("Same voice as Voice 1 in talk.wav")).toBeTruthy();
   });
 
   it("says a voice matched to an unnamed saved voice was matched, not saved", () => {
@@ -1966,7 +2025,7 @@ describe("Name the voices (slice 10)", () => {
         states[2],
       ],
     });
-    expect(within(group()).getByText("Matched to Voice 3")).toBeTruthy();
+    expect(within(group()).getByText("Matched to a voice with no name yet")).toBeTruthy();
     expect(within(group()).getByText("voice match")).toBeTruthy();
   });
 

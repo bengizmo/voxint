@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from voxint.adjudication.clear_ruling import clear_ruling_shape, clear_views
 from voxint.adjudication.naming import live_name_undos
+from voxint.adjudication.placeholder_title import saved_elsewhere
 from voxint.adjudication.resolver import label_states
 from voxint.adjudication.review_scope import media_gone, media_gone_text
 from voxint.adjudication.review_state import verified_progress
@@ -70,6 +71,7 @@ from voxint.api.routers.deps import (
 from voxint.api.routers.jobs import DegradedService, current_service_outage
 from voxint.api.routers.legacy_runs import (
     _ASSET_KIND_TITLES,
+    _finished_job_error,
     _run_assets_state,
 )
 from voxint.api.routers.speaker_writes import NOT_SPEAKER_WRITE
@@ -81,7 +83,7 @@ from voxint.api.transcript_view import (
     speaker_choices,
 )
 from voxint.api.tutorial_view import _tutorial_banner
-from voxint.api.voice_suggestions import unnamed_suggestion_sources
+from voxint.api.voice_suggestions import suggestion_fields, unnamed_suggestion_sources
 from voxint.app_settings import get_app_settings, resolve_effective_translation_target_language
 from voxint.config import Settings
 from voxint.db.models import MediaItem, PipelineRun, RunStatus, Stage, UserRole
@@ -300,13 +302,18 @@ def media_detail_page(
                 heard = heard_name_payloads(
                     session, selected_run_obj, states, settings, lines, names
                 )
-                suggestion_sources = unnamed_suggestion_sources(session, selected_run_obj, states)
+                suggestion_sources = unnamed_suggestion_sources(
+                    session, selected_run_obj, states, names.placeholder_labels
+                )
                 gates = gates_from_settings(settings)
                 eligible = eligible_label_vectors(session, run_id, gates)
                 sample_problems = voice_sample_problems(session, run_id, gates, eligible)
                 clears = clear_views(session, run_id)
                 same_voice = same_voice_shapes(session, states, names, eligible, gates)
                 name_undos = live_name_undos(session, run_id, states)
+                saved_from = saved_elsewhere(
+                    session, selected_run_obj.media_item_id, names.placeholder_labels
+                )
                 island_props["labelStates"] = [
                     {
                         "label": s.label,
@@ -316,7 +323,16 @@ def media_detail_page(
                         "totalSeconds": s.total_seconds,
                         "resolution": s.resolution.value,
                         "speakerId": str(s.speaker_id) if s.speaker_id else None,
-                        "speakerName": s.speaker_name,
+                        # An unnamed saved voice goes by its number here; its
+                        # stored name is a search key only, never shown (#935).
+                        "speakerName": (
+                            names.plain(s, s.label)
+                            if names.unnamed_saved(s) is not None
+                            else s.speaker_name
+                        ),
+                        "speakerSearchName": (
+                            s.speaker_name if names.unnamed_saved(s) is not None else None
+                        ),
                         "cosineConfidence": s.cosine_confidence,
                         "cosineSpeakerId": (
                             str(s.cosine_speaker_id) if s.cosine_speaker_id else None
@@ -331,7 +347,7 @@ def media_detail_page(
                             str(s.candidate_speaker_id) if s.candidate_speaker_id else None
                         ),
                         "candidateSpeakerName": s.candidate_speaker_name,
-                        "candidateFromRecording": (
+                        **suggestion_fields(
                             suggestion_sources.get(s.candidate_speaker_id)
                             if s.candidate_speaker_id else None
                         ),
@@ -343,9 +359,16 @@ def media_detail_page(
                         "matchEligibleSeconds": s.match_eligible_seconds,
                         "heardName": heard.get(s.label),
                         "displayQualifier": names.label_qualifier(s),
-                        # The speakers-list name of an unnamed auto-saved voice
-                        # shown by this recording's own "Voice N" (#880).
-                        "savedAsName": names.saved_as(s),
+                        # Whether this shows an unnamed auto-saved voice by this
+                        # recording's own "Voice N" (#880), and where it was
+                        # saved when that is another recording (#935). Its
+                        # stored name is never sent.
+                        "unnamedSaved": names.unnamed_saved(s) is not None,
+                        "savedFrom": (
+                            saved_from.get(unnamed)
+                            if (unnamed := names.unnamed_saved(s)) is not None
+                            else None
+                        ),
                         # Why the voice can't be saved as a new person, or None
                         # (#880): the card says so before a name is typed.
                         "sampleProblem": sample_problems.get(s.label),
@@ -411,7 +434,6 @@ def media_detail_page(
                     if translate_job is not None
                     and translate_job.status in _TRANSLATION_ACTIVE_STATUSES
                     else None,
-                    "runAnchor": f"#run-translation-{run_id}",
                     "transcriptUrl": f"/runs/{run_id}/transcript",
                     "languageOptions": [
                         {"code": code, "name": name}
@@ -440,6 +462,9 @@ def media_detail_page(
                         "jobActive": entry["job_active"],
                         "jobId": str(entry["job"].id) if entry["job"] is not None else None,
                         "jobStatus": entry["job"].status if entry["job"] is not None else None,
+                        "jobError": _finished_job_error(
+                            entry["job"], active=entry["job_active"]
+                        ),
                     }
                     for entry in assets["kinds"]
                 ],

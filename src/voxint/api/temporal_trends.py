@@ -379,7 +379,10 @@ def _empty_payload() -> TemporalTrendsPayload:
             "source_upload_date_recordings": 0,
             "ingestion_created_at_recordings": 0,
             "undated_recordings": 0,
-            "label": ("Source-reported upload date where available; ingestion date otherwise."),
+            "label": (
+                "Dated by the upload date the source reports, or else by when the"
+                " recording was added to Voxint."
+            ),
         },
         "buckets": [],
         "terms": [],

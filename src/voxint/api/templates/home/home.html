@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "fragments/_chips.html" import needs_review_chip %}
-{% block title %}Voxint — home{% endblock %}
+{% block title %}Voxint | home{% endblock %}
 
 {% block cb_breadcrumb %}home{% endblock %}
 {% block cb_summary %}<time id="home-date" datetime="{{ date_iso }}">{{ date_summary }}</time> · everything running locally
@@ -28,7 +28,7 @@
   <p>{{ tour_done_copy.body }}</p>
   {% if shell.can_write %}
   <div class="tutorial-actions">
-    <a class="cb-btn cb-btn-primary" href="/media?add=upload">Submit your own media →</a>
+    <a class="cb-btn cb-btn-primary" href="/media?add=upload">Add your own recording →</a>
   </div>
   {% endif %}
 </section>
@@ -98,7 +98,7 @@
   <div class="start-actions">
     {% if shell.can_write %}
     <a class="start-btn" href="/media?add=upload">Upload a recording</a>
-    <a class="start-btn" href="/settings#folders">Watch a folder</a>
+    <a class="start-btn" href="{{ folders_href }}">Add a folder</a>
     {% endif %}
     {% if shell.projects_enabled and shell.can_write %}<a class="start-btn" href="/projects">New project</a>{% endif %}
     <a class="start-btn" href="/speakers">Review speakers</a>
@@ -117,7 +117,7 @@
     </div>
   </div>
   {% if window_invalid %}
-  <p class="oc-muted">Unrecognized window value, showing the last day.</p>
+  <p class="oc-muted">That time range isn't available, so this shows the last day.</p>
   {% endif %}
   <div class="oc-stat-tiles">
     <div class="oc-stat-tile">
@@ -174,9 +174,10 @@
         Processing started: <a href="{{ editor_url }}">{{ friendly_media_label(item.title, item.source_path) }}</a>
         {% elif item.kind == "speaker_enrolled" %}
         {#- Creating a speaker row verifies nobody (UX audit B1): auto-enrollment
-            saves "Voice N" rows by itself, and named rows come from a person or
-            the tutorial. Verification is a ruling, counted on Speakers. -#}
-        {% if item.auto_created %}Voice saved automatically{% else %}Speaker added{% endif %}: <a href="/speakers/{{ item.speaker_id }}">{{ item.title }}</a>
+            saves voices by itself, and named rows come from a person or the
+            tutorial. Verification is a ruling, counted on Speakers. The title
+            is the name at the time, "now ..." the name since (#935). -#}
+        {% if item.auto_created %}Voice saved automatically{% else %}Speaker added{% endif %}: <a href="/speakers/{{ item.speaker_id }}">{{ item.title }}</a>{% if item.now_name %}, now {{ item.now_name }}{% endif %}
         {% elif item.kind == "speaker_recognised" %}
         {#- A re-match put a name to a voice by itself (#935); the title was
             frozen when it happened. -#}

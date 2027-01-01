@@ -1901,7 +1901,7 @@ def _speakers_name(args: argparse.Namespace) -> int:
                 if as_json:
                     print(_json.dumps({"applied": False, "plan": plan.to_json()}, indent=2))
                 else:
-                    count = len(plan.others)
+                    count = plan.reached_recordings
                     # An unnamed auto-saved voice is listed by its own label
                     # here (#880), so say where its stored name comes from.
                     saved_as = (
@@ -1915,8 +1915,12 @@ def _speakers_name(args: argparse.Namespace) -> int:
                         f" recording{'s' if count != 1 else ''}"
                         " (in their transcripts and future exports):"
                     )
-                    for other in plan.others:
+                    for other in plan.shown_others:
                         print(f"  - {other.title} ({other.run_id})")
+                    # A reached recording in the trash is counted, never named (#935).
+                    hidden = plan.hidden_recordings
+                    if hidden:
+                        print(f"  - and {hidden} in the trash or deleted")
                     print("add --everywhere to rename it")
                 return 2
             outcome = name_label(

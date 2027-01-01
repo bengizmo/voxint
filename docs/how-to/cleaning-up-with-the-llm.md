@@ -38,8 +38,8 @@ against the original line before using it:
 
 ## Before you start
 
-- **Turn on the LLM.** The clean-up uses the same AI model as AI clean-up
-  (LLM transcript enhancement). Open **Settings**, go to the **AI** tab, and
+- **Turn on the LLM.** The clean-up uses the same AI model as the **AI
+  clean-up** setting, which improves transcripts as they are made. Open **Settings**, go to the **AI** tab, and
   make sure **Turn on AI clean-up** is on. See
   [Settings & troubleshooting](settings-and-troubleshooting.md) if you have not
   set up the LLM yet.

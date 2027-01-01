@@ -4,7 +4,7 @@
  * which it suggests. Pure, tested with vitest.
  */
 import { NAMED_RESOLUTIONS } from "./speaker-groups";
-import type { LabelStateShape } from "./speaker-bands";
+import { suggestionName, type LabelStateShape } from "./speaker-bands";
 import { nameList } from "./naming";
 
 /** Added when a write was refused because the voices moved under it. */
@@ -55,7 +55,8 @@ export function rematchChanges(
       now.candidateSpeakerName != null &&
       now.candidateSpeakerId !== was.candidateSpeakerId
     ) {
-      changes.push({ label: now.label, kind: "suggested", voice, name: now.candidateSpeakerName });
+      // Named as the card names it: an unnamed voice never by its stored name.
+      changes.push({ label: now.label, kind: "suggested", voice, name: suggestionName(now) });
     }
   }
   return changes;

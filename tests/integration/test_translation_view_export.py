@@ -303,7 +303,7 @@ class TestStepperTranslate:
         assert response.status_code == 200
         payload = response.json()
         assert payload["started"] is False
-        assert "broker unavailable" in payload["error"]
+        assert "couldn't reach its job queue" in payload["error"]
 
     def test_generate_without_target_reports_json_error(
         self, session_factory: sessionmaker[Session]
@@ -320,3 +320,46 @@ class TestStepperTranslate:
         payload = response.json()
         assert payload["started"] is False
         assert "Pick a language" in payload["error"]
+
+
+
+class TestTranslationNotes:
+    """The translation notes send the reader to the editor, where translating
+    lives since #567, and name its real buttons. The notes come from the shared
+    context builder; the reading view never shows them, so test it directly."""
+
+    def test_missing_translation_points_at_editor(
+        self, session_factory: sessionmaker[Session]
+    ) -> None:
+        from voxint.adjudication.transcript import TranscriptText
+        from voxint.api.routers.legacy_runs import _transcript_translation_context
+
+        with session_factory() as session:
+            run_id = seed_run(session)
+            ctx = _transcript_translation_context(
+                session, run_id, TranscriptText.CORRECTED, 0, "es"
+            )
+        assert ctx["note"] == (
+            "This run has no translation in that language. To make one, open the"
+            " recording in the editor, pick the language, and click Translate."
+        )
+
+    def test_stale_translation_points_at_editor(
+        self, session_factory: sessionmaker[Session]
+    ) -> None:
+        from voxint.adjudication.transcript import TranscriptText
+        from voxint.api.routers.legacy_runs import _transcript_translation_context
+
+        with session_factory() as session:
+            run_id = seed_run(session)
+        _translate(session_factory, run_id)
+        _stale_edit(session_factory, run_id)
+        with session_factory() as session:
+            ctx = _transcript_translation_context(
+                session, run_id, TranscriptText.CORRECTED, 0, "es"
+            )
+        assert ctx["note"] == (
+            "The Spanish (es) translation is out of date: the transcript changed after"
+            " it was made. Open the recording in the editor and click Re-translate."
+            " The old translation is not shown next to the changed transcript."
+        )

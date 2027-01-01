@@ -24,7 +24,10 @@ import {
   useSegmentPatch,
   useWalkCursor,
 } from "../lib/editor-mutations";
-import { useEnrichmentPolling } from "../lib/enrichment-polling";
+import {
+  jobEndedUnsuccessfully,
+  useEnrichmentPolling,
+} from "../lib/enrichment-polling";
 import { isBusy, RematchContext, type RematchChannel, seqOf } from "../lib/rematch";
 import { rematchChanges, rematchNotice } from "../lib/rematch-notice";
 import { useWordMarks } from "../lib/use-word-marks";
@@ -163,7 +166,6 @@ export interface MediaEditorProps {
     hasTranslation: boolean;
     activeJobId: string | null;
     csrfCancel: string | null;
-    runAnchor: string;
     transcriptUrl: string;
     languageOptions: { code: string; name: string }[];
     detectedLanguage: string | null;
@@ -612,9 +614,9 @@ export function MediaEditor({
     return new Map(labelStates.map((ls) => [ls.label, {
       speakerId: ls.speakerId,
       speakerName: ls.speakerName,
-      // The speakers-list name of an auto-saved voice shown by its own
-      // "Voice N" here (#880), else null.
-      savedAsName: ls.savedAsName ?? null,
+      // Whether an unnamed auto-saved voice shows its own "Voice N" here
+      // (#880); its stored name is never sent (#935).
+      unnamedSaved: ls.unnamedSaved ?? false,
       // What this label's own lines show, "(saved voice)" included (#846).
       lineName: labelLineName(ls),
       named: NAMED_RESOLUTIONS.has(ls.resolution),
@@ -2362,11 +2364,16 @@ export function MediaEditor({
 
   useEffect(() => {
     if (translatePhase === "started" && translateState && !translateState.active) {
-      const failed =
-        translateState.jobStatus === "FAILED" ||
-        translateState.jobStatus === "CANCELLED";
-      if (failed) {
-        setTranslateError("Translation stopped before it finished. The run page has the details.");
+      if (jobEndedUnsuccessfully(translateState.jobStatus)) {
+        const sentence =
+          translateState.jobStatus === "cancelled"
+            ? "Translation stopped before finishing because it was cancelled."
+            : "Translation failed.";
+        setTranslateError(
+          translateState.jobError
+            ? `${sentence} ${translateState.jobError}`
+            : sentence,
+        );
         setTranslatePhase("error");
       } else {
         setTranslatePhase("idle");
@@ -2927,8 +2934,7 @@ export function MediaEditor({
                   className="text-sm"
                 >
                   Dismiss
-                </button>{" "}
-                <a href={`/runs/${runId}`}>Open the run page</a>
+                </button>
               </span>
             ))}
         </section>
@@ -3421,7 +3427,7 @@ export function MediaEditor({
                   // Rename starts from the stored name without the "(saved
                   // voice)" mark (#846), but an auto-saved voice is named as
                   // this recording shows it, not by its speakers-list name (#880).
-                  popoverResolution?.savedAsName
+                  popoverResolution?.unnamedSaved
                     ? (popoverResolution.lineName ?? popoverSegment.speaker)
                     : (popoverResolution?.speakerName ?? popoverSegment.speaker)
                 }

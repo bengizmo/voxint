@@ -47,5 +47,8 @@ def test_voice_cut_key_is_deterministic_and_reserved() -> None:
 
 
 def test_no_username_can_pass_for_the_system() -> None:
-    with pytest.raises(ValueError, match="invalid username"):
+    with pytest.raises(
+        ValueError,
+        match="Usernames can use lowercase letters, digits, dots, dashes and underscores",
+    ):
         create_user(None, username=SYSTEM_CUT_OPERATOR, password="x" * 32)  # type: ignore[arg-type]

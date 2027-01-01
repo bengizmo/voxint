@@ -309,7 +309,7 @@ def _success_notice(
         text = "Folder unregistered."
         count = _nonneg(reverted) or 0
         if count > 0:
-            text += f" {_files(count)} reverted to global settings."
+            text += f" {_files(count)} went back to your main settings."
         return {"kind": "success", "text": text}
     archived_n = _nonneg(archive_done)
     if archived_n is not None:

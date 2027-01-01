@@ -234,10 +234,10 @@ def _text(html: str) -> str:
     "outcome, says",
     [
         (_outcome(ok=4, failed=3, stopped="circuit"),
-         "The language model stopped answering partway through. It processed 4 of 10"),
-        (_outcome(ok=6, stopped="budget"), "Clean-up ran out of time"),
+         "The AI model stopped answering partway through. It processed 4 of 10"),
+        (_outcome(ok=6, stopped="budget"), "AI clean-up ran out of time"),
         (_outcome(ok=9, failed=1),
-         "The language model could not process 1 of 10 transcript segments. That segment shows"),
+         "The AI model could not process 1 of 10 lines. That line shows"),
     ],
 )
 def test_run_page_says_why_and_how_to_retry(
@@ -248,7 +248,7 @@ def test_run_page_says_why_and_how_to_retry(
         session_factory, [_attempt(attempt=1, status=StageStatus.COMPLETED, outcome=outcome)]
     )
     body = _text(client.get(f"/runs/{run_id}").text)
-    assert "Text clean-up is incomplete." in body
+    assert "AI clean-up is incomplete." in body
     assert says in body
     manage = '<a href="#restart-form">Manage</a>'
     # #893: the notice names the Restart choice by its own plain label.
@@ -257,7 +257,7 @@ def test_run_page_says_why_and_how_to_retry(
         f"under {manage}"
     ) in body
     assert "<strong>Enhance + match</strong>" not in body
-    assert "LLM clean-up partial" in body
+    assert "AI clean-up partial" in body
     # The Restart control starts on the stage the notice names.
     assert '<option value="enhance_match" selected' in body
 
@@ -290,7 +290,7 @@ def test_run_page_is_quiet_after_a_full_pass(
     )
     body = client.get(f"/runs/{run_id}").text
     assert "enhancement-partial" not in body
-    assert "LLM clean-up partial" not in body
+    assert "AI clean-up partial" not in body
     assert '<option value="enhance_match" selected' not in body
 
 
@@ -303,7 +303,7 @@ def test_editor_points_to_the_run_page(
                   outcome=_outcome(ok=4, failed=3, stopped="circuit"))],
     )
     body = _text(client.get(f"/media/{media_id}/editor", follow_redirects=False).text)
-    assert "Text clean-up is incomplete:</strong> 6 of 10 transcript segments show" in body
+    assert "AI clean-up is incomplete:</strong> 6 of 10 lines show" in body
     assert f'<a href="/runs/{run_id}#restart-form">See why and how to try again</a>' in body
 
 

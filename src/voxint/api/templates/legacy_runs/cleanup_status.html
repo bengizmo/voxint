@@ -40,8 +40,8 @@
 
 {% if not status.gates_open %}
 <p class="muted">
-  Clean-up is off. Turn on <strong>LLM transcript enhancement</strong> in
-  <a href="/settings#llm">Settings → LLM</a> to generate one. No restart is needed.
+  LLM clean-up is off: it needs the AI model. Turn on <strong>AI clean-up</strong> in
+  <a href="/settings/ai#llm">Settings → AI</a> to make a clean-up copy. No restart needed.
 </p>
 {% elif status.can_generate and shell.can_write %}
 <form class="inline" method="post" action="/runs/{{ status.run_id }}/cleanup/generate">

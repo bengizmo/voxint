@@ -26,7 +26,7 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, TypeAlias, TypeVar, cast
+from typing import TypeAlias, TypeVar, cast
 
 from sqlalchemy import (
     ColumnElement,
@@ -34,6 +34,7 @@ from sqlalchemy import (
     Exists,
     Row,
     ScalarSelect,
+    Select,
     and_,
     case,
     distinct,
@@ -46,7 +47,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session, aliased, joinedload
 
 from voxint.adjudication.review_scope import counts_toward_review
-from voxint.adjudication.splits import derive_children
+from voxint.adjudication.splits import DerivedChild, derive_children
 from voxint.api.presentation import title_from_snapshot
 from voxint.db.models import (
     AdjudicationDecision,
@@ -71,9 +72,6 @@ from voxint.speakers.matching import (
 )
 from voxint.speakers.policy import BandResult, MatchBand, band_for
 from voxint.speakers.roster import canonicalize, merge_map
-
-if TYPE_CHECKING:
-    from voxint.adjudication.piece_voice import TurnLookup
 
 # A run-id the correlated SQL predicates accept: either a literal UUID (single
 # run) or an outer column such as ``PipelineRun.id`` (correlated per row).
@@ -609,8 +607,11 @@ SplitReview: TypeAlias = Mapping[uuid.UUID, int]
 (:func:`split_run_review_counts`)."""
 
 
-def split_run_review_counts(session: Session, gates: MatchingGates) -> dict[uuid.UUID, int]:
-    """How many labels need review, per run with an active split line.
+def split_run_review_counts(
+    session: Session, gates: MatchingGates, runs: Select[uuid.UUID]
+) -> dict[uuid.UUID, int]:
+    """How many labels need review, per run of ``runs`` with an active split
+    line.
 
     A split piece is credited to the voice that speaks most of its words
     (#935), which SQL does not compute, so :func:`_label_follows_a_line`
@@ -619,19 +620,26 @@ def split_run_review_counts(session: Session, gates: MatchingGates) -> dict[uuid
     rule; :func:`review_needed_label_count` and
     :func:`review_needed_label_exists` read the result for them and their SQL
     for every other run, so the library badge, its filters and the queue
-    agree. One :func:`label_states` per split run.
+    agree.
+
+    ``runs`` selects the run ids the caller's page can show or its review
+    filter must decide: a run outside it reads the SQL mirror, so it must
+    hold every run whose count reaches the output. Its split runs resolve
+    together (:func:`label_states_for_runs`,
+    :func:`labels_needing_ruling_for_runs`), so the query count depends on
+    neither how many split runs it holds nor how many lie outside it.
     """
     run_ids = session.scalars(
         select(distinct(SegmentSplitBoundary.pipeline_run_id)).where(
-            SegmentSplitBoundary.joined_at.is_(None)
+            SegmentSplitBoundary.joined_at.is_(None),
+            SegmentSplitBoundary.pipeline_run_id.in_(runs.scalar_subquery()),
         )
     ).all()
-    return {
-        run_id: len(
-            labels_needing_ruling(session, run_id, label_states(session, run_id, gates=gates))
-        )
-        for run_id in run_ids
-    }
+    if not run_ids:
+        return {}
+    states = label_states_for_runs(session, run_ids, gates=gates)
+    needing = labels_needing_ruling_for_runs(session, states)
+    return {run_id: len(needing[run_id]) for run_id in run_ids}
 
 
 def _sql_review_needed_exists(run_id: RunIdRef, gates: MatchingGates) -> Exists:
@@ -888,36 +896,54 @@ def labels_lines_follow(
     :func:`word_range_states` share (:func:`_active_overrides`); only its
     presence matters here.
     """
+    return _labels_lines_follow_for_runs(session, {run_id: labels}, {run_id: states})[run_id]
+
+
+def _labels_lines_follow_for_runs(
+    session: Session,
+    labels_by_run: Mapping[uuid.UUID, Collection[str]],
+    states_by_run: Mapping[uuid.UUID, Sequence[LabelState] | None],
+) -> dict[uuid.UUID, set[str]]:
+    """:func:`labels_lines_follow` for many runs at once, keyed by run: the
+    same reads for all the runs together, so the query count does not grow
+    with the number of runs. A run whose ``states_by_run`` entry is None has
+    its :func:`label_states` loaded when a split line needs a vote."""
     # Imported here: piece_voice reads this module's LabelState.
     from voxint.adjudication.piece_voice import piece_labels, turn_lookups_for_runs
 
-    if not labels:
-        return set()
-    wanted = set(labels)
+    followed: dict[uuid.UUID, set[str]] = {run_id: set() for run_id in labels_by_run}
+    wanted = {run_id: set(labels) for run_id, labels in labels_by_run.items() if labels}
+    if not wanted:
+        return followed
+    run_ids = list(wanted)
     split_ids = select(SegmentSplitBoundary.parent_segment_id).where(
-        SegmentSplitBoundary.pipeline_run_id == run_id,
+        SegmentSplitBoundary.pipeline_run_id.in_(run_ids),
         SegmentSplitBoundary.joined_at.is_(None),
     )
-    segments = (
-        session.execute(
+    # Each run's own labels, and its split lines. A segment another run's
+    # labels name is read too, then skipped below.
+    all_labels = sorted(set().union(*wanted.values()))
+    segments = [
+        segment
+        for segment in session.execute(
             select(TranscriptSegment).where(
-                TranscriptSegment.pipeline_run_id == run_id,
+                TranscriptSegment.pipeline_run_id.in_(run_ids),
                 or_(
-                    TranscriptSegment.diarization_label.in_(list(wanted)),
+                    TranscriptSegment.diarization_label.in_(all_labels),
                     TranscriptSegment.id.in_(split_ids),
                 ),
             )
         )
         .scalars()
         .all()
-    )
+    ]
     if not segments:
-        return set()
+        return followed
     segment_ids = [segment.id for segment in segments]
     rulings = session.execute(
         select(AdjudicationDecision)
         .where(
-            AdjudicationDecision.pipeline_run_id == run_id,
+            AdjudicationDecision.pipeline_run_id.in_(run_ids),
             AdjudicationDecision.transcript_segment_id.in_(segment_ids),
         )
         .order_by(AdjudicationDecision.created_at.desc(), AdjudicationDecision.id.desc())
@@ -948,32 +974,42 @@ def labels_lines_follow(
         for segment in segments
         if segment.id in cuts
     }
-    voice_inputs: tuple[TurnLookup, dict[str, LabelState]] | None = None
-    followed: set[str] = set()
+    # The unruled pieces of each split line, the ones that follow a voice.
+    voting: list[tuple[TranscriptSegment, list[DerivedChild]]] = []
     for segment in segments:
+        run_wanted = wanted[segment.pipeline_run_id]
         if (segment.id, None, None) in overridden:
             continue
         pieces = pieces_by_segment.get(segment.id)
         if pieces is None or len(pieces) < 2:
-            if segment.diarization_label in wanted:
-                followed.add(segment.diarization_label)
+            if segment.diarization_label in run_wanted:
+                followed[segment.pipeline_run_id].add(segment.diarization_label)
             continue
         unruled = [
             piece
             for piece in pieces
             if (segment.id, piece.word_start, piece.word_end) not in overridden
         ]
-        if not unruled:
-            continue
-        if voice_inputs is None:
-            rows = states if states is not None else label_states(session, run_id)
-            voice_inputs = (
-                turn_lookups_for_runs(session, [run_id])[run_id],
-                {state.label: state for state in rows},
-            )
-        for voice in piece_labels(segment, unruled, *voice_inputs):
-            if voice in wanted:
-                followed.add(voice)
+        if unruled:
+            voting.append((segment, unruled))
+    if not voting:
+        return followed
+    voting_runs = list(dict.fromkeys(segment.pipeline_run_id for segment, _ in voting))
+    loaded = label_states_for_runs(
+        session, [run_id for run_id in voting_runs if states_by_run.get(run_id) is None]
+    )
+    lookups = turn_lookups_for_runs(session, voting_runs)
+    by_label: dict[uuid.UUID, dict[str, LabelState]] = {}
+    for run_id in voting_runs:
+        rows = states_by_run.get(run_id)
+        by_label[run_id] = {
+            state.label: state for state in (rows if rows is not None else loaded[run_id])
+        }
+    for segment, unruled in voting:
+        run_id = segment.pipeline_run_id
+        for voice in piece_labels(segment, unruled, lookups[run_id], by_label[run_id]):
+            if voice in wanted[run_id]:
+                followed[run_id].add(voice)
     return followed
 
 
@@ -983,15 +1019,30 @@ def labels_needing_ruling(
     """The run's labels that :func:`needs_ruling`, ``states`` being its
     :func:`label_states`. Reads the transcript only for voices with too little
     speech to identify, the one case where their lines matter."""
-    followed = labels_lines_follow(
+    return labels_needing_ruling_for_runs(session, {run_id: states})[run_id]
+
+
+def labels_needing_ruling_for_runs(
+    session: Session, states_by_run: Mapping[uuid.UUID, Sequence[LabelState]]
+) -> dict[uuid.UUID, list[LabelState]]:
+    """:func:`labels_needing_ruling` for many runs at once, keyed by run, with
+    one set of transcript reads for all of them."""
+    followed = _labels_lines_follow_for_runs(
         session,
-        run_id,
-        [state.label for state in states if too_little_speech(state)],
-        states=states,
+        {
+            run_id: [state.label for state in states if too_little_speech(state)]
+            for run_id, states in states_by_run.items()
+        },
+        states_by_run,
     )
-    return [
-        state for state in states if needs_ruling(state, follows_a_line=state.label in followed)
-    ]
+    return {
+        run_id: [
+            state
+            for state in states
+            if needs_ruling(state, follows_a_line=state.label in followed[run_id])
+        ]
+        for run_id, states in states_by_run.items()
+    }
 
 
 def effective_decisions(session: Session, run_id: uuid.UUID) -> dict[str, AdjudicationDecision]:

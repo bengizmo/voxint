@@ -103,7 +103,7 @@ export function overrideSpeakerId(line: LineSpeakerIds): string | null | undefin
  *  unnamed auto-saved voice shows its own "Voice N" (#880), and a clashing
  *  name carries "(saved voice)" (#846). */
 function renamedHere(state: LabelStateShape): boolean {
-  return Boolean(state.savedAsName || state.displayQualifier);
+  return Boolean(state.unnamedSaved || state.displayQualifier);
 }
 
 /**
@@ -126,16 +126,19 @@ function shownStatesHere(labelStates: readonly LabelStateShape[]): Map<string, L
 }
 
 /** A speaker as a voice here shows them: an unnamed auto-saved voice by its
- *  own "Voice N" with where it is saved (#880), a clashing name with its
+ *  own "Voice N" (#880), with where it was saved when that is another
+ *  recording and never its stored name (#935), a clashing name with its
  *  "(saved voice)" mark (#846). */
 function asShownHere<S extends PickerSpeaker>(person: S, state: LabelStateShape): S {
   if (!renamedHere(state)) return person;
   return {
     ...person,
     displayName: state.displayName,
-    ...(state.savedAsName
-      ? { hint: `saved as \u201c${state.savedAsName}\u201d`, alias: state.savedAsName }
-      : {}),
+    ...(state.unnamedSaved && state.savedFrom ? { hint: `same voice as ${state.savedFrom}` } : {}),
+    // Typing its stored name still finds it (the Speakers page shows that
+    // name), and a row here that reads the same makes Enter ask: a search
+    // key only, never shown (#935).
+    ...(state.unnamedSaved && state.speakerSearchName ? { alias: state.speakerSearchName } : {}),
   };
 }
 

@@ -173,7 +173,7 @@ def test_setup_enable_without_any_key_persists_valid_candidate_disabled(
     client = make_client(session_factory, media_root, llm_api_key="")
     resp = client.post("/setup/llm", data=_setup_form(enabled="true"))
     assert resp.status_code == 200
-    assert "No LLM API key" in resp.text or "No API key" in resp.text
+    assert "No API key is set for AI clean-up" in resp.text
     row = _row(session_factory)
     assert row is not None and row.llm_enabled is False
 

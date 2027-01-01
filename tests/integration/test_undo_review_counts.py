@@ -277,7 +277,7 @@ def _assert_surfaces_agree(session: Session, scenario: Scenario, stage: str) -> 
     python_unresolved = sum(1 for state in states if state.resolution is Resolution.UNRESOLVED)
     run_id = scenario.run_id
 
-    split = split_run_review_counts(session, GATES)
+    split = split_run_review_counts(session, GATES, select(PipelineRun.id))
     for ref in (run_id, PipelineRun.id):
         # A literal run id and the correlated column both take split runs
         # from Python and every other run from SQL (#935).

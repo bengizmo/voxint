@@ -11,6 +11,7 @@ person names it, the name shows as before.
 
 import json
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -43,7 +44,13 @@ from voxint.adjudication.voice_names import run_voice_names
 from voxint.api.routers.adjudication_api import _name_undo_payload
 from voxint.api.speaker_timeline import build_speaker_timeline
 from voxint.cli import main
-from voxint.db.models import AdjudicationDecision, Decision, Speaker, TranscriptSegment
+from voxint.db.models import (
+    AdjudicationDecision,
+    Decision,
+    PipelineRun,
+    Speaker,
+    TranscriptSegment,
+)
 from voxint.enrichment.run_assets import load_source
 
 pytestmark = pytest.mark.usefixtures("cli_db")
@@ -159,31 +166,77 @@ def test_a_named_saved_voice_shows_its_name(session_factory: sessionmaker[Sessio
         assert {names.saved_as(st) for st in label_states(s, run)} == {None}
 
 
-def test_the_card_payloads_carry_the_label_and_the_speakers_list_name(
-    session_factory: sessionmaker[Session], client: TestClient  # noqa: F811
-) -> None:
-    with session_factory() as s:
-        run = _seed_completed_run(s)
-        _ada_and_saved(s, run)
-    labels = client.get(f"/review/{run}/labels").json()
-    shown = {
-        st["label"]: (st["displayName"], st["savedAsName"], st["displayQualifier"])
-        for st in labels["labels"]
-    }
-    assert shown == {
-        "SPEAKER_00": ("Ada Roster", None, None),
-        "SPEAKER_01": ("Voice 2", "Voice 1", None),
-    }
-    assert [seg["speaker"] for seg in labels["segments"]] == ["Ada Roster", "Voice 2"]
-
-    html = client.get(f"/media/{_media(session_factory, run)}/editor").text
+def _card_shapes(
+    http: TestClient, session_factory: sessionmaker[Session], run: uuid.UUID
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Both label-state payloads, by label: the labels JSON and the editor's."""
+    labels = http.get(f"/review/{run}/labels").json()
+    html = http.get(f"/media/{_media(session_factory, run)}/editor").text
     anchor = html.find('data-island="media-editor"')
     start = html.find("data-props='", anchor) + len("data-props='")
     props = json.loads(html[start : html.find("'", start)])
-    assert {
-        st["label"]: (st["displayName"], st["savedAsName"]) for st in props["labelStates"]
-    } == {"SPEAKER_00": ("Ada Roster", None), "SPEAKER_01": ("Voice 2", "Voice 1")}
-    assert [seg["speaker"] for seg in props["segments"]] == ["Ada Roster", "Voice 2"]
+    return (
+        {st["label"]: st for st in labels["labels"]},
+        {st["label"]: st for st in props["labelStates"]},
+    )
+
+
+def test_the_card_payloads_carry_the_label_and_never_the_stored_name(
+    session_factory: sessionmaker[Session], client: TestClient  # noqa: F811
+) -> None:
+    """One numbering system (#935): the card knows the voice is an unnamed
+    saved one (``unnamedSaved``) but never carries its stored "Voice 1".
+    Saved from this recording, it has no other recording to point to."""
+    with session_factory() as s:
+        run = _seed_completed_run(s)
+        _ada_and_saved(s, run)
+    for shapes in _card_shapes(client, session_factory, run):
+        shown = {
+            label: (st["displayName"], st["unnamedSaved"], st["savedFrom"], st["displayQualifier"])
+            for label, st in shapes.items()
+        }
+        assert shown == {
+            "SPEAKER_00": ("Ada Roster", False, None, None),
+            "SPEAKER_01": ("Voice 2", True, None, None),
+        }
+        assert all("savedAsName" not in st for st in shapes.values())
+        # Review M7: the display-facing name is the local one; the stored
+        # name is a search key only, in its own field.
+        assert {
+            label: (st["speakerName"], st["speakerSearchName"]) for label, st in shapes.items()
+        } == {"SPEAKER_00": ("Ada Roster", None), "SPEAKER_01": ("Voice 2", "Voice 1")}
+    labels = client.get(f"/review/{run}/labels").json()
+    assert [seg["speaker"] for seg in labels["segments"]] == ["Ada Roster", "Voice 2"]
+
+
+def test_a_voice_saved_in_another_recording_says_where(
+    session_factory: sessionmaker[Session], client: TestClient  # noqa: F811
+) -> None:
+    """Run A saved the voice from its SPEAKER_00; run B's SPEAKER_01 matched
+    it. Run B's card reads it as "Voice 2" and says it is the same voice as
+    Voice 1 in run A's recording. With run A's recording in the trash, the
+    card has no recording to name."""
+    with session_factory() as s:
+        run_a, placeholder_id, _ = placeholder_in(s, name="Voice 9", linked_runs=0)
+        run_b = _seed_completed_run(s)
+        saved = s.get_one(Speaker, placeholder_id)
+        rule(s, run_b, saved, Decision.AUTO_ENROLL, label="SPEAKER_01", evidence="linked")
+        s.commit()
+        source = s.get_one(PipelineRun, run_a).media_item
+        recording = source.source_path.rsplit("/", 1)[-1]
+    for shapes in _card_shapes(client, session_factory, run_b):
+        st = shapes["SPEAKER_01"]
+        assert (st["displayName"], st["unnamedSaved"], st["savedFrom"]) == (
+            "Voice 2",
+            True,
+            f"Voice 1 in {recording}",
+        )
+    with session_factory() as s:
+        s.get_one(PipelineRun, run_a).media_item.trashed_at = datetime.now(UTC)
+        s.commit()
+    for shapes in _card_shapes(client, session_factory, run_b):
+        st = shapes["SPEAKER_01"]
+        assert (st["displayName"], st["unnamedSaved"], st["savedFrom"]) == ("Voice 2", True, None)
 
 
 def test_the_download_note_counts_the_saved_voice_by_its_label(
@@ -523,3 +576,147 @@ def test_the_rename_undo_names_the_voice_as_shown(
     payload = _name_undo_payload(outcome)
     assert payload is not None
     assert (payload["oldName"], payload["shownName"]) == ("Voice 9", "Voice 1")
+
+
+def test_the_naming_plan_says_where_another_recordings_voice_was_saved(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """The confirm names the voice as this recording shows it and, for a
+    voice saved in another recording, where (#935): never its stored name."""
+    with session_factory() as s:
+        run_a, placeholder_id, _ = placeholder_in(s, name="Voice 9", linked_runs=0)
+        run_b = _seed_completed_run(s)
+        saved = s.get_one(Speaker, placeholder_id)
+        rule(s, run_b, saved, Decision.AUTO_ENROLL, label="SPEAKER_01", evidence="linked")
+        s.commit()
+        recording = s.get_one(PipelineRun, run_a).media_item.source_path.rsplit("/", 1)[-1]
+        there = plan_naming(s, run_b, "SPEAKER_01", "Priya", existing="refuse").to_json()
+        assert (there["shownName"], there["savedFrom"]) == ("Voice 2", f"Voice 1 in {recording}")
+        here = plan_naming(s, run_a, "SPEAKER_00", "Priya", existing="refuse").to_json()
+        assert (here["shownName"], here["savedFrom"]) == ("Voice 1", None)
+
+
+def test_the_confirm_never_names_or_links_a_recording_in_the_trash(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """High review 1: a recording the voice reaches that is in the trash is
+    counted, and still affected by the naming and its undo, but its file name
+    and link are never shown."""
+    with session_factory() as s:
+        run_a, placeholder_id, (run_c,) = placeholder_in(s, name="Voice 9", linked_runs=1)
+        run_b = _seed_completed_run(s)
+        saved = s.get_one(Speaker, placeholder_id)
+        rule(s, run_b, saved, Decision.AUTO_ENROLL, label="SPEAKER_01", evidence="linked")
+        trashed = s.get_one(PipelineRun, run_c).media_item
+        trashed.trashed_at = datetime.now(UTC)
+        hidden_name = trashed.source_path.rsplit("/", 1)[-1]
+        shown_name = s.get_one(PipelineRun, run_a).media_item.source_path.rsplit("/", 1)[-1]
+        s.commit()
+        plan = plan_naming(s, run_b, "SPEAKER_01", "Priya", existing="refuse")
+        assert {o.run_id for o in plan.others} == {run_a, run_c}
+        body = plan.to_json()
+        assert [o["title"] for o in body["otherRecordings"]] == [shown_name]  # type: ignore[attr-defined]
+        assert body["hiddenRecordings"] == 1
+        assert hidden_name not in json.dumps(body)
+        assert str(trashed.id) not in json.dumps(body)
+
+
+def test_the_confirm_lists_its_recordings_in_a_fixed_number_of_queries(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Medium review 5: the other recordings load in one query, however many.
+    Delta review M5: each reached run has a summary, so the freshness check
+    of their assets is counted too."""
+    from sqlalchemy import event
+
+    from tests.integration.test_shared_naming_review import summary
+
+    counts = []
+    for linked in (1, 6):
+        with session_factory() as s:
+            run_a, placeholder_id, others = placeholder_in(
+                s, name=f"Voice {900 + linked}", linked_runs=linked
+            )
+            run_b = _seed_completed_run(s)
+            saved = s.get_one(Speaker, placeholder_id)
+            rule(s, run_b, saved, Decision.AUTO_ENROLL, label="SPEAKER_01", evidence="linked")
+            for run in (run_a, *others):
+                summary(s, run, "A talk.")
+            s.commit()
+            seen: list[int] = []
+            bind = s.connection()
+
+            def tick(*_args: object, _seen: list[int] = seen) -> None:
+                _seen.append(1)
+
+            event.listen(bind, "before_cursor_execute", tick)
+            try:
+                plan = plan_naming(s, run_b, "SPEAKER_01", "Priya", existing="refuse")
+            finally:
+                event.remove(bind, "before_cursor_execute", tick)
+            assert len(plan.others) == linked + 1
+            assert plan.asset_runs == linked + 1
+            counts.append(len(seen))
+    assert counts[0] == counts[1], counts
+
+
+def test_the_speakers_page_confirm_never_names_a_recording_in_the_trash(
+    session_factory: sessionmaker[Session], client: TestClient  # noqa: F811
+) -> None:
+    """High review 1, the Speakers-page confirm: a reached recording in the
+    trash is counted, never named or linked."""
+    with session_factory() as s:
+        _run_a, placeholder_id, (run_c, run_d) = placeholder_in(
+            s, name="Voice 9", linked_runs=2
+        )
+        trashed = s.get_one(PipelineRun, run_c).media_item
+        trashed.trashed_at = datetime.now(UTC)
+        hidden_name = trashed.source_path.rsplit("/", 1)[-1]
+        shown_name = s.get_one(PipelineRun, run_d).media_item.source_path.rsplit("/", 1)[-1]
+        s.commit()
+    page = client.get(f"/speakers/{placeholder_id}/rename", params={"display_name": "Priya"})
+    assert page.status_code == 200
+    assert shown_name in page.text
+    assert hidden_name not in page.text
+    assert str(trashed.id) not in page.text
+    assert "and 1 in the trash or deleted" in page.text
+
+
+def test_the_cli_confirm_never_names_a_recording_in_the_trash(
+    session_factory: sessionmaker[Session], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with session_factory() as s:
+        _run_a, placeholder_id, (run_c,) = placeholder_in(s, name="Voice 9", linked_runs=1)
+        run_b = _seed_completed_run(s)
+        saved = s.get_one(Speaker, placeholder_id)
+        rule(s, run_b, saved, Decision.AUTO_ENROLL, label="SPEAKER_01", evidence="linked")
+        s.get_one(PipelineRun, run_c).media_item.trashed_at = datetime.now(UTC)
+        s.commit()
+    assert main(["speakers", "name", str(run_b), "SPEAKER_01", "Priya"]) == 2
+    out = capsys.readouterr().out
+    assert str(run_c) not in out
+    assert "  - and 1 in the trash or deleted" in out
+
+
+def test_two_runs_of_one_trashed_recording_count_as_one_recording(
+    session_factory: sessionmaker[Session], client: TestClient  # noqa: F811
+) -> None:
+    """#935 delta review M6: hidden recordings are counted by recording, not
+    by run; every run stays in the plan for the naming, its undo and the
+    asset check."""
+    with session_factory() as s:
+        run_a, placeholder_id, (run_c,) = placeholder_in(s, name="Voice 9", linked_runs=1)
+        saved = s.get_one(Speaker, placeholder_id)
+        trashed = s.get_one(PipelineRun, run_c).media_item
+        run_d = _seed_completed_run(s)
+        s.get_one(PipelineRun, run_d).media_item_id = trashed.id
+        rule(s, run_d, saved, Decision.ASSIGN, label="SPEAKER_00")
+        trashed.trashed_at = datetime.now(UTC)
+        s.commit()
+        plan = plan_naming(s, run_a, "SPEAKER_00", "Priya", existing="refuse")
+        assert {o.run_id for o in plan.others} == {run_c, run_d}
+        body = plan.to_json()
+        assert (body["otherRecordings"], body["hiddenRecordings"]) == ([], 1)
+    page = client.get(f"/speakers/{placeholder_id}/rename", params={"display_name": "Priya"})
+    assert "is in 2 recordings:" in page.text
+    assert "and 1 in the trash or deleted" in page.text

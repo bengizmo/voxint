@@ -29,6 +29,17 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Fixed
 
+- **A failed translation or run-asset job now shows as failed in the
+  editor.** The editor misread the job's status, so a failed translation went
+  back to the Translate button as if it had worked, and a failed summary,
+  topics or entity-mentions job reported "Generated. Reload to see updated
+  content." Both now say the job failed, show the job's own error message
+  when it recorded one, and offer Retry. A job you cancel yourself is not
+  reported as a failure. A job cancelled somewhere else, such as another tab,
+  is reported as stopped rather than done. Regenerating one kind is judged by
+  that kind alone, so an older failure of another kind no longer shows up as
+  an error.
+
 - **Joining a split line clears its verified mark when words change speaker.**
   Since each piece of a split line goes to the voice that speaks most of it,
   joining two pieces in different voices hands one voice's words to the
@@ -113,6 +124,12 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   and the same pass tidied `voxint` command help, `voxint doctor` output and the
   error messages the console shows. Nothing changed in what Voxint does.
 
+- **Clearer wording across the console's pages.** Setup, sign-in, Home, the
+  media library, Settings, error pages and the run, editor and project pages
+  use plainer words, point to settings as "Settings → Tab", and call the
+  transcript-enhancement switch "AI clean-up" everywhere. A few messages that
+  no longer matched what Voxint does were corrected.
+
 - **Plainer wording in the editor and Explore.** Error messages, undo notes
   and the keyboard-shortcuts sheet now say what happened and what to do next,
   a split line's parts are called pieces everywhere, and the run-assets and
@@ -134,6 +151,27 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   Every way a person gives a name (console, Speakers page, merge, the
   `speakers name` CLI) refuses one, so a person's name can't be mistaken for
   an unnamed voice.
+- **One number for a voice, and Home keeps the name at the time** (#935).
+  A voice Voxint saved by itself is only ever called by a recording's own
+  number. When it was saved from another recording, its card, the naming
+  question, the speaker pickers, Explore and the quote board say "same voice
+  as Voice 1 in e-5min.wav" instead of its old speakers-list name ("saved as
+  "Voice 5""), and say nothing more once that recording is in the trash or
+  deleted. Home's activity lists a saved voice by where it was saved ("Voice
+  saved automatically: Voice 2 in design-meeting-part1.wav, now Anna") and a
+  speaker someone added by the name they were added with. A suggested match
+  that is an unnamed voice reads by its number here, or as "an unnamed
+  voice", and typing a voice's old speakers-list name in a picker still finds
+  it. When naming a voice reaches recordings in the trash, the question
+  counts them and never names them. For integrations: the label payloads
+  replace `savedAsName` with `unnamedSaved` and `savedFrom`, send an unnamed
+  saved voice's local number as `speakerName` with its stored name in
+  `speakerSearchName`, and add `candidateUnnamed` and `candidateLocalName`;
+  naming plans add `savedFrom` and `hiddenRecordings` and list only shown
+  recordings in `otherRecordings`; Explore rows and saved quotes replace
+  `speaker_saved_as` with `speaker_saved_from`. The Speakers page, the
+  `voxint speakers` CLI and the CSV column `speaker_list_name` still show the
+  stored name for now.
 - **Reload an editor left open across the upgrade** (#935). An editor tab
   opened before this version can't change speakers or verify lines until you
   reload it. It says "This page is out of date. Reload to keep working.

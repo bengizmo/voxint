@@ -806,7 +806,7 @@ it("offers to rename an auto-saved voice by the name its line shows (#880 review
     speakers={[{ id: "alice", displayName: "Voice 1", placeholder: true }, { id: "bob", displayName: "Bob" }]}
     labelStates={[{
       ...defaultLabelStates[0], displayName: "Voice 6", speakerName: "Voice 1",
-      resolution: "auto_enroll", savedAsName: "Voice 1",
+      resolution: "auto_enroll", unnamedSaved: true,
     }]}
     claimCsrf="claim-csrf"
   />);

@@ -131,7 +131,7 @@ class TestBulkRetryPost:
             csrf_token=_csrf(client),
         )
         assert resp.status_code == 200
-        assert "Requeued 2 run" in resp.text
+        assert "Retried 2 runs." in resp.text
         with session_factory() as s:
             for rid in (id_a, id_b):
                 run = s.get(PipelineRun, rid)
@@ -158,7 +158,7 @@ class TestBulkRetryPost:
             csrf_token=_csrf(client),
         )
         assert resp.status_code == 200
-        assert "Requeued 1" in resp.text
+        assert "Retried 1 run." in resp.text
         assert "Skipped 1" in resp.text
         with session_factory() as s:
             assert s.get(PipelineRun, id_ok).status == RunStatus.QUEUED.value  # type: ignore[union-attr]
@@ -201,8 +201,8 @@ class TestBulkRetryPost:
             csrf_token=_csrf(client),
         )
         assert resp.status_code == 200
-        assert "Requeued 1 run" in resp.text
-        assert resp.text.count("Requeued") <= 2  # heading + one pill
+        assert "Retried 1 run." in resp.text
+        assert resp.text.count(">Retried<") == 1  # one pill for the de-duplicated run
 
     def test_bulk_retry_over_cap_rejected(
         self, client: TestClient
@@ -234,7 +234,7 @@ class TestBulkRetryPost:
             csrf_token=_csrf(client),
         )
         assert resp.status_code == 200
-        assert "No runs were requeued" in resp.text
+        assert "No runs were retried." in resp.text
 
     def test_bulk_retry_partial_success(
         self, client: TestClient, session_factory: sessionmaker[Session]
@@ -248,5 +248,5 @@ class TestBulkRetryPost:
             csrf_token=_csrf(client),
         )
         assert resp.status_code == 200
-        assert "Requeued 1" in resp.text
+        assert "Retried 1 run." in resp.text
         assert "Skipped 1" in resp.text
