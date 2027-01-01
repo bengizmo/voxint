@@ -3,7 +3,8 @@
  * plain-words confirm copy, and the undo toast's wording. Every console way of
  * naming a voice (the card's Create, the "It's <name>" chip, the popover's
  * Create and Rename) asks the server for a plan first, shows the confirm step
- * when the plan needs one (renaming an auto-saved "Voice N"), then sends the
+ * when the name reaches other recordings (naming an auto-saved "Voice N" that
+ * other recordings use), then sends the
  * plan's fingerprint back, so what is applied is exactly what was confirmed.
  * Pure functions, tested with vitest.
  */
@@ -19,7 +20,9 @@ export interface NamingPlan {
   runId: string | null;
   label: string | null;
   name: string;
-  action: "noop" | "assign" | "rename" | "enroll";
+  // "name" is the first naming of a voice Voxint saved by itself ("Voice 3");
+  // "rename" changes a person's name (#935).
+  action: "noop" | "assign" | "name" | "rename" | "enroll";
   // Who the label resolves to as planned (label naming only), or null.
   currentSpeakerId?: string | null;
   speakerId: string | null;
@@ -41,13 +44,40 @@ export interface NamingPlan {
 
 export interface NameUndo {
   kind: "name";
+  // "name" when this named a voice Voxint saved by itself (#935).
+  action?: "name" | "rename";
+  placeholder?: boolean;
   eventId: string;
   expiresAt: string;
+  speakerId?: string | null;
   speakerName?: string | null;
   oldName?: string | null;
   // What the renamed voice read as in this recording, when not oldName (#880).
   shownName?: string | null;
   otherRecordings: number;
+}
+
+/** A naming or rename made in this recording that a voice card can still
+ *  undo, as the labels carry it, so it survives a reload (#935). */
+export interface LabelNameUndo {
+  eventId: string;
+  expiresAt: string;
+  oldName: string;
+  shownName: string | null;
+  placeholder: boolean;
+}
+
+/** Whether a plan shows the confirm step: only when the name reaches other
+ *  recordings (#935). Naming a voice no other recording uses is sent with
+ *  the plan's fingerprint straight away, and the undo takes it back. */
+export function asksFirst(plan: NamingPlan): boolean {
+  return plan.needsConfirmation && plan.otherRecordings.length > 0;
+}
+
+/** The voice card's undo button: "Undo naming, until 14:05" after naming a
+ *  saved voice, "Undo rename" after renaming a person. */
+export function cardUndoLabel(undo: LabelNameUndo, timeOf: (iso: string) => string): string {
+  return undo.placeholder ? `Undo naming, until ${timeOf(undo.expiresAt)}` : "Undo rename";
 }
 
 // A merge's undo (#856). When the merge renamed an auto-saved voice, the
@@ -147,8 +177,8 @@ export interface MergeRenameCopy {
 }
 
 /**
- * The merge preview's words when merging into a new name renames an
- * auto-saved voice instead of adding a second person (#856).
+ * The merge preview's words when merging into a new name names an
+ * auto-saved voice instead of adding a second person (#856, #935).
  */
 export function mergeRenameCopy(plan: NamingPlan): MergeRenameCopy {
   const { shown: old, saved, savedAs } = savedVoice(plan);
@@ -157,11 +187,11 @@ export function mergeRenameCopy(plan: NamingPlan): MergeRenameCopy {
   if (others.length > 0) {
     if (savedAs) lines.push(savedAs);
     lines.push(
-      `Merging renames ${old} to ${plan.name} there too, in their transcripts and future exports.`,
+      `Merging names ${old} ${plan.name} there too, in their transcripts and future exports.`,
     );
   } else {
     lines.push(
-      `${saved} Merging renames it to ${plan.name}, so there is one ${plan.name}, not two.`,
+      `${saved} Merging names it ${plan.name}, so there is one ${plan.name}, not two.`,
     );
   }
   if (plan.assetRecordings > 0) {
@@ -178,7 +208,7 @@ export function mergeRenameCopy(plan: NamingPlan): MergeRenameCopy {
     lines,
     recordings: others.slice(0, SHOWN),
     more: Math.max(0, others.length - SHOWN),
-    confirmLabel: others.length > 0 ? `Rename ${old} everywhere and merge` : "Confirm merge",
+    confirmLabel: others.length > 0 ? `Name ${old} everywhere and merge` : "Confirm merge",
   };
 }
 
@@ -203,14 +233,21 @@ export function mergeUndoText(undo: MergeUndo): string {
   const others = undo.otherRecordings ?? 0;
   const where = others > 0 ? ` here and in ${recordings(others)}` : "";
   // The voice as this recording showed it, not its speakers-list name (#880).
-  return `${lead} Renamed ${undo.shownName ?? undo.oldName} to ${target}${where}.`;
+  // A merge only ever names a voice Voxint saved by itself: naming (#935).
+  return `${lead} Named ${undo.shownName ?? undo.oldName}: ${target}${where}.`;
 }
 
-/** The undo toast's line after a rename. */
+/** The undo toast's line after a naming or a rename. Naming a voice Voxint
+ *  saved by itself reads "Named Voice 2: Anna" (#935). */
 export function nameUndoText(undo: NameUndo): string {
   const name = undo.speakerName ?? "this voice";
   const old = undo.shownName ?? undo.oldName;
-  const named = old ? `Renamed ${old} to ${name}` : `Renamed to ${name}`;
+  const named =
+    undo.placeholder && old
+      ? `Named ${old}: ${name}`
+      : old
+        ? `Renamed ${old} to ${name}`
+        : `Renamed to ${name}`;
   return undo.otherRecordings > 0
     ? `${named} here and in ${recordings(undo.otherRecordings)}.`
     : `${named}.`;

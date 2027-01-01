@@ -251,10 +251,10 @@ def test_an_auto_saved_voice_with_no_sample_is_renamed_in_place(
         data=_form(token, display_name="Sam"),
         headers=JSON,
     )
-    # A rename plan, not a sample refusal.
+    # A naming plan (#935: "name" for a saved voice), not a sample refusal.
     assert unconfirmed.status_code == 409, unconfirmed.text
     plan = unconfirmed.json()["plan"]
-    assert plan["action"] == "rename" and plan["placeholder"] is True
+    assert plan["action"] == "name" and plan["placeholder"] is True
     resp = client.post(
         f"/review/{run}/labels/SPEAKER_00/name",
         data=_form(token, display_name="Sam", expected=plan["fingerprint"]),

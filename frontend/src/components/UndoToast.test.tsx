@@ -100,7 +100,7 @@ describe("UndoToast", () => {
         kind: "merge", mergeNonce: "merge-1", expiresAt: inMinutes(60),
         speakerName: "Priya", oldName: "Voice 7", otherRecordings: 1,
       },
-      "Merged into Priya. Renamed Voice 7 to Priya here and in 1 other recording.",
+      "Merged into Priya. Named Voice 7: Priya here and in 1 other recording.",
     ],
     [
       {
@@ -304,6 +304,7 @@ describe("UndoToast", () => {
     kind: "name" as const,
     eventId: "ev-1",
     expiresAt: inMinutes(60),
+    placeholder: true,
     speakerName: "Priya",
     oldName: "Voice 7",
     otherRecordings: 2,
@@ -313,7 +314,7 @@ describe("UndoToast", () => {
     vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse(labels));
     const { props } = setup({ undo: nameUndo });
     expect(screen.getByRole("status").textContent).toContain(
-      "Renamed Voice 7 to Priya here and in 2 other recordings.",
+      "Named Voice 7: Priya here and in 2 other recordings.",
     );
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(props.onUndone).toHaveBeenCalledWith(labels));

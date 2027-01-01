@@ -300,7 +300,11 @@ def test_speaker_is_deletable_once_its_recording_is_purged(
 
 def test_name_history_keeps_the_speaker(session_factory: sessionmaker[Session]) -> None:
     with session_factory() as session:
-        speaker_id = create_speaker(session, "Voice 7").id
+        # Created directly: people can't choose "Voice 7" any more (#935).
+        speaker = Speaker(display_name="Voice 7")
+        session.add(speaker)
+        session.flush()
+        speaker_id = speaker.id
         session.execute(
             text(
                 "INSERT INTO speaker_name_events (id, speaker_id, kind, old_name, new_name,"

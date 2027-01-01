@@ -2334,10 +2334,11 @@ def _speakers_dedup(args: argparse.Namespace) -> int:
     """Report probable duplicate speakers and optionally merge safe pairs."""
     from sqlalchemy import func, select
 
+    from voxint.adjudication.voice_names import unnamed_placeholder_ids
     from voxint.config import SettingsError, get_settings
     from voxint.db.models import Speaker, SpeakerEmbedding
     from voxint.db.session import build_session_factory
-    from voxint.speakers.dedup import plan_dedup_merges
+    from voxint.speakers.dedup import lock_merge_direction, plan_dedup_merges
     from voxint.speakers.matching import (
         DuplicatePair,
         find_possible_duplicates,
@@ -2396,6 +2397,7 @@ def _speakers_dedup(args: argparse.Namespace) -> int:
                     select(Speaker.id, Speaker.display_name).where(Speaker.id.in_(speaker_ids))
                 )
             }
+            placeholder_ids = unnamed_placeholder_ids(session, speaker_ids)
             embedding_counts: dict[uuid.UUID, int] = {
                 speaker_id: count
                 for speaker_id, count in session.execute(
@@ -2426,7 +2428,7 @@ def _speakers_dedup(args: argparse.Namespace) -> int:
             return 0
 
         assert merge_threshold is not None
-        plan = plan_dedup_merges(pairs, speakers, merge_threshold)
+        plan = plan_dedup_merges(pairs, placeholder_ids, merge_threshold)
 
         print()
         print(f"Merge plan (merge-threshold {merge_threshold:.2f}):")
@@ -2477,6 +2479,9 @@ def _speakers_dedup(args: argparse.Namespace) -> int:
             ).all()
             for merge in plan.merges:
                 try:
+                    # The plan's direction, checked again now the batch
+                    # holds every speaker (the flag may have moved since).
+                    lock_merge_direction(session, merge)
                     results.append(
                         merge_speakers(
                             session, merge.source_id, merge.target_id, runs_locked=runs_locked

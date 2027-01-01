@@ -155,5 +155,6 @@ def test_single_alembic_head() -> None:
     # 0075 = speaker_name_events + speaker_voice_counter (shared naming path);
     # 0076 = purge-scoped delete guards, #901.
     # 0077 = run roster-match bookkeeping; 0078 = pipeline_runs.rematch_seq +
-    # speaker_recognised activity kind, #935.
-    assert list(heads) == ["0078"]
+    # speaker_recognised activity kind, #935; 0079 = speakers.is_placeholder +
+    # source_media_id + source_label, #935.
+    assert list(heads) == ["0079"]

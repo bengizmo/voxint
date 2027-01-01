@@ -35,6 +35,8 @@
           hx-post="/speakers/{{ entry.speaker.id }}/rename"
           hx-target="#roster" hx-swap="innerHTML">
       <input type="hidden" name="csrf_token" value="{{ csrf_rename }}">
+      <input type="hidden" name="shown_name" value="{{ entry.speaker.display_name }}">
+      <input type="hidden" name="shown_placeholder" value="{{ '1' if entry.speaker.is_placeholder else '0' }}">
       <input type="text" name="display_name" value="{{ entry.speaker.display_name }}"
              minlength="1" maxlength="120" required
              aria-label="New name for {{ entry.speaker.display_name }}">

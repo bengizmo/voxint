@@ -52,6 +52,17 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   piece, still wins. To bring semantic search up to date, run
   `voxint embed backfill`: it rebuilds only the recordings whose text or
   speakers changed.
+- **Voices renamed back to their "Voice N" before this release wait for a
+  name again** (#935). Whether a speaker is still an unnamed voice Voxint
+  saved by itself is now stored on the speaker, with the recording and label
+  it was saved from (database revision 0079), instead of being worked out from
+  its name history each time. Naming the voice clears it, and undoing a naming
+  puts back the state it had. The upgrade works it out once for existing
+  speakers, counting a voice whose name is back to its first "Voice N" as
+  unnamed. `voxint speakers dedup --merge` now goes by the stored state too,
+  so a person called "Voice 40" is never merged into someone else as if
+  unnamed. Stop the api, worker and beat before upgrading; see
+  [Schema migrations](docs/operations.md#schema-migrations).
 - **Line playback works when the last line runs a little past the audio**
   (#935). Whisper's last line on a recording that stops mid-sentence often
   ends a few tenths of a second after the audio does. That alone turned off
@@ -97,6 +108,23 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Changed
 
+- **Naming a saved voice is naming, and its undo survives a reload** (#935).
+  Giving a name to a voice Voxint saved by itself now reads "Named Voice 2:
+  Anna" instead of "Renamed Voice 2 to Anna", and asks first only when other
+  recordings use the voice. The voice's card keeps **Undo naming, until
+  HH:MM UTC** (or **Undo rename** for a person) after a reload, and refuses with
+  the same reasons as the toast. The labels payload carries it as `nameUndo`,
+  and naming plans, undo payloads and `voxint speakers name --json` output
+  say `action: "name"` for a saved voice (it was `"rename"`). The merge
+  preview and its toast say "Named" too. While the undo lasts, **Clear my
+  ruling** points to it. A speaker's page shows a naming made in a recording
+  and links to "Undo it in" that recording while it can be undone, and
+  offers its own **Undo** only when the undo would go through. Naming a saved
+  voice no recording uses from the Speakers page no longer asks first.
+- **"Voice 3" and other "Voice N" names are kept for saved voices** (#935).
+  Every way a person gives a name (console, Speakers page, merge, the
+  `speakers name` CLI) refuses one, so a person's name can't be mistaken for
+  an unnamed voice.
 - **Reload an editor left open across the upgrade** (#935). An editor tab
   opened before this version can't change speakers or verify lines until you
   reload it. It says "This page is out of date. Reload to keep working.

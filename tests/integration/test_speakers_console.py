@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from tests.integration.auto_saved import renamed_before_the_reservation, store_auto_save
 from tests.integration.conftest import seed_onboarded
 from voxint.adjudication.ledger import record_decision
 from voxint.adjudication.naming import (
@@ -209,14 +210,17 @@ def test_status_chips_use_the_editors_words(
                 SpeakerAssignment.speaker_id == saved_id
             )
         ).scalar_one()
-        record_decision(
+        store_auto_save(
             session,
-            pipeline_run_id=run_id,
-            diarization_label="S0",
-            speaker_id=saved_id,
-            decision=Decision.AUTO_ENROLL,
-            operator="system:auto_enroll",
-            idempotency_key=f"auto_enroll:{run_id}:S0",
+            record_decision(
+                session,
+                pipeline_run_id=run_id,
+                diarization_label="S0",
+                speaker_id=saved_id,
+                decision=Decision.AUTO_ENROLL,
+                operator="system:auto_enroll",
+                idempotency_key=f"auto_enroll:{run_id}:S0",
+            ),
         )
         _seed_speaker_with_activity(session, "Matched Person", minutes_rank=2, human=False)
         session.commit()
@@ -1061,14 +1065,17 @@ def _auto_enrolled_placeholder(session: Session, name: str) -> uuid.UUID:
     )
     session.add(old_run)
     session.flush()
-    record_decision(
+    store_auto_save(
         session,
-        pipeline_run_id=old_run.id,
-        diarization_label="S0",
-        speaker_id=speaker.id,
-        decision=Decision.AUTO_ENROLL,
-        operator="system:auto_enroll",
-        idempotency_key=auto_enroll_key(old_run.id, "S0", 1),
+        record_decision(
+            session,
+            pipeline_run_id=old_run.id,
+            diarization_label="S0",
+            speaker_id=speaker.id,
+            decision=Decision.AUTO_ENROLL,
+            operator="system:auto_enroll",
+            idempotency_key=auto_enroll_key(old_run.id, "S0", 1),
+        ),
     )
     session.add(
         AutoEnrollEvidence(
@@ -1224,7 +1231,8 @@ def test_voice_a_person_renamed_to_a_placeholder_shape_is_named(
     with session_factory() as session:
         voice_id = _auto_enrolled_placeholder(session, "Voice 2")
         session.commit()
-        _rename_by_person(session, voice_id, "Voice 40")
+        # Before #935 reserved the shape, a person could choose "Voice 40".
+        renamed_before_the_reservation(session, voice_id, "Voice 40")
         session.commit()
         speaker = session.get(Speaker, voice_id)
         assert speaker is not None and speaker.display_name == "Voice 40"
@@ -1285,7 +1293,8 @@ def test_undone_rename_puts_the_voice_back_under_unnamed(
     with session_factory() as session:
         voice_id = _auto_enrolled_placeholder(session, "Voice 5")
         session.commit()
-        event_id = _rename_by_person(session, voice_id, "Voice 41")
+        # Before #935 reserved the shape, a person could choose "Voice 41".
+        event_id = renamed_before_the_reservation(session, voice_id, "Voice 41")
         session.commit()
     assert _groups(session_factory, voice_id) == (False, True, False)
     with session_factory() as session:

@@ -22,6 +22,7 @@ Callers own the transaction, exactly like ``adjudication.enrollment``.
 """
 
 import logging
+import re
 import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -102,6 +103,29 @@ def new_display_name(raw: str) -> str:
     return name
 
 
+# The name shape Voxint gives a voice it saves by itself ("Voice 3"). A person
+# never chooses it (#935): a human-given "Voice N" read as a saved voice.
+RESERVED_NAME_TEXT = 'Names like "Voice 3" are kept for voices Voxint saved by itself.'
+_RESERVED_NAME = re.compile(r"Voice [0-9]+")
+
+
+def is_reserved_name(name: str) -> bool:
+    """Whether ``name`` (already normalized) has the saved-voice shape."""
+    return _RESERVED_NAME.fullmatch(name) is not None
+
+
+def new_person_name(raw: str) -> str:
+    """:func:`new_display_name` for a name a person gives: it also refuses the
+    saved-voice shape. Every human entry point (create, rename, enroll, name,
+    merge into a new name, the CLI) goes through it; system writers
+    (auto-enrollment, the tutorial seed) and an undo, which restores a name
+    that was already stored, do not."""
+    name = new_display_name(raw)
+    if is_reserved_name(name):
+        raise ValueError(RESERVED_NAME_TEXT)
+    return name
+
+
 def active_speaker_clause() -> ColumnElement[bool]:
     """SQL predicate for a curatable, matchable roster identity."""
     return and_(Speaker.merged_into_id.is_(None), Speaker.deleted_at.is_(None))
@@ -123,7 +147,7 @@ def active_speakers(session: Session) -> list[Speaker]:
 def create_speaker(session: Session, raw_name: str) -> Speaker:
     """Create a bare roster entry with just a display name (no embeddings)."""
     try:
-        name = new_display_name(raw_name)
+        name = new_person_name(raw_name)
     except ValueError as exc:
         raise RosterError(str(exc)) from exc
     owner = session.execute(

@@ -39,10 +39,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Connection, Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from tests.integration.auto_saved import store_auto_save
 from tests.integration.conftest import seed_onboarded
 from voxint.api.app import create_app
 from voxint.api.csrf import CSRF_MEDIA_EMPTY_TRASH, mint_csrf_token
 from voxint.config import Settings
+from voxint.db.models import AdjudicationDecision
 from voxint.enrichment.cleanup_jobs import claim_job
 from voxint.media.operations import OperationRefused
 from voxint.media.purge import build_manifest, execute_purge, plan_purge
@@ -648,11 +650,11 @@ def _auto_created_placeholder(
     session_factory: sessionmaker[Session], run_id: uuid.UUID, name: str, label: str
 ) -> uuid.UUID:
     """A "Voice N" speaker as auto-enrollment makes one: the speaker and its
-    ``system:auto_enroll`` ruling written in one transaction, so their
-    ``created_at`` agree (``voice_names.auto_created_decisions``)."""
+    ``system:auto_enroll`` ruling written in one transaction, and the
+    placeholder state and source stored on the speaker (migration 0079)."""
     with session_factory() as session:
         speaker_id = _speaker(session, name)
-        _new(
+        ruling = _new(
             session,
             "adjudication_decisions",
             pipeline_run_id=run_id,
@@ -662,6 +664,7 @@ def _auto_created_placeholder(
             operator="system:auto_enroll",
             idempotency_key=f"auto-enroll-{speaker_id}",
         )
+        store_auto_save(session, session.get_one(AdjudicationDecision, ruling))
         _new(
             session,
             "speaker_embeddings",

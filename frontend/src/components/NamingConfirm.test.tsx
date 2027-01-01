@@ -190,6 +190,91 @@ it("refuses a plan answered at another sequence than it was asked at (#935)", as
   expect(adopt).toHaveBeenCalledWith(fresh, { refused: true, whole: true });
 });
 
+it("refuses a retry when another tab named a voice whose confirm was skipped (#935)", async () => {
+  // Naming a saved voice no other recording uses skips the confirm. Another
+  // tab names it first, so the server answers with a plan to rename that
+  // person: sending it would overwrite the other tab's name everywhere.
+  const { ApiError } = await import("../lib/api-client");
+  const first = plan(4, { action: "name", otherRecordings: [] });
+  const fresh = plan(4, {
+    action: "rename", placeholder: false, needsConfirmation: false, oldName: "Dana",
+    fingerprint: "fp-2",
+  });
+  apiFetch
+    .mockResolvedValueOnce(json(first))
+    .mockRejectedValueOnce(new ApiError(409, "changed", "naming-plan", { plan: fresh }))
+    .mockResolvedValueOnce(json({ labels: [] }));
+  render(<Editor seen={4} />);
+  let outcome: Promise<NamingResult> | undefined;
+  act(() => {
+    outcome = harness.submit!();
+  });
+  const result = await outcome!;
+  expect(result.kind).toBe("error");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(apiFetch).toHaveBeenCalledTimes(2); // the plan and one write, no retry
+});
+
+it("still sends a fresh plan that names the same saved voice (#935)", async () => {
+  const { ApiError } = await import("../lib/api-client");
+  const first = plan(4, { action: "name", otherRecordings: [] });
+  const fresh = plan(4, { action: "name", otherRecordings: [], fingerprint: "fp-2" });
+  apiFetch
+    .mockResolvedValueOnce(json(first))
+    .mockRejectedValueOnce(new ApiError(409, "changed", "naming-plan", { plan: fresh }))
+    .mockResolvedValueOnce(json({ labels: [] }));
+  render(<Editor seen={4} />);
+  let outcome: Promise<NamingResult> | undefined;
+  act(() => {
+    outcome = harness.submit!();
+  });
+  expect((await outcome!).kind).toBe("done");
+  const body = new URLSearchParams(String(apiFetch.mock.calls[2][1]?.body));
+  expect(body.get("expected")).toBe("fp-2");
+});
+
+it("refuses a fresh plan that moved to another label of the same voice (#935)", async () => {
+  // Two labels share the saved voice; the one named was reassigned meanwhile,
+  // so the server re-plans on the other label. That is never sent unseen.
+  const { ApiError } = await import("../lib/api-client");
+  const first = plan(4, { action: "name", otherRecordings: [] });
+  const moved = plan(4, {
+    action: "name", otherRecordings: [], label: "SPEAKER_05", fingerprint: "fp-2",
+  });
+  apiFetch
+    .mockResolvedValueOnce(json(first))
+    .mockRejectedValueOnce(new ApiError(409, "changed", "naming-plan", { plan: moved }))
+    .mockResolvedValueOnce(json({ labels: [] }));
+  render(<Editor seen={4} />);
+  let outcome: Promise<NamingResult> | undefined;
+  act(() => {
+    outcome = harness.submit!();
+  });
+  expect((await outcome!).kind).toBe("error");
+  expect(apiFetch).toHaveBeenCalledTimes(2);
+});
+
+it("refuses a confirmed plan that moved to another label (#935)", async () => {
+  const { ApiError } = await import("../lib/api-client");
+  const first = plan(4, { action: "name" });
+  const moved = plan(4, {
+    action: "name", label: "SPEAKER_05", needsConfirmation: false, fingerprint: "fp-2",
+  });
+  apiFetch
+    .mockResolvedValueOnce(json(first))
+    .mockRejectedValueOnce(new ApiError(409, "changed", "naming-plan", { plan: moved }))
+    .mockResolvedValueOnce(json({ labels: [] }));
+  render(<Editor seen={4} />);
+  let outcome: Promise<NamingResult> | undefined;
+  act(() => {
+    outcome = harness.submit!();
+  });
+  await screen.findByRole("dialog");
+  act(() => screen.getByRole("button", { name: /Name it Carla everywhere/ }).click());
+  expect((await outcome!).kind).toBe("error");
+  expect(apiFetch).toHaveBeenCalledTimes(2);
+});
+
 it("closes a confirm when the known sequence moves down (a restore), and sends nothing", async () => {
   apiFetch.mockResolvedValueOnce(json(plan(4)));
   render(<Editor seen={4} />);

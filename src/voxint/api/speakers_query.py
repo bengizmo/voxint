@@ -65,8 +65,8 @@ class OverviewRow:
     tier: TierSummary
     heard_name: str | None = None
     # Still an unnamed voice by the naming path's rule
-    # (``adjudication.naming.unnamed_placeholder_ids``): "Voice N"-shaped,
-    # auto-enrollment created it, and no person renamed it (#861).
+    # (``adjudication.voice_names.unnamed_placeholder_ids``): the stored
+    # ``speakers.is_placeholder`` (#861, migration 0079).
     unnamed: bool = False
 
 
@@ -239,9 +239,10 @@ def _sort_rows(rows: list[OverviewRow], sort: str) -> list[OverviewRow]:
 
 # The placeholder names auto-enrollment gives a new voice ("Voice 1", ...).
 # This checks the name shape only. Whether a voice is *unnamed* is the naming
-# path's rule (``OverviewRow.unnamed``): the shape, plus auto-enrollment
-# created it and no person renamed it, so a hand-made or hand-renamed
-# "Voice 40" counts as named here and in the editor alike (#861). The shape
+# path's rule (``OverviewRow.unnamed``): the stored ``is_placeholder``, set
+# only for a voice auto-enrollment saved and cleared when a person names it,
+# so a hand-made or hand-renamed "Voice 40" counts as named here and in the
+# editor alike (#861). The shape
 # alone is only the cheap pre-filter for that lookup and the unused-voice
 # check below.
 _PLACEHOLDER_NAME = re.compile(re.escape(NAME_PREFIX) + r"[0-9]+")
@@ -347,8 +348,8 @@ def speakers_overview(
         (item.run_id, item.label): item for item in evidence_for(session, all_keys)
     }
     # Which "Voice N"-shaped speakers are still unnamed by the naming path's
-    # rule (auto-created, not renamed by a person): one batched lookup for the
-    # page, never one per row (#861).
+    # rule (the stored ``is_placeholder``): one batched lookup for the page,
+    # never one per row (#861).
     unnamed_ids = unnamed_placeholder_ids(
         session,
         (

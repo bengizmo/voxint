@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { ApiError, apiFetch } from "../lib/api-client";
 import { useModalDialog } from "../lib/dialog";
 import {
+  asksFirst,
   confirmCopy,
   nameTakenFrom,
   planFromConflict,
@@ -28,6 +29,9 @@ import type { LabelsResult } from "./SpeakerRail";
 /** Whether a fresh plan still does what the confirmed one said it would. */
 function sameIntent(fresh: NamingPlan, confirmed: NamingPlan): boolean {
   if (fresh.speakerId !== confirmed.speakerId) return false;
+  // The voice the write rules on: a fresh plan on another label of the same
+  // saved voice would rule on a voice the operator never chose (#935).
+  if ((fresh.label ?? null) !== (confirmed.label ?? null)) return false;
   if (fresh.action === "noop") return true;
   return (
     fresh.action === confirmed.action &&
@@ -35,6 +39,10 @@ function sameIntent(fresh: NamingPlan, confirmed: NamingPlan): boolean {
     fresh.oldName === confirmed.oldName
   );
 }
+
+export const CHANGED_MEANWHILE =
+  "This voice was named in another tab meanwhile, so nothing was saved. " +
+  "Check who it is now, then name it again if you still want to.";
 
 export const CHANGED_AFTER_CONFIRM =
   "This voice was named in another tab while you were confirming, so nothing was saved. " +
@@ -155,7 +163,7 @@ interface Pending {
 }
 
 /** One way to name a voice from the console: ask the server for the plan,
- * show the confirm step when the plan needs one (a "Voice N" rename), then
+ * show the confirm step when the name reaches other recordings, then
  * post with the plan's fingerprint, so what is applied is exactly what was
  * shown. When the plan changed meanwhile the server answers with the fresh
  * one, which is shown again. Returns the outcome; the caller adopts the labels
@@ -272,6 +280,10 @@ export function useNamingFlow(
       let changed = false;
       // The plan the operator last said yes to, if a confirm was shown.
       let confirmedPlan: NamingPlan | null = null;
+      // A plan that needs a confirm but skipped it (a saved voice no other
+      // recording uses, #935) still fixes what the operator asked for: a
+      // fresh plan that does something else is never sent unseen.
+      const intended: NamingPlan | null = plan.needsConfirmation ? plan : null;
       // Two rounds of "it changed" in a row is rare; three means something
       // keeps writing, so stop and say so.
       for (let round = 0; round < 3; round += 1) {
@@ -283,13 +295,18 @@ export function useNamingFlow(
         // that tab named (no longer a placeholder: it would overwrite that
         // name everywhere). A no-op for the same voice means the name is
         // already what they asked for, so it goes through.
-        if (confirmedPlan && !plan.needsConfirmation && !sameIntent(plan, confirmedPlan)) {
+        if (confirmedPlan && !asksFirst(plan) && !sameIntent(plan, confirmedPlan)) {
           return { kind: "error", message: CHANGED_AFTER_CONFIRM };
+        }
+        if (!confirmedPlan && intended && !asksFirst(plan) && !sameIntent(plan, intended)) {
+          return { kind: "error", message: CHANGED_MEANWHILE };
         }
         // A fresh plan that needs no confirm (another tab already named the
         // voice, say) is not shown: the dialog's copy is only true of a
         // "Voice N" rename. It is sent as is, like any plan without a confirm.
-        if (plan.needsConfirmation) {
+        // Naming a voice no other recording uses isn't asked either (#935):
+        // the card's undo takes it back.
+        if (asksFirst(plan)) {
           const answer = await ask(plan, changed);
           setPending(null);
           if (answer === "rematched") return { kind: "rematched" };

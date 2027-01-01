@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from tests.integration.auto_saved import store_auto_save
 from tests.integration.conftest import seed_onboarded
 from tests.integration.test_review_api import CREDS, claim_token, seed_run
 from tests.integration.test_undo_review_counts import (
@@ -248,15 +249,19 @@ def _auto_saved(session: Session, name: str = "Voice 1") -> tuple[Scenario, uuid
     scenario = _run(session)
     saved = _speaker(session, name)
     # The system's own row, in the transaction that created the speaker: what
-    # marks an unnamed auto-saved "Voice N" (voice_names.auto_created_decisions).
-    record_decision(
+    # proves auto-enrollment saved the voice; store_auto_save adds what the
+    # pass stores on the speaker (migration 0079).
+    store_auto_save(
         session,
-        pipeline_run_id=scenario.run_id,
-        diarization_label="S0",
-        decision=Decision.AUTO_ENROLL,
-        speaker_id=saved,
-        operator="system:auto_enroll",
-        idempotency_key=f"auto-{uuid.uuid4()}",
+        record_decision(
+            session,
+            pipeline_run_id=scenario.run_id,
+            diarization_label="S0",
+            decision=Decision.AUTO_ENROLL,
+            speaker_id=saved,
+            operator="system:auto_enroll",
+            idempotency_key=f"auto-{uuid.uuid4()}",
+        ),
     )
     session.commit()
     return scenario, saved

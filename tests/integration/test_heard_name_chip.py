@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from tests.integration.auto_saved import store_auto_save
 from tests.integration.conftest import seed_onboarded
 from tests.integration.test_review_api import _CSRF_KEY, SPACE, claim_token, unit
 from voxint.adjudication.ledger import record_decision
@@ -399,14 +400,17 @@ def test_a_saved_placeholder_voice_gets_a_placeholder_chip(
         placeholder = Speaker(display_name="Voice 3")
         session.add(placeholder)
         session.flush()
-        record_decision(
+        store_auto_save(
             session,
-            pipeline_run_id=run_id,
-            diarization_label="SPEAKER_00",
-            speaker_id=placeholder.id,
-            decision=Decision.AUTO_ENROLL,
-            operator="system:auto_enroll",
-            idempotency_key=auto_enroll_key(run_id, "SPEAKER_00", 1),
+            record_decision(
+                session,
+                pipeline_run_id=run_id,
+                diarization_label="SPEAKER_00",
+                speaker_id=placeholder.id,
+                decision=Decision.AUTO_ENROLL,
+                operator="system:auto_enroll",
+                idempotency_key=auto_enroll_key(run_id, "SPEAKER_00", 1),
+            ),
         )
         session.add(
             AutoEnrollEvidence(
@@ -434,6 +438,9 @@ def test_a_saved_placeholder_voice_gets_a_placeholder_chip(
                 idempotency_key=uuid.uuid4().hex,
             )
         )
+        # What the naming path writes with that event (migration 0079).
+        named = session.get_one(Speaker, placeholder.id)
+        named.is_placeholder = False
         session.commit()
     assert _heard(client, media_id) == {}
 

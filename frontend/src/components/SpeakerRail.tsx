@@ -15,7 +15,9 @@ import type { WordMarkUndo } from "../lib/word-marks";
 import type { WriteGuard } from "../lib/editor-mutations";
 import { withDecisionSummary, withEnrolledName } from "../lib/enroll-undo";
 import {
+  cardUndoLabel,
   mergeRenameCopy,
+  type LabelNameUndo,
   type MergeUndo,
   type NameTaken,
   type NameUndo,
@@ -139,9 +141,14 @@ interface SpeakerRailProps {
   lineOwners: ReadonlySet<string>;
   speakers: Speaker[];
   onClaimLost: () => void;
-  // `superseded`: the write landed, but newer labels were adopted before its
-  // answer (#935); the editor takes only its undo.
-  onLabelsChanged: (result: LabelsResult, options?: { superseded?: boolean }) => void;
+  // `keepUndo`: the result carries no undo of its own, so the editor keeps the
+  // toast it shows (a refetch after a refused card undo, #935). `superseded`:
+  // the write landed, but newer labels were adopted before its answer (#935);
+  // the editor takes only its undo.
+  onLabelsChanged: (
+    result: LabelsResult,
+    options?: { keepUndo?: boolean; whole?: boolean; superseded?: boolean },
+  ) => void;
   onAssignment?: (label: string, speakerId: string, freshLabels: LabelStateShape[]) => void;
   onHearVoice?: (label: string) => void;
   hearableLabels?: ReadonlySet<string>;
@@ -595,6 +602,7 @@ function SpeakerCard({
   anotherNameable = false,
   lineCounts,
   tooShort = false,
+  onUndoName,
 }: {
   state: LabelStateShape;
   reviewToken: string | null;
@@ -622,6 +630,8 @@ function SpeakerCard({
   lineCounts?: ReadonlyMap<string, number>;
   // Filed under "Too little speech to identify": not asked for (#901).
   tooShort?: boolean;
+  // Undoes the naming or rename made here (#935); absent, no undo is shown.
+  onUndoName?: (label: string, undo: LabelNameUndo) => void;
 }) {
   const copy = headline(state);
   const pill = cardPill(state, tooShort);
@@ -741,6 +751,13 @@ function SpeakerCard({
           mode="needs-you"
           canCreate={canCreate}
           resetKey={resetKey}
+        />
+      )}
+      {writable && reviewToken && onUndoName && state.nameUndo && (
+        <CardNameUndo
+          undo={state.nameUndo}
+          busy={busy}
+          onUndo={(undo) => onUndoName(state.label, undo)}
         />
       )}
       {notice && onChooseTaken && (
@@ -903,6 +920,39 @@ function ClearRuling({
   );
 }
 
+/** The card's own undo of a naming or rename made here (#935): it comes with
+ * the labels, so it is still offered after a reload, until its time is up. */
+function CardNameUndo({
+  undo,
+  busy,
+  onUndo,
+}: {
+  undo: LabelNameUndo;
+  busy: boolean;
+  onUndo: (undo: LabelNameUndo) => void;
+}) {
+  // UTC, as the Speakers page shows the same deadline.
+  const timeOf = (iso: string) =>
+    `${new Date(iso).toLocaleTimeString("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+      timeZone: "UTC",
+    })} UTC`;
+  return (
+    <div className="card-actions my-1" style={{ gridColumn: "1 / -1" }}>
+      <button
+        type="button"
+        className="text-sm secondary"
+        disabled={busy}
+        onClick={() => onUndo(undo)}
+      >
+        {cardUndoLabel(undo, timeOf)}
+      </button>
+    </div>
+  );
+}
+
 function ResolvedRow({
   state,
   listedHint = false,
@@ -920,6 +970,7 @@ function ResolvedRow({
   resetKey = 0,
   onChooseTaken,
   onClear,
+  onUndoName,
 }: {
   state: LabelStateShape;
   listedHint?: boolean;
@@ -938,6 +989,8 @@ function ResolvedRow({
   onChooseTaken?: (notice: CardNotice) => void;
   // Clears the voice's ruling (#901); absent, the menu doesn't offer it.
   onClear?: (label: string, decisionId: string) => void;
+  // Undoes the naming or rename made here (#935); absent, no undo is shown.
+  onUndoName?: (label: string, undo: LabelNameUndo) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const copy = headline(state);
@@ -1014,6 +1067,13 @@ function ResolvedRow({
           resetKey={resetKey}
         />
       )}
+      {writable && reviewToken && onUndoName && state.nameUndo && (
+        <CardNameUndo
+          undo={state.nameUndo}
+          busy={busy}
+          onUndo={(undo) => onUndoName(state.label, undo)}
+        />
+      )}
       {expanded && writable && reviewToken && onClear && (
         <ClearRuling state={state} busy={busy} onClear={onClear} />
       )}
@@ -1047,6 +1107,7 @@ function NameVoiceRow({
   notice,
   resetKey = 0,
   onChooseTaken,
+  onUndoName,
 }: {
   state: LabelStateShape;
   speakers: Speaker[];
@@ -1059,6 +1120,8 @@ function NameVoiceRow({
   notice?: CardNotice;
   resetKey?: number;
   onChooseTaken?: (notice: CardNotice) => void;
+  // Undoes the naming or rename made here (#935); absent, no undo is shown.
+  onUndoName?: (label: string, undo: LabelNameUndo) => void;
 }) {
   const cardRef = useResetFocus(resetKey);
   const nameDraft = useNameDraft(state.label);
@@ -1107,6 +1170,13 @@ function NameVoiceRow({
           {...nameDraft}
         />
       </div>
+      {onUndoName && state.nameUndo && (
+        <CardNameUndo
+          undo={state.nameUndo}
+          busy={busy}
+          onUndo={(undo) => onUndoName(state.label, undo)}
+        />
+      )}
       {notice && onChooseTaken && (
         <CardNoticeView notice={notice} busy={busy} onChooseTaken={onChooseTaken} />
       )}
@@ -1860,6 +1930,73 @@ export function SpeakerRail({
     ],
   );
 
+  // Undo a naming or rename from its card (#935). A refusal (its time ran
+  // out, the name changed or was used since) shows the server's reason on the
+  // card, and the voices are read again so the card drops an undo that no
+  // longer applies.
+  const undoName = useCallback(
+    async (label: string, undo: LabelNameUndo) => {
+      if (!reviewToken || busyRef.current) return;
+      if (!claimCsrf) {
+        refuse(label, "Could not undo: reload the page to refresh the security token.");
+        return;
+      }
+      busyRef.current = true;
+      setBusy(true);
+      writeGuard?.setBusy(true);
+      setNotice(null);
+      try {
+        const form = new URLSearchParams({
+          token: reviewToken,
+          csrf_token: claimCsrf,
+          event_id: undo.eventId,
+          nonce: `undo:${undo.eventId}`,
+        });
+        const result = await sendWrite<LabelsResult>(
+          rematch,
+          reviewToken,
+          (seen) =>
+            apiFetch(`/review/${runId}/undo/name`, {
+              method: "POST",
+              headers: FORM_HEADERS,
+              body: withSeen(form, seen).toString(),
+            }),
+          { speakerWrite: false },
+        );
+        adoptResult(result);
+      } catch (err) {
+        if (isHandled(err)) {
+          // The fresh labels and what changed are on screen already (#935).
+        } else if (err instanceof ApiError && err.conflictKind === "claim") {
+          onClaimLost();
+        } else {
+          refuse(label, err instanceof ApiError ? err.detail : "Could not undo.");
+          // Any refusal (409 drift or expiry, 400 from a merge since): read the
+          // voices again so a card drops an undo that no longer applies. The
+          // editor keeps any other pending undo toast.
+          // The editor's read is bound to the claim and generation and
+          // time-boxed: null means it was overtaken or failed, and is dropped.
+          if (err instanceof ApiError && rematch) {
+            const data = await rematch.fetchLabels();
+            if (data) {
+              const fresh = applyPalette(data.labels);
+              setLabelStates(fresh);
+              onLabelsChanged({ ...data, labels: fresh }, { keepUndo: true, whole: true });
+            }
+          }
+        }
+      } finally {
+        busyRef.current = false;
+        setBusy(false);
+        writeGuard?.setBusy(false);
+      }
+    },
+    [
+      reviewToken, claimCsrf, runId, onClaimLost, adoptResult, busyRef, writeGuard, refuse,
+      rematch, applyPalette, onLabelsChanged,
+    ],
+  );
+
   const groups = partition(labelStates, lineOwners);
   const placeholderIds = placeholderIdsOf(speakers);
   // Optional naming (slice 10): matched voices that still read "Voice N".
@@ -2136,6 +2273,7 @@ export function SpeakerRail({
                 onChooseTaken={chooseTaken}
                 anotherNameable={anyNameable}
                 lineCounts={lineCounts}
+                onUndoName={(label, undo) => void undoName(label, undo)}
               />
             </div>
             {index === shownIndex && foldControls}
@@ -2175,6 +2313,7 @@ export function SpeakerRail({
                 notice={notice?.label === state.label ? notice : undefined}
                 resetKey={resetKeys[state.label] ?? 0}
                 onChooseTaken={chooseTaken}
+                onUndoName={(label, undo) => void undoName(label, undo)}
               />
             </div>
           ))}
@@ -2219,6 +2358,7 @@ export function SpeakerRail({
               anotherNameable={anyNameable}
               lineCounts={lineCounts}
               tooShort
+              onUndoName={(label, undo) => void undoName(label, undo)}
             />
           ))}
         </details>
@@ -2249,6 +2389,7 @@ export function SpeakerRail({
               notice={notice?.label === state.label ? notice : undefined}
               resetKey={resetKeys[state.label] ?? 0}
               onChooseTaken={chooseTaken}
+              onUndoName={(label, undo) => void undoName(label, undo)}
             />
           ))}
         </details>
@@ -2275,6 +2416,7 @@ export function SpeakerRail({
               resetKey={resetKeys[state.label] ?? 0}
               onChooseTaken={chooseTaken}
               onClear={(label, decisionId) => void clearRuling(label, decisionId)}
+              onUndoName={(label, undo) => void undoName(label, undo)}
             />
           ))}
         </details>

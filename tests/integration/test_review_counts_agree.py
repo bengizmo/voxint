@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from tests.integration.auto_saved import store_auto_save
 from tests.integration.conftest import seed_onboarded
 from voxint.adjudication.ledger import record_decision
 from voxint.adjudication.resolver import adjudication_queue
@@ -164,14 +165,17 @@ def _auto_created(
     "created" evidence, which makes it an unnamed voice by the naming path's
     rule (#861). Written on a superseded run's unused label, so no recording's
     review work or numbers change."""
-    record_decision(
+    store_auto_save(
         session,
-        pipeline_run_id=run_id,
-        diarization_label=label,
-        speaker_id=speaker_id,
-        decision=Decision.AUTO_ENROLL,
-        operator="system:auto_enroll",
-        idempotency_key=auto_enroll_key(run_id, label, 1),
+        record_decision(
+            session,
+            pipeline_run_id=run_id,
+            diarization_label=label,
+            speaker_id=speaker_id,
+            decision=Decision.AUTO_ENROLL,
+            operator="system:auto_enroll",
+            idempotency_key=auto_enroll_key(run_id, label, 1),
+        ),
     )
     session.add(
         AutoEnrollEvidence(
@@ -503,14 +507,17 @@ def test_home_feed_never_calls_a_new_speaker_row_verified(
         media = _media(session, "auto", at=BASE)
         run_id = _run(session, media, at=BASE, labels=("S0",))
         session.flush()
-        record_decision(
+        store_auto_save(
             session,
-            pipeline_run_id=run_id,
-            diarization_label="S0",
-            speaker_id=auto.id,
-            decision=Decision.AUTO_ENROLL,
-            operator="system:auto_enroll",
-            idempotency_key=auto_enroll_key(run_id, "S0", 1),
+            record_decision(
+                session,
+                pipeline_run_id=run_id,
+                diarization_label="S0",
+                speaker_id=auto.id,
+                decision=Decision.AUTO_ENROLL,
+                operator="system:auto_enroll",
+                idempotency_key=auto_enroll_key(run_id, "S0", 1),
+            ),
         )
         session.add(
             AutoEnrollEvidence(

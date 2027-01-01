@@ -83,8 +83,6 @@ from voxint.db.models import (
     Decision,
     SegmentReviewState,
     Speaker,
-    SpeakerNameEvent,
-    SpeakerNameEventKind,
     TranscriptSegment,
 )
 from voxint.speakers.auto_enroll import NAME_PREFIX
@@ -888,25 +886,17 @@ def placeholder_name(display_name: str) -> bool:
     return re.fullmatch(re.escape(NAME_PREFIX) + r"[0-9]+", display_name) is not None
 
 
-def renamed_by_person() -> Select[uuid.UUID]:
-    """Speakers with a rename event that no undo voided: a person named them."""
-    undo = aliased(SpeakerNameEvent)
-    return select(SpeakerNameEvent.speaker_id).where(
-        SpeakerNameEvent.kind == SpeakerNameEventKind.RENAME.value,
-        ~select(undo.id).where(undo.voids_event_id == SpeakerNameEvent.id).exists(),
-    )
-
-
 def unnamed_placeholder_ids(
     session: Session, speaker_ids: Iterable[uuid.UUID]
 ) -> frozenset[uuid.UUID]:
-    """Which of ``speaker_ids`` auto-enrollment created and no person renamed.
+    """Which of ``speaker_ids`` are unnamed voices auto-enrollment saved: the
+    stored ``speakers.is_placeholder`` (migration 0079), in one query.
 
-    The caller pre-filters on the ``Voice N`` name shape."""
-    created = auto_created_speaker_ids(session, speaker_ids)
-    if not created:
-        return created
-    renamed = set(session.scalars(renamed_by_person().where(
-        SpeakerNameEvent.speaker_id.in_(list(created))
-    )))
-    return frozenset(created - renamed)
+    Callers may pre-filter on the ``Voice N`` name shape to skip the query;
+    a placeholder always has it."""
+    ids = list(speaker_ids)
+    if not ids:
+        return frozenset()
+    return frozenset(
+        session.scalars(select(Speaker.id).where(Speaker.id.in_(ids), Speaker.is_placeholder))
+    )

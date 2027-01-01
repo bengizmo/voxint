@@ -16,6 +16,9 @@
           style="padding: var(--space-2) var(--space-3); display: grid; gap: var(--space-2);">
       <input type="hidden" name="nonce" value="{{ rename_nonce }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_rename }}">
+      {#- What this page showed: a naming in another tab meanwhile is refused (#935). -#}
+      <input type="hidden" name="shown_name" value="{{ speaker.display_name }}">
+      <input type="hidden" name="shown_placeholder" value="{{ '1' if speaker.is_placeholder else '0' }}">
       <label for="rename-name" class="text-sm">New name</label>
       <input id="rename-name" type="text" name="display_name" value="{{ speaker.display_name }}"
              minlength="1" maxlength="120" required>
@@ -158,6 +161,9 @@ and web research is off. Restore the speaker from the
     <span class="oc-muted text-sm">You can undo this until {{ name_notice.expires.strftime("%H:%M UTC") }}.
       An undo is refused if the name has been changed or used since.</span>
   </form>
+  {% elif name_notice.undo_in %}
+  <p><a href="{{ name_notice.undo_in.href }}" data-name-undo-in>Undo it in {{ name_notice.undo_in.title }}</a>
+    <span class="oc-muted text-sm">You can undo this until {{ name_notice.expires.strftime("%H:%M UTC") }}.</span></p>
   {% endif %}
 </div>
 {% elif name_notice.kind == "undone" %}

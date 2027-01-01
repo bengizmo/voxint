@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { ApiError } from "./api-client";
 import {
+  asksFirst,
+  cardUndoLabel,
   confirmCopy,
   mergeRenameCopy,
   mergeUndoText,
@@ -72,6 +74,42 @@ describe("nameUndoText", () => {
   });
 });
 
+describe("naming is naming (#935)", () => {
+  const base = { kind: "name" as const, eventId: "e", expiresAt: "2099-01-01T00:00:00Z" };
+
+  it("says Named for a first naming of a saved voice", () => {
+    expect(nameUndoText({
+      ...base, placeholder: true, speakerName: "Anna Audit6", oldName: "Voice 2", otherRecordings: 0,
+    })).toBe("Named Voice 2: Anna Audit6.");
+    expect(nameUndoText({
+      ...base, placeholder: true, speakerName: "Anna", oldName: "Voice 1", shownName: "Voice 2",
+      otherRecordings: 2,
+    })).toBe("Named Voice 2: Anna here and in 2 other recordings.");
+  });
+
+  it("still says Renamed for a person", () => {
+    expect(nameUndoText({
+      ...base, placeholder: false, speakerName: "Sam Lee", oldName: "Sam", otherRecordings: 0,
+    })).toBe("Renamed Sam to Sam Lee.");
+  });
+
+  it("asks first only when the name reaches other recordings", () => {
+    expect(asksFirst(plan())).toBe(false);
+    expect(asksFirst(plan({ otherRecordings: [recording(1)] }))).toBe(true);
+    expect(asksFirst(plan({ needsConfirmation: false, otherRecordings: [recording(1)] }))).toBe(false);
+  });
+
+  it("labels the card's undo by what it takes back", () => {
+    const undo = {
+      eventId: "e", expiresAt: "2099-01-01T14:05:00Z", oldName: "Voice 2", shownName: null,
+      placeholder: true,
+    };
+    const at = (iso: string) => iso.slice(11, 16);
+    expect(cardUndoLabel(undo, at)).toBe("Undo naming, until 14:05");
+    expect(cardUndoLabel({ ...undo, placeholder: false, oldName: "Sam" }, at)).toBe("Undo rename");
+  });
+});
+
 describe("mergeRenameCopy (#856)", () => {
   it("lists the other recordings and asks to rename everywhere", () => {
     const copy = mergeRenameCopy(
@@ -80,17 +118,17 @@ describe("mergeRenameCopy (#856)", () => {
     expect(copy.title).toBe("Voice 7 is also in 1 other recording:");
     expect(copy.recordings.map((r) => r.title)).toEqual(["talk-1.wav"]);
     expect(copy.lines).toEqual([
-      "Merging renames Voice 7 to Alice there too, in their transcripts and future exports.",
+      "Merging names Voice 7 Alice there too, in their transcripts and future exports.",
       "You can undo the merge for 1 hour, unless the name is changed or used before then.",
     ]);
-    expect(copy.confirmLabel).toBe("Rename Voice 7 everywhere and merge");
+    expect(copy.confirmLabel).toBe("Name Voice 7 everywhere and merge");
   });
 
   it("says why a voice alone is renamed, with the short window", () => {
     const copy = mergeRenameCopy(plan({ name: "Alice", undoSeconds: 300 }));
     expect(copy.title).toBeNull();
     expect(copy.lines).toEqual([
-      "Voice 7 is a voice Voxint saved automatically. Merging renames it to Alice, so there is one Alice, not two.",
+      "Voice 7 is a voice Voxint saved automatically. Merging names it Alice, so there is one Alice, not two.",
       "You can undo the merge for 5 minutes, unless the name is changed or used before then.",
     ]);
     expect(copy.confirmLabel).toBe("Confirm merge");
@@ -101,9 +139,9 @@ describe("mergeUndoText", () => {
   const base = { kind: "merge" as const, mergeNonce: "m", expiresAt: "2099-01-01T00:00:00Z" };
   it("says what one undo puts back", () => {
     expect(mergeUndoText({ ...base, speakerName: "Alice", oldName: "Voice 7", otherRecordings: 2 }))
-      .toBe("Merged into Alice. Renamed Voice 7 to Alice here and in 2 other recordings.");
+      .toBe("Merged into Alice. Named Voice 7: Alice here and in 2 other recordings.");
     expect(mergeUndoText({ ...base, speakerName: "Alice", oldName: "Voice 7", otherRecordings: 0 }))
-      .toBe("Merged into Alice. Renamed Voice 7 to Alice.");
+      .toBe("Merged into Alice. Named Voice 7: Alice.");
     // No voice names to hand: still says whom, when the server named them.
     expect(mergeUndoText({ ...base, speakerName: "Alice", oldName: null })).toBe("Merged into Alice.");
     expect(mergeUndoText(base)).toBe("Voices merged.");
@@ -116,7 +154,7 @@ describe("mergeUndoText", () => {
       .toBe("S0, S1 and S4 are now Ada.");
     expect(mergeUndoText({
       ...base, speakerName: "Alice", oldName: "Voice 7", otherRecordings: 2, voices: ["S0", "S1"],
-    })).toBe("S0 and S1 are now Alice. Renamed Voice 7 to Alice here and in 2 other recordings.");
+    })).toBe("S0 and S1 are now Alice. Named Voice 7: Alice here and in 2 other recordings.");
     // Without the target's name there is nothing to say they became.
     expect(mergeUndoText({ ...base, voices: ["S0", "S1"] })).toBe("Voices merged.");
   });
@@ -150,7 +188,7 @@ describe("an auto-saved voice this recording shows by its own number (#880)", ()
 
   it("says the same in the merge preview", () => {
     expect(mergeRenameCopy(shown).lines[0]).toBe(
-      "Voice 6 is a voice Voxint saved automatically, as \u201cVoice 1\u201d in your speakers list. Merging renames it to Priya, so there is one Priya, not two.",
+      "Voice 6 is a voice Voxint saved automatically, as \u201cVoice 1\u201d in your speakers list. Merging names it Priya, so there is one Priya, not two.",
     );
   });
 
@@ -166,13 +204,13 @@ describe("an auto-saved voice this recording shows by its own number (#880)", ()
   it("names the voice as this recording showed it in the undo toasts (review M3)", () => {
     const base = { eventId: "e", expiresAt: "2099-01-01T00:00:00Z" };
     expect(nameUndoText({
-      ...base, kind: "name", speakerName: "Maria", oldName: "Voice 1", shownName: "Voice 6",
-      otherRecordings: 0,
-    })).toBe("Renamed Voice 6 to Maria.");
+      ...base, kind: "name", placeholder: true, speakerName: "Maria", oldName: "Voice 1",
+      shownName: "Voice 6", otherRecordings: 0,
+    })).toBe("Named Voice 6: Maria.");
     expect(mergeUndoText({
       kind: "merge", mergeNonce: "n", expiresAt: base.expiresAt, speakerName: "Maria",
       oldName: "Voice 1", shownName: "Voice 6", otherRecordings: 0,
-    })).toBe("Merged into Maria. Renamed Voice 6 to Maria.");
+    })).toBe("Merged into Maria. Named Voice 6: Maria.");
   });
 });
 

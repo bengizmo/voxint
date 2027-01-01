@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from tests.integration.auto_saved import store_auto_save
 from tests.integration.conftest import seed_onboarded
 from tests.integration.test_roster_api import seed_roster
 from voxint.adjudication.ledger import record_decision
@@ -96,14 +97,17 @@ def test_an_unnamed_saved_voice_is_marked_in_the_picker(
         voice = Speaker(display_name="Voice 4")
         session.add(voice)
         session.flush()
-        record_decision(
+        store_auto_save(
             session,
-            pipeline_run_id=run.id,
-            diarization_label="S0",
-            decision=Decision.AUTO_ENROLL,
-            operator="system:auto_enroll",
-            idempotency_key=f"auto_enroll:{run.id}:S0",
-            speaker_id=voice.id,
+            record_decision(
+                session,
+                pipeline_run_id=run.id,
+                diarization_label="S0",
+                decision=Decision.AUTO_ENROLL,
+                operator="system:auto_enroll",
+                idempotency_key=f"auto_enroll:{run.id}:S0",
+                speaker_id=voice.id,
+            ),
         )
         session.commit()
     form = _merge_form(client.get(f"/speakers/{alice}").text)
@@ -360,11 +364,14 @@ def test_sound_alike_pairs_link_to_a_merge_that_keeps_the_name(
             add_turn(session, run_id, index, label, vector=unit(0))
         session.commit()
         alice = enroll(session, run_id, "S0", "Alice")
-        voice = enroll(session, run_id, "S1", "Voice 2")
+        # Enrolled under another name, then given the "Voice 2" auto-enrollment
+        # would: a person can't choose that name (#935).
+        voice = enroll(session, run_id, "S1", "Unnamed S1")
+        session.get_one(Speaker, voice).display_name = "Voice 2"
         session.commit()
         # Make "Voice 2" what auto-enrollment leaves: its own auto-enroll row,
         # created with it.
-        record_decision(
+        ruling = record_decision(
             session,
             pipeline_run_id=run_id,
             diarization_label="S1",
@@ -382,6 +389,7 @@ def test_sound_alike_pairs_link_to_a_merge_that_keeps_the_name(
         row = session.get(Speaker, voice)
         assert row is not None
         row.created_at = made
+        store_auto_save(session, ruling)
         session.commit()
     page = client.get("/speakers")
     assert page.status_code == 200
