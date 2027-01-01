@@ -49,6 +49,7 @@ from voxint.backup.run import Interrupted, Reporter, RestoreResult
 # The shared fixtures (a migrated template, disposable databases, the client tools).
 pg_bin = base.pg_bin
 _tools_on_path = base._tools_on_path
+_role_lock = base._role_lock
 template_db = base.template_db
 make_db = base.make_db
 
@@ -204,7 +205,13 @@ def test_a_dump_that_drops_something_outside_public_rolls_back(
     with pytest.raises(Failed) as exc:
         do_restore(dst, hostile, tmp_path, monkeypatch, replace=True)
     assert exc.value.exit_code == 1
-    assert "outside Voxint's own tables" in str(exc.value)
+    assert str(exc.value).startswith(
+        "Something changed roles, settings or other things outside Voxint's own tables "
+        "while the restore ran, possibly another program using this database server. "
+        "The restore failed and was rolled back. Your data is unchanged. Nothing was "
+        "restored. Run the restore again. If this happens again, the backup file itself "
+        "is the likely cause."
+    )
     assert "Your data is unchanged" in str(exc.value)
     assert _precious_rows(dst) == 1
     assert fingerprint(dst) == before
@@ -324,8 +331,14 @@ def test_an_interrupt_mid_stream_rolls_back_as_the_server_confirms(
         tmp_path, pg_bin, f'"$REAL" "$@" | head -c 30000; kill -{int(signum)} $PPID; sleep 5'
     )
     monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
-    with sigterm_as_interrupt(), pytest.raises(Interrupted) as exc:
-        do_restore(dst, backup, tmp_path, monkeypatch, replace=True)
+    # A pytest started with SIGINT ignored (a shell "&" job) would drop the
+    # kill and wait forever on the cut-off dump.
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        with sigterm_as_interrupt(), pytest.raises(Interrupted) as exc:
+            do_restore(dst, backup, tmp_path, monkeypatch, replace=True)
+    finally:
+        signal.signal(signal.SIGINT, previous)
     assert "rolled back. Your data is unchanged" in str(exc.value)
     assert "The safety backup is" in str(exc.value)
     assert fingerprint(dst) == before
@@ -557,6 +570,7 @@ def secret_role(template_db: str) -> Iterator[tuple[str, str, str]]:
         _admin_exec(f"DROP ROLE IF EXISTS {role}")
 
 
+@pytest.mark.serverwide_state
 def test_the_password_never_reaches_a_command_line(
     secret_role: tuple[str, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pg_bin: str
 ) -> None:
@@ -662,7 +676,13 @@ def test_a_forged_outside_digest_does_not_pass(
     monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
     with pytest.raises(Failed) as exc:
         do_restore(dst, backup, tmp_path, monkeypatch, replace=True)
-    assert "outside Voxint's own tables" in str(exc.value)
+    assert str(exc.value).startswith(
+        "Something changed roles, settings or other things outside Voxint's own tables "
+        "while the restore ran, possibly another program using this database server. "
+        "The restore failed and was rolled back. Your data is unchanged. Nothing was "
+        "restored. Run the restore again. If this happens again, the backup file itself "
+        "is the likely cause."
+    )
     assert _precious_rows(dst) == 1
     assert fingerprint(dst) == before
 

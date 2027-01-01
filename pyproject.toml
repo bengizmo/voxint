@@ -189,6 +189,9 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 asyncio_mode = "auto"
 addopts = "-q"
+markers = [
+    "serverwide_state: changes Postgres roles, memberships or database settings; runs apart from restore tests",
+]
 
 [tool.coverage.run]
 source = ["src/voxint"]

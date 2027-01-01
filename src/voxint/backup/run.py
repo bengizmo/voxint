@@ -897,8 +897,12 @@ def _replay(
             )
         if checks.OUTSIDE_MARKER in detail:
             raise Failed(
-                "The backup file tried to change parts of the database outside Voxint's "
-                "own tables, which a Voxint backup never does. " + _ROLLED_BACK
+                "Something changed roles, settings or other things outside Voxint's own "
+                "tables while the restore ran, possibly another program using this "
+                "database server. "
+                + _ROLLED_BACK
+                + " Nothing was restored. Run the restore again. If this happens again, "
+                "the backup file itself is the likely cause."
             )
         if checks.GUARD_MARKER in detail:
             raise Failed(
