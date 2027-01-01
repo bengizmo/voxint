@@ -5,6 +5,7 @@ from fastapi import HTTPException, Request
 from starlette.testclient import TestClient
 
 from voxint.api.app import create_app
+from voxint.api.routers.deps import CSRF_REJECTED_DETAIL
 from voxint.config import Settings
 
 SECRET = "sensitive traceback detail"
@@ -137,6 +138,22 @@ def test_http_exception_403_csrf_html_is_plain_json_unchanged(app_client: TestCl
 
     api = app_client.get("/_test/csrf", headers={"accept": "application/json"})
     assert api.json() == {"detail": "invalid CSRF token"}
+
+
+def test_console_csrf_refusal_gets_the_expired_page(app_client: TestClient) -> None:
+    """deps._require_csrf's detail must map to the expired-form page, not "Not allowed"."""
+    app = app_client.app
+
+    async def console_csrf_error(request: Request) -> None:
+        raise HTTPException(status_code=403, detail=CSRF_REJECTED_DETAIL)
+
+    app.add_api_route("/_test/console-csrf", console_csrf_error)  # type: ignore[union-attr]
+    html = app_client.get("/_test/console-csrf", headers={"accept": "text/html"})
+    assert html.status_code == 403
+    assert "This page expired" in html.text
+    assert "Not allowed" not in html.text
+    api = app_client.get("/_test/console-csrf", headers={"accept": "application/json"})
+    assert api.json() == {"detail": CSRF_REJECTED_DETAIL}
 
 
 def test_html_error_detail_is_escaped(app_client: TestClient) -> None:
