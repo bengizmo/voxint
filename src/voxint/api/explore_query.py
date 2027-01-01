@@ -6,7 +6,7 @@ import hashlib
 import logging
 import re
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Literal
@@ -65,6 +65,10 @@ CONTEXT_WORDS = 8
 # The exact-phrase path has no index to lean on (no pg_trgm), so it reads at
 # most this many matching lines; the count then reads "N or more".
 PHRASE_SCAN_CAP = 2000
+
+# Under a speaker filter the capped scan reads lines in result order, as many
+# as could still settle the count, and never fewer than this per batch.
+PHRASE_SCAN_MIN_BATCH = 200
 
 # A longer query is never a phrase anyone remembers word for word; it keeps
 # plain word search only.
@@ -302,9 +306,17 @@ def _speaker_hits(
     """
     assert filters.speaker_id is not None
     wanted = canonicalize(filters.speaker_id, merge_map(session))
+    return _verified_hits(session, wanted, session.execute(split_stmt), phrase)
+
+
+def _verified_hits(
+    session: Session, wanted: uuid.UUID, rows: Iterable[Any], phrase: re.Pattern[str] | None
+) -> dict[uuid.UUID, _Cut]:
+    """Of the split lines ``rows``, those with a hit ``wanted`` says, each with
+    that hit's cut (:func:`_speaker_hits`)."""
     candidates = [
         (row, _kwic_cuts(row.text or "", getattr(row, "headline", None), phrase))
-        for row in session.execute(split_stmt)
+        for row in rows
     ]
     names = line_names(
         session,
@@ -321,6 +333,83 @@ def _speaker_hits(
                 chosen[row.segment_id] = cut
                 break
     return chosen
+
+
+def _scan_speaker_hits(
+    session: Session,
+    filters: KWICFilters,
+    scan_stmt: Any,
+    phrase: re.Pattern[str] | None,
+    *,
+    need: int,
+    after: Callable[[Any], Any],
+) -> dict[uuid.UUID, _Cut]:
+    """:func:`_speaker_hits` for the capped phrase scan, read only as far as
+    the result needs.
+
+    ``scan_stmt`` (the ``scan_pass`` of :func:`_scoped_rows`, in result order,
+    with a ``has_cut`` column) lists the lines the filtered result can hold:
+    the unsplit ones it keeps and the split candidates. They are read in
+    batches; each batch's candidates are verified together, and the scan
+    stops once ``need`` lines are kept. The capped count reads no more than
+    ``need`` lines and a page ends before the cap, so the lines behind that
+    point change neither, and their candidates go unverified.
+
+    Each batch starts after the last line read, by its place in the order
+    (``after`` gives the predicate for a row), not at a row offset: a line
+    that starts or stops matching between two batches then cannot shift a
+    later candidate out of the scan.
+    """
+    assert filters.speaker_id is not None
+    wanted = canonicalize(filters.speaker_id, merge_map(session))
+    chosen: dict[uuid.UUID, _Cut] = {}
+    kept = 0
+    last: Any = None
+    while kept < need:
+        # Each line read adds at most one to the count, so a batch never
+        # reads more than could still be needed, past a floor.
+        size = max(need - kept, PHRASE_SCAN_MIN_BATCH)
+        stmt = scan_stmt if last is None else scan_stmt.where(after(last))
+        batch = session.execute(stmt.limit(size)).all()
+        if batch:
+            last = batch[-1]
+        hits = _verified_hits(session, wanted, [row for row in batch if row.has_cut], phrase)
+        for row in batch:
+            if row.has_cut:
+                cut = hits.get(row.segment_id)
+                if cut is None:
+                    continue
+                chosen[row.segment_id] = cut
+            kept += 1
+            if kept == need:
+                break
+        if len(batch) < size:
+            break
+    return chosen
+
+
+def _after_in_phrase_order(row: Any) -> Any:
+    """Lines after ``row`` in the phrase path's order: newest run first, then
+    run id, start time and segment id (a total order)."""
+    return or_(
+        PipelineRun.created_at < row.run_created_at,
+        and_(
+            PipelineRun.created_at == row.run_created_at,
+            or_(
+                PipelineRun.id > row.run_id,
+                and_(
+                    PipelineRun.id == row.run_id,
+                    or_(
+                        TranscriptSegment.start_seconds > row.start_seconds,
+                        and_(
+                            TranscriptSegment.start_seconds == row.start_seconds,
+                            TranscriptSegment.id > row.segment_id,
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
 
 
 def kwic_search(
@@ -630,6 +719,7 @@ def _scoped_rows(
     *columns: Any,
     aliases: frozenset[uuid.UUID] = frozenset(),
     split_pass: bool = False,
+    scan_pass: bool = False,
     verified_split: Collection[uuid.UUID] = (),
 ) -> Any:
     """The concordance row select over lines in scope, before any match.
@@ -649,7 +739,10 @@ def _scoped_rows(
     or a piece their voice may speak (:func:`_piece_voiced`).
     :func:`_speaker_hits` checks each of those hits in Python. The second
     pass keeps unsplit lines by the SQL and split lines only when their id is
-    in ``verified_split``, so counts and pages are exact.
+    in ``verified_split``, so counts and pages are exact. ``scan_pass``
+    selects both at once, the unsplit lines the SQL keeps and the split
+    candidates, for a scan that verifies them in result order
+    (:func:`_scan_speaker_hits`).
     """
     effective_date = func.coalesce(
         MediaSourceMetadata.upload_date,
@@ -712,21 +805,22 @@ def _scoped_rows(
             .correlate(TranscriptSegment)
             .exists()
         )
+        unsplit = and_(~_has_cut(), effective_speaker_id.in_(list(aliases)))
+        split_candidate = and_(
+            _has_cut(),
+            or_(
+                effective_speaker_id.in_(list(aliases)),
+                piece_ruled,
+                _piece_voiced(segment_decision, aliases),
+            ),
+        )
         if split_pass:
-            stmt = stmt.where(
-                _has_cut(),
-                or_(
-                    effective_speaker_id.in_(list(aliases)),
-                    piece_ruled,
-                    _piece_voiced(segment_decision, aliases),
-                ),
-            )
+            stmt = stmt.where(split_candidate)
+        elif scan_pass:
+            stmt = stmt.where(or_(unsplit, split_candidate))
         else:
             stmt = stmt.where(
-                or_(
-                    and_(~_has_cut(), effective_speaker_id.in_(list(aliases))),
-                    TranscriptSegment.id.in_(list(verified_split)),
-                )
+                or_(unsplit, TranscriptSegment.id.in_(list(verified_split)))
             )
     if filters.date_from is not None:
         stmt = stmt.where(effective_date >= filters.date_from)
@@ -848,13 +942,31 @@ def _phrase_search(
     cap = PHRASE_SCAN_CAP
     phrase = _py_phrase_pattern(words)
 
-    def build(**scope: Any) -> Any:
-        return _scoped_rows(filters, aliases=aliases, **scope).where(
+    order = (
+        PipelineRun.created_at.desc(),
+        PipelineRun.id,
+        TranscriptSegment.start_seconds,
+        TranscriptSegment.id,
+    )
+
+    def build(*columns: Any, **scope: Any) -> Any:
+        return _scoped_rows(filters, *columns, aliases=aliases, **scope).where(
             _effective_text().regexp_match(_pg_phrase_pattern(words), "i")
         )
 
     chosen = (
-        _speaker_hits(session, filters, build(split_pass=True), phrase)
+        _scan_speaker_hits(
+            session,
+            filters,
+            build(
+                _has_cut().label("has_cut"),
+                PipelineRun.created_at.label("run_created_at"),
+                scan_pass=True,
+            ).order_by(*order),
+            phrase,
+            need=cap + 1,
+            after=_after_in_phrase_order,
+        )
         if filters.speaker_id is not None
         else {}
     )
@@ -868,16 +980,7 @@ def _phrase_search(
     page_limit = max(0, min(limit, cap - offset))
     rows: list[KWICRow] = []
     if page_limit:
-        result_rows = session.execute(
-            stmt.order_by(
-                PipelineRun.created_at.desc(),
-                PipelineRun.id,
-                TranscriptSegment.start_seconds,
-                TranscriptSegment.id,
-            )
-            .limit(page_limit)
-            .offset(offset)
-        )
+        result_rows = session.execute(stmt.order_by(*order).limit(page_limit).offset(offset))
         rows = [_to_row(row, phrase, chosen.get(row.segment_id)) for row in result_rows]
     return KWICResult(
         rows=rows,
