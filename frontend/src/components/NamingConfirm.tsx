@@ -10,6 +10,17 @@ import {
   type NamingPlan,
 } from "../lib/naming";
 import { makeNonce } from "../lib/nonce";
+import {
+  answeredAtOther,
+  DroppedResponse,
+  isRematched,
+  type RematchChannel,
+  refuseMoved,
+  sendWrite,
+  useLatestSeq,
+  useRematch,
+  withSeen,
+} from "../lib/rematch";
 import type { LabelsResult } from "./SpeakerRail";
 
 // Said when a voice changed under a confirmed rename into something the
@@ -127,12 +138,18 @@ export type NamingResult =
   | { kind: "cancelled" }
   | { kind: "taken"; taken: NameTaken; message: string }
   | { kind: "claim-lost" }
+  // Voxint re-matched this recording since the plan (#935): nothing was
+  // written, the fresh labels and their notice are on screen (or on their
+  // way), and the caller keeps the typed name.
+  | { kind: "rematched" }
   | { kind: "error"; message: string };
+
+type Answer = boolean | "rematched";
 
 interface Pending {
   plan: NamingPlan;
   changed: boolean;
-  resolve: (confirmed: boolean) => void;
+  resolve: (answer: Answer) => void;
 }
 
 /** One way to name a voice from the console: ask the server for the plan,
@@ -141,7 +158,13 @@ interface Pending {
  * shown. When the plan changed meanwhile the server answers with the fresh
  * one, which is shown again. Returns the outcome; the caller adopts the labels
  * and the undo payload. */
-export function useNamingFlow(runId: string, reviewToken: string | null): {
+export function useNamingFlow(
+  runId: string,
+  reviewToken: string | null,
+  // The editor's re-match channel, for the editor itself, which provides the
+  // context rather than sits under it. Others read the context.
+  channel?: RematchChannel | null,
+): {
   submit: (
     planPath: string,
     postPath: string,
@@ -157,10 +180,27 @@ export function useNamingFlow(runId: string, reviewToken: string | null): {
   }, [pending]);
   // A dialog left open when the editor unmounts declines.
   useEffect(() => () => pendingRef.current?.resolve(false), []);
+  const fromContext = useRematch();
+  const rematch = channel === undefined ? fromContext : channel;
+  const rematchRef = useRef(rematch);
+  rematchRef.current = rematch;
+  const latest = useLatestSeq(rematch);
+  // A plan older than the newest sequence the editor knows of describes
+  // voices that moved (#935).
+  const outdated = (plan: NamingPlan): boolean => {
+    const known = rematchRef.current?.latest() ?? null;
+    return known !== null && plan.rematchSeq != null && known > plan.rematchSeq;
+  };
+  // A newer sequence while the confirm is open closes it; nothing is sent.
+  useEffect(() => {
+    if (pending && latest !== null && pending.plan.rematchSeq != null && latest > pending.plan.rematchSeq) {
+      pending.resolve("rematched");
+    }
+  }, [pending, latest]);
 
   const ask = useCallback(
     (plan: NamingPlan, changed: boolean) =>
-      new Promise<boolean>((resolve) => setPending({ plan, changed, resolve })),
+      new Promise<Answer>((resolve) => setPending({ plan, changed, resolve })),
     [],
   );
 
@@ -174,7 +214,13 @@ export function useNamingFlow(runId: string, reviewToken: string | null): {
       refuse?: (plan: NamingPlan) => string | null,
     ): Promise<NamingResult> => {
       if (!reviewToken) return { kind: "cancelled" };
+      const channel = rematchRef.current;
+      // The sequence this naming started from: a plan made after a later
+      // re-match names voices the operator has not seen yet.
+      const startSeq = channel?.seen() ?? null;
       const failed = (err: unknown): NamingResult => {
+        if (err instanceof DroppedResponse) return { kind: "cancelled" };
+        if (isRematched(err)) return { kind: "rematched" };
         if (err instanceof ApiError && err.conflictKind === "claim") {
           return { kind: "claim-lost" };
         }
@@ -193,13 +239,31 @@ export function useNamingFlow(runId: string, reviewToken: string | null): {
         });
         // The plan and the write must read the same voice.
         if (fields.label) query.set("label", fields.label);
-        const res = await apiFetch(`/review/${runId}${planPath}?${query.toString()}`, {
-          headers: { accept: "application/json" },
-        });
-        plan = (await res.json()) as NamingPlan;
+        plan = await sendWrite<NamingPlan>(
+          channel,
+          reviewToken,
+          (seen) =>
+            apiFetch(`/review/${runId}${planPath}?${withSeen(query, seen).toString()}`, {
+              headers: { accept: "application/json" },
+            }),
+          { speakerWrite: true },
+        );
       } catch (err) {
         return failed(err);
       }
+      // A plan that arrives after a newer sequence was seen is not shown. One
+      // answered at another sequence than this naming started from was made
+      // on voices that moved: the editor reads them again and says what
+      // changed, and nothing is sent.
+      const movedSince = async (candidate: NamingPlan): Promise<boolean> => {
+        if (outdated(candidate)) return true;
+        if (answeredAtOther(startSeq, candidate)) {
+          await refuseMoved(channel);
+          return true;
+        }
+        return false;
+      };
+      if (await movedSince(plan)) return { kind: "rematched" };
       let changed = false;
       // The plan the operator last said yes to, if a confirm was shown.
       let confirmedPlan: NamingPlan | null = null;
@@ -221,9 +285,12 @@ export function useNamingFlow(runId: string, reviewToken: string | null): {
         // voice, say) is not shown: the dialog's copy is only true of a
         // "Voice N" rename. It is sent as is, like any plan without a confirm.
         if (plan.needsConfirmation) {
-          const confirmed = await ask(plan, changed);
+          const answer = await ask(plan, changed);
           setPending(null);
-          if (!confirmed) return { kind: "cancelled" };
+          if (answer === "rematched") return { kind: "rematched" };
+          if (!answer) return { kind: "cancelled" };
+          // Confirmed just as a newer sequence came in: not sent.
+          if (outdated(plan)) return { kind: "rematched" };
           confirmedPlan = plan;
         }
         const body = new URLSearchParams({
@@ -232,19 +299,28 @@ export function useNamingFlow(runId: string, reviewToken: string | null): {
           ...fields,
           expected: plan.fingerprint,
         });
+        const sent = plan;
         try {
-          const res = await apiFetch(`/review/${runId}${postPath}`, {
-            method: "POST",
-            headers: {
-              "content-type": "application/x-www-form-urlencoded",
-              accept: "application/json",
-            },
-            body: body.toString(),
-          });
-          return { kind: "done", data: (await res.json()) as LabelsResult };
+          // The write posts the plan's own sequence, not the page's (#935).
+          const data = await sendWrite<LabelsResult>(
+            channel,
+            reviewToken,
+            (seen) =>
+              apiFetch(`/review/${runId}${postPath}`, {
+                method: "POST",
+                headers: {
+                  "content-type": "application/x-www-form-urlencoded",
+                  accept: "application/json",
+                },
+                body: withSeen(body, seen).toString(),
+              }),
+            { speakerWrite: true, seen: sent.rematchSeq },
+          );
+          return { kind: "done", data };
         } catch (err) {
           const fresh = planFromConflict(err);
           if (!fresh) return failed(err);
+          if (await movedSince(fresh)) return { kind: "rematched" };
           plan = fresh;
           changed = true;
         }

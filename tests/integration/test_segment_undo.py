@@ -902,6 +902,7 @@ def _relabel(
         "token": token,
         "nonce": nonce or uuid.uuid4().hex,
         "action": "inherit" if speaker_id is None else "assign",
+        "rematch_seen": "0",
     }
     if speaker_id is not None:
         data["speaker_id"] = str(speaker_id)
@@ -1196,6 +1197,7 @@ def test_a_relabel_cannot_take_a_key_in_the_undo_namespace(
     resp = client.post(
         f"/review/{seeded.run_id}/segments/{seeded.segment_id}/relabel",
         data={
+            "rematch_seen": 0,
             "token": token,
             "nonce": f"undo:{first['decisionId']}",
             "action": "assign",

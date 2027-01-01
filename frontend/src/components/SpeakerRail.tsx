@@ -1,4 +1,13 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  Fragment,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { isStackedEditor, useStackedEditor } from "../lib/stacked-layout";
 import { ApiError, apiFetch } from "../lib/api-client";
@@ -26,6 +35,18 @@ import {
 } from "../lib/speaker-groups";
 import { canSaveAsNewPerson, noSampleNote, sampleProblemOf } from "../lib/sample-problems";
 import { makeNonce } from "../lib/nonce";
+import {
+  answeredAtOther,
+  FORM_HEADERS,
+  isBusy,
+  isHandled,
+  refuseMoved,
+  sendWrite,
+  seqOf,
+  useLatestSeq,
+  useRematch,
+  withSeen,
+} from "../lib/rematch";
 import {
   CANNOT_KEEP_UNNAMED,
   cannotKeepUnnamed,
@@ -62,6 +83,10 @@ export interface LabelsResult {
   speakers?: { id: string; displayName: string; placeholder?: boolean }[];
   // After a rename's undo: what happened to summaries and topic lists.
   undone?: { assetsRestored: number; assetsRegenerated: number; note: string | null };
+  // The run's re-match sequence and last roster check (#935); absent only
+  // from an older server.
+  rematchSeq?: number;
+  matchedRosterAt?: string | null;
 }
 
 export type UndoPayload =
@@ -215,6 +240,21 @@ export function silentVoiceText(silent: SilentVoice): string {
   }
 }
 
+// Names typed in a card's box and not yet used, by voice (#935). They live
+// above the rail's groups, so a card that moves to another group (a re-match
+// refused the name and matched the voice) opens with the name still typed.
+interface NameDrafts {
+  get: (label: string) => string | undefined;
+  set: (label: string, text: string) => void;
+}
+const NameDraftsContext = createContext<NameDrafts | null>(null);
+
+function useNameDraft(label: string): { draft?: string; onDraftChange?: (text: string) => void } {
+  const drafts = useContext(NameDraftsContext);
+  const onDraftChange = useCallback((text: string) => drafts?.set(label, text), [drafts, label]);
+  return drafts ? { draft: drafts.get(label), onDraftChange } : {};
+}
+
 function RulingRow({
   state,
   speakers,
@@ -261,6 +301,7 @@ function RulingRow({
           ? `Name this voice (${voice})`
           : `Choose who this voice is (${voice})`;
   const listed = groups ? groups.some((group) => group.speakers.length > 0) : speakers.length > 0;
+  const nameDraft = useNameDraft(state.label);
 
   return (
     <>
@@ -299,6 +340,7 @@ function RulingRow({
             excludeId={state.speakerId}
             onSelect={(id) => onDecide(state.label, "assign", id)}
             onCreate={canCreate ? (name) => onEnroll(state.label, name) : undefined}
+            {...nameDraft}
           />
         )}
         <button
@@ -1005,6 +1047,7 @@ function NameVoiceRow({
   onChooseTaken?: (notice: CardNotice) => void;
 }) {
   const cardRef = useResetFocus(resetKey);
+  const nameDraft = useNameDraft(state.label);
   const voice = humanizeLabel(state.label);
   return (
     <div
@@ -1047,6 +1090,7 @@ function NameVoiceRow({
           excludeId={state.speakerId}
           onSelect={(id) => onDecide(state.label, "assign", id)}
           onCreate={(name) => onEnroll(state.label, name)}
+          {...nameDraft}
         />
       </div>
       {notice && onChooseTaken && (
@@ -1072,6 +1116,9 @@ interface MergePreview {
   // the rename, the other recordings it reaches, and the fingerprint the
   // apply sends back so the server applies exactly what was shown.
   naming?: NamingPlan | null;
+  // The run's re-match sequence the preview was made at (#935): Confirm
+  // posts it back.
+  rematchSeq?: number;
 }
 
 function MergePanel({
@@ -1115,6 +1162,22 @@ function MergePanel({
   const [previewBusy, setPreviewBusy] = useState(false);
   const [mergeBusy, setMergeBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const rematch = useRematch();
+  const latestSeq = useLatestSeq(rematch);
+  // A preview made before the newest re-match describes voices that moved:
+  // it closes, and the editor's notice says what changed. The typed name
+  // stays (#935).
+  const previewOutdated = (candidate: MergePreview | null): boolean => {
+    const known = rematch?.latest() ?? null;
+    return candidate !== null && known !== null && candidate.rematchSeq != null
+      && known > candidate.rematchSeq;
+  };
+  useEffect(() => {
+    if (preview && latestSeq !== null && preview.rematchSeq != null && latestSeq > preview.rematchSeq) {
+      choiceSeqRef.current += 1;
+      setPreview(null);
+    }
+  }, [preview, latestSeq]);
   // The Preview button is busy while it loads, which drops its focus: move
   // focus to what the preview says, unless the operator went elsewhere.
   useEffect(() => {
@@ -1153,21 +1216,36 @@ function MergePanel({
         body.append("new_name", newName.trim());
       }
       for (const l of selected) body.append("labels", l);
-      const res = await apiFetch(`/review/${runId}/merge/preview`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/x-www-form-urlencoded",
-          accept: "application/json",
+      let sentSeq: number | null = null;
+      const data = await sendWrite<MergePreview>(
+        rematch,
+        reviewToken,
+        (seen) => {
+          sentSeq = seen;
+          return apiFetch(`/review/${runId}/merge/preview`, {
+            method: "POST",
+            headers: FORM_HEADERS,
+            body: withSeen(body, seen).toString(),
+          });
         },
-        body: body.toString(),
-      });
-      const data = (await res.json()) as MergePreview;
+        { speakerWrite: true },
+      );
       if (seq !== choiceSeqRef.current) return;
+      // Answered at another sequence than it was asked at (the voices moved
+      // while it was built), or after a newer re-match: not made
+      // confirmable. The editor reads the voices again and says what changed.
+      if (answeredAtOther(sentSeq, data)) {
+        await refuseMoved(rematch);
+        return;
+      }
+      if (previewOutdated(data)) return;
       focusPreviewRef.current = true;
       setPreview(data);
     } catch (err) {
       if (seq !== choiceSeqRef.current) return;
-      if (err instanceof ApiError && err.conflictKind === "claim") {
+      if (isHandled(err)) {
+        setPreview(null);
+      } else if (err instanceof ApiError && err.conflictKind === "claim") {
         onClaimLost();
       } else {
         // Never leave an earlier preview confirmable after a failed refresh.
@@ -1181,6 +1259,10 @@ function MergePanel({
 
   const doMerge = async () => {
     if (!reviewToken || !preview || writeGuard.busyRef.current) return;
+    if (previewOutdated(preview)) {
+      setPreview(null);
+      return;
+    }
     actionFromRef.current = document.activeElement;
     writeGuard.busyRef.current = true;
     setMergeBusy(true);
@@ -1195,15 +1277,18 @@ function MergePanel({
       else if (newName.trim()) body.append("display_name", newName.trim());
       if (preview.naming) body.append("naming_expected", preview.naming.fingerprint);
       for (const l of preview.labels) body.append("labels", l);
-      const res = await apiFetch(`/review/${runId}/merge`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/x-www-form-urlencoded",
-          accept: "application/json",
-        },
-        body: body.toString(),
-      });
-      const merged = (await res.json()) as LabelsResult;
+      // Confirm posts the preview's sequence, not the page's (#935).
+      const merged = await sendWrite<LabelsResult>(
+        rematch,
+        reviewToken,
+        (seen) =>
+          apiFetch(`/review/${runId}/merge`, {
+            method: "POST",
+            headers: FORM_HEADERS,
+            body: withSeen(body, seen).toString(),
+          }),
+        { speakerWrite: true, seen: preview.rematchSeq },
+      );
       // The toast names the target as the preview did (#880), and the voices
       // it merged (#893).
       const data =
@@ -1237,15 +1322,24 @@ function MergePanel({
         if (focusLost(actionFromRef.current)) openerRef.current?.focus({ preventScroll: true });
       });
     } catch (err) {
-      if (err instanceof ApiError && err.conflictKind === "claim") {
+      if (isHandled(err)) {
+        // Voxint re-matched these voices: the editor shows what changed, and
+        // the operator previews again. The typed name stays (#935).
+        setPreview(null);
+      } else if (err instanceof ApiError && err.conflictKind === "claim") {
         onClaimLost();
       } else if (err instanceof ApiError && err.conflictKind === "naming-plan") {
+        // A re-match can also be what changed the plan.
+        rematch?.note(seqOf(err.body));
         // The voice it renames changed after the preview (renamed, or now in
         // other recordings). The fresh plan may be null, meaning no voice is
         // renamed now; either way the operator previews again to see what it
         // does.
         setPreview(null);
         setError("This voice or name changed since the preview. Preview again before merging.");
+      } else if (err instanceof ApiError && isBusy(err)) {
+        // Voxint held the recording twice in a row; nothing was saved.
+        setError(err.detail);
       } else if (err instanceof ApiError && err.status === 409) {
         // A ruling changed one of these labels after the preview. The claim is
         // fine; the operator previews again to see the current impact (#728).
@@ -1443,13 +1537,24 @@ export function SpeakerRail({
     useState<LabelStateShape[]>(initialStates);
   const [localBusy, setBusy] = useState(false);
   const localBusyRef = useRef(false);
+  const rematch = useRematch();
   const busyRef = writeGuard?.busyRef ?? localBusyRef;
   const busy = localBusy || (writeGuard?.busy ?? false);
   // A refusal for one voice, shown inside that voice's card (#880).
   const [notice, setNotice] = useState<CardNotice | null>(null);
   // Bumped per voice on a refusal, so its card's picker starts over.
   const [resetKeys, setResetKeys] = useState<Readonly<Record<string, number>>>({});
+  const draftsRef = useRef(new Map<string, string>());
+  const nameDrafts = useMemo<NameDrafts>(() => ({
+    get: (label) => draftsRef.current.get(label),
+    set: (label, text) => {
+      if (text) draftsRef.current.set(label, text);
+      else draftsRef.current.delete(label);
+    },
+  }), []);
   const refuse = useCallback((label: string, message: string, taken?: NameTaken) => {
+    // A refusal starts the card's picker over, typed name included.
+    draftsRef.current.delete(label);
     setNotice({ label, message, taken });
     setResetKeys((prev) => ({ ...prev, [label]: (prev[label] ?? 0) + 1 }));
   }, []);
@@ -1556,28 +1661,34 @@ export function SpeakerRail({
           action,
         };
         if (speakerId) body.speaker_id = speakerId;
-        const res = await apiFetch(
-          `/review/${runId}/labels/${encodeURIComponent(label)}/decision`,
-          {
-            method: "POST",
-            headers: {
-              "content-type": "application/x-www-form-urlencoded",
-              accept: "application/json",
-            },
-            body: new URLSearchParams(body).toString(),
-          },
+        const answer = await sendWrite<LabelsResult>(
+          rematch,
+          reviewToken,
+          (seen) =>
+            apiFetch(
+              `/review/${runId}/labels/${encodeURIComponent(label)}/decision`,
+              {
+                method: "POST",
+                headers: FORM_HEADERS,
+                body: withSeen(new URLSearchParams(body), seen).toString(),
+              },
+            ),
+          { speakerWrite: true },
         );
         const data = withDecisionSummary(
-          (await res.json()) as LabelsResult, label, action, humanizeLabel(label),
+          answer, label, action, humanizeLabel(label),
           speakerId ? pickedName(speakerGroups, speakers, speakerId) : null,
         );
+        draftsRef.current.delete(label);
         markRefocus(label);
         adoptResult(data);
         if (action === "assign" && speakerId) {
           onAssignment?.(label, speakerId, data.labels);
         }
       } catch (err) {
-        if (err instanceof ApiError && err.conflictKind === "claim") {
+        if (isHandled(err)) {
+          // The fresh labels and what changed are on screen already (#935).
+        } else if (err instanceof ApiError && err.conflictKind === "claim") {
           onClaimLost();
         } else {
           refuse(label, err instanceof ApiError ? err.detail : "Decision failed.");
@@ -1590,7 +1701,7 @@ export function SpeakerRail({
     },
     [
       reviewToken, runId, onClaimLost, adoptResult, onAssignment, busyRef, writeGuard, refuse,
-      markRefocus, speakerGroups, speakers,
+      markRefocus, speakerGroups, speakers, rematch,
     ],
   );
 
@@ -1617,6 +1728,7 @@ export function SpeakerRail({
         );
         switch (outcome.kind) {
           case "done":
+            draftsRef.current.delete(label);
             markRefocus(label);
             adoptResult(withEnrolledName(outcome.data, label, displayName));
             return true;
@@ -1660,23 +1772,26 @@ export function SpeakerRail({
       const nonce = clearNonces.current.get(nonceKey) ?? makeNonce();
       clearNonces.current.set(nonceKey, nonce);
       try {
-        const res = await apiFetch(
-          `/review/${runId}/labels/${encodeURIComponent(label)}/clear`,
-          {
-            method: "POST",
-            headers: {
-              "content-type": "application/x-www-form-urlencoded",
-              accept: "application/json",
-            },
-            body: new URLSearchParams({
-              token: reviewToken,
-              csrf_token: claimCsrf,
-              decision_id: decisionId,
-              nonce,
-            }).toString(),
-          },
+        const form = new URLSearchParams({
+          token: reviewToken,
+          csrf_token: claimCsrf,
+          decision_id: decisionId,
+          nonce,
+        });
+        const result = await sendWrite<LabelsResult>(
+          rematch,
+          reviewToken,
+          (seen) =>
+            apiFetch(
+              `/review/${runId}/labels/${encodeURIComponent(label)}/clear`,
+              {
+                method: "POST",
+                headers: FORM_HEADERS,
+                body: withSeen(form, seen).toString(),
+              },
+            ),
+          { speakerWrite: true },
         );
-        const result = (await res.json()) as LabelsResult;
         clearNonces.current.delete(nonceKey);
         // Focus stays on the cleared voice, wherever its card lands, and a
         // review keeps the voice it was on (#901 review M1).
@@ -1691,8 +1806,10 @@ export function SpeakerRail({
       } catch (err) {
         // The server answered (a refusal, a stale voice, a lost claim): a
         // retry is a new request. Only a lost response keeps the nonce.
-        if (err instanceof ApiError) clearNonces.current.delete(nonceKey);
-        if (err instanceof ApiError && err.conflictKind === "claim") {
+        if (err instanceof ApiError || isHandled(err)) clearNonces.current.delete(nonceKey);
+        if (isHandled(err)) {
+          // The fresh labels and what changed are on screen already (#935).
+        } else if (err instanceof ApiError && err.conflictKind === "claim") {
           onClaimLost();
         } else {
           refuse(label, err instanceof ApiError ? err.detail : "Could not clear this ruling.");
@@ -1705,7 +1822,7 @@ export function SpeakerRail({
     },
     [
       reviewToken, claimCsrf, runId, onClaimLost, adoptResult, busyRef, writeGuard, refuse,
-      reviewMode, reviewIndex, labelStates, lineOwners, applyPalette,
+      reviewMode, reviewIndex, labelStates, lineOwners, applyPalette, rematch,
     ],
   );
 
@@ -1889,6 +2006,7 @@ export function SpeakerRail({
   ) : null;
 
   return (
+    <NameDraftsContext.Provider value={nameDrafts}>
     <div
       ref={railRef}
       className="lib-sidebar"
@@ -2143,5 +2261,6 @@ export function SpeakerRail({
       )}
       {naming.dialog}
     </div>
+    </NameDraftsContext.Provider>
   );
 }

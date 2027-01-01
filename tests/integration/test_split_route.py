@@ -338,7 +338,10 @@ def test_undoing_an_edit_lets_the_line_split(
         f"/review/{run_id}/segments/{seg_id}/text",
         data={"token": token, "text": "Hello there, world!"},
     )
-    client.post(f"/review/{run_id}/segments/{seg_id}/verify", data={"token": token})
+    client.post(f"/review/{run_id}/segments/{seg_id}/verify", data={
+        "rematch_seen": 0,
+        "token": token,
+    })
     undone = client.post(
         f"/review/{run_id}/segments/{seg_id}/text", data={"token": token, "text": ""}
     )

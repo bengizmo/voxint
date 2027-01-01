@@ -30,6 +30,7 @@ from fastapi.responses import (
     Response,
 )
 from fastapi.routing import APIRoute
+from sqlalchemy.exc import DBAPIError
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import ClientDisconnect
@@ -84,6 +85,7 @@ from voxint.api.routers.settings import (
     setup_router,
 )
 from voxint.api.routers.settings import router as settings_router
+from voxint.api.routers.speaker_writes import busy_response, is_busy_error, is_console_write
 from voxint.api.routers.speakers import router as speakers_router
 from voxint.api.settings_view import install_kind
 from voxint.config import Settings, get_settings
@@ -459,6 +461,21 @@ async def _http_exception_handler(request: Request, exc: HTTPException) -> Respo
     return response
 
 
+async def _console_write_busy(request: Request, exc: Exception) -> Response:
+    """A console write that lost a deadlock or lock wait (to a speaker
+    re-match, #935): 409 ``X-Voxint-Conflict: busy``, which the editor
+    retries once with the same nonce. Nothing was saved: the session rolled
+    back before this runs. Any other database error stays a 500."""
+    if is_busy_error(exc) and is_console_write(request):
+        logger.info("console write %s lost a lock: %s", request.url.path, exc)
+        response = busy_response()
+        _apply_security_headers(
+            response.headers, token_path=_is_token_sensitive_path(request.url.path)
+        )
+        return response
+    raise exc
+
+
 async def _security_headers_on_error(request: Request, exc: Exception) -> Response:
     """Content-negotiate an unhandled 500 and re-apply the D1 headers.
 
@@ -571,6 +588,7 @@ def create_app(
         _http_exception_handler,  # type: ignore[arg-type]
     )
     app.add_exception_handler(HTTPException, _http_exception_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(DBAPIError, _console_write_busy)
     app.add_exception_handler(Exception, _security_headers_on_error)
     _register_routes(app)
     return app

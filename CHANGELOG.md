@@ -16,6 +16,11 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   Every line and voice must still start inside the recording, and voice turns
   keep the old, narrow limit. Playback of such a line now stops cleanly when
   the audio ends.
+- **"Also sounds like ... Merge?" can't merge into the wrong person** (#935).
+  If the voice the suggestion was built on was given to someone else in
+  another tab, or a suggested voice stopped sounding like that person, Merge
+  could still put the voices with the old person. The suggestion now says
+  what changed and merges nothing.
 - **The merge panel merges the voices you ticked** (#935). If you changed the
   ticked voices or "Who are they?" while a preview was loading, the late
   preview could still be confirmed and would merge the earlier choice. A
@@ -45,6 +50,13 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   - A speaker page's insights note names both limits (2 recordings and 10
     lines) and where the speaker stands.
   - Typing `/media/trash` opens the trash instead of an error.
+
+### Changed
+
+- **Reload an editor left open across the upgrade** (#935). An editor tab
+  opened before this version can't change speakers or verify lines until you
+  reload it. It says "This page is out of date. Reload to keep working.
+  Nothing was saved." Other edits, such as fixing words, still save.
 
 ## [0.56.0] - 2026-12-31
 

@@ -526,6 +526,7 @@ def _post_clear(
     resp = client.post(
         f"/review/{run_id}/labels/{label}/clear",
         data={
+            "rematch_seen": 0,
             "token": token,
             "csrf_token": csrf if csrf is not None else mint_csrf_token(_CSRF_KEY, CSRF_CLAIM),
             "decision_id": decision_id,
@@ -553,7 +554,7 @@ def test_the_clear_route_returns_the_voice_to_no_ruling(
     token = claim_token(client, run_id)
     resp = client.post(
         f"/review/{run_id}/labels/S1/decision",
-        data={"token": token, "nonce": uuid.uuid4().hex, "action": "assign",
+        data={"rematch_seen": 0, "token": token, "nonce": uuid.uuid4().hex, "action": "assign",
               "speaker_id": str(alice)},
     )
     assert resp.status_code == 200

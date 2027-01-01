@@ -37,6 +37,24 @@ What changes, and what never does:
   conflict or deadlock is retried on the next tick. Any other failure marks
   the run ``failed:<fingerprint>`` with the roster it was tried against:
   retried once the roster changes again, never in a tight loop.
+- A re-match that rewrote at least one label bumps the run's
+  ``rematch_seq`` in the same transaction. The open editor compares it with
+  the value it last saw: it refetches when it moved, and a speaker write
+  posting an older value is refused (``rematch_seen``, #935).
+
+Lock order, binding for every writer of a run's speaker state (#935):
+
+    [auto-enroll advisory LOCK_KEY] -> run row FOR UPDATE -> media row
+    FOR SHARE -> speaker rows in id order -> child rows
+
+Propagation try-locks the advisory lock and takes the run row with
+``lock_timeout``; auto-enroll takes the advisory lock, then the run. Console
+writes take the run row first (``verify_claim(..., for_update=True)``) and
+never the advisory lock. Speakers-page writes (rename, merge, archive,
+delete) take speaker rows and never a run row afterwards. A console write
+that still loses a deadlock or lock wait is answered 409
+``X-Voxint-Conflict: busy`` and retried once by the editor with the same
+nonce.
 """
 
 from __future__ import annotations
@@ -262,21 +280,29 @@ def propagate_run(
         # committed before shows up here.
         if roster_fingerprint(session, gates) != fingerprint:
             raise RosterMoved
-    _stamp(session, run_id, fingerprint)
+    # A re-match that rewrote a label moves the run's rematch_seq, in this
+    # transaction, so an open editor refetches; a no-op one does not.
+    _stamp(session, run_id, fingerprint, bump=bool(changed))
     return PropagateResult(run_id, "rematched", len(changed))
 
 
-def _stamp(session: Session, run_id: uuid.UUID, fingerprint: str | None) -> None:
+def _stamp(
+    session: Session, run_id: uuid.UUID, fingerprint: str | None, *, bump: bool = False
+) -> None:
     """Bookkeeping only: ``updated_at`` keeps its value, since media reclaim
-    and run durations read it."""
+    and run durations read it. *bump* moves ``rematch_seq``, the editor's
+    signal that the labels changed (never the claim ``revision``)."""
+    values: dict[str, object] = {
+        "matched_roster_fingerprint": fingerprint,
+        "matched_roster_at": None if fingerprint is None else datetime.now(UTC),
+        "updated_at": PipelineRun.updated_at,
+    }
+    if bump:
+        values["rematch_seq"] = PipelineRun.rematch_seq + 1
     session.execute(
         update(PipelineRun)
         .where(PipelineRun.id == run_id)
-        .values(
-            matched_roster_fingerprint=fingerprint,
-            matched_roster_at=None if fingerprint is None else datetime.now(UTC),
-            updated_at=PipelineRun.updated_at,
-        )
+        .values(values)
         .execution_options(synchronize_session=False)
     )
 

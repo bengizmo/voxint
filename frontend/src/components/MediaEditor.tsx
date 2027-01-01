@@ -24,6 +24,8 @@ import {
   useWalkCursor,
 } from "../lib/editor-mutations";
 import { useEnrichmentPolling } from "../lib/enrichment-polling";
+import { isBusy, RematchContext, type RematchChannel, seqOf } from "../lib/rematch";
+import { rematchChanges, rematchNotice } from "../lib/rematch-notice";
 import { useWordMarks } from "../lib/use-word-marks";
 import { wireFillerSwitch } from "../lib/filler-switch";
 import { downloadMarksNote, emissionKey, markedExportTurns, markedExportTurnsByLine, markedWordCounts, marksClearedNotice, staleMarksByLine,
@@ -84,7 +86,7 @@ import {
 } from "./UndoToast";
 import { useNamingFlow } from "./NamingConfirm";
 import type { NamingPlan } from "../lib/naming";
-import { findMergeCandidates, type MergeSuggestion } from "../lib/merge-candidates";
+import { findMergeCandidates, suggestionHolds, type MergeSuggestion } from "../lib/merge-candidates";
 import { MergeSuggestionToast } from "./MergeSuggestionToast";
 import { ExportTurnsNote } from "./ExportTurnsNote";
 import {
@@ -96,6 +98,10 @@ import {
 
 // How long the refetch after a refused undo may hold the editor write guard.
 const UNDO_REFETCH_TIMEOUT_MS = 10_000;
+// How long the cards a re-match changed stay ringed (#935).
+const REMATCH_RING_MS = 6_000;
+// How soon a heartbeat Voxint answered "busy" is sent again (#935).
+const HEARTBEAT_BUSY_RETRY_MS = 2_000;
 // Whether the edit box holds a real change to the line. The server trims both
 // ends before comparing, so spaces there are no edit: Save edit stays off and
 // leaving the line asks nothing (#935).
@@ -144,6 +150,10 @@ export interface MediaEditorProps {
   claimCsrf?: string | null;
   multiUser?: boolean;
   labelStates?: LabelStateShape[];
+  // The run's re-match sequence and last roster check (#935): every speaker
+  // write sends the sequence back as `rematch_seen`.
+  rematchSeq?: number;
+  matchedRosterAt?: string | null;
   translate?: {
     csrf: string;
     defaultTarget: string | null;
@@ -189,6 +199,8 @@ export function MediaEditor({
   claimCsrf = null,
   multiUser = false,
   labelStates: initialLabelStates = [],
+  rematchSeq: initialRematchSeq = 0,
+  matchedRosterAt: initialMatchedRosterAt = null,
   translate = null,
   assetControls,
 }: MediaEditorProps): React.JSX.Element {
@@ -266,6 +278,9 @@ export function MediaEditor({
   const claimingRef = useRef(false);
   const reviewTokenRef = useRef(reviewToken);
   reviewTokenRef.current = reviewToken;
+  // Set below, once the editor can read the run again: what the heartbeat's
+  // answer reports (#935).
+  const heartbeatNoteRef = useRef<(data: unknown) => void>(() => {});
 
   const [assetPollActive, setAssetPollActive] = useState(
     () => !!assetControls?.anyActive,
@@ -277,7 +292,27 @@ export function MediaEditor({
     pollTranslate: translatePhase === "started",
   });
 
-  const claimForEditing = useCallback(async () => {
+  // Two generations (#935). The claim generation moves on every claim: a
+  // heartbeat answer started under an earlier one is dropped, so a late 409
+  // for an old token cannot end a new claim. The labels generation moves on
+  // every claim and whole-run adoption: a labels answer started under an
+  // earlier one describes labels no longer on screen, and is dropped. The
+  // heartbeat checks only the claim generation, so the editor's own writes
+  // never hide a real claim loss.
+  const claimGenRef = useRef(0);
+  const generationRef = useRef(0);
+  // The labels are read again after a claim, and writes (and the merge toast)
+  // wait for a fresh adoption: "failed" offers a retry.
+  const [claimSync, setClaimSync] = useState<"idle" | "loading" | "failed">("idle");
+  // Set once the editor's labels reader exists (below): true once adopted.
+  const claimSyncRef = useRef<(() => Promise<boolean>) | null>(null);
+  const syncAfterClaim = useCallback(async () => {
+    setClaimSync("loading");
+    const adopted = (await claimSyncRef.current?.()) ?? false;
+    setClaimSync(adopted ? "idle" : "failed");
+  }, []);
+
+  const claimForEditing = useCallback(async ({ refresh = true }: { refresh?: boolean } = {}) => {
     if (!claimCsrf || claimingRef.current) return;
     claimingRef.current = true;
     setClaiming(true);
@@ -300,6 +335,11 @@ export function MediaEditor({
         clipCsrf: string;
       };
       reviewTokenRef.current = data.token;
+      claimGenRef.current += 1;
+      generationRef.current += 1;
+      // A claim taken after the page sat unclaimed (a re-claim, or a manual
+      // claim) re-reads the voices before writes come back (#935).
+      if (refresh) setClaimSync("loading");
       setReviewToken(data.token);
       setTagCsrf(data.tagCsrf);
       setClipCsrf(data.clipCsrf);
@@ -307,13 +347,14 @@ export function MediaEditor({
       const p = new URLSearchParams(window.location.search);
       p.set("token", data.token);
       window.history.replaceState(null, "", `?${p}`);
+      if (refresh) await syncAfterClaim();
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Could not claim.");
     } finally {
       claimingRef.current = false;
       setClaiming(false);
     }
-  }, [claimCsrf, runId, mediaId]);
+  }, [claimCsrf, runId, mediaId, syncAfterClaim]);
 
   const claimed = reviewToken !== null && !claimLost;
 
@@ -323,18 +364,25 @@ export function MediaEditor({
   // ~1/min, well within the default 1800s TTL).  An immediate catch-up
   // refresh fires when the tab becomes visible again.
   useEffect(() => {
-    if (!claimed || !claimCsrf) return;
+    if (!claimCsrf || !claimed) return;
+    // A busy answer is retried once, a moment later (#935).
+    let busyRetry: ReturnType<typeof setTimeout> | null = null;
 
-    const doRefresh = async () => {
+    const doRefresh = async (retry = false) => {
       const tok = reviewTokenRef.current;
       if (!tok) return;
+      const claimGen = claimGenRef.current;
+      // An answer for another claim is dropped: a late 409 for an old token
+      // must not end a new claim (#935).
+      const current = () =>
+        reviewTokenRef.current === tok && claimGenRef.current === claimGen;
       try {
         const body = new URLSearchParams({
           run_id: runId,
           token: tok,
           csrf_token: claimCsrf,
         });
-        await apiFetch(`/media/${mediaId}/editor/refresh`, {
+        const res = await apiFetch(`/media/${mediaId}/editor/refresh`, {
           method: "POST",
           headers: {
             "content-type": "application/x-www-form-urlencoded",
@@ -342,13 +390,22 @@ export function MediaEditor({
           },
           body: body.toString(),
         });
+        const data = (await res.json()) as unknown;
+        if (!current()) return;
+        // A newer sequence: Voxint re-matched this recording. The whole run
+        // is read again once no write is in flight.
+        heartbeatNoteRef.current(data);
       } catch (err) {
-        // 409: the claim is gone (taken over, expired, or ended when the
-        // recording went to the trash). 404: the run or its recording no
-        // longer exists, so re-claiming cannot work either. Either way this
-        // tab can no longer write; other errors are transient.
-        if (err instanceof ApiError && err.status === 409) {
+        if (!current()) return;
+        // A 409 marked "claim": the claim is gone (taken over, expired, or
+        // ended when the recording went to the trash). 404: the run or its
+        // recording no longer exists, so re-claiming cannot work either.
+        // Either way this tab can no longer write. "busy" (Voxint was
+        // updating the recording) and other errors are transient.
+        if (err instanceof ApiError && err.conflictKind === "claim") {
           setClaimLost(true);
+        } else if (isBusy(err)) {
+          if (!retry) busyRetry = setTimeout(() => void doRefresh(true), HEARTBEAT_BUSY_RETRY_MS);
         } else if (err instanceof ApiError && err.status === 404) {
           setRecordingGone(true);
           setClaimLost(true);
@@ -365,15 +422,17 @@ export function MediaEditor({
 
     return () => {
       clearInterval(intervalId);
+      if (busyRetry) clearTimeout(busyRetry);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [claimed, claimCsrf, runId, mediaId]);
 
   // Single-operator auto-claim on mount: skip the manual "Claim for editing"
   // click when there is only one operator and no handoff token is present.
+  // The page's labels are fresh, and a stale one is refused at write time.
   useEffect(() => {
     if (multiUser || initialReviewToken || !claimCsrf) return;
-    void claimForEditing();
+    void claimForEditing({ refresh: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only
   }, []);
 
@@ -492,7 +551,7 @@ export function MediaEditor({
     [],
   );
 
-  const writable = reviewToken !== null && !claimLost;
+  const writable = reviewToken !== null && !claimLost && claimSync === "idle";
   const [undoInfo, setUndoInfo] = useState<LabelsResult["undo"] | null>(null);
   // A brief "Merge undone." after a merge's undo (#880).
   const [undoneNote, setUndoneNote, dismissUndoneNote] = useUndoneNotice(undoInfo);
@@ -845,7 +904,6 @@ export function MediaEditor({
   // Stable, so postForm and the row handlers built on it keep their identity
   // and memoized transcript rows skip re-rendering (review L5).
   const markClaimLost = useCallback(() => setClaimLost(true), []);
-  const postForm = useFormPost(reviewToken, writable, markClaimLost, setError);
   const applyResult = useSegmentPatch(segments, setSegments, setProgress);
 
   // Counts whole-run adoptions, so a refetch can tell that a newer result landed
@@ -860,20 +918,90 @@ export function MediaEditor({
     labelStatesRef.current = labelStates;
   }, [labelStates]);
 
+  // The re-match sequence of the labels on screen, and the newest one any
+  // answer reported (#935). A confirm opened at an older one closes.
+  // The newest one is a getter with subscribers (the confirm steps), not
+  // state, so a bump does not re-render the editor's rows.
+  const rematchSeenRef = useRef(initialRematchSeq);
+  const latestSeqRef = useRef(initialRematchSeq);
+  const latestListenersRef = useRef(new Set<() => void>());
+  // `exact`: a whole-run read, whose sequence holds even when it went down
+  // (a backup restored under an open tab).
+  const setLatest = useCallback((seq: number, exact = false) => {
+    if (exact ? seq === latestSeqRef.current : seq <= latestSeqRef.current) return;
+    latestSeqRef.current = seq;
+    for (const listener of latestListenersRef.current) listener();
+  }, []);
+  const subscribeLatest = useCallback((listener: () => void) => {
+    latestListenersRef.current.add(listener);
+    return () => {
+      latestListenersRef.current.delete(listener);
+    };
+  }, []);
+  // Set below, once the editor can read the run again: a labels answer
+  // older than the labels on screen asks for a whole-run read instead.
+  const resyncRef = useRef<() => void>(() => {});
+  // When Voxint last checked this recording's voices; for the copy of a
+  // later slice, kept current with every answer that carries it.
+  const matchedRosterAtRef = useRef<string | null>(initialMatchedRosterAt);
+  // What a re-match changed, said once in a polite live region, and the
+  // cards it changed, ringed for a moment.
+  const [rematchText, setRematchText] = useState<string | null>(null);
+  const [rematchCards, setRematchCards] = useState<readonly string[]>([]);
+
   // `keepUndo` leaves the undo toast up: a refetch after a refused undo must
-  // not clear the toast that explains the refusal.
+  // not clear the toast that explains the refusal. `background`: nothing the
+  // operator did asked for these labels (a re-match, a refused write), so a
+  // merge suggestion that still holds for them stays. `refused`: a write was
+  // refused for them, and the notice says nothing was saved. `whole`: a
+  // fresh whole-run read, whose sequence is taken exactly.
   const onLabelsChanged = useCallback(
-    (result: LabelsResult, { keepUndo = false }: { keepUndo?: boolean } = {}) => {
+    (
+      result: LabelsResult,
+      {
+        keepUndo = false,
+        background = false,
+        refused = false,
+        whole = false,
+      }: { keepUndo?: boolean; background?: boolean; refused?: boolean; whole?: boolean } = {},
+    ) => {
+      const seq = seqOf(result);
+      // Older than the labels on screen: never adopted over them. Only a
+      // whole-run read may move the sequence down, so ask for one.
+      if (seq !== null && seq < rematchSeenRef.current && !whole) {
+        resyncRef.current();
+        return;
+      }
       labelsAdoptedRef.current += 1;
-      setMergeSuggestion(null);
+      generationRef.current += 1;
+      const before = labelStatesRef.current;
       const changedLabels = new Set<string>();
       for (const newLs of result.labels) {
-        const oldLs = labelStatesRef.current.find((ls) => ls.label === newLs.label);
+        const oldLs = before.find((ls) => ls.label === newLs.label);
         if (!oldLs || oldLs.speakerId !== newLs.speakerId || oldLs.resolution !== newLs.resolution) {
           changedLabels.add(newLs.label);
         }
       }
+      // A suggestion stays through a background adoption only while every
+      // voice in it still qualifies (#935): a re-match can move a voice's
+      // cosine match without touching its speaker.
+      setMergeSuggestion((prev) =>
+        background && prev && suggestionHolds(prev, result.labels) ? prev : null,
+      );
       if (changedLabels.size > 0) setHighlightLabels(changedLabels);
+      const newer = seq !== null && seq > rematchSeenRef.current;
+      if (seq !== null) {
+        rematchSeenRef.current = whole ? seq : Math.max(rematchSeenRef.current, seq);
+        setLatest(seq, whole);
+      }
+      if (result.matchedRosterAt !== undefined) matchedRosterAtRef.current = result.matchedRosterAt;
+      if (newer || refused) {
+        const notice = rematchNotice(before, result.labels, { refused });
+        if (notice !== null) {
+          setRematchText(notice);
+          setRematchCards(rematchChanges(before, result.labels).map((change) => change.label));
+        }
+      }
 
       setSegments(result.segments);
       setProgress(result.progress);
@@ -900,16 +1028,14 @@ export function MediaEditor({
       void reloadAnnotationsRef.current?.();
       void refreshMarksRef.current();
     },
-    [setSegments, setProgress],
+    [setSegments, setProgress, setLatest],
   );
 
-  // After a refused undo (issue #718) the scope was re-ruled elsewhere, so this
-  // editor is stale. Adopt the whole run from the server. The undo toast holds
-  // the editor write guard until this settles, so the request is time-boxed. On
-  // failure the editor stays as it was until the next write or reload; the
-  // toast already says the undo did not apply. Never rejects.
-  const refetchAfterUndoConflict = useCallback(async () => {
-    const adoptedBefore = labelsAdoptedRef.current;
+  // The whole run's labels, bound to the claim and generation they were asked
+  // under: null when a claim or an adoption overtook them, or on failure.
+  const fetchRunLabels = useCallback(async (): Promise<LabelsResult | null> => {
+    const tok = reviewTokenRef.current;
+    const generation = generationRef.current;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), UNDO_REFETCH_TIMEOUT_MS);
     try {
@@ -919,17 +1045,122 @@ export function MediaEditor({
         signal: controller.signal,
       });
       const result = (await res.json()) as LabelsResult;
-      // A newer result is already on screen; this snapshot may predate it.
-      if (labelsAdoptedRef.current !== adoptedBefore) return;
-      // The refused action's "Assigned to …" announcement no longer holds.
-      setAssignStatus(null);
-      onLabelsChanged(result, { keepUndo: true });
+      if (reviewTokenRef.current !== tok || generationRef.current !== generation) return null;
+      return result;
     } catch (err) {
-      console.warn("Could not refresh the editor after a refused undo", err);
+      console.warn("Could not read this recording's voices again", err);
+      return null;
     } finally {
       clearTimeout(timer);
     }
-  }, [runId, onLabelsChanged]);
+  }, [runId]);
+
+  // After a refused undo (issue #718) the scope was re-ruled elsewhere, so this
+  // editor is stale. Adopt the whole run from the server. The undo toast holds
+  // the editor write guard until this settles, so the request is time-boxed. On
+  // failure the editor stays as it was until the next write or reload; the
+  // toast already says the undo did not apply. Never rejects. Bound to the
+  // claim and generation it was asked under (#935).
+  const refetchAfterUndoConflict = useCallback(async () => {
+    const result = await fetchRunLabels();
+    if (!result) return;
+    // The refused action's "Assigned to …" announcement no longer holds.
+    setAssignStatus(null);
+    onLabelsChanged(result, { keepUndo: true, whole: true });
+  }, [fetchRunLabels, onLabelsChanged]);
+
+  // After a claim, the labels are read again, and writes stay off until a
+  // fresh adoption lands: another tab's rulings need not move the sequence,
+  // so the server cannot refuse every write against the old labels.
+  claimSyncRef.current = async () => {
+    const fresh = await fetchRunLabels();
+    if (!fresh) return false;
+    onLabelsChanged(fresh, { keepUndo: true, background: true, whole: true });
+    return true;
+  };
+
+  // A re-match moved the run: read it again under the write guard, as the
+  // undo refetch does. A write in flight defers it until the guard frees.
+  // `force`: read even without a newer sequence (an answer older than the
+  // labels on screen, or one dropped for an earlier generation).
+  const syncWantedRef = useRef<"no" | "newer" | "force">("no");
+  const syncRun = useCallback(async ({ force = false }: { force?: boolean } = {}) => {
+    if (busyRef.current) {
+      if (force || syncWantedRef.current === "no") syncWantedRef.current = force ? "force" : "newer";
+      return;
+    }
+    const wanted = force || syncWantedRef.current === "force";
+    syncWantedRef.current = "no";
+    if (!wanted && latestSeqRef.current <= rematchSeenRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const fresh = await fetchRunLabels();
+      if (fresh) onLabelsChanged(fresh, { keepUndo: true, background: true, whole: true });
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }, [busyRef, setBusy, fetchRunLabels, onLabelsChanged]);
+  useEffect(() => {
+    if (!busy && syncWantedRef.current !== "no") void syncRun();
+  }, [busy, syncRun]);
+  resyncRef.current = () => void syncRun({ force: true });
+  // An answer that carries the run's sequence but no labels to adopt (the
+  // heartbeat, a text save, a verify, a split, a relabel).
+  const noteSeq = useCallback(
+    (seq: unknown) => {
+      if (typeof seq !== "number" || seq === rematchSeenRef.current) return;
+      // A lower one: the server's went down (a restore); only a whole read
+      // may take it.
+      if (seq < rematchSeenRef.current) {
+        void syncRun({ force: true });
+        return;
+      }
+      setLatest(seq);
+      void syncRun();
+    },
+    [setLatest, syncRun],
+  );
+  heartbeatNoteRef.current = (data: unknown) => {
+    if (data && typeof data === "object" && "matchedRosterAt" in data) {
+      const at = (data as { matchedRosterAt: unknown }).matchedRosterAt;
+      if (typeof at === "string" || at === null) matchedRosterAtRef.current = at;
+    }
+    noteSeq(seqOf(data));
+  };
+  // Stable for the editor's life: every member reads refs or stable callbacks.
+  const rematchChannel = useMemo<RematchChannel>(
+    () => ({
+      seen: () => rematchSeenRef.current,
+      latest: () => latestSeqRef.current,
+      subscribe: subscribeLatest,
+      token: () => reviewTokenRef.current,
+      generation: () => generationRef.current,
+      adopt: (result, { refused, whole }) =>
+        onLabelsChanged(result, { keepUndo: true, background: true, refused, whole }),
+      fetchLabels: fetchRunLabels,
+      note: noteSeq,
+    }),
+    [subscribeLatest, onLabelsChanged, fetchRunLabels, noteSeq],
+  );
+  const postForm = useFormPost(reviewToken, writable, markClaimLost, setError, rematchChannel);
+  // Ring the cards a re-match changed, without moving focus.
+  useEffect(() => {
+    if (rematchCards.length === 0) return;
+    const cards = rematchCards
+      .map((label) => document.getElementById(voiceCardId(label)))
+      .filter((card): card is HTMLElement => card !== null);
+    for (const card of cards) card.classList.add(JUMPED_CLASS);
+    const timeout = setTimeout(() => {
+      for (const card of cards) card.classList.remove(JUMPED_CLASS);
+      setRematchCards([]);
+    }, REMATCH_RING_MS);
+    return () => {
+      clearTimeout(timeout);
+      for (const card of cards) card.classList.remove(JUMPED_CLASS);
+    };
+  }, [rematchCards]);
 
   const current =
     cursor >= 0 && cursor < segments.length ? segments[cursor] : null;
@@ -1581,7 +1812,7 @@ export function MediaEditor({
 
   // The shared naming path (card, chip, popover): a "Voice N" rename shows a
   // confirm that names the other recordings first.
-  const naming = useNamingFlow(runId, writable ? reviewToken : null);
+  const naming = useNamingFlow(runId, writable ? reviewToken : null, rematchChannel);
   const namingSubmit = naming.submit;
 
   // The shared naming path: the plan, any confirm step, then the write. The
@@ -2292,11 +2523,35 @@ export function MediaEditor({
     claimLost && current !== null && editDiffers(editText, current.text);
 
   return (
-    <>
+    <RematchContext.Provider value={rematchChannel}>
       <div
         ref={annotationRootRef}
         className={writable && walkMode ? "walk-active" : undefined}
       >
+        {/* What a re-match changed (#935). Always rendered, so the line is
+            announced when it appears. */}
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {rematchText && (
+            <p className="notice text-sm">
+              {rematchText}{" "}
+              <button type="button" className="underline" onClick={() => setRematchText(null)}>
+                Dismiss
+              </button>
+            </p>
+          )}
+        </div>
+        {claimSync === "failed" && !claimLost && (
+          // Writes stay off until the voices are read again after a claim
+          // (#935): they could otherwise land on voices another tab changed.
+          <div role="alert" className="notice text-sm">
+            <p>
+              Could not load this recording&apos;s voices again.{" "}
+              <button type="button" className="underline" onClick={() => void syncAfterClaim()}>
+                Try again
+              </button>
+            </p>
+          </div>
+        )}
         {claimLost && (
           <div role="alert" className="notice text-sm">
             {recordingGone ? (
@@ -3161,7 +3416,7 @@ export function MediaEditor({
       {undoneNote && !undoInfo && (
         <UndoneNotice text={undoneNote} onDismiss={dismissUndoneNote} />
       )}
-      {mergeSuggestion && reviewToken && (
+      {mergeSuggestion && reviewToken && writable && (
         <MergeSuggestionToast
           key={`${mergeSuggestion.assignedLabel}:${mergeSuggestion.targetSpeakerId}`}
           suggestion={mergeSuggestion}
@@ -3174,6 +3429,6 @@ export function MediaEditor({
           writeGuard={writeGuard}
         />
       )}
-    </>
+    </RematchContext.Provider>
   );
 }

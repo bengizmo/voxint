@@ -730,6 +730,26 @@ flow that genuinely blocks downstream processing; nothing enters it today.)
   too (a merge whose preview drifted, a reused nonce, a segment-state
   conflict); the console treats only the marked one as a lost claim. Claims
   expire on a TTL, so an abandoned tab never dams the queue.
+- **Re-match sequence** (#935): speaker propagation re-matches a recording
+  when the roster changes, and a re-match that rewrote a label bumps
+  `pipeline_runs.rematch_seq` in the same transaction (a no-op one does not;
+  the claim `revision` never moves for it). The labels payload of every write
+  and of `GET /review/{run}/labels`, the editor page, the segment responses,
+  the heartbeat, and the name-plan and merge-preview responses carry it as
+  `rematchSeq`, with `matchedRosterAt` (when the roster was last checked,
+  null after a failed check). Unlocked reads build their labels and lines
+  between two reads of the counter and rebuild, at most three times, if it
+  moved. A plan or merge preview answers with the value it checked, and is
+  refused as `rematched` if a re-match committed while it was built. Every claim-gated route is marked a speaker write or not
+  (`openapi_extra`, pinned by `tests/contracts/test_speaker_write_routes.py`).
+  A speaker write (label decision, name and rename with their plans, enroll,
+  clear, merge preview and merge, segment relabel, segment verify) must post
+  `rematch_seen`, the sequence the editor last adopted, checked under the run
+  lock: missing is a 409 `X-Voxint-Conflict: reload`; different is a 409
+  `rematched` carrying the fresh labels. Nothing is written either way. A
+  console write that loses a deadlock or lock wait is a 409 `busy`, which the
+  editor retries once with the same nonce. The lock order every writer
+  follows is in `speakers/propagation.py`.
 - **Decisions** POST through the existing idempotent ledger append. Each
   rendered form carries a fresh server-issued nonce as the idempotency key:
   htmx retries are harmless replays, new submissions are new (superseding)

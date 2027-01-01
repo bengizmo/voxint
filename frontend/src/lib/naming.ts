@@ -34,6 +34,9 @@ export interface NamingPlan {
   fingerprint: string;
   // How long the rename stays undoable, as the server will stamp it.
   undoSeconds?: number;
+  // The run's re-match sequence the plan was made at (#935): the write posts
+  // it back, so a voice Voxint re-matched since is refused, not renamed.
+  rematchSeq?: number;
 }
 
 export interface NameUndo {

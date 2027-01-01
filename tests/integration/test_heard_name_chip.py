@@ -448,7 +448,12 @@ def test_the_click_is_the_ordinary_enroll_and_undo_brings_the_chip_back(
     # Exactly what typing the name and choosing Create posts.
     resp = client.post(
         f"/review/{run_id}/labels/SPEAKER_00/enroll",
-        data={"token": token, "nonce": uuid.uuid4().hex, "display_name": chip["name"]},
+        data={
+            "rematch_seen": 0,
+            "token": token,
+            "nonce": uuid.uuid4().hex,
+            "display_name": chip["name"],
+        },
         headers={"accept": "application/json"},
     )
     assert resp.status_code == 200, resp.text

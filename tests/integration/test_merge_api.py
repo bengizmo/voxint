@@ -74,6 +74,7 @@ def hidden_fields(body: str) -> dict[str, object]:
             fields["display_name"] = data["speakerName"]
         if "expected" in data:
             fields["expected"] = json.dumps(data["expected"])
+        fields["rematch_seen"] = 0
         return fields
     except (json.JSONDecodeError, KeyError, TypeError):
         pass
@@ -103,7 +104,7 @@ def test_merge_preview_reports_server_computed_impact(
     token = claim_token(client, run_id)
     resp = client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S0", "S1"], "target": str(known_id)},
+        data={"rematch_seen": 0, "token": token, "labels": ["S0", "S1"], "target": str(known_id)},
         headers=HX,
     )
     assert resp.status_code == 200
@@ -130,7 +131,7 @@ def test_merge_applies_run_local_no_roster_merge(
     token = claim_token(client, run_id)
     preview = client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S0", "S1"], "target": str(known_id)},
+        data={"rematch_seen": 0, "token": token, "labels": ["S0", "S1"], "target": str(known_id)},
         headers=HX,
     )
     fields = hidden_fields(preview.text)
@@ -179,7 +180,13 @@ def test_merge_enrolls_new_speaker_and_assigns_all(
     token = claim_token(client, run_id)
     preview = client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S0", "S1"], "target": "new", "new_name": "Merged Person"},
+        data={
+            "rematch_seen": 0,
+            "token": token,
+            "labels": ["S0", "S1"],
+            "target": "new",
+            "new_name": "Merged Person",
+        },
         headers=HX,
     )
     assert preview.status_code == 200
@@ -225,7 +232,7 @@ def test_merge_rejects_stale_preview_with_409(
     token = claim_token(client, run_id)
     preview = client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S0", "S1"], "target": str(known_id)},
+        data={"rematch_seen": 0, "token": token, "labels": ["S0", "S1"], "target": str(known_id)},
         headers=HX,
     )
     fields = hidden_fields(preview.text)
@@ -233,7 +240,7 @@ def test_merge_rejects_stale_preview_with_409(
     # A ruling lands on S1 AFTER the operator previewed — the confirm is now stale.
     client.post(
         f"/review/{run_id}/labels/S1/decision",
-        data={"token": token, "nonce": uuid.uuid4().hex, "action": "exclude"},
+        data={"rematch_seen": 0, "token": token, "nonce": uuid.uuid4().hex, "action": "exclude"},
         headers=HX,
     )
     fields["nonce"] = uuid.uuid4().hex
@@ -262,7 +269,7 @@ def test_merge_replay_is_idempotent(
     token = claim_token(client, run_id)
     preview = client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S0", "S1"], "target": str(known_id)},
+        data={"rematch_seen": 0, "token": token, "labels": ["S0", "S1"], "target": str(known_id)},
         headers=HX,
     )
     fields = hidden_fields(preview.text)
@@ -295,13 +302,19 @@ def test_merge_shows_distinct_roster_note(
     # Give S1 its own distinct roster identity, so the two labels map to two people.
     client.post(
         f"/review/{run_id}/labels/S1/enroll",
-        data={"token": token, "nonce": uuid.uuid4().hex, "display_name": "Second Person"},
+        data={
+            "rematch_seen": 0,
+            "token": token,
+            "nonce": uuid.uuid4().hex,
+            "display_name": "Second Person",
+        },
         headers=HX,
     )
     # And pin S0 to Known Voice with a human ruling.
     client.post(
         f"/review/{run_id}/labels/S0/decision",
         data={
+            "rematch_seen": 0,
             "token": token,
             "nonce": uuid.uuid4().hex,
             "action": "assign",
@@ -311,7 +324,7 @@ def test_merge_shows_distinct_roster_note(
     )
     preview = client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S0", "S1"], "target": str(known_id)},
+        data={"rematch_seen": 0, "token": token, "labels": ["S0", "S1"], "target": str(known_id)},
         headers=HX,
     )
     assert preview.status_code == 200
@@ -337,7 +350,7 @@ def test_merge_partial_expected_is_rejected(
     token = claim_token(client, run_id)
     preview = client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S0", "S1"], "target": str(known_id)},
+        data={"rematch_seen": 0, "token": token, "labels": ["S0", "S1"], "target": str(known_id)},
         headers=HX,
     )
     fields = hidden_fields(preview.text)
@@ -345,7 +358,7 @@ def test_merge_partial_expected_is_rejected(
     # Drift S1, then try to sneak the confirm past by omitting S1 from expected.
     client.post(
         f"/review/{run_id}/labels/S1/decision",
-        data={"token": token, "nonce": uuid.uuid4().hex, "action": "exclude"},
+        data={"rematch_seen": 0, "token": token, "nonce": uuid.uuid4().hex, "action": "exclude"},
         headers=HX,
     )
     exp = json.loads(str(fields["expected"]))
@@ -387,7 +400,13 @@ def test_single_colliding_child_row_does_not_skip_drift_check(
     # Plant exactly one of the merge's child rows via the decide route.
     planted = client.post(
         f"/review/{run_id}/labels/S0/decision",
-        data={"token": token, "nonce": ck_s0, "action": "assign", "speaker_id": str(known_id)},
+        data={
+            "rematch_seen": 0,
+            "token": token,
+            "nonce": ck_s0,
+            "action": "assign",
+            "speaker_id": str(known_id),
+        },
         headers=HX,
     )
     assert planted.status_code == 200
@@ -400,12 +419,13 @@ def test_single_colliding_child_row_does_not_skip_drift_check(
     # S1 drifts to exclude AFTER the operator's notional preview (which saw None).
     client.post(
         f"/review/{run_id}/labels/S1/decision",
-        data={"token": token, "nonce": uuid.uuid4().hex, "action": "exclude"},
+        data={"rematch_seen": 0, "token": token, "nonce": uuid.uuid4().hex, "action": "exclude"},
         headers=HX,
     )
     resp = client.post(
         f"/review/{run_id}/merge",
         data={
+            "rematch_seen": 0,
             "token": token,
             "nonce": nonce,
             "labels": ["S0", "S1"],
@@ -466,7 +486,13 @@ def test_merge_enroll_new_skips_ineligible_primary(
     token = claim_token(client, run_id)
     preview = client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S1", "S2"], "target": "new", "new_name": "Eligible Pick"},
+        data={
+            "rematch_seen": 0,
+            "token": token,
+            "labels": ["S1", "S2"],
+            "target": "new",
+            "new_name": "Eligible Pick",
+        },
         headers=HX,
     )
     assert preview.status_code == 200
@@ -533,7 +559,13 @@ def test_merge_enroll_new_all_ineligible_is_400(
     # in plain words, and creates no one.
     preview = client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["X0", "X1"], "target": "new", "new_name": "Nope"},
+        data={
+            "rematch_seen": 0,
+            "token": token,
+            "labels": ["X0", "X1"],
+            "target": "new",
+            "new_name": "Nope",
+        },
         headers=HX,
     )
     assert preview.status_code == 400
@@ -544,6 +576,7 @@ def test_merge_enroll_new_all_ineligible_is_400(
     resp = client.post(
         f"/review/{run_id}/merge",
         data={
+            "rematch_seen": 0,
             "token": token,
             "nonce": uuid.uuid4().hex,
             "labels": ["X0", "X1"],
@@ -571,7 +604,7 @@ def test_merge_apply_rejects_archived_survivor(
     token = claim_token(client, run_id)
     preview = client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S0", "S1"], "target": str(known_id)},
+        data={"rematch_seen": 0, "token": token, "labels": ["S0", "S1"], "target": str(known_id)},
         headers=HX,
     )
     fields = hidden_fields(preview.text)
@@ -603,7 +636,13 @@ def test_merge_enroll_new_name_collision_is_400(
     token = claim_token(client, run_id)
     preview = client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S0", "S1"], "target": "new", "new_name": "Known Voice"},
+        data={
+            "rematch_seen": 0,
+            "token": token,
+            "labels": ["S0", "S1"],
+            "target": "new",
+            "new_name": "Known Voice",
+        },
         headers=HX,
     )
     assert preview.status_code == 200  # preview never enrolls
@@ -626,19 +665,25 @@ def test_merge_validation_and_auth(
     # Fewer than two labels.
     assert client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S0"], "target": str(known_id)},
+        data={"rematch_seen": 0, "token": token, "labels": ["S0"], "target": str(known_id)},
         headers=HX,
     ).status_code == 400
     # Unknown label.
     assert client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S0", "NOPE"], "target": str(known_id)},
+        data={"rematch_seen": 0, "token": token, "labels": ["S0", "NOPE"], "target": str(known_id)},
         headers=HX,
     ).status_code == 400
     # Enroll-new with an empty name.
     assert client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S0", "S1"], "target": "new", "new_name": "  "},
+        data={
+            "rematch_seen": 0,
+            "token": token,
+            "labels": ["S0", "S1"],
+            "target": "new",
+            "new_name": "  ",
+        },
         headers=HX,
     ).status_code == 400
     # A stale claim token is refused before any read.
@@ -646,7 +691,7 @@ def test_merge_validation_and_auth(
     assert fresh != token
     assert client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S0", "S1"], "target": str(known_id)},
+        data={"rematch_seen": 0, "token": token, "labels": ["S0", "S1"], "target": str(known_id)},
         headers=HX,
     ).status_code == 409
 
@@ -709,13 +754,13 @@ def test_decision_conflicting_replay_409_is_not_a_claim_loss(
     nonce = uuid.uuid4().hex
     first = client.post(
         f"/review/{run_id}/labels/S0/decision",
-        data={"token": token, "nonce": nonce, "action": "exclude"},
+        data={"rematch_seen": 0, "token": token, "nonce": nonce, "action": "exclude"},
         headers=HX,
     )
     assert first.status_code == 200, first.text
     replay = client.post(
         f"/review/{run_id}/labels/S0/decision",
-        data={"token": token, "nonce": nonce, "action": "unknown"},
+        data={"rematch_seen": 0, "token": token, "nonce": nonce, "action": "unknown"},
         headers=HX,
     )
     assert replay.status_code == 409, replay.text
@@ -731,7 +776,13 @@ def test_merge_preview_into_a_new_name_moves_every_line(
     token = claim_token(client, run_id)
     resp = client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S0", "S1"], "target": "new", "new_name": "Ada"},
+        data={
+            "rematch_seen": 0,
+            "token": token,
+            "labels": ["S0", "S1"],
+            "target": "new",
+            "new_name": "Ada",
+        },
         headers=HX,
     )
     assert resp.status_code == 200, resp.text
@@ -772,6 +823,7 @@ def _relabel(
     resp = client.post(
         f"/review/{run_id}/segments/{seg_id}/relabel",
         data={
+            "rematch_seen": 0,
             "token": token,
             "nonce": uuid.uuid4().hex,
             "action": "assign",
@@ -784,7 +836,7 @@ def _relabel(
 
 
 def _lines_moved(client: TestClient, run_id: uuid.UUID, token: str, target: str) -> int:
-    data = {"token": token, "labels": ["S0", "S1"], "target": target}
+    data = {"token": token, "labels": ["S0", "S1"], "target": target, "rematch_seen": "0"}
     if target == "new":
         data["new_name"] = "Ada"
     resp = client.post(f"/review/{run_id}/merge/preview", data=data, headers=HX)
@@ -898,7 +950,7 @@ def _moves(
 ) -> tuple[int, int]:
     resp = client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": labels, "target": target},
+        data={"rematch_seen": 0, "token": token, "labels": labels, "target": target},
         headers=HX,
     )
     assert resp.status_code == 200, resp.text
@@ -921,7 +973,13 @@ def test_passages_moved_counts_a_voice_inside_another_line(
     # A brand-new person takes S0's two lines, and S2's word sits in a moved line.
     resp = client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S0", "S2"], "target": "new", "new_name": "Ada"},
+        data={
+            "rematch_seen": 0,
+            "token": token,
+            "labels": ["S0", "S2"],
+            "target": "new",
+            "new_name": "Ada",
+        },
         headers=HX,
     )
     assert resp.status_code == 200, resp.text
@@ -976,6 +1034,7 @@ def test_passages_moved_is_zero_when_the_voice_already_has_the_target(
     ruled = client.post(
         f"/review/{run_id}/labels/S2/decision",
         data={
+            "rematch_seen": 0,
             "token": token,
             "nonce": uuid.uuid4().hex,
             "action": "assign",
@@ -1005,7 +1064,7 @@ def test_the_preview_counts_match_the_json_download_after_apply(
     token = claim_token(client, run_id)
     preview = client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S1", "S2"], "target": str(known_id)},
+        data={"rematch_seen": 0, "token": token, "labels": ["S1", "S2"], "target": str(known_id)},
         headers=HX,
     )
     assert preview.status_code == 200, preview.text
@@ -1015,7 +1074,12 @@ def test_the_preview_counts_match_the_json_download_after_apply(
     before = _json_download(client, run_id)
     applied = client.post(
         f"/review/{run_id}/merge",
-        data={"token": token, "nonce": uuid.uuid4().hex, **hidden_fields(preview.text)},
+        data={
+            "rematch_seen": 0,
+            "token": token,
+            "nonce": uuid.uuid4().hex,
+            **hidden_fields(preview.text),
+        },
         headers=HX,
     )
     assert applied.status_code == 200, applied.text
