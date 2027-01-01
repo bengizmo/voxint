@@ -206,11 +206,10 @@ def test_a_dump_that_drops_something_outside_public_rolls_back(
         do_restore(dst, hostile, tmp_path, monkeypatch, replace=True)
     assert exc.value.exit_code == 1
     assert str(exc.value).startswith(
-        "Something changed roles, settings or other things outside Voxint's own tables "
-        "while the restore ran, possibly another program using this database server. "
-        "The restore failed and was rolled back. Your data is unchanged. Nothing was "
-        "restored. Run the restore again. If this happens again, the backup file itself "
-        "is the likely cause."
+        "Something changed tables in other schemas, roles or settings outside Voxint's "
+        "own tables while the restore ran, possibly another program using this database "
+        "server. The restore failed and was rolled back. Your data is unchanged. Run the "
+        "restore again. If this happens again, the backup file itself is the likely cause."
     )
     assert "Your data is unchanged" in str(exc.value)
     assert _precious_rows(dst) == 1
@@ -546,8 +545,17 @@ def test_backup_names_and_times_are_utc(
 # Credentials never on a command line (Kimi M)
 # --------------------------------------------------------------------------- #
 @pytest.fixture()
-def secret_role(template_db: str) -> Iterator[tuple[str, str, str]]:
-    """A login role with a distinctive password, owning two fresh databases."""
+def secret_role(
+    template_db: str, request: pytest.FixtureRequest
+) -> Iterator[tuple[str, str, str]]:
+    """A login role with a distinctive password, owning two fresh databases.
+
+    It changes server-wide state, so its test must carry the
+    ``serverwide_state`` marker to hold the restore lock exclusively.
+    """
+    assert request.node.get_closest_marker("serverwide_state") is not None, (
+        "a test using secret_role must be marked serverwide_state"
+    )
     assert TEST_DB_URL is not None
     role = f"bk_argv_{uuid.uuid4().hex[:8]}"
     password = f"Zq{uuid.uuid4().hex}"
@@ -677,11 +685,10 @@ def test_a_forged_outside_digest_does_not_pass(
     with pytest.raises(Failed) as exc:
         do_restore(dst, backup, tmp_path, monkeypatch, replace=True)
     assert str(exc.value).startswith(
-        "Something changed roles, settings or other things outside Voxint's own tables "
-        "while the restore ran, possibly another program using this database server. "
-        "The restore failed and was rolled back. Your data is unchanged. Nothing was "
-        "restored. Run the restore again. If this happens again, the backup file itself "
-        "is the likely cause."
+        "Something changed tables in other schemas, roles or settings outside Voxint's "
+        "own tables while the restore ran, possibly another program using this database "
+        "server. The restore failed and was rolled back. Your data is unchanged. Run the "
+        "restore again. If this happens again, the backup file itself is the likely cause."
     )
     assert _precious_rows(dst) == 1
     assert fingerprint(dst) == before

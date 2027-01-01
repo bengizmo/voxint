@@ -29,10 +29,11 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Fixed
 
-- **A restore stopped by an outside change no longer blames your backup.** If
-  roles or settings outside Voxint's tables change while a restore runs, the
-  message now says another program may be the cause and asks you to run the
-  restore again.
+- **A restore stopped by an outside change no longer blames your backup at
+  once.** If tables in other schemas, roles or settings change while a restore
+  runs, the message now says another program may be the cause and asks you to
+  run the restore again. If it happens again, the backup file is the likely
+  cause.
 
 - **Joining a split line clears its verified mark when words change speaker.**
   Since each piece of a split line goes to the voice that speaks most of it,
