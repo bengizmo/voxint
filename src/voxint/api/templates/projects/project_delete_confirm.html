@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Voxint — delete {{ project.name }}{% endblock %}
+{% block title %}Voxint | delete {{ project.name }}{% endblock %}
 
 {% block cb_breadcrumb %}projects / <strong class="cb-name">{{ project.name }}</strong> / delete{% endblock %}
 {% block cb_summary %}{% endblock %}
@@ -13,16 +13,16 @@
 
   <h3 style="margin-top: var(--space-3); margin-bottom: var(--space-2);">Will be deleted</h3>
   <ul>
-    <li>The project and all its settings (vocabulary, corrections, learning configuration)</li>
+    <li>The project and all its settings (vocabulary, corrections, and whether it learns from your edits)</li>
     <li>{{ counts.learned_correction_count }} learned correction{{ '' if counts.learned_correction_count == 1 else 's' }} and their evidence</li>
     <li>{{ counts.saved_quote_count }} saved quote{{ '' if counts.saved_quote_count == 1 else 's' }}</li>
-    <li>Cached analysis artifacts (insights, trends)</li>
+    <li>Its saved overview data (entities, topics and trends)</li>
   </ul>
 
   <h3 style="margin-top: var(--space-3); margin-bottom: var(--space-2);">Will be kept</h3>
   <ul>
     <li>{{ counts.folder_count }} folder{{ '' if counts.folder_count == 1 else 's' }} (will become unassigned)</li>
-    <li>All recordings, transcripts, pipeline runs, and embeddings</li>
+    <li>All recordings, transcripts and runs, and the voice and search data made from them</li>
   </ul>
 </div>
 

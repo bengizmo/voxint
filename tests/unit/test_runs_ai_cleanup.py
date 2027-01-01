@@ -62,5 +62,5 @@ def test_budget_too_long_warns_that_every_run_skips_clean_up() -> None:
     assert "LLM_RUN_BUDGET_SECONDS" in banner.detail
     assert "STAGE_LEASE_SECONDS" in banner.detail
     assert banner.action_url == "/settings/ai"
-    assert banner.admin_place == "Settings > AI"
+    assert banner.admin_place == "Settings → AI"
     assert "\u2014" not in banner.detail

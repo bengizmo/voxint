@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% from "fragments/_chips.html" import chip, needs_review_chip %}
-{% block title %}Voxint — meaning search{% endblock %}
+{% block title %}Voxint | meaning search{% endblock %}
 {% block body %}
 <h1>Meaning search</h1>
 <p class="muted">Find a passage by what it means, across every transcript. Results are
-ranked together by semantic closeness and word-for-word overlap; a
-<code>&quot;quoted phrase&quot;</code> is matched exactly and floated to the top.</p>
+ranked by how close they are in meaning and by the words they share. A
+<code>&quot;quoted phrase&quot;</code> is matched exactly and shown first.</p>
 
 {# Search-mode toggle (issue #121): mirrors the strip on /runs. "Exact" is the
    chronological keyword browse; "Meaning" (this page) is the ranked passage search.
@@ -25,22 +25,23 @@ ranked together by semantic closeness and word-for-word overlap; a
 </form>
 
 {% if page.state == "empty_query" %}
-<p>Type what you are looking for above. Meaning search reads the whole transcript
-corpus, so a phrase from memory finds the passage even when the words are not exact.</p>
+<p>Type what you are looking for above. Search by meaning looks across every
+transcript, so a phrase you half remember can find the passage even when the words
+are different.</p>
 
 {% elif page.state == "off" %}
-<p class="notice">Semantic search is turned off. Turn it on under
-<a href="/settings">Settings</a>, then let new runs index or run
-<code>voxint embed backfill</code> for the existing ones.</p>
+<p class="notice">Search by meaning is turned off. Turn it on in
+<a href="/settings/ai#semantic-search">Settings → AI</a>. New runs are indexed as
+they finish; to index the runs you already have, run
+<code>voxint embed backfill</code>.</p>
 
 {% elif page.state == "unavailable" %}
-<p class="notice">Semantic search is unavailable on this instance: the embedding
-model weights are not installed, so queries cannot be embedded. Reinstall with the
-weights bundled to enable it.</p>
+<p class="notice">Search by meaning isn't available on this install, because the
+model it needs is not installed. Reinstall with the model weights bundled to use it.</p>
 
 {% elif page.state == "indexing" %}
-<p class="notice">Semantic search is on, but no transcripts are indexed yet. New runs
-are indexed as they finish; index the existing runs with
+<p class="notice">Search by meaning is on, but no transcripts are indexed yet. New
+runs are indexed as they finish; to index the runs you already have, run
 <code>voxint embed backfill</code>.</p>
 
 {% elif not page.items %}

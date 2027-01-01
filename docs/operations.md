@@ -655,7 +655,7 @@ override must be listed explicitly):
 docker compose -f compose.yaml -f compose.gpu.yaml -f compose.override.yaml up -d titanet pyannote
 ```
 
-and requeue the failed run.
+and retry the failed run (the **Retry** button on its page).
 
 ### Sharing the GPU with a local LLM (issue #748; off by default)
 
@@ -959,7 +959,7 @@ dependencies (`os.getloadavg`, `shutil.disk_usage`, and memory from
 free and inactive pages count as available); GPU metrics come from
 the model services' `/healthz` telemetry. A "Parts of Voxint" component
 list shows live health for the console, each model service, the database, the
-task queue, and the two AI lanes as separate rows: "Bundled AI model" (the
+job queue, and the two AI lanes as separate rows: "Bundled AI model" (the
 optional local model, probed only when active) and "Your own AI endpoint"
 (probed only when a deliberate endpoint is configured; an untouched default
 reads "not configured" rather than raising a false alarm, with a primary
@@ -1635,7 +1635,7 @@ The rules both profiles share:
 `POST /api/v1/runs/{run_id}/cancel`, `/pause` and `/resume` carry an
 `enhancement` field (#830). It says whether the language model's clean-up
 pass (Enhance + match) processed every segment. It reads the same attempt
-the console's "Text clean-up is incomplete" notice reads, so the two agree.
+the console's "AI clean-up is incomplete" notice reads, so the two agree.
 
 ```json
 "enhancement": {
@@ -2244,7 +2244,7 @@ to a private address, or an extractor-constructed private URL all slip past a
 userland check. The proxy overlay (3) closes them for yt-dlp's own HTTP(S)
 traffic, and the network-policy layer (4) is what closes the residual for
 genuinely untrusted URLs. A blocked or refused download is a clean FAILED @
-acquire the operator **Requeues**; it never loops.
+acquire the operator **Retries**; it never loops.
 
 #### Restricted URL-download overlay (opt-in, recommended for untrusted URLs)
 
@@ -2275,7 +2275,7 @@ a sandbox: a helper yt-dlp spawns that ignores the proxy (e.g. ffmpeg for some
 streaming formats), or the worker container's own routable network, is beyond it.
 For that last mile, additionally deny the worker a route to RFC1918 / link-local /
 `169.254.169.254` with a host-level egress firewall. A refused destination is the
-same clean FAILED @ acquire you **Requeue**.
+same clean FAILED @ acquire you **Retry**.
 
 #### Kubernetes: restricted egress with a NetworkPolicy
 
@@ -2484,8 +2484,9 @@ docker compose -f compose.yaml -f compose.cpu.yaml -f compose.llm.yaml up -d
 
 Then enable it in **Settings → General → Advanced → "Use the bundled local model"** (or
 `LLM_BUNDLED_ENABLED=true`); `LLM_ENABLED` must also be on (it is the master
-enhancement gate). The bundle is **scoped**: it powers **only transcript
-enhancement and run-asset summaries + entity mentions**. Web research, LLM
+enhancement gate). The bundle is **scoped**: it powers **transcript
+enhancement, translation, the #758 LLM clean-up copy, and run-asset summaries +
+entity mentions**. Web research, LLM
 speaker-name suggestions, and run-asset **topics** stay on the BYO endpoint and
 never fall back to the bundle; #66 measured that a small local model isn't
 reliable at those. When the bundle is active for a run-asset job and no distinct
@@ -3261,7 +3262,7 @@ by their per-run claim token.
 | `GET /login` · `POST /login` · `POST /logout` | Multi-user session auth (login form, session create, session destroy); returns 404 when `VOXINT_MULTI_USER` is false |
 | `GET /setup` · `POST /setup/{media,scan,vocabulary,llm,finish}` | First-run setup wizard; held by the onboarding gate until finished (own `CSRF_SETUP` token) |
 | `GET /settings` | Settings hub, General tab: appearance, features, benchmark, re-run the wizard, start/replay/complete the tutorial. Old fragment links (`#llm`, `#folders`, etc.) are redirected client-side to the owning tab page |
-| `GET /settings/media` | Settings Media tab: media folders, automatic ingest (watch-folder), sources and research |
+| `GET /settings/media` | Settings Media tab: media folders, automatic pick-up (watch-folder), sources and research |
 | `GET /settings/ai` | Settings AI tab: LLM enhancement, translation, corrections, glossary, semantic search |
 | `GET /settings/status` | Status and health: install kind, live component health (Postgres / Redis / model services), and the live hardware snapshot (absorbs the old `/resources`; answers an `HX-Request` poll with just the hardware fragment, 15s auto-refresh) |
 | `GET /settings/{hardware,database,plugins}`, `GET /settings/plugins/{id}` | Read-only settings sub-pages: effective hardware config, database size/retention, and the plugin registry |
@@ -3317,7 +3318,7 @@ large accumulated backlog faster, raise `GC_BATCH_LIMIT` or lower
 `GC_SWEEP_SECONDS` until it catches up.
 
 To reclaim a single run's derived audio **immediately** (rather than waiting for
-the sweep), use the manual **Delete derived audio files** action on the run
+the sweep), use the manual **Delete working audio files** action on the run
 detail page (`POST /runs/{id}/media/delete`, issue #5, above). The manual action
 deletes the rows and files outright; the scheduled sweep keeps the row and
 stamps `reclaimed_at` as an audit record. Archived runs remain eligible for the

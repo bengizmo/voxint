@@ -243,7 +243,7 @@ def test_normalize_web_search_api_key_message_labels_web_search() -> None:
     secret = "provider-secret with a space"
     with pytest.raises(SetupValidationError) as excinfo:
         normalize_web_search_api_key(secret)
-    assert "Web-search API key" in str(excinfo.value)
+    assert "The search provider API key" in str(excinfo.value)
     assert "provider-secret" not in str(excinfo.value)
 
 
@@ -258,7 +258,7 @@ def test_validate_llm_enable_ok_with_key_and_fitting_budget() -> None:
 
 def test_validate_llm_enable_rejects_missing_key() -> None:
     # Empty effective key (no row, no env) → refuse to enable.
-    with pytest.raises(SetupValidationError, match="No LLM API key"):
+    with pytest.raises(SetupValidationError, match="No API key is set for AI clean-up"):
         validate_llm_enable("", _settings(llm_api_key=""))
 
 
@@ -272,7 +272,7 @@ def test_validate_llm_enable_ok_with_keyless_byo_endpoint() -> None:
 
 def test_validate_llm_enable_rejects_default_url_without_key() -> None:
     # Default URL with no key and no bundle must still be refused.
-    with pytest.raises(SetupValidationError, match="No LLM API key"):
+    with pytest.raises(SetupValidationError, match="No API key is set for AI clean-up"):
         validate_llm_enable(
             "",
             _settings(llm_api_key=""),

@@ -550,7 +550,11 @@ def test_confirm_publish_cap_limits_broker_traffic(
     # Only 2 publish calls (the batch cap).
     assert len(publish_calls) == 2
     # Items beyond the cap show the deferred marker (cap, not broker-down).
-    assert "queued for recovery sweep" in confirm.text
+    assert "· will start within about an hour</p>" in confirm.text
+    assert (
+        "Some runs are queued and will start within about an hour, the next time"
+        " Voxint checks for waiting runs." in " ".join(confirm.text.split())
+    )
 
 
 def test_confirm_broker_failure_short_circuits(
@@ -608,5 +612,9 @@ def test_confirm_broker_failure_short_circuits(
         ).scalars().all()
         assert all(r.status == RunStatus.QUEUED.value for r in runs)
     # Deferred banner and per-item marker present.
-    assert "Some runs are queued but not yet handed to the worker" in confirm.text
-    assert "will start when the worker is available" in confirm.text
+    assert (
+        "Some runs are queued but not started yet, because Voxint's job queue wasn't"
+        " running. They start on their own once the job queue is back, within about"
+        " an hour." in confirm.text
+    )
+    assert "starts on its own once the job queue is back, within about an hour" in confirm.text

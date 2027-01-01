@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Voxint — evidence pack: {{ source_title }}{% endblock %}
+{% block title %}Voxint | evidence pack: {{ source_title }}{% endblock %}
 {% block cb_breadcrumb %}review / <strong class="cb-name">{{ source_title }}</strong> / evidence pack{% endblock %}
 {% block body %}
 {# Print/PDF evidence pack (issue #331 Phase 7). Pure server render, no island:
@@ -68,13 +68,13 @@
   {% for q in quotes %}
   <article class="evidence-card" id="quote-{{ q.id }}">
     {% if q.stale %}
-    <p class="evidence-stale" role="note"><strong>Stale — re-anchor before citing.</strong>
+    <p class="evidence-stale" role="note"><strong>Out of date: re-anchor before citing.</strong>
       The transcript text this highlight covered has changed since it was
-      captured. The quote below is the captured copy, unverified against the
-      current transcript.</p>
+      captured. The quote below is the captured copy and has not been checked
+      against the current transcript.</p>
     <blockquote>{{ q.captured_quote }}</blockquote>
     {% elif not q.renderable %}
-    <p class="evidence-stale" role="note"><strong>Could not resolve against the
+    <p class="evidence-stale" role="note"><strong>Could not be matched to the
       current transcript.</strong> The quote below is the captured copy.</p>
     <blockquote>{{ q.captured_quote }}</blockquote>
     {% else %}

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "fragments/export_menu.html" import export_menu %}
-{% block title %}Voxint — {{ media_label }}{% endblock %}
+{% block title %}Voxint | {{ media_label }}{% endblock %}
 
 {% block cb_breadcrumb %}media / <strong class="cb-name">{{ media_label }}</strong>{% endblock %}
 {% block cb_summary %}
@@ -145,7 +145,7 @@
          this card within a moment, so the notice waits 2 s before showing:
          it then appears only if the island failed to load (#901 item 9). Not a
          live region: it is the page's own text, not a status change. #}
-      <p class="notice readonly-fallback-notice">Read-only view. Claim this run to edit.</p>
+      <p class="notice readonly-fallback-notice">Read-only view. Editing needs JavaScript; turn it on or reload the page.</p>
       {% endif %}
 
       <table class="grid-table transcript-table">
@@ -168,7 +168,7 @@
           {% if island_props.segments|length > 200 %}
           <tr>
             <td colspan="3" class="muted text-center py-4">
-              {{ island_props.segments|length - 200 }} more segments. Enable JavaScript for the full transcript.
+              {{ island_props.segments|length - 200 }} more lines. Turn on JavaScript to see the full transcript.
             </td>
           </tr>
           {% endif %}
@@ -204,7 +204,7 @@
 
 {% else %}
   <div class="card">
-    <p>No runs for this media file yet.</p>
+    <p>No runs for this recording yet.</p>
     <p><a href="/media">Back to the library</a></p>
   </div>
 {% endif %}

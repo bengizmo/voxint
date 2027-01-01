@@ -259,8 +259,8 @@ docker compose -f compose.yaml -f compose.cpu.yaml -f compose.llm.yaml up -d
 ```
 
 Then turn on **Settings → General → Advanced → "Use the bundled local model"**. It powers
-**only** enhancement and run-asset summaries plus entities; web research and LLM
-speaker-name suggestions still need your own endpoint. On CPU it is slow for a
+AI clean-up, translation, LLM clean-up copies, and the summaries plus entities;
+topics, web research and LLM speaker-name suggestions still need your own endpoint. On CPU it is slow for a
 4B model, so a GPU is recommended (see the note in `compose.llm.yaml`). Details:
 [operations.md](operations.md#bundled-local-llm-issue-67-optional-no-api-key).
 

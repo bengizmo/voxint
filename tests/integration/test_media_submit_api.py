@@ -244,7 +244,11 @@ def test_broker_down_submit_leaves_run_queued_and_flags_banner(
 
     # The library tells the operator the run is queued and will start later.
     library = client.get(_DEFERRED).text
-    assert "Added to the library. Transcription will start when the worker is available." in library
+    assert (
+        "Added to the library. Voxint couldn't reach its job queue, so the recording"
+        " stays queued and starts on its own once the job queue is back, within"
+        " about an hour." in library
+    )
 
 
 # --- size cap -----------------------------------------------------------------

@@ -4,13 +4,13 @@
    generation still shows what it removed from the transcript it was made
    from. Downloads appear only while the generation matches the transcript;
    the export would refuse a stale one. #}
-{% block title %}Voxint: clean-up {{ run.id.hex[:8] }}{% endblock %}
+{% block title %}Voxint | LLM clean-up {{ run.id.hex[:8] }}{% endblock %}
 {% block cb_breadcrumb %}runs / {{ run.id.hex[:8] }} / <strong>clean-up</strong>{% endblock %}
 {% block body %}
-<p><a href="/runs/{{ run.id }}">← run</a>
+<p><a href="/runs/{{ run.id }}">← Run details</a>
   · <a href="/runs/{{ run.id }}/transcript?read=1&amp;timestamps=false">Reading view</a></p>
 <h1>LLM clean-up <code>{{ run.id.hex[:8] }}</code></h1>
-<p class="muted">The language model suggests filler words and phrases to remove,
+<p class="muted">The AI model suggests filler words and phrases to remove,
   such as "I mean" or "you know". Voxint keeps a suggestion only if it removes
   words and changes nothing else. The result is a separate copy: your reviewed
   transcript, default downloads and subtitles stay as they are.</p>

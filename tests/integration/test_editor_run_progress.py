@@ -254,7 +254,10 @@ def test_fragment_failed_says_so_and_polls_slowly(
     assert moved.headers["HX-Refresh"] == "true"
     body = resp.text
     assert "The run stopped" in body
-    assert "It stopped at Transcribing because of an error: worker timed out." in body
+    assert (
+        "It stopped at Transcribing because of an error: a processing step took too long."
+        in body
+    )
     retry = f'<a href="/runs/{run_id}">Open the run page</a> to see what happened and try again'
     assert retry in body
     # Still polled, slowly: a worker retry or a requeue can revive it.
@@ -606,7 +609,8 @@ def test_the_read_only_notice_is_the_fallbacks_own_text(
     body = _editor(_app(session_factory), media_id)
     island = body[body.index('id="transcript-editor"') :]
     notice = (
-        '<p class="notice readonly-fallback-notice">Read-only view. Claim this run to edit.</p>'
+        '<p class="notice readonly-fallback-notice">Read-only view. Editing needs JavaScript;'
+        " turn it on or reload the page.</p>"
     )
     assert notice in island, "the notice sits inside the island the editor replaces"
     assert 'role="status">Read-only view' not in body

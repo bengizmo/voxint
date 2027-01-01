@@ -8,7 +8,7 @@
             hx-post="/settings/status/services/{{ c.key }}/restart"
             hx-target="#service-{{ c.key }}"
             hx-swap="outerHTML"
-            hx-confirm="Restart {{ c.label }}? This takes 10-20 seconds while the model reloads. Jobs using it may fail and retry."
+            hx-confirm="Restart {{ c.label }}? This takes 10-20 seconds while the model reloads. Work in progress on it may fail and be retried."
             style="display:inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit" class="cb-btn cb-btn-secondary" hx-disabled-elt="this">Restart</button>
@@ -17,7 +17,7 @@
             hx-post="/settings/status/services/{{ c.key }}/stop"
             hx-target="#service-{{ c.key }}"
             hx-swap="outerHTML"
-            hx-confirm="Stop {{ c.label }}? It stays off until you start it again. Jobs that need it will fail."
+            hx-confirm="Stop {{ c.label }}? It stays off until you start it again. Recordings that need it will fail while it is off."
             style="display:inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit" class="cb-btn cb-btn-danger" hx-disabled-elt="this">Stop</button>

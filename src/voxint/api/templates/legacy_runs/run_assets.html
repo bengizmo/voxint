@@ -6,18 +6,18 @@
 <div id="run-assets-{{ assets.run_id }}" class="card"
      {% if assets.any_active %}hx-get="/runs/{{ assets.run_id }}/assets"
      hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
-<h2>Run assets</h2>
-<p class="muted">Machine-generated from the transcript and source metadata — a
-starting point, not a verified record.</p>
+<h2>Summaries and topics</h2>
+<p class="muted">Written by the AI model from the transcript and the recording's
+details. Use them as a starting point: nobody has checked them.</p>
 
 {% if assets.error %}<p class="error" role="alert">{{ assets.error }}</p>{% endif %}
 
 {% if not assets.gates_open %}
 <p class="muted">
-  Run assets are off. Turn on <strong>Run assets</strong> in
-  <a href="/settings#features">Settings → Features</a> and
-  <strong>LLM transcript enhancement</strong> in
-  <a href="/settings#llm">Settings → LLM</a> — no restart needed.
+  Summaries and topics are off. Turn on <strong>AI clean-up</strong> in
+  <a href="/settings/ai#llm">Settings → AI</a>, then <strong>Summaries and topics</strong>
+  in <a href="/settings#sw-enrichment_run_assets_enabled">Settings → General</a>, under Advanced.
+  No restart needed.
 </p>
 {% elif assets.source_problem %}
 <p class="muted">{{ assets.source_problem }}</p>
@@ -68,7 +68,7 @@ starting point, not a verified record.</p>
   {% elif entry.kind == "topics" %}
   <ul>
     {% for topic in entry.asset.payload.topics %}
-    <li>{{ topic.label }}{% if topic.description %} <span class="muted">— {{ topic.description }}</span>{% endif %}</li>
+    <li>{{ topic.label }}{% if topic.description %} <span class="muted">: {{ topic.description }}</span>{% endif %}</li>
     {% endfor %}
   </ul>
   {% else %}
@@ -78,18 +78,18 @@ starting point, not a verified record.</p>
     <li>{{ mention.surface }}{% if mention.kind %} <span class="muted">({{ mention.kind }})</span>{% endif %}
       {# The grounding evidence itself — the verbatim transcript span each
          occurrence was located at, so the operator can audit the mention. #}
-      <span class="muted">—
+      <span class="muted">·
       {% for occ in mention.occurrences %}segment {{ occ.segment_index }}: “{{ occ.quote }}”{% if not loop.last %}; {% endif %}{% endfor %}</span>
     </li>
     {% endfor %}
   </ul>
   {% else %}
-  <p class="muted">No entities were grounded in the transcript.</p>
+  <p class="muted">No names or mentions could be found in the transcript.</p>
   {% endif %}
   {% if entry.asset.payload.diagnostics.dropped_unlocatable or entry.asset.payload.diagnostics.dropped_out_of_run %}
   <p class="muted">
     {{ entry.asset.payload.diagnostics.dropped_unlocatable + entry.asset.payload.diagnostics.dropped_out_of_run }}
-    ungrounded span{{ "s" if (entry.asset.payload.diagnostics.dropped_unlocatable + entry.asset.payload.diagnostics.dropped_out_of_run) != 1 }} dropped.
+    mention{{ "s" if (entry.asset.payload.diagnostics.dropped_unlocatable + entry.asset.payload.diagnostics.dropped_out_of_run) != 1 }} left out because {{ "they" if (entry.asset.payload.diagnostics.dropped_unlocatable + entry.asset.payload.diagnostics.dropped_out_of_run) != 1 else "it" }} could not be found in the transcript.
   </p>
   {% endif %}
   {% endif %}
@@ -100,7 +100,7 @@ starting point, not a verified record.</p>
     · <span class="pill">Input truncated</span>
     {% endif %}
     {% if entry.stale %}
-    <br>The transcript or metadata changed since this was generated — regenerate to refresh.
+    <br>The transcript or the recording's details changed since this was generated. Regenerate to update it.
     {% endif %}
   </p>
   {% elif not entry.job_active and assets.gates_open and not assets.source_problem %}

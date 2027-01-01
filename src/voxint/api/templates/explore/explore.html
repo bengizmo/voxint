@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% set active_nav = "explore" %}
 
-{% block title %}Voxint — explore{% endblock %}
+{% block title %}Voxint | explore{% endblock %}
 {% block cb_breadcrumb %}explore{% endblock %}
 {% block cb_summary %}{{ stats.total_runs }} recording{{ "s" if stats.total_runs != 1 else "" }} · {{ format_total_duration(stats.total_hours * 3600) }}{% endblock %}
 
