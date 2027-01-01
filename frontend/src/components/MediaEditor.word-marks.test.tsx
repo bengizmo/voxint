@@ -558,7 +558,7 @@ it.each(["mark", "undo"].flatMap((action) => [false, true].flatMap((pending) =>
   await act(async () => {
     post.reject(failure === "network" ? new TypeError("offline") : new ApiError(Number(failure), "choose a whole word"));
   });
-  await screen.findByText(failure === "network" ? action === "undo" ? "Undo failed." : "Request failed."
+  await screen.findByText(failure === "network" ? action === "undo" ? "Could not undo." : "Something went wrong. Try again."
     : failure === "409" && action === "undo" ? "Too late to undo. This was changed again since." : "choose a whole word");
   expect(focusedGets()).toHaveLength(before + 1);
   expect(focusedAndUnfocusedGets().at(-1)?.[1]?.signal).toBeUndefined();

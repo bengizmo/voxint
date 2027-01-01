@@ -56,7 +56,7 @@ describe("asset controls", () => {
   it("gates generation and shows source problems", () => {
     const { rerender } = render(<AssetControls {...props} gatesOpen={false} />);
     expect(
-      screen.getByText("Run assets are off. Enable in Settings → Features."),
+      screen.getByText("Run assets are off. They need two settings on: “Turn on AI clean-up” (Settings → AI) and “Summaries and topics” (Settings → General, under Advanced)."),
     ).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
     rerender(<AssetControls {...props} sourceProblem="Transcript missing" />);
@@ -74,7 +74,7 @@ describe("asset controls", () => {
     vi.stubGlobal("fetch", fetch);
     render(<AssetControls {...props} />);
     fireEvent.click(screen.getByRole("button", { name: "Generate all" }));
-    expect(screen.getByRole("status").textContent).toBe("Generating...");
+    expect(screen.getByRole("status").textContent).toBe("Generating…");
     expect(screen.queryByRole("button")).toBeNull();
     const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("/runs/run-1/assets/generate");
@@ -88,7 +88,7 @@ describe("asset controls", () => {
       new Response(JSON.stringify({ started: true, error: null, created: 3 })),
     );
     expect(
-      await screen.findByText("Generated. Reload to see updated content."),
+      await screen.findByText("Done. Reload the page to see the new content."),
     ).toBeTruthy();
     expect(fetch).toHaveBeenCalledTimes(1);
   });
@@ -109,7 +109,7 @@ describe("asset controls", () => {
       }],
     };
     rerender(<AssetControls {...props} polledState={polledState} onActive={onActive} />);
-    expect(screen.getByRole("status").textContent).toBe("Generating...");
+    expect(screen.getByRole("status").textContent).toBe("Generating…");
     expect(screen.getByText(/summary: RUNNING/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Cancel summary" })).toBeTruthy();
     rerender(<AssetControls {...props} anyActive polledState={{
@@ -117,7 +117,7 @@ describe("asset controls", () => {
       anyActive: false,
       kinds: [{ ...props.kinds[0], hasAsset: true }],
     }} onActive={onActive} />);
-    expect(screen.getByRole("status").textContent).toContain("Generated. Reload to see updated content.");
+    expect(screen.getByRole("status").textContent).toContain("Done. Reload the page to see the new content.");
     expect(screen.getByRole("button", { name: "Regenerate all" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Cancel summary" })).toBeNull();
   });
@@ -140,10 +140,10 @@ describe("asset controls", () => {
     fireEvent.click(screen.getByRole("button", { name: "Regenerate topics" }));
     expect(await screen.findByRole("alert")).toHaveProperty(
       "textContent",
-      "Worker unavailable Retry",
+      "Worker unavailable Try again",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await screen.findByText("Generated. Reload to see updated content.");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("Done. Reload the page to see the new content.");
     for (const [, init] of fetch.mock.calls)
       expect(String(init.body)).toBe("csrf_token=generate-token&kind=topics");
   });
@@ -191,7 +191,7 @@ describe("asset controls", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel summary" }));
     await screen.findByRole("alert");
     fireEvent.click(screen.getByRole("button", { name: "Cancel summary" }));
-    await screen.findByText("Cancellation requested. Reload to check status.");
+    await screen.findByText("Cancel requested. Reload the page to see whether it stopped.");
     expect(fetch.mock.calls[1][0]).toBe("/runs/run-1/assets/job-1/cancel");
     expect(String(fetch.mock.calls[1][1].body)).toBe("csrf_token=cancel-token");
     expect(

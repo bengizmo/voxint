@@ -1336,7 +1336,7 @@ function MergePanel({
       } else {
         // Never leave an earlier preview confirmable after a failed refresh.
         setPreview(null);
-        setError(err instanceof ApiError ? err.detail : "Preview failed.");
+        setError(err instanceof ApiError ? err.detail : "Could not show the preview.");
       }
     } finally {
       if (req === previewReqRef.current) setPreviewBusy(false);
@@ -1433,7 +1433,7 @@ function MergePanel({
         setPreview(null);
         setError("These voices changed since the preview. Preview again before merging.");
       } else {
-        setError(err instanceof ApiError ? err.detail : "Merge failed.");
+        setError(err instanceof ApiError ? err.detail : "Could not merge these voices.");
       }
     } finally {
       writeGuard.busyRef.current = false;
@@ -1791,7 +1791,7 @@ export function SpeakerRail({
         } else if (err instanceof ApiError && err.conflictKind === "claim") {
           onClaimLost();
         } else {
-          refuse(label, err instanceof ApiError ? err.detail : "Decision failed.");
+          refuse(label, err instanceof ApiError ? err.detail : "Could not save this decision.");
         }
       } finally {
         busyRef.current = false;
@@ -1813,7 +1813,7 @@ export function SpeakerRail({
     async (label: string, displayName: string): Promise<boolean> => {
       if (!reviewToken || busyRef.current) return false;
       if (!claimCsrf) {
-        refuse(label, "Could not name this voice: reload the page to refresh the security token.");
+        refuse(label, "Could not name this voice. Reload the page, then try again.");
         return false;
       }
       busyRef.current = true;
@@ -1863,7 +1863,7 @@ export function SpeakerRail({
     async (label: string, decisionId: string) => {
       if (!reviewToken || busyRef.current) return;
       if (!claimCsrf) {
-        refuse(label, "Could not clear this ruling: reload the page to refresh the security token.");
+        refuse(label, "Could not clear this ruling. Reload the page, then try again.");
         return;
       }
       busyRef.current = true;
@@ -1938,7 +1938,7 @@ export function SpeakerRail({
     async (label: string, undo: LabelNameUndo) => {
       if (!reviewToken || busyRef.current) return;
       if (!claimCsrf) {
-        refuse(label, "Could not undo: reload the page to refresh the security token.");
+        refuse(label, "Could not undo. Reload the page, then try again.");
         return;
       }
       busyRef.current = true;

@@ -2210,11 +2210,11 @@ describe("split lines (#833)", () => {
       segments[1],
     ];
 
-    it("offers Join with the line above on a later part, and Join all parts", async () => {
+    it("offers Join with the line above on a later part, and Join all pieces", async () => {
       renderSplit(three);
       expect(screen.queryByRole("button", { name: "Join with the line above" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Join back into one line" })).toBeNull();
-      expect(screen.getByRole("button", { name: "Join all parts" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Join all pieces" })).toBeTruthy();
       act(() => { player.onSegmentSelect?.(1); });
       expect(await screen.findByRole("button", { name: "Join with the line above" })).toBeTruthy();
     });
@@ -2254,7 +2254,7 @@ describe("split lines (#833)", () => {
       });
       fireEvent.click(await screen.findByRole("button", { name: "Join with the line above" }));
       expect(
-        await screen.findByText("Joined the two parts. It keeps Alice; Bob's part now reads as Alice."),
+        await screen.findByText("Joined the two pieces. It keeps Alice; Bob's piece now reads as Alice."),
       ).toBeTruthy();
     });
 
@@ -2274,22 +2274,22 @@ describe("split lines (#833)", () => {
         },
       });
       fireEvent.click(await screen.findByRole("button", { name: "Join with the line above" }));
-      expect(await screen.findByText("Joined the two parts.")).toBeTruthy();
+      expect(await screen.findByText("Joined the two pieces.")).toBeTruthy();
     });
 
     it("asks before joining all parts, then joins the whole line", async () => {
       renderSplit(three);
-      fireEvent.click(screen.getByRole("button", { name: "Join all parts" }));
+      fireEvent.click(screen.getByRole("button", { name: "Join all pieces" }));
       expect(apiFetch).not.toHaveBeenCalled();
-      expect(screen.getByText("Join all 3 parts back into one line?")).toBeTruthy();
+      expect(screen.getByText("Join all 3 pieces back into one line?")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-      expect(screen.queryByText("Join all 3 parts back into one line?")).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "Join all parts" }));
+      expect(screen.queryByText("Join all 3 pieces back into one line?")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Join all pieces" }));
       respond({
         segments: joined, progress: { verified: 0, total: 2 }, labels: defaultLabelStates,
         joined: true,
       });
-      fireEvent.click(screen.getByRole("button", { name: "Join all 3 parts" }));
+      fireEvent.click(screen.getByRole("button", { name: "Join all 3 pieces" }));
       await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
       const sent = body();
       expect(sent.get("word_index")).toBeNull();
@@ -2465,7 +2465,7 @@ describe("split lines after review (#833)", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() =>
-      expect(status()).toBe("This line was split again since, so it was not joined."),
+      expect(status()).toBe("This line was split again in the meantime, so it was not joined."),
     );
     act(() => { player.onSegmentSelect?.(2); });
     await waitFor(() => expect(status()).toBe(""));
@@ -2485,7 +2485,7 @@ describe("split lines after review (#833)", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Join back into one line" }));
     await waitFor(() =>
-      expect(status()).toBe("This line was split again since, so it was not joined."),
+      expect(status()).toBe("This line was split again in the meantime, so it was not joined."),
     );
     expect(status()).not.toContain("Joined back");
     // Moving on to another line shows nothing left over from the join.
