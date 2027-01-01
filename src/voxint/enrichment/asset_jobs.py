@@ -171,9 +171,9 @@ def create_jobs(
             # drops topics silently, the intended per-kind degrade. A topics-only
             # request has nothing left to do, so say why instead of a silent no-op.
             raise RunAssetJobError(
-                "Topics need a bring-your-own LLM endpoint — the bundled local"
-                " model can't generate topics. Turn the bundled model off"
-                " (Settings → Features) or configure a BYO endpoint to make topics."
+                "Topics need your own AI endpoint: the bundled local model can't"
+                " make them. Turn off Use the bundled local model (Settings → General,"
+                " under Advanced), or set up your own endpoint in Settings → AI."
             )
     try:
         load_source(session, pipeline_run_id)  # validates run + transcript exist

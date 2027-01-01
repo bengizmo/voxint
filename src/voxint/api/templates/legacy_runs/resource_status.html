@@ -9,9 +9,9 @@
 {% include "legacy_runs/resource_strip.html" %}
 
 <p class="muted">
-  Snapshot age {{ "%.0f"|format(snapshot.collected_age_seconds) }}s. Readings marked
-  <em>now</em> are instantaneous; <em>since restart</em> figures accumulate until the
-  reporting service restarts.
+  Readings taken {{ "%.0f"|format(snapshot.collected_age_seconds) }}s ago. Figures marked
+  <em>now</em> are the current value; figures marked <em>since restart</em> add up until
+  the service that reports them restarts.
 </p>
 
 <h2>GPUs</h2>
@@ -42,7 +42,7 @@
 </div>
 {% endfor %}
 {% else %}
-<p class="muted">No GPU telemetry reported. On a CPU-only install this is expected.</p>
+<p class="muted">No GPU readings reported. This is expected on a CPU-only install.</p>
 {% endif %}
 
 <h2>Service queues</h2>
@@ -74,5 +74,5 @@
 </table>
 </div>
 {% else %}
-<p class="muted">No service reported queue telemetry.</p>
+<p class="muted">No service reported its queue.</p>
 {% endif %}

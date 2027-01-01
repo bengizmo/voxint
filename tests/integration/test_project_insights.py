@@ -338,7 +338,10 @@ def test_detail_renders_links_coverage_and_escaped_values(
     assert (
         f'/explore?q=%22Acme%20Corp%22&amp;project={project_id}' in response.text
     )
-    assert "Enrichment covers 1 of 2 recordings for entities" in response.text
+    assert (
+        "Voxint has looked for people, places and organizations in 1 of 2 recordings"
+        in " ".join(response.text.split())
+    )
     assert "<b>Evil</b>" not in response.text
     assert "&lt;b&gt;Evil&lt;/b&gt;" in response.text
     assert "<script>x</script>" not in response.text
@@ -373,7 +376,7 @@ def test_detail_explains_when_run_assets_are_absent(
     response = client.get(f"/projects/{project_id}")
 
     assert response.status_code == 200
-    assert "Enable run enrichment" in response.text
+    assert "Turn on <strong>Summaries and topics</strong> in" in response.text
     assert 'href="/settings"' in response.text
 
 
@@ -402,8 +405,11 @@ def test_detail_distinguishes_assets_with_empty_results(
 
     assert response.status_code == 200
     normalized_text = " ".join(response.text.split())
-    assert "found no topics" in normalized_text
-    assert "entity mentions to report" in normalized_text
+    assert (
+        "Voxint looked for topics, people, places and organizations in this project's"
+        " recordings and found none."
+        in normalized_text
+    )
 
 
 def test_speakers_and_matrix_use_only_canonical_runs(

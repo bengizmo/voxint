@@ -396,7 +396,7 @@ def test_omit_only_read_mode_reports_all_filtered(
     assert read.status_code == 200
     assert "The filters left out every word" in read.text
     assert "Words you left out: 1." in read.text
-    assert "No transcript segments" not in read.text
+    assert "This run has no transcript lines" not in read.text
 
 
 def test_omit_undo_restores_every_export_bytes(

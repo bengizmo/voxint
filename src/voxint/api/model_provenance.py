@@ -36,7 +36,7 @@ _MODEL_STAGES: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
         "Voice separation and embedding",
         (
             ("diarizer", "Voice-separation model"),
-            ("embedder", "Speaker embedding model"),
+            ("embedder", "Voice identity model"),
         ),
     ),
 )

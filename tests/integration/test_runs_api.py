@@ -635,8 +635,8 @@ def test_running_status_chip_shows_stage_progress(
     assert 50 <= _percent(cell) <= 55
     assert 'class="pill running"' in response.text
     assert (
-        'title="Estimated from a default stage duration, there is not enough '
-        'history yet; as of last refresh"'
+        'title="Estimated from a typical time for this stage (not enough history '
+        'yet), as of the last refresh"'
         in response.text
     )
 
@@ -682,7 +682,7 @@ def test_running_status_chip_uses_learned_stage_average(
     assert cell.startswith("Transcribing ~")
     assert 25 <= _percent(cell) <= 27
     assert (
-        'title="Estimated from recent completed attempts of this stage; as of last refresh"'
+        'title="Estimated from recent finished attempts of this stage, as of the last refresh"'
         in body
     )
 
@@ -1194,7 +1194,7 @@ def test_failed_model_stage_shows_service_hint(
         run_id = make_run(session, status=RunStatus.FAILED, labels=["S0"])
     _set_current_stage(session_factory, run_id, "transcribe")
     body = client.get(f"/runs/{run_id}").text
-    assert "needs the model services" in body
+    assert "This stage needs Voxint's model services" in body
     assert "compose.cpu.yaml" in body and "compose.gpu.yaml" in body
 
 
@@ -1205,7 +1205,7 @@ def test_failed_non_model_stage_has_no_service_hint(
         run_id = make_run(session, status=RunStatus.FAILED, labels=["S0"])
     _set_current_stage(session_factory, run_id, "acquire")
     body = client.get(f"/runs/{run_id}").text
-    assert "needs the model services" not in body
+    assert "This stage needs Voxint's model services" not in body
 
 
 def test_run_detail_present_only_links(
@@ -1520,7 +1520,7 @@ def test_transcript_read_mode_empty_projection_shows_empty_message(
     with session_factory() as session:
         run_id = make_run(session, labels=["S0"], segments=[("S0", "   ", None)])
     body = client.get(f"/runs/{run_id}/transcript", params={"read": "1", "text": "raw"}).text
-    assert "No transcript segments for this run." in body
+    assert "This run has no transcript lines." in body
     assert '<div class="read-mode">' not in body
 
 
@@ -1530,7 +1530,7 @@ def test_transcript_read_mode_empty_run(
     with session_factory() as session:
         run_id = make_run(session, labels=[])  # no segments
     body = client.get(f"/runs/{run_id}/transcript", params={"read": "1"}).text
-    assert "No transcript segments for this run." in body
+    assert "This run has no transcript lines." in body
     assert "<h2>" not in body
 
 
@@ -1744,7 +1744,7 @@ def test_read_cleanup_all_filtered_or_empty(
         run_id = make_run(session, segments=[] if empty else [("S0", "um , !", None)])
     response = client.get(f"/runs/{run_id}/transcript?read=1&fillers=drop&repeats=drop")
     assert response.status_code == 200
-    assert ("No transcript segments for this run." in response.text) is empty
+    assert ("This run has no transcript lines." in response.text) is empty
     assert ("The filters left out every word. The saved transcript is unchanged."
             in response.text) is not empty
     assert "Left out " not in response.text

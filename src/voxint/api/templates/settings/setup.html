@@ -4,7 +4,7 @@
   "welcome": "Welcome",
   "media": "Media folders",
   "vocabulary": "Vocabulary",
-  "llm": "Text clean-up and name hints (optional)",
+  "llm": "AI clean-up and name hints (optional)",
   "services": "Readiness",
   "finish": "Finish",
 } %}
@@ -29,9 +29,9 @@
 
 {% if step.value == "welcome" %}
   <h1>Welcome to Voxint</h1>
-  <p>Voxint transcribes your audio and video, separates who spoke when, and lets you
-     attribute each voice to a real person, so you get a searchable, speaker-labelled
-     transcript you can trust.</p>
+  <p>Voxint transcribes your audio and video, works out who spoke when, and lets you
+     put a name to each voice. You end up with a searchable transcript that shows who
+     said what.</p>
   <p class="muted">This quick setup takes about two minutes. Every step is optional and
      you can revisit it later.</p>
   <div class="actions">
@@ -40,9 +40,9 @@
 
 {% elif step.value == "media" %}
   <h1>Media folders</h1>
-  <p>Voxint reads media from under <code>{{ media_root }}</code>. Browse to the folders
-     you want it to watch and add them. You can skip this and add files one at a time
-     later.</p>
+  <p>Voxint reads recordings from folders inside <code>{{ media_root }}</code>. Browse
+     to the folders that hold your recordings and add them. You can skip this and upload
+     files one at a time later.</p>
   {% include "settings/folder_panel.html" %}
 
   <h2>Scan for existing media</h2>
@@ -77,7 +77,7 @@
   </div>
 
 {% elif step.value == "llm" %}
-  <h1>Text clean-up and name hints <span class="muted">(optional)</span></h1>
+  <h1>AI clean-up and name hints <span class="muted">(optional)</span></h1>
   <p>When this is on, Voxint sends the transcript's lines to an AI language model you
      choose, which tidies the wording and suggests who is speaking. The lines leave this
      computer unless the model runs on it. If the model is slow or fails, your
@@ -105,14 +105,16 @@
        come from <code>LLM_API_KEY</code> in the environment
        {%- if llm_key_present and llm_key_source != "stored" %} (where the current one is set){% endif %},
        and <code>LLM_BASE_URL</code> can point at a keyless endpoint instead.
-       {%- if not llm_budget_ok %} The configured LLM run budget doesn't fit the
-       transcription stage lease; lower the LLM budget or raise the stage lease.{% endif %}</p>
+       {%- if not llm_budget_ok %} The LLM run budget plus one batch's retries
+       (<code>LLM_RUN_BUDGET_SECONDS</code>, <code>LLM_ATTEMPTS_PER_BATCH</code> &times;
+       <code>LLM_TIMEOUT_SECONDS</code>) must be below <code>STAGE_LEASE_SECONDS</code>.
+       Lower the budget or raise the lease.{% endif %}</p>
   </details>
   <form method="post" action="/setup/llm" autocomplete="off">
     <input type="hidden" name="csrf_token" value="{{ csrf_setup }}">
     <div class="field">
       <label><input type="checkbox" name="enabled" value="true"{% if llm_enabled %} checked{% endif %}>
-        Enable text clean-up and name hints</label>
+        Turn on AI clean-up and name hints</label>
     </div>
     <div class="field">
       <label for="llm_base_url">Endpoint base URL <span class="muted">(blank = use the installation setting)</span></label>
@@ -178,7 +180,7 @@
        overlay (<code>compose.cpu.yaml</code>); see the README's quickstart. A run
        submitted while a service it needs is down retries with backoff (about five
        attempts over roughly an hour and a half) and then lands <strong>failed</strong>;
-       requeue it from the run's page once the services are up.</p>
+       retry it from the run's page once the services are up.</p>
   </details>
   <div class="actions">
     <a href="/setup?step=services">Re-check</a>
@@ -190,7 +192,7 @@
   <ul>
     <li>{{ media_folders|length }} media folder{{ "" if media_folders|length == 1 else "s" }} registered</li>
     <li>{{ vocabulary|length }} vocabulary term{{ "" if vocabulary|length == 1 else "s" }}</li>
-    <li>Text clean-up and name hints {{ "on" if llm_enabled else "off" }}</li>
+    <li>AI clean-up and name hints {{ "on" if llm_enabled else "off" }}</li>
   </ul>
   {% if tutorial_error %}<p class="notice error" role="alert">{{ tutorial_error }}</p>{% endif %}
   <p class="muted">The guided tutorial is a short, hands-on walkthrough of one review

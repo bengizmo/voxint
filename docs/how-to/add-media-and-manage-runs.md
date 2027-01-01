@@ -29,7 +29,7 @@ There are three ways to add a recording:
 Once a recording is in, Voxint runs it through six stages (download, prepare,
 transcribe, identify speakers, enhance, and finalize), and you can watch the
 progress on the run's page. When it finishes, you review it. Along the way you
-can requeue a run that failed, cancel one that is still going, tuck a finished
+can retry a run that failed, cancel one that is still going, tuck a finished
 one out of sight, free up disk space, and jot down notes.
 
 ---
@@ -149,10 +149,10 @@ recording. The folder browser is also part of first-run setup; see the
 [onboarding walkthrough](../onboarding.md) and
 [settings and troubleshooting](settings-and-troubleshooting.md).
 
-**Turn on automatic ingest (optional).** Registering a folder does not, on its
+**Turn on automatic pick-up (optional).** Registering a folder does not, on its
 own, start anything. It tells Voxint where your media lives and (with the
 setup wizard's scan) lets you queue what is already there. To have Voxint keep
-watching and **pick up new recordings on its own**, turn on **Automatic ingest**,
+watching and **pick up new recordings on its own**, turn on **Automatic pick-up**,
 the toggle just below the folder list in **Settings → Media folders**. It is
 **off by default**. Once it is on, Voxint checks your registered folders on a
 schedule and starts a run for each new recording it finds. Files it has already
@@ -170,13 +170,13 @@ Two things help it behave the way you expect:
   folder in one step.
 - **"Already known" means already added, not necessarily finished.** A file is
   skipped once Voxint has a record of it, including one whose earlier run
-  **failed**. The watcher will not retry a failed run; requeue it yourself from the
+  **failed**. The watcher will not retry a failed run; retry it yourself from the
   run's detail page. A file you **rename or move** looks new and will be picked up
   again.
 
 #### Describe a recording with a sidecar file
 
-When automatic ingest picks a recording up, you can hand Voxint some context
+When automatic pick-up finds a recording, you can hand Voxint some context
 along with it: a title, the names of the people speaking, words to listen for,
 working notes, or a domain pack. You do this with a **sidecar file**, a small text file that
 travels next to the recording and is written in a simple `key: value` format
@@ -248,9 +248,9 @@ docker compose exec api voxint fetch <url>
 ```
 
 `voxint submit` is a **one-off**: it processes that single file once. With
-**Automatic ingest** turned on, a registered folder is standing: set it up once
+**Automatic pick-up** turned on, a registered folder is standing: set it up once
 and everything you drop in gets picked up. Most non-technical operators will never
-need the command line; the browser upload and automatic ingest cover the same
+need the command line; the browser upload and automatic pick-up cover the same
 ground.
 
 ---
@@ -289,7 +289,7 @@ matches the voices again. A speaker you picked for a single line stays,
 unless it was an unnamed voice from this recording with nothing else to keep
 it, and people you named stay in your Speakers list.
 
-![A run's detail page with a summary card showing status, current stage, and the primary action. Manage controls (restart, archive, delete derived audio) and a collapsed Technical details section follow. Content sections (notes, enrichments, speaker timeline, translation) live on the editor page.](../images/run-detail.png)
+![A run's detail page with a summary card showing status, current stage, and the primary action. Manage controls (retry, archive, delete working audio) and a collapsed Technical details section follow. Content sections (notes, enrichments, speaker timeline, translation) live on the editor page.](../images/run-detail.png)
 
 The run's overall **status** tells you the headline:
 
@@ -363,12 +363,12 @@ dash.
 
 The run page gives you a few controls for looking after a run.
 
-### Requeue a failed run
+### Retry a failed run
 
-If a run failed, a **Requeue** button appears. Click it to retry from the stage
+If a run failed, a **Retry** button appears. Click it to retry from the stage
 that failed. This is handy once you have fixed whatever caused it (for example,
 started the model services). If you had the page open in an old tab and something
-changed underneath you, the requeue is safely refused rather than acting on stale
+changed underneath you, the retry is safely refused rather than acting on stale
 information; just reload and try again.
 
 ### Cancel a run that is still going
@@ -388,10 +388,10 @@ from the top of the Runs page) and click **Un-archive**.
 
 You have to cancel a live run before you can archive it.
 
-### Delete derived audio to reclaim disk
+### Delete working audio to reclaim disk
 
 Voxint keeps some working audio files while it processes a run. On a finished
-run you can click **Delete derived audio files** to remove them and free up disk
+run you can click **Delete working audio files** to remove them and free up disk
 space. This is **irreversible**, but it is also **safe in the important sense**:
 it only removes Voxint's own processed copies. It **never touches the original
 recording**, and it leaves the transcript and your decisions alone. If you ever

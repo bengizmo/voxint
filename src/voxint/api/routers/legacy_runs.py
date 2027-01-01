@@ -607,17 +607,21 @@ def _transcript_translation_context(
         target = normalized_language(requested)
         view = next((v for v in views if v["code"] == target), None)
         if view is None or target is None:
-            note = "No such translation for this run — generate one from the run page."
+            note = (
+                "This run has no translation in that language. To make one, open the"
+                " recording in the editor, pick the language, and click Translate."
+            )
         elif variant is not TranscriptText.CORRECTED:
             note = (
-                "Translations pair with the reviewed text only — showing the"
-                " original. Switch to the corrected version to see the translation."
+                "Translations go with the edited text only, so the original is shown."
+                " Switch to \"With your edits\" to see the translation."
             )
         elif view["stale"]:
             note = (
-                f"The {view['label']} translation is out of date — the transcript"
-                " changed since it was generated. Re-translate from the run page;"
-                " the old rendition is not shown against the changed transcript."
+                f"The {view['label']} translation is out of date: the transcript"
+                " changed after it was made. Open the recording in the editor and click"
+                " Re-translate. The old translation is not shown next to the changed"
+                " transcript."
             )
         else:
             head = heads_by_code[target]
@@ -628,9 +632,9 @@ def _transcript_translation_context(
             # degrade to "out of date", never misalign.
             if len(texts) != line_count:
                 note = (
-                    f"The {view['label']} translation is out of date — the"
-                    " transcript changed since it was generated. Re-translate"
-                    " from the run page."
+                    f"The {view['label']} translation is out of date: the"
+                    " transcript changed after it was made. Open the recording in"
+                    " the editor and click Re-translate."
                 )
             else:
                 active = {
@@ -2101,7 +2105,8 @@ def delete_run_media_route(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     session.commit()
     # Post-commit unlink (best-effort, idempotent): the rows are already gone,
-    # so a partial filesystem failure is swept later, never fails the action.
+    # so a partial filesystem failure is reported in the banner (the file stays
+    # on disk for the operator to remove) and never fails the action.
     result = unlink_media_paths(plan.paths)
     params = urlencode(
         {
@@ -2370,8 +2375,8 @@ def run_assets_generate(
     # Honest UX: a broker outage leaves real QUEUED rows with no recovery
     # sweep — say so instead of rendering a silently-stuck spinner.
     notice = (
-        "worker broker unavailable — the queued job(s) will not start;"
-        " cancel and retry once the worker is back"
+        "Voxint couldn't reach its job queue, so the queued jobs won't start."
+        " Cancel them and try again once the job queue is running."
         if deferred
         else None
     )
@@ -2459,8 +2464,8 @@ def run_translation_generate(
         )
     if target is None:
         return respond(
-            "Pick a language to translate into (or set a preferred"
-            " language in Settings → Translation).",
+            "Pick a language to translate into, or set a preferred language"
+            " in Settings → AI, under Translation.",
             started=False,
         )
     try:
@@ -2480,8 +2485,8 @@ def run_translation_generate(
     if _publish_translation_job(job_id):
         return respond(None, started=True)
     return respond(
-        "worker broker unavailable — the queued job will not start;"
-        " cancel and retry once the worker is back",
+        "Voxint couldn't reach its job queue, so the translation won't start."
+        " Cancel it and try again once the job queue is running.",
         started=False,
     )
 
@@ -2579,8 +2584,8 @@ def run_cleanup_generate(
             session,
             run,
             error=(
-                "The clean-up is queued, but the worker queue could not be reached."
-                " It starts once the worker is back, or you can cancel it."
+                "The clean-up is queued, but Voxint couldn't reach its job queue."
+                " It starts once the job queue is running, or you can cancel it."
             ),
             status_code=503,
         )

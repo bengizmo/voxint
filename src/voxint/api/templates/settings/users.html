@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Voxint — users{% endblock %}
+{% block title %}Voxint | users{% endblock %}
 {% block body %}
 {% from "settings/_tab_strip.html" import settings_tabs with context %}
 {{ settings_tabs("users") }}
@@ -52,7 +52,7 @@
     <input type="text" id="new-username" name="username" required
            pattern="[a-z0-9][a-z0-9_.\-]*" maxlength="64"
            autocomplete="off" spellcheck="false"
-           placeholder="lowercase letters, numbers, dots, dashes">
+           placeholder="lowercase letters, numbers, dots, dashes, underscores">
   </div>
   <div class="form-field">
     <label for="new-password">Password</label>

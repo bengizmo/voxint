@@ -37,7 +37,7 @@ def test_http_exception_404_html(app_client: TestClient) -> None:
     assert response.status_code == 404
     assert response.headers["content-type"].startswith("text/html")
     assert "Page not found" in response.text
-    assert "The page you were looking for does not exist or has been moved." in response.text
+    assert "This page doesn&#39;t exist. The link may be old or mistyped." in response.text
 
 
 def test_http_exception_404_json(app_client: TestClient) -> None:
@@ -55,7 +55,7 @@ def test_http_exception_500_html_hides_detail(app_client: TestClient) -> None:
     assert response.status_code == 500
     assert response.headers["content-type"].startswith("text/html")
     assert "Something went wrong" in response.text
-    assert "Internal Server Error" in response.text
+    assert "Voxint ran into an unexpected error." in response.text
     assert SECRET not in response.text
 
 
@@ -64,7 +64,7 @@ def test_unhandled_exception_html_hides_traceback(app_client: TestClient) -> Non
 
     assert response.status_code == 500
     assert response.headers["content-type"].startswith("text/html")
-    assert "Internal Server Error" in response.text
+    assert "Voxint ran into an unexpected error." in response.text
     assert SECRET not in response.text
     assert "Traceback" not in response.text
 
@@ -111,8 +111,32 @@ def test_http_exception_403_html_shows_detail(app_client: TestClient) -> None:
 
     assert response.status_code == 403
     assert response.headers["content-type"].startswith("text/html")
-    assert "Forbidden" in response.text
+    assert "Not allowed" in response.text
     assert SECRET in response.text
+
+
+def test_http_exception_403_csrf_html_is_plain_json_unchanged(app_client: TestClient) -> None:
+    app = app_client.app
+
+    async def csrf_error(request: Request) -> None:
+        raise HTTPException(status_code=403, detail="invalid CSRF token")
+
+    async def plugin_csrf_error(request: Request) -> None:
+        raise HTTPException(status_code=403, detail="Invalid CSRF token")
+
+    app.add_api_route("/_test/plugin-csrf", plugin_csrf_error)  # type: ignore[union-attr]
+    plugin = app_client.get("/_test/plugin-csrf", headers={"accept": "text/html"})
+    assert "This page expired" in plugin.text
+    assert "Invalid CSRF token" not in plugin.text
+
+    app.add_api_route("/_test/csrf", csrf_error)  # type: ignore[union-attr]
+    html = app_client.get("/_test/csrf", headers={"accept": "text/html"})
+    assert html.status_code == 403
+    assert "This form expired. Go back, reload the page, and try again." in html.text
+    assert "invalid CSRF token" not in html.text
+
+    api = app_client.get("/_test/csrf", headers={"accept": "application/json"})
+    assert api.json() == {"detail": "invalid CSRF token"}
 
 
 def test_html_error_detail_is_escaped(app_client: TestClient) -> None:

@@ -80,7 +80,7 @@ def password_submit(
             "account/password.html",
             _password_context(
                 request,
-                error="This form is invalid or expired. Please try again.",
+                error="This form expired. Reload the page and try again.",
             ),
             status_code=403,
         )
@@ -89,7 +89,7 @@ def password_submit(
         return templates.TemplateResponse(
             request,
             "account/password.html",
-            _password_context(request, error="New passwords do not match."),
+            _password_context(request, error="The two new passwords don't match."),
             status_code=400,
         )
 
@@ -116,7 +116,7 @@ def password_submit(
         return templates.TemplateResponse(
             request,
             "account/password.html",
-            _password_context(request, error="Current password is incorrect."),
+            _password_context(request, error="That isn't your current password."),
             status_code=400,
         )
 

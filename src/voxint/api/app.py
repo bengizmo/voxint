@@ -326,18 +326,51 @@ def _wants_html(request: Request) -> bool:
     return "text/html" in request.headers.get("accept", "").lower()
 
 
+# Every CSRF refusal, whichever router raised it: the shared console check
+# (deps._require_csrf), sign-out, and the synthdetect plugin. Compared
+# case-insensitively. An expired form is not a permission problem, so the page
+# gets its own title.
+_CSRF_DETAILS: frozenset[str] = frozenset(
+    {
+        "this form is invalid or expired — reload the page and try again",
+        "invalid csrf token",
+    }
+)
+_CSRF_PAGE_TITLE = "This page expired"
+_CSRF_PAGE_DETAIL = "This form expired. Go back, reload the page, and try again."
+
+# Plain wording for the other 403 details a browser user can hit. The JSON
+# detail is unchanged; only the HTML error page reads this map.
+_FORBIDDEN_PAGE_DETAIL: dict[str, str] = {
+    "account unavailable": "This account is disabled or no longer exists.",
+    "write access required": "Your account can't make changes. Ask an admin for access.",
+    "admin role required": "Only an admin can do this.",
+    "cannot change your own role": "You can't change your own role. Ask another admin.",
+    "cannot disable yourself": "You can't disable your own account.",
+    "use /account/password to change your own password": (
+        "Change your own password on the Account page."
+    ),
+    "URL ingestion is disabled": (
+        "Fetching from a link is turned off. Turn on Download media from a URL"
+        " in Settings → General."
+    ),
+}
+
+
 def _error_page_values(status_code: int, detail: Any) -> tuple[str, str]:
     """Return client-safe title and detail text for an HTML error page."""
     if status_code >= 500:
-        return "Something went wrong", "Internal Server Error"
+        return "Something went wrong", "Voxint ran into an unexpected error."
     if status_code == 404:
         return (
             "Page not found",
-            "The page you were looking for does not exist or has been moved.",
+            "This page doesn't exist. The link may be old or mistyped.",
         )
     if status_code == 403:
-        return "Forbidden", str(detail)
-    return "Request error", str(detail)
+        if str(detail).casefold() in _CSRF_DETAILS:
+            return _CSRF_PAGE_TITLE, _CSRF_PAGE_DETAIL
+        return "Not allowed", _FORBIDDEN_PAGE_DETAIL.get(str(detail), str(detail))
+    return "That didn't work", str(detail)
 
 
 # The sign-in page a browser gets when the single-operator HTTP Basic prompt

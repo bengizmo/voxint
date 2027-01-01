@@ -8,7 +8,7 @@
    dashboard strip and the resource page; carries no page-specific link. #}
 <section class="resource-strip" aria-label="Hardware status">
   {% if not resource_strip.telemetry_present %}
-  <p class="muted">Hardware status unavailable. No model service reported telemetry.</p>
+  <p class="muted">Hardware status unavailable. No model service has reported its hardware readings.</p>
   {% else %}
     {# No role="status": the whole strip is re-swapped every 15s poll, so a live
        region would re-announce a standing warning on every refresh. #}
@@ -29,7 +29,7 @@
     {# Partial telemetry loss: name the services we heard nothing from rather
        than letting "no warnings" imply everything reported. Neutral, not amber. #}
     {% if resource_strip.unavailable_services %}
-    <p class="muted">Telemetry unavailable for: {{ resource_strip.unavailable_services | join(", ") }}.</p>
+    <p class="muted">No hardware readings from: {{ resource_strip.unavailable_services | join(", ") }}.</p>
     {% endif %}
   {% endif %}
 </section>

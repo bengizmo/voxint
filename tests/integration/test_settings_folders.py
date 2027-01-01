@@ -194,7 +194,7 @@ def test_add_rejects_escape_and_writes_nothing(
         "/settings/folders", data=_form(action="add", folder="/etc", path="."), headers=_HTMX
     )
     assert resp.status_code == 200
-    assert "media folder" in resp.text
+    assert "not a full path: &#39;/etc&#39;" in resp.text
     assert _folders(session_factory) == []  # the failed add wrote nothing
 
 
@@ -590,3 +590,23 @@ def test_folder_panel_context_loads_packs_once(
     assert ctx["folders_mutate_action"] == "/settings/folders"
     assert ctx["folder_packs_available"] is True
     assert "generic" in ctx["folder_pack_names"]
+
+
+@pytest.mark.parametrize("path", ["/settings/folders", "/media/folders"])
+def test_expired_form_gets_the_plain_error_page(
+    session_factory: sessionmaker[Session], media_root: Path, path: str
+) -> None:
+    """Every console form's CSRF refusal shows the same plain page, whichever
+    router raised it; the raw check text and its emdash never reach the reader."""
+    client, _ = make_client(session_factory, media_root)
+    resp = client.post(
+        path,
+        data={"csrf_token": "stale", "action": "add", "folder": "x"},
+        headers={"accept": "text/html"},
+    )
+    assert resp.status_code == 403
+    assert "This page expired" in resp.text
+    assert "This form expired. Go back, reload the page, and try again." in resp.text
+    assert "this form is invalid or expired" not in resp.text
+    assert "Not allowed" not in resp.text
+    assert _folders(session_factory) == []

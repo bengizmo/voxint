@@ -708,7 +708,8 @@ def _submit_domain_pack_detail(exc: DomainPackError) -> str:
     return (
         "The domain pack for this media couldn't be applied: "
         f"{operator_correction_message(str(exc))} "
-        "Check Settings → Corrections and the folder's domain-pack assignment."
+        "Check Settings → AI, under Corrections, and the folder's domain pack"
+        " in Settings → Media."
     )
 
 

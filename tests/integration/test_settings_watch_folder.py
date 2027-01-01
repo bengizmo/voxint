@@ -207,7 +207,7 @@ def test_status_line_root_missing_warning(
         row.watch_folder_last_sweep = summary
         s.commit()
     body = client.get("/settings/media").text
-    assert "media folder could not be found" in body
+    assert "Voxint couldn't find the media folder during the check." in body
 
 
 def test_status_line_sidecar_errors_warning(

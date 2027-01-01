@@ -51,20 +51,19 @@
   {# Carry the revision we rendered so a stale tab's requeue 409s (exact-revision CAS). #}
   <input type="hidden" name="revision" value="{{ run.revision }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_requeue }}">
-  <button type="submit">Requeue</button>
+  <button type="submit">Retry</button>
   <span class="oc-muted">Retries the failed stage (<code>{{ run.current_stage or "not started" }}</code>).</span>
 </form>
 {% if run.current_stage in ("transcribe", "diarize_embed") %}
 {# Static guidance only; no live probe on this page (a health check here would
    add model-service latency to every failed-run view and flap with service
    health; the setup wizard's SERVICES step owns live reachability). #}
-<p class="oc-muted">This stage needs the model services (ASR / diarizer / embedder).
-If they aren't running, start a compute tier:
+<p class="oc-muted">This stage needs Voxint's model services (transcription,
+voice separation and voice identity). If they aren't running, start them with
 <code>docker compose -f compose.yaml -f compose.gpu.yaml up -d</code> (NVIDIA GPU) or
-<code>docker compose -f compose.yaml -f compose.cpu.yaml up -d</code> (no GPU),
-wait for them to come up, then requeue. The shipped models run offline; an
-<code>HF_TOKEN</code> is only needed if you overrode diarization to a gated
-pipeline.</p>
+<code>docker compose -f compose.yaml -f compose.cpu.yaml up -d</code> (no GPU).
+Once they are up, click Retry. The bundled models work offline; you only need an
+<code>HF_TOKEN</code> if you switched diarization to a gated pipeline.</p>
 {% endif %}
 {% endif %}
 
@@ -92,11 +91,12 @@ pipeline.</p>
   <button type="submit">Cancel run</button>
   <span class="oc-muted">
     {% if run.status == "running" %}
-      Stops the run. The stage now running (<code>{{ run.current_stage or "not started" }}</code>)
-      finishes first; cancel is cooperative, not an immediate kill. No further
-      stages start. Media and any partial results are left in place (delete is separate).
+      Stops the run once the stage now running (<code>{{ run.current_stage or "not started" }}</code>)
+      finishes. No further stages start. The recording and any partial results
+      are kept; deleting them is a separate step.
     {% else %}
-      Stops the run; no further stages will run. Media is left in place (delete is separate).
+      Stops the run before any further stages start. The recording is kept;
+      deleting it is a separate step.
     {% endif %}
   </span>
 </form>
@@ -114,7 +114,7 @@ pipeline.</p>
   <input type="hidden" name="revision" value="{{ run.revision }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_cancel }}">
   <button type="submit">Cancel run</button>
-  <span class="oc-muted">Cancels this paused run. Media is left in place.</span>
+  <span class="oc-muted">Cancels this paused run. The recording is kept.</span>
 </form>
 {% endif %}
 </section>
@@ -122,17 +122,18 @@ pipeline.</p>
 {# Gate on the live status too: a bookmarked/refreshed ?enqueue=deferred URL
    must not keep asserting "is queued" after the sweep already republished it. #}
 {% if enqueue_deferred and run.status == "queued" %}
-<p class="notice">The initial enqueue was deferred because the task broker was
-unavailable. This run is queued and will start automatically once the broker
-recovers; no action needed.</p>
+<p class="notice">Voxint couldn't reach its job queue when this run was added. The
+run stays queued and starts on its own once the job queue is back, within about an hour. You don't need
+to do anything.</p>
 {% endif %}
 
 {% if media_delete_result %}
-<p class="notice">Deleted {{ media_delete_result.files }} derived audio
+<p class="notice">Deleted {{ media_delete_result.files }} working audio
 file{{ "" if media_delete_result.files == 1 else "s" }}{% if media_delete_result.missing %}
 ({{ media_delete_result.missing }} already gone){% endif %}{% if media_delete_result.failed %},
-{{ media_delete_result.failed }} could not be removed and will be swept later{% endif %}.
-The original source recording was kept.</p>
+{{ media_delete_result.failed }} could not be removed and {{ "is" if media_delete_result.failed == 1 else "are" }} still on disk.
+To free that space, delete them by hand from the <code>artifacts/{{ run.id }}</code> folder inside your media folder{% endif %}.
+Your original recording was kept.</p>
 {% endif %}
 
 {% if enhancement %}
@@ -147,8 +148,8 @@ The original source recording was kept.</p>
 {% endif %}
 
 {% if run_archived %}
-<p class="notice">This run is <strong>archived</strong>, hidden from the runs
-list and the review queue. All its data is intact; un-archive to restore it.</p>
+<p class="notice">This run is <strong>archived</strong>: it is hidden from the Runs
+list and the review queue. All its data is kept. Un-archive it to bring it back.</p>
 {% endif %}
 
 {% if run_terminal and shell.can_write and not (tutorial and tutorial.admin) %}
@@ -335,22 +336,23 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
 <form method="post" action="/runs/{{ run.id }}/unarchive" class="unarchive action-row">
   <input type="hidden" name="csrf_token" value="{{ csrf_run_unarchive }}">
   <button type="submit">Un-archive run</button>
-  <span class="oc-muted">Restores this run to the runs list and review queue.</span>
+  <span class="oc-muted">Puts this run back in the Runs list and the review queue.</span>
 </form>
 {% else %}
 <form method="post" action="/runs/{{ run.id }}/archive" class="archive action-row">
   <input type="hidden" name="csrf_token" value="{{ csrf_run_archive }}">
   <button type="submit">Archive run</button>
-  <span class="oc-muted">Hides this run from the runs list and review queue. Keeps
-    all its data; reversible.</span>
+  <span class="oc-muted">Hides this run from the Runs list and the review queue.
+    All its data is kept, and you can un-archive it later.</span>
 </form>
 {% endif %}
 <form method="post" action="/runs/{{ run.id }}/media/delete" class="media-delete action-row"
-      onsubmit="return confirm('Delete the derived audio files for this run? This frees disk and cannot be undone. The original source recording is kept.')">
+      onsubmit="return confirm('Delete the working audio files Voxint made for this run? This frees disk space and cannot be undone. Your original recording is kept.')">
   <input type="hidden" name="csrf_token" value="{{ csrf_run_media_delete }}">
-  <button type="submit" class="danger">Delete derived audio files</button>
-  <span class="oc-muted">Frees disk by removing this run's preprocessed and chunked
-    audio. <strong>Irreversible</strong>; the original source recording is kept.</span>
+  <button type="submit" class="danger">Delete working audio files</button>
+  <span class="oc-muted">Frees disk space by removing the converted and split copies
+    of the audio that Voxint made for this run. <strong>This cannot be undone.</strong>
+    Your original recording is kept.</span>
 </form>
 </section>
 {% endif %}
@@ -362,7 +364,7 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
 <p class="mt-2">
   <a href="/media/{{ run.media_item_id }}/editor?run={{ run.id }}" class="cb-btn cb-btn-primary">
     Open in editor</a>
-  <span class="oc-muted">Transcript, enrichments, speaker timeline, and notes.</span>
+  <span class="oc-muted">Transcript, summaries, speaker timeline and notes.</span>
 </p>
 {% endif %}
 
@@ -390,8 +392,9 @@ list and the review queue. All its data is intact; un-archive to restore it.</p>
   {% if transcript_available %} · transcript &amp; subtitle exports are on the
     <a href="/runs/{{ run.id }}/transcript">Transcript</a> page{% endif %}
   {% if media_reclaimed_at %}
-    · Media reclaimed on {{ media_reclaimed_at.strftime("%Y-%m-%d") }}
-      (transcript and decisions kept; re-run from source to restore audio).
+    · Audio files deleted on {{ media_reclaimed_at.strftime("%Y-%m-%d") }} to free
+      space. The transcript and your decisions are kept; re-run from the original
+      recording to get the audio back.
   {% elif not audio_available and not transcript_available %}
     · No audio or transcript yet.
   {% endif %}
@@ -526,7 +529,7 @@ finished before Voxint began recording the detected language.</p>
   <div class="gt-row">
     <span>{{ s.stage }}</span>
     <span>{{ s.attempt }}</span>
-    <span>{{ chip(s.status) }}{% if s.id in partial_enhance_attempts %} <span class="oc-muted">LLM clean-up partial</span>{% endif %}</span>
+    <span>{{ chip(s.status) }}{% if s.id in partial_enhance_attempts %} <span class="oc-muted">AI clean-up partial</span>{% endif %}</span>
     <span>{{ s.worker_id or "-" }}</span>
     <span>{{ s.started_at.strftime("%Y-%m-%d %H:%M:%S") if s.started_at else "-" }}</span>
     <span>{{ s.finished_at.strftime("%Y-%m-%d %H:%M:%S") if s.finished_at else "-" }}</span>
