@@ -36,10 +36,13 @@ uv run python -m tools.speaker_eval fidelity --tag ami \
 | `fetch-ami` | network | `media/ami/*.wav`, `refs/ami/*.rttm`, `refs/ami/*.uem` | `--meetings` limits it to some meeting ids. Skips files already present. |
 | `fetch-librispeech` | network | `downloads/librispeech/LibriSpeech/test-clean/` | Unpacks with tarfile's `data` filter. |
 | `synth-libri` | LibriSpeech `test-clean` | `media/libri_clean/`, `media/libri_mixed/`, `refs/libri_*/`, `refs/libri_manifest.json` | Seeded: the same release gives the same 54 conversations. `--source` points at another copy. |
+| `synth-2spk` | LibriSpeech `dev-clean` (`--source`) | `media/libri2spk/`, `refs/libri2spk/*.rttm`, `refs/libri2spk/*.words.json`, `refs/libri2spk_manifest.json` | Seeded: 24 two-speaker conversations of about 3 minutes, whole utterances only, so each reference turn keeps its words. |
 | `run` | `media/<subset>/*.wav`, model services | `runs/<tag>/*.json` | One diarize call per recording, then one embedding per turn, through the production HTTP clients. Skips recordings already done. |
 | `transcribe` | `media/<subset>/*.wav`, a whisper service | `transcripts/<subset>/*.json` | One transcribe call per recording through the production client; words are split per segment as the transcribe stage splits them. `--asr-url` or `VOXINT_SPEAKER_EVAL_ASR_URL`. |
 | `lines` | `runs/<tag>`, `transcripts/<subset>`, `refs/<subset>` | stdout, `--json` | Line speakers under the shipped and the old rule, word speakers and the uncertain words. `--tune` names the tuning half by recording prefix; `--grid` sweeps the thresholds. |
-| `cuts` | `runs/<tag>`, `transcripts/<subset>`, `refs/<subset>` | stdout, `--json` | Lines cut at every change of speaker, under the shipped rule and its variants, against today's whole lines. `--slack N` sets how many words a cut may miss a reference change by. |
+| `cuts` | `runs/<tag>`, `transcripts/<subset>`, `refs/<subset>` | stdout, `--json`, `--seglst-dir` | Lines cut at every change of speaker, under the shipped rule and its variants, against today's whole lines. `--slack N` sets how many words a cut may miss a reference change by. `--seglst-dir DIR` writes each policy's words, and the reference words when the subset has them, as SegLST for MeetEval. |
+| `ami-words` | the unpacked AMI manual annotations (`--annotations`) | `refs/ami/*.words.json` | One row per reference word, with its speaker and time. |
+| `word-times` | `transcripts/<subset>`, `refs/<subset>/*.words.json` | stdout, `--json` | Whisper word times against reference word times. Refuses references that are whole turns rather than single words (it needs AMI's). |
 | `der` | `runs/<tag>`, `refs/<subset>` | stdout, `--json` | Within-recording diarization. |
 | `match` | `runs/<tag>`, `refs/<subset>` | stdout, `--json` | Cross-recording identification. `--gate KEY=VALUE` overrides a `MatchingGates` field; `--shuffles N --seed S` adds N random processing orders. |
 | `fidelity` | `runs/<tag>`, a disposable Postgres | stdout | Exits 0 on pass, 1 on a mismatch, 2 on a refused URL. `--limit N` checks the first N recordings; `--keep` leaves the database behind. |
@@ -157,8 +160,10 @@ tuned on EN2002 and ES2004 and checked on IS1009 and TS3003:
 ### Per-speaker lines (`cuts`)
 
 Each policy renders the lines the editor would show: today's whole lines, each
-under its segment label (`parent`), or lines cut by `voice_cut_indices` with
-each piece under the label holding the most word time in it. Every policy is
+under its segment label (`parent`), or lines cut by `voice_cut_indices`. Cuts
+go through `derive_children` as the product applies them, so a line the
+product cannot split stays whole, and each piece is shown under the label
+`piece_voice.piece_labels` credits it to on an unruled run. Every policy is
 scored on the same words, inside the UEM and spoken by a reference speaker,
 with one label mapping per meeting computed from the turns.
 
@@ -167,12 +172,13 @@ with one label mapping per meeting computed from the turns.
 | `shipped` | either word is flagged `handoff`, `inferred` or `unsupported` |
 | `no_overlap` | either word carries any doubt, `overlap` included |
 | `smooth` | as `shipped`, then every piece under 2 words or 0.5 s joins the piece before it |
+| `shipped_punct1`, `shipped_punct2` | as `shipped`, then each cut that does not follow a sentence end (`.`, `?`, `!`) moves to the nearest one within 1 or 2 words; ties go earlier, and two cuts that land together become one |
 
 | Figure | Definition |
 |---|---|
 | Wrong words | Share of words whose shown speaker does not map to a reference speaker talking longest in the word. Per reference speaker, the share right (recall); the worst one is reported. |
 | Lines, mixed | Lines inside the UEM, per minute, and the share holding words of more than one reference speaker. A line with no word timings is not counted, in any policy. |
-| Replies owned | Runs of 1 to 3 words by one reference speaker between other speakers, shown wholly under that speaker. Runs are formed over words with a single reference speaker, so silence and shared words between them are skipped. |
+| Replies owned | Runs of 1 to 3 words by one reference speaker between other speakers, shown wholly under that speaker. Runs are formed over words with a single reference speaker, so silence and shared words between them are skipped. The same is also reported for runs of up to 6 words, the longest reply `synth-2spk` generates. |
 | Cut precision, recall | A cut matches a reference change between two adjacent words of the same segment when it falls within `--slack` words of it (default 1). Matching is one to one and maximal. Positions, not times, so a pause between two words does not count against a correct cut. |
 | Unmapped side | Cuts with a label on one side that maps to no reference speaker: the kind auto-enroll can later show as one person on both sides. |
 | No line | Labels and reference speakers with 10 s or more of speech that own no line. |
@@ -180,14 +186,15 @@ with one label mapping per meeting computed from the turns.
 #### Per-speaker lines: the measurement behind the rule
 
 AMI test, 16 meetings, 68,034 scored words, whisper large-v2 (batched), the
-shipped clustering, slack 1 (#935):
+shipped clustering, slack 1, each piece under the product's own piece vote
+(#935):
 
 | Policy | Wrong words | Worst speaker | Lines per minute | Mixed lines | Replies owned | Cut precision | Change recall |
 |---|---|---|---|---|---|---|---|
 | `parent` (today) | 23.1% | 51.9% | 1.8 | 71.1% | 22.4% | | |
-| `shipped` | 5.4% | 87.6% | 5.1 | 22.2% | 31.3% | 79.9% | 62.0% |
-| `no_overlap` | 13.7% | 73.4% | 3.5 | 42.2% | 22.9% | 89.7% | 35.7% |
-| `smooth` | 5.5% | 87.6% | 4.8 | 25.7% | 26.2% | 82.2% | 58.5% |
+| `shipped` | 5.3% | 86.8% | 5.1 | 22.2% | 31.1% | 79.9% | 62.0% |
+| `no_overlap` | 13.7% | 72.6% | 3.5 | 42.2% | 22.7% | 89.7% | 35.7% |
+| `smooth` | 5.4% | 86.8% | 4.8 | 25.7% | 25.9% | 82.2% | 58.5% |
 
 Every policy beats `parent` for every reference speaker and in every meeting.
 Blocking cuts at overlapped words leaves more than twice the wrong words for 10
@@ -199,9 +206,116 @@ join removes. Labels with 10 s or more and no line: 12 today, 2 under
 `shipped`. 127 cuts inside the UEM have an unmapped label on one side. At slack
 0 the shipped precision is 72.4%, and at slack 2, 81.7%.
 
-A cut piece's speaker here is the label with the most word time in it,
-computed by the harness. Once the product credits pieces itself, the harness
-should read that rule instead of keeping its own copy.
+The first run of this table used a harness copy of the vote (the label with the
+most word time in the piece). The product's vote (each word's best turn, by
+intersection) leaves 31 fewer wrong words (5.4% to 5.3%), moves the worst
+speaker from 87.6% to 86.8% and replies from 31.3% to 31.1%. Cuts and precision do not change.
+
+#### Two-speaker set (`libri2spk`)
+
+`synth-2spk` builds 24 conversations of about 3 minutes (80 minutes, 146 MB)
+from 22 LibriSpeech `dev-clean` speakers, held out from the `test-clean`
+speakers the matching harness uses. Two speakers take turns of one or two
+whole utterances with 0.05 to 0.4 s between them; about a third of turns get a
+short reply (at most 6 words) from the other speaker, and a tenth of speaker
+changes overlap by 0.1 to 0.3 s. It is read speech with no noise, so it checks
+the rule outside AMI's domain rather than stressing it. Diarization DER is 8.3%
+(forgiving 4.9%); 22 of 24 recordings get exactly two voices.
+
+Batched Whisper makes long lines here (about 25 s each), so 90% of today's
+lines hold both speakers. 13,175 scored words, slack 1:
+
+| Policy | Wrong words | Worst speaker | Lines per minute | Mixed lines | Replies owned | Cut precision | Change recall |
+|---|---|---|---|---|---|---|---|
+| `parent` (today) | 32.1% | 20.6% | 2.3 | 89.8% | 25.8% | | |
+| `shipped` | 5.8% | 71.9% | 7.9 | 13.9% | 58.1% | 97.0% | 78.0% |
+| `no_overlap` | 8.1% | 71.9% | 7.4 | 18.6% | 54.8% | 96.8% | 71.9% |
+| `smooth` | 5.8% | 71.9% | 7.8 | 14.8% | 51.6% | 97.2% | 76.9% |
+
+The shipped rule's cut precision (97.0%) clears the 0.78 floor with room to
+spare, and every policy beats
+`parent` for every speaker and in every conversation. The worst speaker is one
+voice that diarization confuses with its partner in both its conversations
+(DER 13% and 22%); cuts cannot repair that. The generator's replies run up to 6 words, and only 31 runs of 1
+to 3 words occur, so that column is noisy. `cuts` also counts replies of up to
+6 words: 126 here, 62.7% owned under `shipped` against 27.0% today (AMI: 936,
+41.0% against 23.7%).
+
+#### Reference word times
+
+`ami-words --annotations DIR` writes `refs/ami/<meeting>.words.json` from the
+AMI manual annotations 1.6.2 (one row per word, with its time and speaker).
+`word-times --subset ami` aligns the transcripts to those words (exact text
+matches in runs of 3 or more words; 56,828 pairs) and reports Whisper's offset. A word starts a new speaker's turn when the
+reference word before it (by start time) is another speaker's and ends before
+it starts, so overlapped words and backchannels inside someone else's turn do
+not count:
+
+| Words | Median start offset | 90th percentile |
+|---|---|---|
+| All matched words | 0.04 s | 0.28 s |
+| First word of a new speaker's turn (1,338) | 0.11 s | 0.80 s |
+
+The median reference word lasts 0.22 s. Most Whisper words land within one word
+of their reference time, so a slack of 1 word is a fair tolerance. Words that start a
+new turn are timed worse: a tenth are off by more than three and a half words'
+time. That is where forced alignment would help, and it matches the 7.5
+points of precision between slack 0 and slack 1 on AMI.
+
+#### Sentence-end nudge
+
+Moving a cut to a nearby sentence end, slack 1:
+
+| Set | Policy | Wrong words | Replies owned | Cut precision |
+|---|---|---|---|---|
+| AMI | `shipped` | 3,639 | 31.1% | 79.9% |
+| AMI | `shipped_punct1` | 3,649 | 29.9% | 80.5% |
+| AMI | `shipped_punct2` | 3,634 | 29.1% | 81.6% |
+| `libri2spk` | `shipped` | 758 | 58.1% | 97.0% |
+| `libri2spk` | `shipped_punct1` | 753 | 54.8% | 97.0% |
+| `libri2spk` | `shipped_punct2` | 761 | 48.4% | 96.8% |
+
+Reach 2 passes on AMI (1.8 points more precision, 5 fewer wrong words) and
+fails on `libri2spk` (0.3 points less precision, 3 more wrong words). Reach 1
+adds 10 wrong words on AMI and leaves `libri2spk` precision flat. Both lose
+short replies. The nudge is not adopted. At slack 0 it does help
+(AMI 72.4% to 74.1%, `libri2spk` 93.6% to 95.6% at reach 2): it fixes cuts
+that are one word off, which slack 1 already forgives.
+
+#### tcpWER
+
+MeetEval's time-constrained, speaker-attributed WER scores the same lines
+against the reference words. `cuts --seglst-dir DIR` writes each policy's words
+(`DIR/<policy>.json`, one row per word under its line's speaker, lowercased and
+without punctuation) and, when the subset has reference words, `DIR/ref.json`.
+The policy files then hold only the recordings with reference words, so no
+session is scored against a reference it lacks; with none, an old `ref.json`
+is removed. A line with no voice gets a speaker id of its own, so voiceless
+lines do not pool into one stream that tcpWER could map to a real speaker.
+MeetEval is not a dependency; run it ephemerally:
+
+```bash
+uv run --no-project --with meeteval==0.4.3 --with simplejson meeteval-wer tcpwer -r DIR/ref.json -h DIR/shipped.json --collar 5
+```
+
+It writes `DIR/shipped_tcpwer.json`. Collar 5 s, MeetEval 0.4.3. `tcorcwer`
+in place of `tcpwer` ignores who spoke, which shows how much of the error is
+transcription rather than attribution:
+
+| Policy | AMI tcpWER | `libri2spk` tcpWER |
+|---|---|---|
+| `parent` (today) | 64.3% | 66.0% |
+| `shipped` | 39.5% | 18.8% |
+| `no_overlap` | 51.2% | 22.6% |
+| `smooth` | 39.5% | 18.8% |
+| `shipped_punct1` | 39.3% | 18.5% |
+| `shipped_punct2` | 39.2% | 18.5% |
+| `shipped`, speakers ignored (tcORC-WER) | 29.7% | 9.9% |
+
+On AMI the transcription error is high because Whisper drops overlapped speech
+and backchannels: about 22,000 of the 89,643 reference words are deleted even
+with speakers ignored. The nudge lowers tcpWER by 0.1 to 0.3 points on both
+sets; it stays out because its gate is cut precision and wrong words.
 
 ## Fidelity gate
 
@@ -241,6 +355,7 @@ WORKDIR/
   media/<subset>/<recording>.wav
   refs/<subset>/<recording>.rttm   (+ .uem for AMI)
   refs/libri_manifest.json         speakers and channel per synthetic conversation
+  refs/<subset>/<rec>.words.json   reference words (SegLST): AMI per word, libri2spk per turn
   runs/<tag>/<recording>.json      turns, embeddings, embedding space, timings
   transcripts/<subset>/<recording>.json  whisper segments with their words
   downloads/
@@ -253,7 +368,8 @@ Run files written before the `embedding_space` field existed are read as
 
 `tests/unit/test_speaker_eval_scoring.py` pins DER, label truth, the
 cross-recording bookkeeping, operator actions, the replay on hand-built
-embeddings, the per-speaker line scores, and the fidelity URL guard. It needs no network, GPU, database or
+embeddings, the per-speaker line scores and exported lines, the sentence-end
+nudge, the two-speaker script, and the fidelity URL guard. It needs no network, GPU, database or
 corpus.
 
 See also: [interpreting diarization](interpreting-diarization.md),

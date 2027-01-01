@@ -104,6 +104,16 @@ def cmd_synth_libri(args: argparse.Namespace, workdir: Path) -> int:
     return 0
 
 
+def cmd_synth_2spk(args: argparse.Namespace, workdir: Path) -> int:
+    from tools.speaker_eval.synth2spk import synthesise_two_speaker
+
+    source = Path(args.source)
+    if not source.is_dir():
+        raise SystemExit(f"{source} not found: pass a LibriSpeech dev-clean directory")
+    synthesise_two_speaker(source, workdir)
+    return 0
+
+
 def cmd_run(args: argparse.Namespace, workdir: Path) -> int:
     from tools.speaker_eval.services import DIARIZER_URL_ENV, EMBEDDER_URL_ENV, run_subset
 
@@ -226,12 +236,15 @@ def cmd_lines(args: argparse.Namespace, workdir: Path) -> int:
 
 
 def cmd_cuts(args: argparse.Namespace, workdir: Path) -> int:
-    from tools.speaker_eval import cuts, lines
+    from tools.speaker_eval import cuts, lines, refwords
 
     tag = args.tag
     subset = data.subset_of(tag)
     totals = {name: cuts.PolicyScore() for name in cuts.POLICIES}
     per_meeting: list[dict[str, Any]] = []
+    shown: dict[str, list[dict[str, Any]]] | None = {} if args.seglst_dir else None
+    reference_words: list[dict[str, Any]] = []
+    with_words: set[str] = set()
     for rec in _recordings(workdir, tag):
         segments = lines.load_transcript(workdir, subset, rec)
         if segments is None:
@@ -239,8 +252,17 @@ def cmd_cuts(args: argparse.Namespace, workdir: Path) -> int:
             continue
         run = data.load_run(workdir, tag, rec)
         ref, uem = data.load_reference(workdir, subset, rec)
+        if shown is not None:
+            words = refwords.load_reference_words(workdir, subset, rec)
+            if words is not None:
+                with_words.add(rec)
+                reference_words.extend(
+                    r for r in words if refwords.in_uem(uem, r["start_time"], r["end_time"])
+                )
         turns = tuple(lines.TurnResult(t.start_seconds, t.end_seconds, t.label) for t in run.turns)
-        scores = cuts.score_recording(turns, segments, ref, uem, slack=args.slack)
+        scores = cuts.score_recording(
+            turns, segments, ref, uem, slack=args.slack, lines_out=shown, recording=rec
+        )
         row: dict[str, Any] = {"recording": rec}
         for name, score in scores.items():
             totals[name].add(score)
@@ -263,12 +285,117 @@ def cmd_cuts(args: argparse.Namespace, workdir: Path) -> int:
             f"{name:7s} words {s['words']} wrong {_pct(s['error_rate'])} "
             f"worst speaker recall {_pct(s['worst_speaker_recall'])} | lines {s['lines']} "
             f"({s['lines_per_minute']:.1f}/min, mixed {_pct(s['mixed_line_share'])}) | "
-            f"replies owned {_pct(s['reply_owned_share'])} of {s['replies']} | cuts {s['cuts']} "
+            f"replies owned {_pct(s['reply_owned_share'])} of {s['replies']} "
+            f"(up to {cuts.LONG_REPLY_WORDS} words {_pct(s['long_reply_owned_share'])} of "
+            f"{s['long_replies']}) | cuts {s['cuts']} "
             f"precision {_pct(s['cut_precision'])} recall {_pct(s['change_recall'])} "
             f"of {s['changes_inside_lines']} | unmapped side {s['cuts_unmapped_side']} | "
             f"no line: labels {s['material_labels_without_line']} "
             f"speakers {s['material_speakers_without_line']}"
         )
+    _write_json(args.json, out)
+    if shown is not None:
+        _write_seglst(Path(args.seglst_dir), shown, reference_words, with_words)
+    return 0
+
+
+def _write_seglst(
+    seglst_dir: Path,
+    shown: dict[str, list[dict[str, Any]]],
+    reference_words: list[dict[str, Any]],
+    with_words: set[str],
+) -> None:
+    """Each policy's words as SegLST, and ``ref.json`` when any recording has
+    reference words. Then the policies hold only those recordings, so no
+    session is scored against a reference it lacks. With none, a ``ref.json``
+    left from an earlier run is removed."""
+    from tools.speaker_eval import refwords
+
+    seglst_dir.mkdir(parents=True, exist_ok=True)
+    ref_path = seglst_dir / "ref.json"
+    sessions = {row["session_id"] for rows in shown.values() for row in rows}
+    for name, rows in shown.items():
+        kept = [r for r in rows if r["session_id"] in with_words] if with_words else rows
+        (seglst_dir / f"{name}.json").write_text(json.dumps(refwords.seglst_words(kept)))
+    if with_words:
+        ref_path.write_text(json.dumps(refwords.seglst_words(reference_words)))
+        left_out = sorted(sessions - with_words)
+        print(
+            f"wrote {len(shown)} policies and ref.json to {seglst_dir} "
+            f"({len(with_words)} recordings with reference words"
+            + (f"; left out, no reference words: {', '.join(left_out)})" if left_out else ")")
+        )
+    else:
+        ref_path.unlink(missing_ok=True)
+        print(f"wrote {len(shown)} policies to {seglst_dir} (no reference words, no ref.json)")
+
+
+def cmd_ami_words(args: argparse.Namespace, workdir: Path) -> int:
+    from tools.speaker_eval import refwords
+
+    annotations = Path(args.annotations)
+    speakers = refwords.ami_speakers(annotations / "corpusResources" / "meetings.xml")
+    base = data.refs_dir(workdir, "ami")
+    meetings = sorted(p.stem for p in base.glob("*.rttm"))
+    if not meetings:
+        raise SystemExit(f"no AMI references under {base}; run fetch-ami first")
+    for meeting in meetings:
+        rows = refwords.ami_reference_words(annotations, meeting, speakers)
+        (base / f"{meeting}.words.json").write_text(json.dumps(rows))
+        print(f"{meeting}: {len(rows)} words", flush=True)
+    return 0
+
+
+def cmd_word_times(args: argparse.Namespace, workdir: Path) -> int:
+    from tools.speaker_eval import lines, refwords
+
+    offsets: list[refwords.Offset] = []
+    for rec in sorted(p.stem for p in lines.transcripts_dir(workdir, args.subset).glob("*.json")):
+        reference = refwords.load_reference_words(workdir, args.subset, rec)
+        segments = lines.load_transcript(workdir, args.subset, rec)
+        if reference is None or segments is None:
+            print(f"{rec}: no reference words or transcript, skipped")
+            continue
+        if not refwords.per_word(reference):
+            raise SystemExit(
+                f"{rec}: reference rows are whole turns, not single words; word-times "
+                "needs per-word references (AMI, from ami-words)"
+            )
+        _, uem = data.load_reference(workdir, args.subset, rec)
+        hyp = [
+            (float(w["start"]), float(w["end"]), str(w["word"]))
+            for seg in segments
+            for w in seg["words"] or []
+        ]
+        got = refwords.word_offsets(reference, hyp, uem)
+        offsets.extend(got)
+        print(f"{rec}: {len(got)} matched words", flush=True)
+    if not offsets:
+        raise SystemExit("no matched words")
+
+    def quantiles(xs: list[float]) -> dict[str, float] | None:
+        if not xs:
+            return None
+        xs = sorted(xs)
+        return {
+            "median": statistics.median(xs),
+            "p90": xs[min(len(xs) - 1, int(0.9 * len(xs)))],
+        }
+
+    out = {
+        "pairs": len(offsets),
+        "abs_start": quantiles([abs(o.start) for o in offsets]),
+        "abs_end": quantiles([abs(o.end) for o in offsets]),
+        "signed_start": quantiles([o.start for o in offsets]),
+        "reference_word_seconds": quantiles([o.reference_seconds for o in offsets]),
+        "after_change_pairs": sum(o.after_change for o in offsets),
+        "after_change_abs_start": quantiles(
+            [abs(o.start) for o in offsets if o.after_change]
+        ),
+    }
+    print()
+    for key, value in out.items():
+        print(f"{key:24s} {'none' if value is None else value}")
     _write_json(args.json, out)
     return 0
 
@@ -496,6 +623,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--source", help="a LibriSpeech test-clean directory")
     p.set_defaults(func=cmd_synth_libri)
 
+    p = sub.add_parser("synth-2spk", help="synthesise two-speaker conversations (libri2spk)")
+    p.add_argument("--source", required=True, help="a LibriSpeech dev-clean directory")
+    p.set_defaults(func=cmd_synth_2spk)
+
     p = sub.add_parser("run", help="diarize and embed a subset through the model services")
     p.add_argument("--subset", required=True, help="folder under media/, e.g. ami")
     p.add_argument("--tag", help="output tag (default: the subset), e.g. ami@upstream")
@@ -535,7 +666,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tag", required=True)
     p.add_argument("--slack", type=int, default=1, help="cut-matching slack, words")
     p.add_argument("--json", help="write the full result here")
+    p.add_argument(
+        "--seglst-dir",
+        help="write each policy's words inside the UEM, and the reference words when "
+        "the subset has them, as SegLST for MeetEval (DIR/<policy>.json, DIR/ref.json)",
+    )
     p.set_defaults(func=cmd_cuts)
+
+    p = sub.add_parser("ami-words", help="write AMI reference words from the manual annotations")
+    p.add_argument(
+        "--annotations", required=True, help="the unpacked ami_public_manual folder"
+    )
+    p.set_defaults(func=cmd_ami_words)
+
+    p = sub.add_parser("word-times", help="Whisper word times against reference word times")
+    p.add_argument("--subset", required=True)
+    p.add_argument("--json", help="write the numbers to this file")
+    p.set_defaults(func=cmd_word_times)
 
     p = sub.add_parser("der", help="score within-recording diarization")
     p.add_argument("--tag", required=True)

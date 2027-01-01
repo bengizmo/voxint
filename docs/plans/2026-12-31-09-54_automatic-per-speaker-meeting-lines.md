@@ -320,6 +320,16 @@ Each slice lands with its own docs, CHANGELOG entry and browser-lane passes for 
 
 Reports: the research and consult replies (kept outside the repo).
 
+## Harness day result (2027-01-01)
+
+The gate before automatic cuts default to on. The harness now scores with the product's own split and piece vote (`derive_children`, `piece_voice.piece_labels`).
+
+- **AMI, with the product vote:** 5.35% wrong-speaker words, 79.9% cut precision, 62.0% recall. The old harness vote gave 5.39%.
+- **Two-speaker set, out of domain:** 24 seeded conversations built from LibriSpeech dev-clean (80 min, DER 8.3%). Shipped rule B scores 5.8% wrong-speaker words, 97.0% precision, 78.0% recall. Today's parent lines score 32.1% wrong, and 89.8% of them hold both speakers. The 0.78 cut-precision floor holds out of domain. The set is clean read speech, so it is an easy case.
+- **tcpWER** (MeetEval 0.4.3, collar 5 s): AMI 64.3 on parent lines, 39.5 with rule B; the two-speaker set 66.0, then 18.8.
+- **Word times:** Whisper against AMI's manual word times is off by 0.04 s at the median and 0.28 s at p90. On the first word of a new speaker's turn (the previous reference word is another speaker's and does not overlap it; 1,338 words), it is off by 0.11 s and 0.80 s. Slack 1 is a fair tolerance. Forced alignment at cut boundaries is the better next measurement.
+- **Punctuation nudge: not adopted.** It helps AMI at reach 2 (+1.8 points precision) but hurts the two-speaker set, and it loses short replies at both reaches.
+
 ## Rollout / risks / open questions
 - **Risk: false cuts on noisy diarization.** These would fragment the transcript. Mitigation: the slice 0 go gate and the doubt rule. A join is one click and sticky.
 - **Risk: per-piece text has a wide blast radius** (search, embeddings, captions, marks). Mitigation: one effective-text function, with the attribution-consistency and export golden tests.

@@ -12,9 +12,15 @@ on the same words with the same label mapping, so the numbers compare:
 * ``smooth``: ``shipped`` with every piece under ``SMOOTH_WORDS`` words or
   ``SMOOTH_SECONDS`` seconds merged into the piece before it (the variant the
   plan rejects; it is measured to show what short replies it loses).
+* ``shipped_punct1``, ``shipped_punct2``: ``shipped`` with each cut moved to
+  the nearest word boundary within 1 or 2 words that follows a sentence end
+  (``.``, ``?`` or ``!``), when the cut does not already follow one.
 
-A cut piece is shown under the label holding the most word time inside it, the
-vote slice 1 of the plan ships; a line with no cut keeps its segment label.
+Cuts are applied as the product applies them: a line whose words are not
+splittable (:func:`derive_children` refuses it) stays whole. Each piece is
+shown under the label the product credits it to
+(:func:`voxint.adjudication.piece_voice.piece_labels` on an unruled run); a
+line with no cut keeps its segment label.
 
 Per policy, over words inside the UEM that a reference speaker talks in:
 
@@ -47,6 +53,8 @@ from tools.speaker_eval.lines import _inside, _leaders, _Span, _speaker_time
 from tools.speaker_eval.scoring import der
 
 from voxint.adjudication.attribution import Emission
+from voxint.adjudication.piece_voice import TurnLookup, piece_labels
+from voxint.adjudication.splits import derive_children
 from voxint.adjudication.transcript import TranscriptText
 from voxint.adjudication.turns import SpeakerDoubt, project_turns, voice_cut_indices
 from voxint.adjudication.voice_names import VoiceNames
@@ -54,10 +62,14 @@ from voxint.clients.base import DiarizationTurn as TurnResult
 from voxint.db.models import TranscriptSegment
 from voxint.pipeline.stages.diarize_embed import line_label
 
-POLICIES = ("parent", "shipped", "no_overlap", "smooth")
+POLICIES = ("parent", "shipped", "no_overlap", "smooth", "shipped_punct1", "shipped_punct2")
+SENTENCE_ENDS = (".", "?", "!")
 SMOOTH_WORDS = 2
 SMOOTH_SECONDS = 0.5
 REPLY_WORDS = 3
+# Replies up to this many words are counted too: the two-speaker set
+# (synth2spk.REPLY_WORDS) generates replies of up to 6 words.
+LONG_REPLY_WORDS = 6
 MATERIAL_SECONDS = 10.0
 
 
@@ -68,6 +80,7 @@ class _Word:
     start: float
     end: float
     label: str | None
+    text: str = ""
 
 
 @dataclass
@@ -78,6 +91,8 @@ class PolicyScore:
     mixed_lines: int = 0
     replies: int = 0
     replies_owned: int = 0
+    long_replies: int = 0
+    long_replies_owned: int = 0
     cuts: int = 0
     cuts_matched: int = 0
     changes: int = 0
@@ -113,6 +128,10 @@ class PolicyScore:
             "mixed_line_share": self.mixed_lines / self.lines if self.lines else 0.0,
             "replies": self.replies,
             "reply_owned_share": self.replies_owned / self.replies if self.replies else 0.0,
+            "long_replies": self.long_replies,
+            "long_reply_owned_share": (
+                self.long_replies_owned / self.long_replies if self.long_replies else 0.0
+            ),
             "cuts": self.cuts,
             "cut_precision": self.cuts_matched / self.cuts if self.cuts else 0.0,
             "changes_inside_lines": self.changes,
@@ -180,15 +199,44 @@ def _pieces(words: Sequence[_Word], cuts: Sequence[int]) -> list[list[_Word]]:
     return out
 
 
-def _vote(piece: Sequence[_Word]) -> str | None:
-    time: dict[str, float] = {}
-    for w in piece:
-        if w.label is not None:
-            time[w.label] = time.get(w.label, 0.0) + max(w.end - w.start, 0.0)
-    if not time:
-        return None
-    top = max(time.values())
-    return next(label for label, t in time.items() if t == top)
+def ends_sentence(text: str) -> bool:
+    """Whether a word ends a sentence: its last character before closing quotes
+    and brackets is ``.``, ``?`` or ``!``."""
+    return text.rstrip().rstrip("\"')]}\u201d\u2019").endswith(SENTENCE_ENDS)
+
+
+def punct_nudge(
+    cuts: dict[uuid.UUID, tuple[int, ...]],
+    words_of: Callable[[uuid.UUID], Sequence[_Word]],
+    reach: int,
+) -> dict[uuid.UUID, tuple[int, ...]]:
+    """Move each cut to the nearest boundary within ``reach`` words that follows
+    a sentence end, unless it already follows one. Ties go to the earlier
+    boundary; two cuts landing on one boundary become one cut.
+
+    ``words_of`` gives a line's timed, anchored word units, the only units a
+    cut can start at; an untimed unit is not seen, so its punctuation neither
+    attracts a cut nor counts as the word before one."""
+    out: dict[uuid.UUID, tuple[int, ...]] = {}
+    for seg_id, indices in cuts.items():
+        words = words_of(seg_id)
+        position = {w.token: k for k, w in enumerate(words)}
+        moved: set[int] = set()
+        for cut in indices:
+            k = position.get(cut)
+            if k is None or k == 0 or ends_sentence(words[k - 1].text):
+                moved.add(cut)
+                continue
+            near = [
+                j
+                for j in range(max(1, k - reach), min(len(words) - 1, k + reach) + 1)
+                if ends_sentence(words[j - 1].text)
+            ]
+            j = min(near, key=lambda j: (abs(j - k), j)) if near else k
+            moved.add(words[j].token)
+        if moved:
+            out[seg_id] = tuple(sorted(moved))
+    return out
 
 
 def score_recording(
@@ -198,13 +246,22 @@ def score_recording(
     uem: Uem | None,
     *,
     slack: int = 1,
+    lines_out: dict[str, list[dict[str, Any]]] | None = None,
+    recording: str = "",
 ) -> dict[str, PolicyScore]:
+    """Score every policy on one recording. With ``lines_out``, also append
+    each policy's lines inside the UEM, as SegLST rows (``session_id``,
+    ``speaker``, ``start_time``, ``end_time``, ``words``) plus the line's
+    ``word_tokens`` and ``word_times``, for scoring with other tools. A line
+    with no voice gets a speaker id of its own (``unknown:<recording>:<line>``),
+    so no two voiceless lines pool into one stream."""
     hyp = [(t.start_seconds, t.end_seconds, t.label) for t in turns]
     mapping = der(reference, hyp, uem).mapping
     run_id = uuid.uuid4()
     emissions: list[Emission] = []
     seg_labels: dict[uuid.UUID, str | None] = {}
     seg_order: dict[uuid.UUID, int] = {}
+    seg_rows: dict[uuid.UUID, TranscriptSegment] = {}
     for index, raw in enumerate(segments):
         start, end = float(raw["start_seconds"]), float(raw["end_seconds"])
         label = line_label(start, end, turns)
@@ -221,6 +278,7 @@ def score_recording(
         )
         seg_labels[seg.id] = label
         seg_order[seg.id] = index
+        seg_rows[seg.id] = seg
         emissions.append(Emission(seg, None, None, None, None, None, None, VoiceNames()))
     spans = [_Span(i, t.start_seconds, t.end_seconds, t.label) for i, t in enumerate(turns)]
     projected = project_turns(emissions, spans, {}, text=TranscriptText.RAW)
@@ -238,6 +296,7 @@ def score_recording(
                     piece.start_seconds,
                     piece.end_seconds,
                     label,
+                    piece.text,
                 )
             )
     for seg_id in seg_labels:
@@ -249,7 +308,22 @@ def score_recording(
         "shipped": shipped,
         "no_overlap": voice_cut_indices(projected, blocking=frozenset(SpeakerDoubt)),
         "smooth": smooth(shipped, lambda s: words[s]),
+        "shipped_punct1": punct_nudge(shipped, lambda s: words[s], 1),
+        "shipped_punct2": punct_nudge(shipped, lambda s: words[s], 2),
     }
+    lookup = TurnLookup(spans)
+
+    def split(seg_id: uuid.UUID, indices: tuple[int, ...]) -> list[tuple[list[_Word], str | None]]:
+        """The line's pieces and their shown labels, as the product renders them."""
+        seg_words = words[seg_id]
+        children = derive_children(seg_rows[seg_id], list(indices)) if indices else None
+        if children is None or len(children) < 2:
+            return [(seg_words, seg_labels[seg_id])]
+        voices = piece_labels(seg_rows[seg_id], children, lookup, {})
+        return [
+            ([w for w in seg_words if child.word_start <= w.token < child.word_end], voice)
+            for child, voice in zip(children, voices, strict=True)
+        ]
 
     # The reference speaker of each word: the single leader, or None when the
     # word is shared or silent in the reference.
@@ -268,6 +342,7 @@ def score_recording(
 
     # Short replies over the whole recording, in time order.
     replies: list[tuple[str, list[_Word]]] = []
+    long_replies: list[tuple[str, list[_Word]]] = []
     runs: list[tuple[str, list[_Word]]] = []
     for w, spk in sorted(single, key=lambda x: x[0].start):
         if runs and runs[-1][0] == spk:
@@ -277,6 +352,8 @@ def score_recording(
     for k, (spk, run) in enumerate(runs):
         if 0 < k < len(runs) - 1 and len(run) <= REPLY_WORDS:
             replies.append((spk, run))
+        if 0 < k < len(runs) - 1 and len(run) <= LONG_REPLY_WORDS:
+            long_replies.append((spk, run))
 
     # Reference speaker changes between adjacent single-speaker words of one
     # segment, as (segment, position of the later word in the segment's word
@@ -314,15 +391,28 @@ def score_recording(
         shown_as: dict[tuple[int, int], str | None] = {}
         cut_at: list[tuple[int, int, float]] = []
         owners: set[str] = set()
+        rows = lines_out.setdefault(name, []) if lines_out is not None else None
         for seg_id, label in seg_labels.items():
             seg_words = words[seg_id]
-            indices = cuts.get(seg_id, ())
-            pieces = _pieces(seg_words, indices) if indices else [seg_words]
             previous: str | None = None
-            for k, piece in enumerate(pieces):
+            for k, (piece, voice) in enumerate(split(seg_id, cuts.get(seg_id, ()))):
                 if not piece:
                     continue
-                voice = _vote(piece) if indices else label
+                if rows is not None:
+                    inside = [w for w in piece if _inside(uem, w.start, w.end)]
+                    if inside:
+                        rows.append(
+                            {
+                                "session_id": recording,
+                                "speaker": voice
+                                or f"unknown:{recording}:{seg_order[seg_id]}:{k}",
+                                "start_time": inside[0].start,
+                                "end_time": max(w.end for w in inside),
+                                "words": " ".join(w.text.strip() for w in inside),
+                                "word_tokens": [w.text.strip() for w in inside],
+                                "word_times": [[w.start, w.end] for w in inside],
+                            }
+                        )
                 for w in piece:
                     shown_as[w.segment, w.token] = voice
                 if voice is not None:
@@ -360,6 +450,11 @@ def score_recording(
         for spk, run in replies:
             score.replies += 1
             score.replies_owned += all(
+                mapping.get(shown_as.get((w.segment, w.token)) or "") == spk for w in run
+            )
+        for spk, run in long_replies:
+            score.long_replies += 1
+            score.long_replies_owned += all(
                 mapping.get(shown_as.get((w.segment, w.token)) or "") == spk for w in run
             )
         # A cut at position k may match a change whose two words straddle it,
