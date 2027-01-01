@@ -46,6 +46,7 @@ def _claim_form(token: str, **fields: str) -> dict[str, str]:
         "token": token,
         "csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_CLAIM),
         "nonce": uuid.uuid4().hex,
+        "rematch_seen": "0",
         **fields,
     }
 
@@ -66,7 +67,11 @@ def test_every_console_route_refuses_the_qualifier(
 
     responses = {
         "name-plan": client.get(
-            f"/review/{run}/labels/S0/name-plan", params={"token": token, "display_name": name}
+            f"/review/{run}/labels/S0/name-plan", params={
+                "rematch_seen": 0,
+                "token": token,
+                "display_name": name,
+            }
         ),
         "name": client.post(
             f"/review/{run}/labels/S0/name",
@@ -75,12 +80,17 @@ def test_every_console_route_refuses_the_qualifier(
         ),
         "enroll": client.post(
             f"/review/{run}/labels/S0/enroll",
-            data={"token": token, "nonce": uuid.uuid4().hex, "display_name": name},
+            data={
+                "rematch_seen": 0,
+                "token": token,
+                "nonce": uuid.uuid4().hex,
+                "display_name": name,
+            },
             headers=HX,
         ),
         "rename-plan": client.get(
             f"/review/{run}/speakers/{known}/rename-plan",
-            params={"token": token, "display_name": name},
+            params={"rematch_seen": 0, "token": token, "display_name": name},
         ),
         "rename": client.post(
             f"/review/{run}/speakers/{known}/rename",
@@ -89,12 +99,19 @@ def test_every_console_route_refuses_the_qualifier(
         ),
         "merge-preview": client.post(
             f"/review/{run}/merge/preview",
-            data={"token": token, "labels": ["S0", "S1"], "target": "new", "new_name": name},
+            data={
+                "rematch_seen": 0,
+                "token": token,
+                "labels": ["S0", "S1"],
+                "target": "new",
+                "new_name": name,
+            },
             headers=HX,
         ),
         "merge": client.post(
             f"/review/{run}/merge",
             data={
+                "rematch_seen": 0,
                 "token": token,
                 "nonce": uuid.uuid4().hex,
                 "labels": ["S0", "S1"],

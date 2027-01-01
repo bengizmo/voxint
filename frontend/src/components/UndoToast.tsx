@@ -6,6 +6,7 @@ import { mergeUndoText, nameUndoText } from "../lib/naming";
 import { groupOf, type LabelStateShape } from "../lib/speaker-bands";
 import { humanizeLabel } from "../lib/speaker-groups";
 import type { WordMarksPayload } from "../lib/word-marks";
+import { DroppedResponse, FORM_HEADERS, isBusy, sendWrite, useRematch, withSeen } from "../lib/rematch";
 import type { LabelsResult } from "./SpeakerRail";
 
 type UndoPayload = NonNullable<LabelsResult["undo"]>;
@@ -241,6 +242,7 @@ export function UndoToast({
 }: UndoToastProps) {
   const localBusyRef = useRef(false);
   const busyRef = writeGuard?.busyRef ?? localBusyRef;
+  const rematch = useRematch();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The undo was refused only because the speaker it would restore is archived.
@@ -286,24 +288,36 @@ export function UndoToast({
       body.append("csrf_token", claimCsrf);
       const [action, fields] = undoRequest(undo);
       for (const [key, value] of Object.entries(fields)) body.append(key, value);
-      const res = await apiFetch(`/review/${runId}/undo/${action}`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/x-www-form-urlencoded",
-          accept: "application/json",
-        },
-        body: body.toString(),
-      });
+      // A busy 409 is retried once with the same body, whatever the
+      // sequence: an undo is not a speaker write (#935).
+      const data = await sendWrite<WordMarksPayload | LabelsResult>(
+        rematch,
+        reviewToken,
+        (seen) =>
+          apiFetch(`/review/${runId}/undo/${action}`, {
+            method: "POST",
+            headers: FORM_HEADERS,
+            body: withSeen(body, seen).toString(),
+          }),
+        { speakerWrite: false },
+      );
       if (undo.kind === "word-mark") {
-        onMarksUndone?.((await res.json()) as WordMarksPayload);
+        onMarksUndone?.(data as WordMarksPayload);
       } else {
-        onUndone((await res.json()) as LabelsResult);
+        onUndone(data as LabelsResult);
       }
       success = true;
     } catch (err) {
-      if (err instanceof ApiError && err.conflictKind === "claim") {
+      if (err instanceof DroppedResponse) {
+        // Answered for an earlier claim.
+      } else if (err instanceof ApiError && err.conflictKind === "claim") {
         onClaimLost();
         onDismiss();
+      } else if (isBusy(err)) {
+        // Voxint held the recording twice in a row; nothing was undone, and
+        // the undo can be tried again.
+        setError(err instanceof ApiError ? err.detail : "Undo failed.");
+        setRetryable(true);
       } else if (err instanceof ApiError && err.conflictKind === "archived-speaker") {
         // The server names the speaker to restore, which for a merged speaker
         // is the one it was merged into.
@@ -352,6 +366,7 @@ export function UndoToast({
     onConflict,
     busyRef,
     writeGuard,
+    rematch,
   ]);
 
   const label =

@@ -9,6 +9,7 @@ import type { SilentVoice } from "../lib/silent-voices";
 import type { HeardNameView } from "../lib/heard-name";
 import type { LabelStateShape } from "../lib/speaker-bands";
 import { groupSpeakers } from "../lib/speaker-groups";
+import { RematchContext, type RematchChannel } from "../lib/rematch";
 
 vi.mock("../lib/api-client", async (original) => ({
   ...await original<typeof import("../lib/api-client")>(),
@@ -1900,5 +1901,139 @@ describe("Name the voices (slice 10)", () => {
     setupToName({ lineOwners: new Set(["SPEAKER_01", "SPEAKER_02"]) });
     expect(group().textContent).toContain("Name the voices (1)");
     expect(within(group()).queryByRole("button", { name: "Name this voice (Voice 1)" })).toBeNull();
+  });
+});
+
+describe("re-match sequence (#935)", () => {
+  // A channel like the editor's: stable, its newest sequence a getter with
+  // subscribers.
+  function fakeChannel(seen: number) {
+    let latest = seen;
+    const listeners = new Set<() => void>();
+    const channel: RematchChannel = {
+      seen: () => seen, latest: () => latest, token: () => "token", generation: () => 0,
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      adopt: vi.fn(), fetchLabels: vi.fn(async () => null), note: vi.fn(),
+    };
+    const setLatest = (seq: number) => {
+      latest = seq;
+      for (const listener of listeners) listener();
+    };
+    return { channel, setLatest };
+  }
+  function setupSeq(seen = 4) {
+    const writeGuard = { busy: false, busyRef: { current: false }, setBusy: vi.fn() };
+    const props: ComponentProps<typeof SpeakerRail> = {
+      runId: "run", reviewToken: "token", writable: true, labelStates: labels, lineOwners: new Set<string>(),
+      speakers: [{ id: "alice", displayName: "Alice" }],
+      onClaimLost: vi.fn(), writeGuard, claimCsrf: "csrf", onLabelsChanged: vi.fn(),
+    };
+    const { channel, setLatest } = fakeChannel(seen);
+    const view = render(
+      <RematchContext.Provider value={channel}>
+        <SpeakerRail {...props} />
+      </RematchContext.Provider>,
+    );
+    return { ...view, props, channel, renderAt: (latest: number) => act(() => setLatest(latest)) };
+  }
+  const bodyOf = (call: number) =>
+    new URLSearchParams(String(vi.mocked(apiFetch).mock.calls[call][1]?.body));
+
+  it("sends the labels' sequence with a decision", async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse(data));
+    const { props } = setupSeq();
+    fireEvent.click(screen.getAllByRole("button", { name: "Can't tell" })[0]);
+    await waitFor(() => expect(props.onLabelsChanged).toHaveBeenCalled());
+    expect(bodyOf(0).get("rematch_seen")).toBe("4");
+  });
+
+  it("confirms a merge with its preview's sequence", async () => {
+    // The preview was asked and answered at 4; a later page sequence does
+    // not move what Confirm posts.
+    setupSeq(4);
+    fireEvent.click(screen.getByText("Are two of these voices the same person?"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 1/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 2/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Who they are" }));
+    fireEvent.click(screen.getByRole("option", { name: "Alice" }));
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({
+      labels: labels.map((s) => s.label), speakerId: "alice", speakerName: "Alice",
+      turnsMoved: 2, linesMoved: 2, expected: { SPEAKER_00: null, SPEAKER_01: null }, rematchSeq: 4,
+    })).mockResolvedValueOnce(jsonResponse(data));
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm merge" }));
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+    expect(bodyOf(0).get("rematch_seen")).toBe("4");
+    expect(bodyOf(1).get("rematch_seen")).toBe("4");
+  });
+
+  it("refuses a merge preview answered at another sequence than it was asked at", async () => {
+    const { channel } = setupSeq(4);
+    const fresh = { ...data, rematchSeq: 5 };
+    vi.mocked(channel.fetchLabels).mockResolvedValueOnce(fresh);
+    fireEvent.click(screen.getByText("Are two of these voices the same person?"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 1/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 2/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Who they are" }));
+    fireEvent.click(screen.getByRole("option", { name: "Alice" }));
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({
+      labels: labels.map((s) => s.label), speakerId: "alice", speakerName: "Alice",
+      turnsMoved: 2, linesMoved: 2, expected: { SPEAKER_00: null, SPEAKER_01: null }, rematchSeq: 5,
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge…" }));
+
+    await waitFor(() => expect(channel.adopt).toHaveBeenCalledWith(fresh, { refused: true, whole: true }));
+    expect(screen.queryByRole("button", { name: "Confirm merge" })).toBeNull();
+    expect(apiFetch).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a name typed in a card when its voice moves to another group", async () => {
+    const { props, rerender, channel } = setupSeq();
+    fireEvent.click(screen.getByRole("button", { name: "Name this voice (Voice 1)" }));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Carla" } });
+
+    // A re-match saved the voice automatically: its card moves to "Name the
+    // voices", a different part of the rail.
+    const saved = labels.map((s) => s.label === "SPEAKER_00"
+      ? { ...s, resolution: "auto_enroll", speakerId: "v9", speakerName: "Voice 9" }
+      : s);
+    rerender(
+      <RematchContext.Provider value={channel}>
+        <SpeakerRail
+          {...props}
+          labelStates={saved}
+          lineOwners={new Set(["SPEAKER_00"])}
+          speakers={[...props.speakers, { id: "v9", displayName: "Voice 9", placeholder: true }]}
+        />
+      </RematchContext.Provider>,
+    );
+
+    const box = await screen.findByRole<HTMLInputElement>("combobox", { name: /Voice 1/ });
+    expect(box.value).toBe("Carla");
+  });
+
+  it("closes a merge preview when a newer sequence arrives, and sends nothing", async () => {
+    const { renderAt } = setupSeq();
+    fireEvent.click(screen.getByText("Are two of these voices the same person?"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 1/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Voice 2/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Who they are" }));
+    fireEvent.click(screen.getByRole("option", { name: "Alice" }));
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({
+      labels: labels.map((s) => s.label), speakerId: "alice", speakerName: "Alice",
+      turnsMoved: 2, linesMoved: 2, expected: { SPEAKER_00: null, SPEAKER_01: null }, rematchSeq: 4,
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview merge…" }));
+    await screen.findByRole("button", { name: "Confirm merge" });
+
+    renderAt(5);
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Confirm merge" })).toBeNull());
+    expect(apiFetch).toHaveBeenCalledOnce();
   });
 });

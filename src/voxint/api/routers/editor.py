@@ -22,9 +22,11 @@ from voxint.adjudication.resolver import label_states
 from voxint.adjudication.review_scope import media_gone, media_gone_text
 from voxint.adjudication.review_state import verified_progress
 from voxint.adjudication.slots import (
+    SNAPSHOT_RETRIES,
     ClaimMismatchError,
     ClaimUnavailableError,
     claim_run,
+    read_rematch_state,
     refresh_run_claim,
     release_run,
     verify_claim,
@@ -69,6 +71,7 @@ from voxint.api.routers.legacy_runs import (
     _ASSET_KIND_TITLES,
     _run_assets_state,
 )
+from voxint.api.routers.speaker_writes import NOT_SPEAKER_WRITE
 from voxint.api.run_progress import LIVE_STATUSES, RunProgress, load_run_progress
 from voxint.api.speaker_colors import run_label_universe, speaker_palette
 from voxint.api.speaker_timeline import build_speaker_timeline
@@ -176,7 +179,7 @@ def _progress_run_id(detail: MediaDetail) -> uuid.UUID | None:
     return None
 
 
-@router.get("/media/{media_id}/editor", name="media_detail")
+@router.get("/media/{media_id}/editor", name="media_detail", openapi_extra=NOT_SPEAKER_WRITE)
 def media_detail_page(
     media_id: uuid.UUID,
     request: Request,
@@ -241,107 +244,126 @@ def media_detail_page(
             raise HTTPException(status_code=404, detail="not found")
 
         if detail.selected_run.status == RunStatus.COMPLETED.value:
-            speaker_timeline = build_speaker_timeline(session, run_id)
-            assets = _run_assets_state(session, settings, run_id)
-            if token is not None:
-                try:
-                    verify_claim(session, run_id, token)
-                    claim_valid = True
-                except ClaimMismatchError:
-                    token = None
+            # Labels and lines are one snapshot no re-match split (#935): the
+            # page reads without the run lock, so a re-match committing while
+            # it is assembled rebuilds it (at most SNAPSHOT_RETRIES times) and
+            # the editor gets the rematchSeq it was read at.
+            rematch = read_rematch_state(session, run_id)
+            for _attempt in range(SNAPSHOT_RETRIES + 1):
+                speaker_timeline = build_speaker_timeline(session, run_id)
+                assets = _run_assets_state(session, settings, run_id)
+                if token is not None:
+                    try:
+                        verify_claim(session, run_id, token)
+                        claim_valid = True
+                    except ClaimMismatchError:
+                        token = None
 
-            lines = attributed_transcript(session, run_id, text=TranscriptText.CORRECTED)
-            palette = speaker_palette(run_label_universe(session, run_id))
-            verified_n, total = verified_progress(session, run_id)
-            capability = playback_capability(
-                session, selected_run_obj, settings, _get_media_gate(request)
-            )
+                lines = attributed_transcript(session, run_id, text=TranscriptText.CORRECTED)
+                palette = speaker_palette(run_label_universe(session, run_id))
+                verified_n, total = verified_progress(session, run_id)
+                capability = playback_capability(
+                    session, selected_run_obj, settings, _get_media_gate(request)
+                )
 
-            # One turn walk feeds both the editor's turn notes and the
-            # download menu's unnamed-voice note. The turn notes follow the
-            # editor's own downloads, which apply the Omit marks (#872).
-            turn_states, spans, emissions = load_turn_inputs(session, run_id)
-            turns = project_turns(emissions, spans, turn_states, text=TranscriptText.CORRECTED)
-            island_props = _transcript_island_props(
-                session, run_id, lines, palette, capability, settings,
-                export_turns=marked_export_turns(
-                    emissions,
-                    walk_lines(emissions, turns, text=TranscriptText.CORRECTED),
-                    omit_marks(session, run_id),
-                ),
-            )
-            menu_facts = export_menu_facts(
-                session, selected_run_obj, emissions, turns, count_marks=True,
-            )
-            island_props["mediaId"] = str(media_id)
-            island_props["reviewToken"] = str(token) if claim_valid else None
-            island_props["initialProgress"] = {
-                "verified": verified_n,
-                "total": total,
-            }
-            island_props["speakers"] = speaker_choices(session)
-
-            ann_payload = annotations_payload(session, run_id, [])
-            island_props["annotations"] = ann_payload["annotations"]
-            island_props["annotationTags"] = ann_payload["tags"]
-            island_props["annotationLimits"] = annotation_limits()
-            states = label_states(session, run_id, gates=gates_from_settings(settings))
-            names = run_voice_names(session, run_id, states=states)
-            heard = heard_name_payloads(session, selected_run_obj, states, settings, lines, names)
-            suggestion_sources = unnamed_suggestion_sources(session, selected_run_obj, states)
-            gates = gates_from_settings(settings)
-            eligible = eligible_label_vectors(session, run_id, gates)
-            sample_problems = voice_sample_problems(session, run_id, gates, eligible)
-            clears = clear_views(session, run_id)
-            same_voice = same_voice_shapes(session, states, names, eligible, gates)
-            island_props["labelStates"] = [
-                {
-                    "label": s.label,
-                    "displayName": names.label(s, s.label),
-                    "paletteIndex": palette.get(s.label),
-                    "turnCount": s.turn_count,
-                    "totalSeconds": s.total_seconds,
-                    "resolution": s.resolution.value,
-                    "speakerId": str(s.speaker_id) if s.speaker_id else None,
-                    "speakerName": s.speaker_name,
-                    "cosineConfidence": s.cosine_confidence,
-                    "cosineSpeakerId": str(s.cosine_speaker_id) if s.cosine_speaker_id else None,
-                    "cosineSpeakerName": s.cosine_speaker_name,
-                    "cosineGrounded": s.cosine_grounded,
-                    "llmHintName": s.llm_hint_name,
-                    "band": s.band.value if s.band else None,
-                    "bandReason": s.band_reason,
-                    "candidatePromptAllowed": s.candidate_prompt_allowed,
-                    "candidateSpeakerId": (
-                        str(s.candidate_speaker_id) if s.candidate_speaker_id else None
+                # One turn walk feeds both the editor's turn notes and the
+                # download menu's unnamed-voice note. The turn notes follow the
+                # editor's own downloads, which apply the Omit marks (#872).
+                turn_states, spans, emissions = load_turn_inputs(session, run_id)
+                turns = project_turns(emissions, spans, turn_states, text=TranscriptText.CORRECTED)
+                island_props = _transcript_island_props(
+                    session, run_id, lines, palette, capability, settings,
+                    export_turns=marked_export_turns(
+                        emissions,
+                        walk_lines(emissions, turns, text=TranscriptText.CORRECTED),
+                        omit_marks(session, run_id),
                     ),
-                    "candidateSpeakerName": s.candidate_speaker_name,
-                    "candidateFromRecording": (
-                        suggestion_sources.get(s.candidate_speaker_id)
-                        if s.candidate_speaker_id else None
-                    ),
-                    "matchDecision": s.match_decision,
-                    "matchReason": s.match_reason,
-                    "matchSimilarity": s.match_similarity,
-                    "matchMargin": s.match_margin,
-                    "matchVoteAgreement": s.match_vote_agreement,
-                    "matchEligibleSeconds": s.match_eligible_seconds,
-                    "heardName": heard.get(s.label),
-                    "displayQualifier": names.label_qualifier(s),
-                    # The speakers-list name of an unnamed auto-saved voice
-                    # shown by this recording's own "Voice N" (#880).
-                    "savedAsName": names.saved_as(s),
-                    # Why the voice can't be saved as a new person, or None
-                    # (#880): the card says so before a name is typed.
-                    "sampleProblem": sample_problems.get(s.label),
-                    # Whether "Clear my ruling" applies, and why it would be
-                    # refused (#901).
-                    "clearRuling": clear_ruling_shape(clears.get(s.label)),
-                    # The voice here it sounds like (slice 9), or None.
-                    "sameVoiceAs": same_voice.get(s.label),
+                )
+                menu_facts = export_menu_facts(
+                    session, selected_run_obj, emissions, turns, count_marks=True,
+                )
+                island_props["mediaId"] = str(media_id)
+                island_props["reviewToken"] = str(token) if claim_valid else None
+                island_props["initialProgress"] = {
+                    "verified": verified_n,
+                    "total": total,
                 }
-                for s in states
-            ]
+                island_props["speakers"] = speaker_choices(session)
+
+                ann_payload = annotations_payload(session, run_id, [])
+                island_props["annotations"] = ann_payload["annotations"]
+                island_props["annotationTags"] = ann_payload["tags"]
+                island_props["annotationLimits"] = annotation_limits()
+                states = label_states(session, run_id, gates=gates_from_settings(settings))
+                names = run_voice_names(session, run_id, states=states)
+                heard = heard_name_payloads(
+                    session, selected_run_obj, states, settings, lines, names
+                )
+                suggestion_sources = unnamed_suggestion_sources(session, selected_run_obj, states)
+                gates = gates_from_settings(settings)
+                eligible = eligible_label_vectors(session, run_id, gates)
+                sample_problems = voice_sample_problems(session, run_id, gates, eligible)
+                clears = clear_views(session, run_id)
+                same_voice = same_voice_shapes(session, states, names, eligible, gates)
+                island_props["labelStates"] = [
+                    {
+                        "label": s.label,
+                        "displayName": names.label(s, s.label),
+                        "paletteIndex": palette.get(s.label),
+                        "turnCount": s.turn_count,
+                        "totalSeconds": s.total_seconds,
+                        "resolution": s.resolution.value,
+                        "speakerId": str(s.speaker_id) if s.speaker_id else None,
+                        "speakerName": s.speaker_name,
+                        "cosineConfidence": s.cosine_confidence,
+                        "cosineSpeakerId": (
+                            str(s.cosine_speaker_id) if s.cosine_speaker_id else None
+                        ),
+                        "cosineSpeakerName": s.cosine_speaker_name,
+                        "cosineGrounded": s.cosine_grounded,
+                        "llmHintName": s.llm_hint_name,
+                        "band": s.band.value if s.band else None,
+                        "bandReason": s.band_reason,
+                        "candidatePromptAllowed": s.candidate_prompt_allowed,
+                        "candidateSpeakerId": (
+                            str(s.candidate_speaker_id) if s.candidate_speaker_id else None
+                        ),
+                        "candidateSpeakerName": s.candidate_speaker_name,
+                        "candidateFromRecording": (
+                            suggestion_sources.get(s.candidate_speaker_id)
+                            if s.candidate_speaker_id else None
+                        ),
+                        "matchDecision": s.match_decision,
+                        "matchReason": s.match_reason,
+                        "matchSimilarity": s.match_similarity,
+                        "matchMargin": s.match_margin,
+                        "matchVoteAgreement": s.match_vote_agreement,
+                        "matchEligibleSeconds": s.match_eligible_seconds,
+                        "heardName": heard.get(s.label),
+                        "displayQualifier": names.label_qualifier(s),
+                        # The speakers-list name of an unnamed auto-saved voice
+                        # shown by this recording's own "Voice N" (#880).
+                        "savedAsName": names.saved_as(s),
+                        # Why the voice can't be saved as a new person, or None
+                        # (#880): the card says so before a name is typed.
+                        "sampleProblem": sample_problems.get(s.label),
+                        # Whether "Clear my ruling" applies, and why it would be
+                        # refused (#901).
+                        "clearRuling": clear_ruling_shape(clears.get(s.label)),
+                        # The voice here it sounds like (slice 9), or None.
+                        "sameVoiceAs": same_voice.get(s.label),
+                    }
+                    for s in states
+                ]
+                after = read_rematch_state(session, run_id)
+                # Still moving after the last rebuild: keep the older value,
+                # so the editor refetches on its next heartbeat.
+                if after.seq == rematch.seq or _attempt == SNAPSHOT_RETRIES:
+                    break
+                rematch = after
+            # The loop body always runs, so the props are set.
+            assert island_props is not None
+            island_props.update(rematch.to_json())
 
             if claim_valid:
                 island_props["tagCsrf"] = mint_csrf_token(
@@ -578,7 +600,7 @@ def editor_claim(
     )
 
 
-@router.post("/media/{media_id}/editor/refresh")
+@router.post("/media/{media_id}/editor/refresh", openapi_extra=NOT_SPEAKER_WRITE)
 def editor_refresh(
     media_id: uuid.UUID,
     request: Request,
@@ -588,7 +610,8 @@ def editor_refresh(
     token: Annotated[uuid.UUID, Form()],
     csrf_token: Annotated[str | None, Form()] = None,
 ) -> JSONResponse:
-    """Extend the active editor claim's TTL."""
+    """Extend the active editor claim's TTL, and tell the editor the run's
+    ``rematchSeq``: when it moved, the editor refetches its labels (#935)."""
     _require_csrf(request, CSRF_CLAIM, csrf_token)
     run = session.get(PipelineRun, run_id)
     if run is None or run.media_item_id != media_id:
@@ -596,7 +619,9 @@ def editor_refresh(
     _reject_if_archived(run)
     settings: Settings = request.app.state.settings
     try:
-        refresh_run_claim(
+        # The re-match state comes from the UPDATE itself, never the row
+        # loaded above, which may predate a re-match this call waited on.
+        rematch = refresh_run_claim(
             session,
             run_id,
             token,
@@ -608,10 +633,10 @@ def editor_refresh(
             detail=str(exc),
             headers={"X-Voxint-Conflict": "claim"},
         ) from exc
-    return JSONResponse({"ok": True})
+    return JSONResponse({"ok": True, **rematch.to_json()})
 
 
-@router.post("/media/{media_id}/editor/release")
+@router.post("/media/{media_id}/editor/release", openapi_extra=NOT_SPEAKER_WRITE)
 def editor_release(
     media_id: uuid.UUID,
     operator: OperatorDep,

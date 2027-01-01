@@ -11,7 +11,8 @@ import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, apiFetch } from "../lib/api-client";
 import type { MergeSuggestion } from "../lib/merge-candidates";
-import { CHANGED_SINCE_SUGGESTED, MergeSuggestionToast } from "./MergeSuggestionToast";
+import { RematchContext, type RematchChannel } from "../lib/rematch";
+import { ASSIGNED_CHANGED, CHANGED_SINCE_SUGGESTED, MergeSuggestionToast } from "./MergeSuggestionToast";
 import type { LabelsResult } from "./SpeakerRail";
 
 vi.mock("../lib/api-client", async (original) => ({
@@ -329,4 +330,87 @@ describe("MergeSuggestionToast", () => {
       expect(screen.getByRole("button", { name: buttonName })).toBeTruthy();
     },
   );
+});
+
+describe("re-match sequence (#935)", () => {
+  type Fake = RematchChannel & {
+    adopt: ReturnType<typeof vi.fn>;
+    fetchLabels: ReturnType<typeof vi.fn>;
+  };
+  function channelAt(seen: number): Fake {
+    return {
+      seen: () => seen, latest: () => seen, subscribe: () => () => {}, generation: () => 0,
+      token: () => "review-token", adopt: vi.fn(), fetchLabels: vi.fn(async () => null), note: vi.fn(),
+    } as Fake;
+  }
+  function renderIn(channel: RematchChannel, over: Partial<MergeSuggestion> = {}) {
+    const props: ComponentProps<typeof MergeSuggestionToast> = {
+      suggestion: { ...suggestion, ...over }, runId: "run-1", reviewToken: "review-token",
+      onClaimLost: vi.fn(), onMerged: vi.fn(), onDismiss: vi.fn(),
+    };
+    render(
+      <RematchContext.Provider value={channel}>
+        <MergeSuggestionToast {...props} />
+      </RematchContext.Provider>,
+    );
+    return props;
+  }
+  const bodyOf = (call: number) =>
+    new URLSearchParams(String(vi.mocked(apiFetch).mock.calls[call][1]?.body));
+
+  it("previews at the labels' sequence and merges at the preview's", async () => {
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse({ ...preview, rematchSeq: 4 }))
+      .mockResolvedValueOnce(jsonResponse({ labels: [], segments: [], progress: { verified: 0, total: 0 } }));
+    const props = renderIn(channelAt(4));
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    await waitFor(() => expect(props.onMerged).toHaveBeenCalled());
+    expect(bodyOf(0).get("rematch_seen")).toBe("4");
+    expect(bodyOf(1).get("rematch_seen")).toBe("4");
+  });
+
+  it("leaves a rematched refusal to the editor's notice", async () => {
+    const fresh = { labels: [], segments: [], progress: { verified: 0, total: 0 }, rematchSeq: 5 };
+    vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(409, "moved", "rematched", fresh));
+    const channel = channelAt(4);
+    const props = renderIn(channel);
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    await waitFor(() => expect(channel.adopt).toHaveBeenCalledWith(fresh, { refused: true, whole: false }));
+    expect(screen.queryByText(CHANGED_SINCE_SUGGESTED)).toBeNull();
+    expect(props.onMerged).not.toHaveBeenCalled();
+  });
+
+  it("merges nothing when the preview was answered at another sequence", async () => {
+    const fresh = { labels: [], segments: [], progress: { verified: 0, total: 0 }, rematchSeq: 5 };
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({ ...preview, rematchSeq: 5 }));
+    const channel = channelAt(4);
+    channel.fetchLabels.mockResolvedValueOnce(fresh);
+    const props = renderIn(channel);
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    await waitFor(() => expect(channel.adopt).toHaveBeenCalledWith(fresh, { refused: true, whole: true }));
+    expect(apiFetch).toHaveBeenCalledOnce();
+    expect(props.onMerged).not.toHaveBeenCalled();
+  });
+
+  it("merges nothing when its own voice was ruled again since the suggestion", async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(jsonResponse({
+      ...preview, rematchSeq: 4, expected: { SPEAKER_00: "dec-other", SPEAKER_01: null },
+    }));
+    const props = renderIn(channelAt(4), { assignedDecisionId: "dec-1" });
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    expect(await screen.findByText(ASSIGNED_CHANGED)).toBeTruthy();
+    expect(apiFetch).toHaveBeenCalledOnce();
+    expect(props.onMerged).not.toHaveBeenCalled();
+  });
+
+  it("merges when its own voice still carries the ruling that made the suggestion", async () => {
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(jsonResponse({
+        ...preview, rematchSeq: 4, expected: { SPEAKER_00: "dec-1", SPEAKER_01: null },
+      }))
+      .mockResolvedValueOnce(jsonResponse({ labels: [], segments: [], progress: { verified: 0, total: 0 } }));
+    const props = renderIn(channelAt(4), { assignedDecisionId: "dec-1" });
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    await waitFor(() => expect(props.onMerged).toHaveBeenCalled());
+  });
 });

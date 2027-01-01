@@ -124,6 +124,7 @@ def _reassign(
         "token": token,
         "nonce": nonce or uuid.uuid4().hex,
         "action": action,
+        "rematch_seen": "0",
     }
     if speaker_id is not None:
         data["speaker_id"] = str(speaker_id)
@@ -153,6 +154,7 @@ def _reassign_island(
         "token": token,
         "nonce": uuid.uuid4().hex,
         "action": action,
+        "rematch_seen": "0",
     }
     if speaker_id is not None:
         data["speaker_id"] = str(speaker_id)
@@ -267,7 +269,7 @@ def test_island_reassign_returns_whole_run_reconcile(
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert set(body) == {"segments", "progress", "undo"}
+    assert set(body) == {"segments", "progress", "undo", "rematchSeq", "matchedRosterAt"}
     assert body["undo"]["kind"] == "relabel"
     segments = body["segments"]
     # Both children still render, and only the reassigned child ([2,4)) moved.
@@ -399,6 +401,7 @@ def test_stale_claim_relabel_is_marked_as_claim_conflict(
     resp = client.post(
         f"/review/{run_id}/segments/{seg_id}/relabel",
         data={
+            "rematch_seen": 0,
             "token": stale,
             "nonce": uuid.uuid4().hex,
             "action": "assign",

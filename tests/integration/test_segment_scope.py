@@ -95,7 +95,7 @@ def add_speaker(session_factory: sessionmaker[Session], name: str) -> uuid.UUID:
 
 
 def relabel(client: TestClient, run_id, seg_id, token, *, action, speaker_id=None):
-    data = {"token": token, "nonce": uuid.uuid4().hex, "action": action}
+    data = {"token": token, "nonce": uuid.uuid4().hex, "action": action, "rematch_seen": "0"}
     if speaker_id is not None:
         data["speaker_id"] = str(speaker_id)
     return client.post(
@@ -170,6 +170,7 @@ def test_inherit_resets_live_not_frozen(
     client.post(
         f"/review/{run_id}/labels/S0/decision",
         data={
+            "rematch_seen": 0,
             "token": token,
             "nonce": uuid.uuid4().hex,
             "action": "assign",
@@ -194,7 +195,7 @@ def test_later_label_ruling_leaves_segment_override_intact(
     relabel(client, run_id, segs[0], token, action="assign", speaker_id=other)
     client.post(
         f"/review/{run_id}/labels/S0/decision",
-        data={"token": token, "nonce": uuid.uuid4().hex, "action": "exclude"},
+        data={"rematch_seen": 0, "token": token, "nonce": uuid.uuid4().hex, "action": "exclude"},
         headers=HX,
     )
     export = client.get(f"/review/{run_id}/export.txt").text
@@ -317,7 +318,7 @@ def test_label_decision_rejects_inherit(
     token = claim_token(client, run_id)
     resp = client.post(
         f"/review/{run_id}/labels/S0/decision",
-        data={"token": token, "nonce": uuid.uuid4().hex, "action": "inherit"},
+        data={"rematch_seen": 0, "token": token, "nonce": uuid.uuid4().hex, "action": "inherit"},
         headers=HX,
     )
     assert resp.status_code == 422
@@ -336,12 +337,18 @@ def test_enrollment_rejects_segment_scoped_key_reuse(
     seg_nonce = uuid.uuid4().hex
     client.post(
         f"/review/{run_id}/segments/{segs[1]}/relabel",
-        data={"token": token, "nonce": seg_nonce, "action": "assign", "speaker_id": str(other)},
+        data={
+            "rematch_seen": 0,
+            "token": token,
+            "nonce": seg_nonce,
+            "action": "assign",
+            "speaker_id": str(other),
+        },
         headers=HX,
     )
     resp = client.post(
         f"/review/{run_id}/labels/S1/enroll",
-        data={"token": token, "nonce": seg_nonce, "display_name": "Brand New"},
+        data={"rematch_seen": 0, "token": token, "nonce": seg_nonce, "display_name": "Brand New"},
         headers=HX,
     )
     assert resp.status_code == 409
@@ -395,7 +402,12 @@ def test_segment_relabel_validation_and_idempotency(
     assert (
         client.post(
             f"/review/{run_id}/segments/{segs[0]}/relabel",
-            data={"token": token, "nonce": uuid.uuid4().hex, "action": "exclude"},
+            data={
+                "rematch_seen": 0,
+                "token": token,
+                "nonce": uuid.uuid4().hex,
+                "action": "exclude",
+            },
             headers=HX,
         ).status_code
         == 422
@@ -409,12 +421,24 @@ def test_segment_relabel_validation_and_idempotency(
     nonce = uuid.uuid4().hex
     first = client.post(
         f"/review/{run_id}/segments/{segs[0]}/relabel",
-        data={"token": token, "nonce": nonce, "action": "assign", "speaker_id": str(other)},
+        data={
+            "rematch_seen": 0,
+            "token": token,
+            "nonce": nonce,
+            "action": "assign",
+            "speaker_id": str(other),
+        },
         headers=HX,
     )
     replay = client.post(
         f"/review/{run_id}/segments/{segs[0]}/relabel",
-        data={"token": token, "nonce": nonce, "action": "assign", "speaker_id": str(other)},
+        data={
+            "rematch_seen": 0,
+            "token": token,
+            "nonce": nonce,
+            "action": "assign",
+            "speaker_id": str(other),
+        },
         headers=HX,
     )
     assert first.status_code == 200 and replay.status_code == 200

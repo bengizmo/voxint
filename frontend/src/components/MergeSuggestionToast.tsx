@@ -4,6 +4,16 @@ import { ApiError, apiFetch } from "../lib/api-client";
 import type { WriteGuard } from "../lib/editor-mutations";
 import type { MergeSuggestion } from "../lib/merge-candidates";
 import { makeNonce } from "../lib/nonce";
+import {
+  answeredAtOther,
+  FORM_HEADERS,
+  isBusy,
+  isHandled,
+  refuseMoved,
+  sendWrite,
+  useRematch,
+  withSeen,
+} from "../lib/rematch";
 import type { LabelsResult } from "./SpeakerRail";
 
 interface MergePreview {
@@ -14,6 +24,8 @@ interface MergePreview {
   speakerName: string;
   turnsMoved: number;
   expected: Record<string, string | null>;
+  // The run's re-match sequence the preview was made at (#935).
+  rematchSeq?: number;
 }
 
 interface MergeSuggestionToastProps {
@@ -28,6 +40,9 @@ interface MergeSuggestionToastProps {
 }
 
 const AUTO_DISMISS_MS = 15_000;
+
+export const ASSIGNED_CHANGED =
+  "This voice was given to someone else since this was suggested, so nothing was merged.";
 
 export const CHANGED_SINCE_SUGGESTED =
   "These voices changed since this was suggested, so nothing was merged. " +
@@ -55,6 +70,7 @@ export function MergeSuggestionToast({
   const [error, setError] = useState<string | null>(null);
   const localBusyRef = useRef(false);
   const busyRef = writeGuard?.busyRef ?? localBusyRef;
+  const rematch = useRematch();
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const onDismissRef = useRef(onDismiss);
@@ -94,15 +110,36 @@ export function MergeSuggestionToast({
       previewBody.append("token", reviewToken);
       previewBody.append("target", suggestion.targetSpeakerId);
       for (const l of allLabels) previewBody.append("labels", l);
-      const previewRes = await apiFetch(`/review/${runId}/merge/preview`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/x-www-form-urlencoded",
-          accept: "application/json",
+      let sentSeq: number | null = null;
+      const preview = await sendWrite<MergePreview>(
+        rematch,
+        reviewToken,
+        (seen) => {
+          sentSeq = seen;
+          return apiFetch(`/review/${runId}/merge/preview`, {
+            method: "POST",
+            headers: FORM_HEADERS,
+            body: withSeen(previewBody, seen).toString(),
+          });
         },
-        body: previewBody.toString(),
-      });
-      const preview = (await previewRes.json()) as MergePreview;
+        { speakerWrite: true },
+      );
+      // Answered at another sequence than it was asked at: the voices moved
+      // while it was built, so nothing is merged. The editor reads them again
+      // and says what changed (#935).
+      if (answeredAtOther(sentSeq, preview)) {
+        await refuseMoved(rematch);
+        return;
+      }
+      // Its own voice was ruled again since the suggestion (another tab gave
+      // it to someone else, say): merging would follow that ruling unseen.
+      if (
+        suggestion.assignedDecisionId &&
+        (preview.expected[suggestion.assignedLabel] ?? null) !== suggestion.assignedDecisionId
+      ) {
+        setError(ASSIGNED_CHANGED);
+        return;
+      }
       // The suggestion was made for voices nobody had ruled. If another tab
       // ruled one since (assigned it to someone else, say), merging would
       // overwrite that ruling unseen (#935).
@@ -117,20 +154,28 @@ export function MergeSuggestionToast({
       mergeBody.append("expected", JSON.stringify(preview.expected));
       if (preview.speakerId) mergeBody.append("speaker_id", preview.speakerId);
       for (const l of preview.labels) mergeBody.append("labels", l);
-      const mergeRes = await apiFetch(`/review/${runId}/merge`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/x-www-form-urlencoded",
-          accept: "application/json",
-        },
-        body: mergeBody.toString(),
-      });
-      const data = (await mergeRes.json()) as LabelsResult;
+      // The merge posts the preview's sequence (#935).
+      const data = await sendWrite<LabelsResult>(
+        rematch,
+        reviewToken,
+        (seen) =>
+          apiFetch(`/review/${runId}/merge`, {
+            method: "POST",
+            headers: FORM_HEADERS,
+            body: withSeen(mergeBody, seen).toString(),
+          }),
+        { speakerWrite: true, seen: preview.rematchSeq },
+      );
       onMerged(data);
     } catch (err) {
-      if (err instanceof ApiError && err.conflictKind === "claim") {
+      if (isHandled(err)) {
+        // Voxint re-matched this recording: the editor says what changed,
+        // and drops this toast if its voices moved (#935).
+      } else if (err instanceof ApiError && err.conflictKind === "claim") {
         onClaimLost();
         onDismiss();
+      } else if (isBusy(err)) {
+        setError(err instanceof ApiError ? err.detail : "Merge failed.");
       } else if (err instanceof ApiError && err.status === 409) {
         setError(CHANGED_SINCE_SUGGESTED);
       } else {
@@ -141,7 +186,7 @@ export function MergeSuggestionToast({
       setBusy(false);
       writeGuard?.setBusy(false);
     }
-  }, [suggestion, reviewToken, runId, onMerged, onClaimLost, onDismiss, busyRef, writeGuard, stopTimer]);
+  }, [suggestion, reviewToken, runId, onMerged, onClaimLost, onDismiss, busyRef, writeGuard, stopTimer, rematch]);
 
   const candidateNames = suggestion.candidateNames.join(", ");
 

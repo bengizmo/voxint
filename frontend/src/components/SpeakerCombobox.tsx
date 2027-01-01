@@ -58,6 +58,11 @@ interface SpeakerComboboxProps {
   // A speaker the list leaves out: a voice's own speaker on its card, since
   // giving a voice to itself changes nothing. Its name still counts as taken.
   excludeId?: string | null;
+  // A name typed here and not yet used, kept by the host across a remount
+  // (#935: a re-match can move a voice's card to another group). The box
+  // opens with it, and reports every change of its text.
+  draft?: string;
+  onDraftChange?: (text: string) => void;
 }
 
 const COUNT_WORDS = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
@@ -94,13 +99,20 @@ export function SpeakerCombobox({
   autoFocus = false,
   dismissOnOutsidePress = true,
   excludeId = null,
+  draft,
+  onDraftChange,
 }: SpeakerComboboxProps) {
   const uid = useId();
   const listboxId = `${uid}-listbox`;
   const optionId = (idx: number) => `${uid}-opt-${idx}`;
 
-  const [open, setOpen] = useState(autoFocus);
-  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(autoFocus || !!draft);
+  const [query, setQuery] = useState(draft ?? "");
+  const onDraftChangeRef = useRef(onDraftChange);
+  onDraftChangeRef.current = onDraftChange;
+  useEffect(() => {
+    onDraftChangeRef.current?.(query);
+  }, [query]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [creating, setCreating] = useState(false);
   // Whether the arrow keys moved the highlight since the query last changed,

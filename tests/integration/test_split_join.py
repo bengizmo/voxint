@@ -141,6 +141,7 @@ def _assign_piece(
     resp = client.post(
         f"/review/{run_id}/segments/{seg_id}/relabel",
         data={
+            "rematch_seen": 0,
             "token": token,
             "nonce": uuid.uuid4().hex,
             "action": "assign",
@@ -157,7 +158,7 @@ def _assign_piece(
 def _verify(client: TestClient, run_id: uuid.UUID, seg_id: uuid.UUID, token: str) -> None:
     resp = client.post(
         f"/review/{run_id}/segments/{seg_id}/verify",
-        data={"token": token, "verified": "true"},
+        data={"rematch_seen": 0, "token": token, "verified": "true"},
     )
     assert resp.status_code == 200, resp.text
 
@@ -223,7 +224,11 @@ def test_new_split_clears_verified_and_counter_counts_the_line_once(
     assert [p["verified"] for p in lines] == [True, True]
     # Two pieces, one line: the counter never counts a piece on its own.
     resp = client.post(
-        f"/review/{run_id}/segments/{seg_id}/verify", data={"token": token, "verified": "true"}
+        f"/review/{run_id}/segments/{seg_id}/verify", data={
+            "rematch_seen": 0,
+            "token": token,
+            "verified": "true",
+        }
     )
     assert resp.json()["progress"] == {"verified": 1, "total": 1}
     # Replaying the same split is not a new split, so it keeps the mark.
@@ -702,7 +707,7 @@ def test_whole_line_ruling_on_a_split_line_is_refused(
     _split(client, run_id, seg_id, token, 2)
     resp = client.post(
         f"/review/{run_id}/segments/{seg_id}/relabel",
-        data={"token": token, "nonce": uuid.uuid4().hex, "action": "assign",
+        data={"rematch_seen": 0, "token": token, "nonce": uuid.uuid4().hex, "action": "assign",
               "speaker_id": str(other)},
         headers={"Accept": "application/json"},
     )
@@ -721,7 +726,7 @@ def test_whole_line_ruling_made_before_a_split_survives_the_join(
     token = _claim(client, run_id)
     resp = client.post(
         f"/review/{run_id}/segments/{seg_id}/relabel",
-        data={"token": token, "nonce": uuid.uuid4().hex, "action": "assign",
+        data={"rematch_seen": 0, "token": token, "nonce": uuid.uuid4().hex, "action": "assign",
               "speaker_id": str(other)},
         headers={"Accept": "application/json"},
     )
@@ -741,7 +746,13 @@ def test_whole_line_ruling_retried_after_a_split_adopts(
     still refused."""
     run_id, seg_id, other = _seed(session_factory)
     token = _claim(client, run_id)
-    form = {"token": token, "nonce": "whole-line-1", "action": "assign", "speaker_id": str(other)}
+    form = {
+        "token": token,
+        "nonce": "whole-line-1",
+        "action": "assign",
+        "speaker_id": str(other),
+        "rematch_seen": "0",
+    }
     url = f"/review/{run_id}/segments/{seg_id}/relabel"
     headers = {"Accept": "application/json"}
     assert client.post(url, data=form, headers=headers).status_code == 200
@@ -756,7 +767,9 @@ def test_whole_line_ruling_retried_after_a_split_adopts(
     fresh = client.post(url, data={**form, "nonce": "whole-line-2"}, headers=headers)
     assert fresh.status_code == 409 and "This line is split" in fresh.json()["detail"]
     reused = client.post(
-        url, data={"token": token, "nonce": "whole-line-1", "action": "inherit"}, headers=headers
+        url,
+        data={"token": token, "nonce": "whole-line-1", "action": "inherit", "rematch_seen": "0"},
+        headers=headers,
     )
     assert reused.status_code == 409  # the key named another ruling: a conflicting replay
 
@@ -943,7 +956,7 @@ def test_join_undo_after_a_later_speaker_change_is_a_409(
     _, undo = _split_assign_verify_join(client, run_id, seg_id, token, other)
     relabel = client.post(
         f"/review/{run_id}/segments/{seg_id}/relabel",
-        data={"token": token, "nonce": uuid.uuid4().hex, "action": "assign",
+        data={"rematch_seen": 0, "token": token, "nonce": uuid.uuid4().hex, "action": "assign",
               "speaker_id": str(other)},
         headers={"Accept": "application/json"},
     )

@@ -13,14 +13,17 @@ a slot someone else re-claimed.
 """
 
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 from sqlalchemy import CursorResult, select, update
 from sqlalchemy.orm import Session
 
 from voxint.adjudication.review_scope import media_gone, media_gone_text, run_media_shown
 from voxint.db.models import MediaItem, PipelineRun, RunStatus
+from voxint.speakers.propagation import FAILED_PREFIX as REMATCH_FAILED_PREFIX
 
 
 class ClaimUnavailableError(Exception):
@@ -136,7 +139,10 @@ def verify_claim(
     stmt = select(PipelineRun).where(PipelineRun.id == run_id)
     if for_update:
         stmt = stmt.with_for_update()
-    run = session.execute(stmt).scalar_one_or_none()
+    # Fresh, not the identity map's copy: a session that loaded the run before
+    # waiting on the lock must see what the holder committed (a re-match's
+    # ``rematch_seq``, #935).
+    run = session.execute(stmt.execution_options(populate_existing=True)).scalar_one_or_none()
     if run is None or run.status != RunStatus.COMPLETED.value:
         raise ClaimMismatchError(f"run {run_id} is not open for review")
     now = datetime.now(tz=UTC)
@@ -149,14 +155,80 @@ def verify_claim(
     return run
 
 
+@dataclass(frozen=True)
+class RematchState:
+    """What the editor needs to know about a run's latest re-match (#935):
+    the counter a re-match that changed labels bumps, and when the roster
+    was last checked (None when never, or when the last check failed)."""
+
+    seq: int
+    checked_at: datetime | None
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "rematchSeq": self.seq,
+            "matchedRosterAt": self.checked_at.isoformat() if self.checked_at else None,
+        }
+
+
+def _rematch_state(seq: int, fingerprint: str | None, at: datetime | None) -> RematchState:
+    failed = fingerprint is not None and fingerprint.startswith(REMATCH_FAILED_PREFIX)
+    return RematchState(seq=seq, checked_at=None if failed else at)
+
+
+def read_rematch_state(session: Session, run_id: uuid.UUID) -> RematchState:
+    """The committed re-match state, read by its own statement (never the
+    identity map), so a bracketed snapshot sees a commit between reads."""
+    row = session.execute(
+        select(
+            PipelineRun.rematch_seq,
+            PipelineRun.matched_roster_fingerprint,
+            PipelineRun.matched_roster_at,
+        ).where(PipelineRun.id == run_id)
+    ).one()
+    return _rematch_state(row[0], row[1], row[2])
+
+
+_T = TypeVar("_T")
+
+# How many times an unlocked snapshot is rebuilt when a re-match commits
+# while it is being assembled.
+SNAPSHOT_RETRIES = 3
+
+
+def bracketed_snapshot(
+    session: Session, run_id: uuid.UUID, build: Callable[[], _T]
+) -> tuple[_T, RematchState]:
+    """Build a run's labels-and-lines snapshot that no re-match split.
+
+    Reads ``rematch_seq`` before and after *build*; if it moved, a re-match
+    committed in between and the snapshot may mix both states, so it is
+    rebuilt, at most :data:`SNAPSHOT_RETRIES` times. The state returned is
+    the one read before the last build: if the counter is still moving, the
+    editor sees an older sequence and refetches on its next heartbeat. A
+    response built while the run row is locked ``FOR UPDATE`` never retries,
+    since the counter cannot move under that lock.
+    """
+    before = read_rematch_state(session, run_id)
+    result = build()
+    for _ in range(SNAPSHOT_RETRIES):
+        after = read_rematch_state(session, run_id)
+        if after.seq == before.seq:
+            break
+        before = after
+        result = build()
+    return result, before
+
+
 def refresh_run_claim(
     session: Session,
     run_id: uuid.UUID,
     token: uuid.UUID,
     *,
     ttl_seconds: int,
-) -> None:
-    """Extend the TTL of an active claim without rotating the token.
+) -> RematchState:
+    """Extend the TTL of an active claim without rotating the token, and
+    return the run's re-match state from the same statement.
 
     Used by the heartbeat: a stale tab whose token no longer matches gets
     ClaimMismatchError (409 upstream) and drops to claim-lost state.
@@ -180,12 +252,20 @@ def refresh_run_claim(
             .values(
                 review_claim_expires_at=now + timedelta(seconds=ttl_seconds),
             )
+            .returning(
+                PipelineRun.rematch_seq,
+                PipelineRun.matched_roster_fingerprint,
+                PipelineRun.matched_roster_at,
+            )
+            .execution_options(synchronize_session=False)
         ),
     )
-    if result.rowcount != 1:
+    row = cast(tuple[int, str | None, datetime | None] | None, result.one_or_none())
+    if row is None:
         raise ClaimMismatchError(
             f"claim on run {run_id} is stale or expired; re-claim"
         )
+    return _rematch_state(row[0], row[1], row[2])
 
 
 def release_run(session: Session, run_id: uuid.UUID, token: uuid.UUID) -> None:

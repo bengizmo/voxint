@@ -86,7 +86,12 @@ def _decide(
     speaker_id: uuid.UUID | None = None,
     nonce: str | None = None,
 ):  # type: ignore[no-untyped-def]
-    data = {"token": token, "nonce": nonce or uuid.uuid4().hex, "action": action}
+    data = {
+        "token": token,
+        "nonce": nonce or uuid.uuid4().hex,
+        "action": action,
+        "rematch_seen": "0",
+    }
     if speaker_id is not None:
         data["speaker_id"] = str(speaker_id)
     return client.post(f"/review/{run_id}/labels/{label}/decision", data=data, headers=HX)
@@ -185,6 +190,7 @@ def test_segment_assign_emits(
     resp = client.post(
         f"/review/{run_id}/segments/{seg}/relabel",
         data={
+            "rematch_seen": 0,
             "token": token,
             "nonce": uuid.uuid4().hex,
             "action": "assign",
@@ -207,7 +213,7 @@ def test_segment_inherit_is_silent(
     token = claim_token(client, run_id)
     resp = client.post(
         f"/review/{run_id}/segments/{seg}/relabel",
-        data={"token": token, "nonce": uuid.uuid4().hex, "action": "inherit"},
+        data={"rematch_seen": 0, "token": token, "nonce": uuid.uuid4().hex, "action": "inherit"},
         headers=HX,
     )
     assert resp.status_code == 200
@@ -225,7 +231,12 @@ def test_enroll_emits_roster_name(
     token = claim_token(client, run_id)
     resp = client.post(
         f"/review/{run_id}/labels/S1/enroll",
-        data={"token": token, "nonce": uuid.uuid4().hex, "display_name": "Norma Newvoice"},
+        data={
+            "rematch_seen": 0,
+            "token": token,
+            "nonce": uuid.uuid4().hex,
+            "display_name": "Norma Newvoice",
+        },
         headers=HX,
     )
     assert resp.status_code == 200
@@ -251,7 +262,7 @@ def test_merge_emits_one_event(
     token = claim_token(client, run_id)
     preview = client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S0", "S1"], "target": str(known_id)},
+        data={"rematch_seen": 0, "token": token, "labels": ["S0", "S1"], "target": str(known_id)},
         headers=HX,
     )
     fields = hidden_fields(preview.text)
@@ -274,7 +285,7 @@ def test_merge_replay_stays_one_event(
     token = claim_token(client, run_id)
     preview = client.post(
         f"/review/{run_id}/merge/preview",
-        data={"token": token, "labels": ["S0", "S1"], "target": str(known_id)},
+        data={"rematch_seen": 0, "token": token, "labels": ["S0", "S1"], "target": str(known_id)},
         headers=HX,
     )
     fields = hidden_fields(preview.text)
@@ -331,6 +342,7 @@ def test_segment_replay_does_not_re_emit(
         client.post(
             f"/review/{run_id}/segments/{seg}/relabel",
             data={
+                "rematch_seen": 0,
                 "token": token,
                 "nonce": nonce,
                 "action": "assign",
@@ -351,7 +363,12 @@ def test_enroll_replay_does_not_re_emit(
     for _ in range(2):
         client.post(
             f"/review/{run_id}/labels/S1/enroll",
-            data={"token": token, "nonce": nonce, "display_name": "Norma Newvoice"},
+            data={
+                "rematch_seen": 0,
+                "token": token,
+                "nonce": nonce,
+                "display_name": "Norma Newvoice",
+            },
             headers=HX,
         )
     assert len(_speaker_events(session_factory, run_id)) == 1

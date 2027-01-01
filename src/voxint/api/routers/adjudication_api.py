@@ -116,7 +116,9 @@ from voxint.adjudication.review_state import set_correction, set_verified, verif
 from voxint.adjudication.slots import (
     ClaimMismatchError,
     ClaimUnavailableError,
+    bracketed_snapshot,
     claim_run,
+    read_rematch_state,
     refresh_run_claim,
     release_run,
     verify_claim,
@@ -201,6 +203,13 @@ from voxint.api.routers.deps import (
     templates,
 )
 from voxint.api.routers.deps import run_source_title as _run_source_title
+from voxint.api.routers.speaker_writes import (
+    NOT_SPEAKER_WRITE,
+    REMATCHED_DETAIL,
+    REMATCHED_HEADERS,
+    SPEAKER_WRITE,
+    reload_response,
+)
 from voxint.api.transcript_view import (
     _run_island_segments,
     _run_reconcile_response,
@@ -524,9 +533,31 @@ def _labels_response(
     include_speakers: bool = False,
     undone: dict[str, Any] | None = None,
     extra: dict[str, Any] | None = None,
+    status_code: int = 200,
+    headers: dict[str, str] | None = None,
 ) -> Response:
     """Return updated label states and segments for the editor island.
-    ``undone`` reports what an undo restored (a rename's asset counts)."""
+    ``undone`` reports what an undo restored (a rename's asset counts).
+
+    The labels and lines are one snapshot no re-match split, with the
+    ``rematchSeq`` they were read at (:func:`bracketed_snapshot`, #935): a
+    route that committed before calling this no longer holds the run lock."""
+    payload, rematch = bracketed_snapshot(
+        session, run.id, lambda: _labels_payload(request, session, run)
+    )
+    payload.update(rematch.to_json())
+    if undo is not None:
+        payload["undo"] = undo
+    if include_speakers:
+        payload["speakers"] = speaker_choices(session)
+    if undone is not None:
+        payload["undone"] = undone
+    if extra:
+        payload.update(extra)
+    return JSONResponse(payload, status_code=status_code, headers=headers)
+
+
+def _labels_payload(request: Request, session: Session, run: PipelineRun) -> dict[str, Any]:
     settings: Settings = request.app.state.settings
     states = label_states(session, run.id, gates=gates_from_settings(settings))
     verified_n, total = verified_progress(session, run.id)
@@ -554,15 +585,48 @@ def _labels_response(
         "segments": _run_island_segments(session, run.id, lines),
         "progress": {"verified": verified_n, "total": total},
     }
-    if undo is not None:
-        payload["undo"] = undo
-    if include_speakers:
-        payload["speakers"] = speaker_choices(session)
-    if undone is not None:
-        payload["undone"] = undone
-    if extra:
-        payload.update(extra)
-    return JSONResponse(payload)
+    return payload
+
+
+def _check_rematch_seen(
+    request: Request, session: Session, run: PipelineRun, rematch_seen: int | None
+) -> Response | None:
+    """The mandatory precondition on a speaker write (#935), checked after
+    the claim: None to go ahead, else the 409 to return with nothing written.
+    A missing value is a tab from before the check (``reload``); a different
+    one means a re-match changed the labels the operator was looking at
+    (``rematched``, with the fresh labels so the editor can show what
+    changed)."""
+    if rematch_seen is None:
+        return reload_response()
+    if rematch_seen != run.rematch_seq:
+        return _rematched_response(request, session, run)
+    return None
+
+
+def _rematched_response(request: Request, session: Session, run: PipelineRun) -> Response:
+    """The 409 ``rematched`` with the fresh labels: nothing was written."""
+    return _labels_response(
+        request,
+        session,
+        run,
+        include_speakers=True,
+        extra={"detail": REMATCHED_DETAIL},
+        status_code=409,
+        headers=REMATCHED_HEADERS,
+    )
+
+
+def _rematched_since(
+    request: Request, session: Session, run: PipelineRun, checked: int
+) -> Response | None:
+    """For a preview or plan built without the run lock (#935): the checked
+    sequence is the one it answers with, and if a re-match committed while
+    it was built, the preview may mix both states, so it is refused as
+    ``rematched`` rather than returned under either value."""
+    if read_rematch_state(session, run.id).seq != checked:
+        return _rematched_response(request, session, run)
+    return None
 
 
 # --- Run claim / refresh / release (restored from legacy review) ---
@@ -598,7 +662,7 @@ def claim(
     return RedirectResponse(target, status_code=303)
 
 
-@router.post("/review/{run_id}/refresh")
+@router.post("/review/{run_id}/refresh", openapi_extra=NOT_SPEAKER_WRITE)
 def refresh(
     run_id: uuid.UUID,
     request: Request,
@@ -611,7 +675,7 @@ def refresh(
     _require_csrf(request, CSRF_CLAIM, csrf_token)
     settings: Settings = request.app.state.settings
     try:
-        refresh_run_claim(
+        rematch = refresh_run_claim(
             session,
             run_id,
             token,
@@ -623,10 +687,10 @@ def refresh(
             detail=str(exc),
             headers=_CLAIM_CONFLICT_HEADERS,
         ) from exc
-    return JSONResponse({"ok": True})
+    return JSONResponse({"ok": True, **rematch.to_json()})
 
 
-@router.post("/review/{run_id}/release")
+@router.post("/review/{run_id}/release", openapi_extra=NOT_SPEAKER_WRITE)
 def release(
     run_id: uuid.UUID,
     operator: OperatorDep,
@@ -645,7 +709,7 @@ def release(
 # --- Name enrichment routes (restored from legacy review) ---
 
 
-@router.post("/review/{run_id}/enrich/names")
+@router.post("/review/{run_id}/enrich/names", openapi_extra=NOT_SPEAKER_WRITE)
 def enrich_names(
     run_id: uuid.UUID,
     request: Request,
@@ -667,7 +731,7 @@ def enrich_names(
     return _labels_response(request, session, run)
 
 
-@router.post("/review/{run_id}/candidates/{candidate_id}/decision")
+@router.post("/review/{run_id}/candidates/{candidate_id}/decision", openapi_extra=NOT_SPEAKER_WRITE)
 def decide_name_candidate(
     run_id: uuid.UUID,
     candidate_id: uuid.UUID,
@@ -719,7 +783,7 @@ def decide_name_candidate(
 # --- Label decisions ---
 
 
-@router.post("/review/{run_id}/labels/{label}/decision")
+@router.post("/review/{run_id}/labels/{label}/decision", openapi_extra=SPEAKER_WRITE)
 def decide(
     run_id: uuid.UUID,
     label: str,
@@ -731,11 +795,14 @@ def decide(
     nonce: Annotated[str, Form(min_length=8, max_length=64)],
     action: Annotated[str, Form()],
     speaker_id: Annotated[uuid.UUID | None, Form()] = None,
+    rematch_seen: Annotated[int | None, Form()] = None,
 ) -> Response:
     try:
         run = verify_claim(session, run_id, token, for_update=True)
     except ClaimMismatchError as exc:
         raise _claim_conflict(exc) from exc
+    if (refused := _check_rematch_seen(request, session, run, rematch_seen)) is not None:
+        return refused
     try:
         decision = Decision(action)
     except ValueError as exc:
@@ -831,7 +898,7 @@ def _undo_expires_at(row: AdjudicationDecision | SegmentWordMark, settings: Sett
     return (created_at + timedelta(seconds=settings.UNDO_GRACE_SECONDS)).isoformat()
 
 
-@router.post("/review/{run_id}/merge/preview")
+@router.post("/review/{run_id}/merge/preview", openapi_extra=SPEAKER_WRITE)
 def merge_preview(
     run_id: uuid.UUID,
     request: Request,
@@ -841,6 +908,7 @@ def merge_preview(
     labels: Annotated[list[str], Form()],
     target: Annotated[str, Form()],
     new_name: Annotated[str | None, Form()] = None,
+    rematch_seen: Annotated[int | None, Form()] = None,
 ) -> Response:
     """Server-computed impact of merging labels — reads only, writes nothing.
 
@@ -862,9 +930,14 @@ def merge_preview(
     ``naming_expected``. Null otherwise.
     """
     try:
-        verify_claim(session, run_id, token)
+        run = verify_claim(session, run_id, token)
     except ClaimMismatchError as exc:
         raise _claim_conflict(exc) from exc
+    if (refused := _check_rematch_seen(request, session, run, rematch_seen)) is not None:
+        return refused
+    # The value checked above is the one the preview answers with; a
+    # re-match committing while it is built refuses it (_rematched_since).
+    checked = run.rematch_seq
     target_speaker: Speaker | None = None
     display_name: str | None = None
     if target == "new":
@@ -916,6 +989,8 @@ def merge_preview(
         if target_speaker is not None
         else (naming.speaker_id if naming is not None else None),
     )
+    if (moved := _rematched_since(request, session, run, checked)) is not None:
+        return moved
     return JSONResponse(
         {
             "labels": [impact.label for impact in preview.labels],
@@ -934,11 +1009,12 @@ def merge_preview(
             "passagesMoved": moves.passages,
             "expected": json.loads(expected),
             "naming": _plan_json(naming, settings) if naming is not None else None,
+            "rematchSeq": checked,
         }
     )
 
 
-@router.post("/review/{run_id}/merge")
+@router.post("/review/{run_id}/merge", openapi_extra=SPEAKER_WRITE)
 def merge_apply(
     run_id: uuid.UUID,
     request: Request,
@@ -952,6 +1028,7 @@ def merge_apply(
     speaker_id: Annotated[uuid.UUID | None, Form()] = None,
     display_name: Annotated[str | None, Form()] = None,
     naming_expected: Annotated[str | None, Form()] = None,
+    rematch_seen: Annotated[int | None, Form()] = None,
 ) -> Response:
     """Rule that several labels are one speaker in this run — atomically.
 
@@ -970,6 +1047,8 @@ def merge_apply(
         run = verify_claim(session, run_id, token, for_update=True)
     except ClaimMismatchError as exc:
         raise _claim_conflict(exc) from exc
+    if (refused := _check_rematch_seen(request, session, run, rematch_seen)) is not None:
+        return refused
     # An untouched text field posts "" not None; the confirm form omits the
     # unused target entirely, but normalise defensively so the XOR check sees
     # a clean None rather than an empty string.
@@ -1001,16 +1080,19 @@ def merge_apply(
             user_id=identity.user_id,
         )
     except (NamingConfirmRequired, NamingPlanChanged) as exc:
+        seq = run.rematch_seq
         session.rollback()
-        return _naming_error(exc, settings)
+        return _naming_error(exc, settings, seq)
     except MergeNamingChanged as exc:
         # The same envelope as a changed naming plan; a null plan means the
         # merge would rename no voice now (#856).
+        seq = run.rematch_seq
         session.rollback()
         return JSONResponse(
             {
                 "detail": str(exc),
-                "plan": _plan_json(exc.plan, settings) if exc.plan is not None else None,
+                "plan": _plan_json(exc.plan, settings, seq) if exc.plan is not None else None,
+                "rematchSeq": seq,
             },
             status_code=409,
             headers=_NAMING_CONFLICT_HEADERS,
@@ -1057,7 +1139,7 @@ def merge_apply(
     )
 
 
-@router.post("/review/{run_id}/segments/{segment_id}/relabel")
+@router.post("/review/{run_id}/segments/{segment_id}/relabel", openapi_extra=SPEAKER_WRITE)
 def relabel_segment(
     run_id: uuid.UUID,
     segment_id: uuid.UUID,
@@ -1071,6 +1153,7 @@ def relabel_segment(
     speaker_id: Annotated[uuid.UUID | None, Form()] = None,
     start_word_index: Annotated[int | None, Form()] = None,
     end_word_index: Annotated[int | None, Form()] = None,
+    rematch_seen: Annotated[int | None, Form()] = None,
 ) -> Response:
     """Two-scope relabel, THIS-SEGMENT scope (issue #54 Phase B), optionally
     narrowed to a word-range (issue #59 slice 3).
@@ -1091,7 +1174,7 @@ def relabel_segment(
     indices are set together or both omitted (whole-segment scope).
     """
     try:
-        verify_claim(session, run_id, token, for_update=True)
+        run = verify_claim(session, run_id, token, for_update=True)
     except ClaimMismatchError as exc:
         # Marked so the island can tell a lost claim from the segment-STATE 409
         # this route also raises (a non-child range): the picker treats a plain
@@ -1099,6 +1182,8 @@ def relabel_segment(
         raise HTTPException(
             status_code=409, detail=str(exc), headers=_CLAIM_CONFLICT_HEADERS
         ) from exc
+    if (refused := _check_rematch_seen(request, session, run, rematch_seen)) is not None:
+        return refused
     try:
         decision = Decision(action)
     except ValueError as exc:
@@ -1217,7 +1302,8 @@ def _segment_review_json(
     *, marks_cleared: int | None = None,
 ) -> JSONResponse:
     """The state a triage-loop write returns to the island: this segment's
-    verified/corrected flags + effective text, and the run's N-of-M counter."""
+    verified/corrected flags + effective text, the run's N-of-M counter, and
+    its ``rematchSeq`` (#935; the caller holds the run lock)."""
     row = session.get(SegmentReviewState, segment.id)
     corrected = row.corrected_text if row is not None else None
     verified_n, total = verified_progress(session, run_id)
@@ -1229,26 +1315,34 @@ def _segment_review_json(
             "text": effective_text(segment, corrected),
             "progress": {"verified": verified_n, "total": total},
             **({"marksCleared": marks_cleared} if marks_cleared is not None else {}),
+            **read_rematch_state(session, run_id).to_json(),
         }
     )
 
 
-@router.post("/review/{run_id}/segments/{segment_id}/verify")
+@router.post("/review/{run_id}/segments/{segment_id}/verify", openapi_extra=SPEAKER_WRITE)
 def verify_segment(
     run_id: uuid.UUID,
     segment_id: uuid.UUID,
+    request: Request,
     operator: OperatorDep,
     session: SessionDep,
     token: Annotated[uuid.UUID, Form()],
     verified: Annotated[bool, Form()] = True,
+    rematch_seen: Annotated[int | None, Form()] = None,
 ) -> Response:
     """Mark (or unmark) a segment verified — the verify-and-advance step
     (issue #53). Claim-gated; a mutable UPSERT, so idempotent without a nonce.
-    Returns the updated state and N-of-M progress as JSON."""
+    Returns the updated state and N-of-M progress as JSON.
+
+    A speaker write (#935): verifying confirms the line's speaker too, so a
+    verify against labels a re-match has since changed is refused."""
     try:
-        verify_claim(session, run_id, token, for_update=True)
+        run = verify_claim(session, run_id, token, for_update=True)
     except ClaimMismatchError as exc:
         raise _claim_conflict(exc) from exc
+    if (refused := _check_rematch_seen(request, session, run, rematch_seen)) is not None:
+        return refused
     segment = session.get(TranscriptSegment, segment_id)
     if segment is None or segment.pipeline_run_id != run_id:
         raise HTTPException(status_code=404, detail="no such segment in this run")
@@ -1256,7 +1350,7 @@ def verify_segment(
     return _segment_review_json(session, run_id, segment)
 
 
-@router.post("/review/{run_id}/segments/{segment_id}/text")
+@router.post("/review/{run_id}/segments/{segment_id}/text", openapi_extra=NOT_SPEAKER_WRITE)
 def correct_segment(
     run_id: uuid.UUID,
     segment_id: uuid.UUID,
@@ -1318,7 +1412,7 @@ def correct_segment(
     return _segment_review_json(session, run_id, segment, marks_cleared=marks_cleared)
 
 
-@router.post("/review/{run_id}/segments/{segment_id}/split")
+@router.post("/review/{run_id}/segments/{segment_id}/split", openapi_extra=NOT_SPEAKER_WRITE)
 def split_segment(
     run_id: uuid.UUID,
     segment_id: uuid.UUID,
@@ -1444,7 +1538,7 @@ def _refuse_reserved_key(nonce: str) -> None:
         raise HTTPException(status_code=422, detail="this request key is reserved")
 
 
-@router.post("/review/{run_id}/undo/split")
+@router.post("/review/{run_id}/undo/split", openapi_extra=NOT_SPEAKER_WRITE)
 def join_split_line(
     run_id: uuid.UUID,
     request: Request,
@@ -1517,7 +1611,7 @@ def join_split_line(
     return response
 
 
-@router.post("/review/{run_id}/undo/join")
+@router.post("/review/{run_id}/undo/join", openapi_extra=NOT_SPEAKER_WRITE)
 def undo_join_line(
     run_id: uuid.UUID,
     request: Request,
@@ -1611,7 +1705,7 @@ def run_word_marks(
     )
 
 
-@router.post("/review/{run_id}/segments/{segment_id}/word-marks")
+@router.post("/review/{run_id}/segments/{segment_id}/word-marks", openapi_extra=NOT_SPEAKER_WRITE)
 def mark_segment_word(
     run_id: uuid.UUID, segment_id: uuid.UUID, request: Request,
     identity: CurrentUserDep, operator: OperatorDep, session: SessionDep,
@@ -1682,7 +1776,7 @@ def mark_segment_word(
     return payload
 
 
-@router.post("/review/{run_id}/undo/word-mark")
+@router.post("/review/{run_id}/undo/word-mark", openapi_extra=NOT_SPEAKER_WRITE)
 def undo_segment_word_mark(
     run_id: uuid.UUID, request: Request, identity: CurrentUserDep,
     operator: OperatorDep, session: SessionDep,
@@ -1765,7 +1859,7 @@ def segment_words(
     )
 
 
-@router.post("/review/{run_id}/labels/{label}/enroll")
+@router.post("/review/{run_id}/labels/{label}/enroll", openapi_extra=SPEAKER_WRITE)
 def enroll(
     run_id: uuid.UUID,
     label: str,
@@ -1776,11 +1870,14 @@ def enroll(
     token: Annotated[uuid.UUID, Form()],
     nonce: Annotated[str, Form(min_length=8, max_length=64)],
     display_name: Annotated[str, Form()],
+    rematch_seen: Annotated[int | None, Form()] = None,
 ) -> Response:
     try:
         run = verify_claim(session, run_id, token, for_update=True)
     except ClaimMismatchError as exc:
         raise _claim_conflict(exc) from exc
+    if (refused := _check_rematch_seen(request, session, run, rematch_seen)) is not None:
+        return refused
     settings: Settings = request.app.state.settings
     # Only a fresh enrollment announces, never a replay of one.
     is_replay = decision_exists(session, nonce)
@@ -1836,9 +1933,15 @@ def _undo_windows(settings: Settings) -> UndoWindows:
     )
 
 
-def _plan_json(plan: NamingPlan, settings: Settings) -> dict[str, Any]:
-    """The plan for the island, with the undo window its confirm step names."""
+def _plan_json(
+    plan: NamingPlan, settings: Settings, rematch_seq: int | None = None
+) -> dict[str, Any]:
+    """The plan for the island, with the undo window its confirm step names
+    and, for a naming confirm, the ``rematchSeq`` it was planned at (#935),
+    which the confirm posts back as ``rematch_seen``."""
     body = plan.to_json()
+    if rematch_seq is not None:
+        body["rematchSeq"] = rematch_seq
     body["undoSeconds"] = (
         settings.UNDO_CROSS_RECORDING_GRACE_SECONDS
         if plan.placeholder and plan.others
@@ -1847,12 +1950,14 @@ def _plan_json(plan: NamingPlan, settings: Settings) -> dict[str, Any]:
     return body
 
 
-def _naming_error(exc: NamingError, settings: Settings) -> Response:
+def _naming_error(
+    exc: NamingError, settings: Settings, rematch_seq: int | None = None
+) -> Response:
     """A refusal, or a plan the operator must (re)confirm: 409 with the fresh
     plan, marked so the island never reads it as a claim loss."""
     if isinstance(exc, NamingConfirmRequired | NamingPlanChanged):
         return JSONResponse(
-            {"detail": str(exc), "plan": _plan_json(exc.plan, settings)},
+            {"detail": str(exc), "plan": _plan_json(exc.plan, settings, rematch_seq)},
             status_code=409,
             headers=_NAMING_CONFLICT_HEADERS,
         )
@@ -1881,7 +1986,7 @@ def _name_undo_payload(outcome: NamingOutcome) -> dict[str, Any] | None:
     }
 
 
-@router.get("/review/{run_id}/labels/{label}/name-plan")
+@router.get("/review/{run_id}/labels/{label}/name-plan", openapi_extra=SPEAKER_WRITE)
 def name_plan(
     run_id: uuid.UUID,
     label: str,
@@ -1890,22 +1995,32 @@ def name_plan(
     session: SessionDep,
     token: Annotated[uuid.UUID, Query()],
     display_name: Annotated[str, Query()],
+    rematch_seen: Annotated[int | None, Query()] = None,
 ) -> Response:
     """What naming this voice would do, for the confirm step. Reads only."""
     try:
-        verify_claim(session, run_id, token)
+        run = verify_claim(session, run_id, token)
     except ClaimMismatchError as exc:
         raise _claim_conflict(exc) from exc
+    if (refused := _check_rematch_seen(request, session, run, rematch_seen)) is not None:
+        return refused
+    # The checked value is the one the plan answers with; a re-match
+    # committing while it is planned refuses it (_rematched_since).
+    seq = run.rematch_seq
     try:
         # "refuse" for the chip too, by maintainer decision: a heard name an
         # active person already has shows the quote with no button (#833).
         plan = plan_naming(session, run_id, label, display_name, existing="refuse")
     except NamingError as exc:
-        return _naming_error(exc, request.app.state.settings)
-    return JSONResponse(_plan_json(plan, request.app.state.settings))
+        answer = _naming_error(exc, request.app.state.settings, seq)
+    else:
+        answer = JSONResponse(_plan_json(plan, request.app.state.settings, seq))
+    if (moved := _rematched_since(request, session, run, seq)) is not None:
+        return moved
+    return answer
 
 
-@router.get("/review/{run_id}/speakers/{speaker_id}/rename-plan")
+@router.get("/review/{run_id}/speakers/{speaker_id}/rename-plan", openapi_extra=SPEAKER_WRITE)
 def rename_plan(
     run_id: uuid.UUID,
     speaker_id: uuid.UUID,
@@ -1915,13 +2030,17 @@ def rename_plan(
     token: Annotated[uuid.UUID, Query()],
     display_name: Annotated[str, Query()],
     label: Annotated[str | None, Query()] = None,
+    rematch_seen: Annotated[int | None, Query()] = None,
 ) -> Response:
     """What renaming this person would do, for the confirm step. Reads only.
     ``label`` is the voice the popover was opened on."""
     try:
-        verify_claim(session, run_id, token)
+        run = verify_claim(session, run_id, token)
     except ClaimMismatchError as exc:
         raise _claim_conflict(exc) from exc
+    if (refused := _check_rematch_seen(request, session, run, rematch_seen)) is not None:
+        return refused
+    seq = run.rematch_seq
     try:
         voice = placeholder_label(session, run_id, speaker_id, preferred=label)
         plan = (
@@ -1930,11 +2049,15 @@ def rename_plan(
             else plan_rename(session, speaker_id, display_name, run_id=run_id)
         )
     except NamingError as exc:
-        return _naming_error(exc, request.app.state.settings)
-    return JSONResponse(_plan_json(plan, request.app.state.settings))
+        answer = _naming_error(exc, request.app.state.settings, seq)
+    else:
+        answer = JSONResponse(_plan_json(plan, request.app.state.settings, seq))
+    if (moved := _rematched_since(request, session, run, seq)) is not None:
+        return moved
+    return answer
 
 
-@router.post("/review/{run_id}/labels/{label}/name")
+@router.post("/review/{run_id}/labels/{label}/name", openapi_extra=SPEAKER_WRITE)
 def name_voice_route(
     run_id: uuid.UUID,
     label: str,
@@ -1947,6 +2070,7 @@ def name_voice_route(
     nonce: Annotated[str, Form(min_length=8, max_length=64)],
     display_name: Annotated[str, Form()],
     expected: Annotated[str | None, Form()] = None,
+    rematch_seen: Annotated[int | None, Form()] = None,
 ) -> Response:
     """Name one voice through the shared naming path (card Create, the chip,
     and Rename on an auto-saved voice). A placeholder rename needs ``expected``,
@@ -1956,6 +2080,8 @@ def name_voice_route(
     except ClaimMismatchError as exc:
         raise _claim_conflict(exc) from exc
     _require_csrf(request, CSRF_CLAIM, csrf_token)
+    if (refused := _check_rematch_seen(request, session, run, rematch_seen)) is not None:
+        return refused
     settings: Settings = request.app.state.settings
     try:
         outcome = name_label(
@@ -1975,8 +2101,9 @@ def name_voice_route(
             activity_enabled=settings.console_activity_enabled,
         )
     except NamingError as exc:
+        seq = run.rematch_seq
         session.rollback()
-        return _naming_error(exc, request.app.state.settings)
+        return _naming_error(exc, request.app.state.settings, seq)
     except ConflictingReplayError as exc:
         session.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -1995,7 +2122,7 @@ def name_voice_route(
     return _labels_response(request, session, run, undo=undo, include_speakers=True)
 
 
-@router.post("/review/{run_id}/speakers/{speaker_id}/rename")
+@router.post("/review/{run_id}/speakers/{speaker_id}/rename", openapi_extra=SPEAKER_WRITE)
 def rename_person_route(
     run_id: uuid.UUID,
     speaker_id: uuid.UUID,
@@ -2009,6 +2136,7 @@ def rename_person_route(
     display_name: Annotated[str, Form()],
     expected: Annotated[str | None, Form()] = None,
     label: Annotated[str | None, Form()] = None,
+    rematch_seen: Annotated[int | None, Form()] = None,
 ) -> Response:
     """Rename a person from the transcript popover, with history and undo."""
     try:
@@ -2016,6 +2144,8 @@ def rename_person_route(
     except ClaimMismatchError as exc:
         raise _claim_conflict(exc) from exc
     _require_csrf(request, CSRF_CLAIM, csrf_token)
+    if (refused := _check_rematch_seen(request, session, run, rematch_seen)) is not None:
+        return refused
     settings: Settings = request.app.state.settings
     try:
         # An unnamed placeholder shown in this recording is named through its
@@ -2052,8 +2182,9 @@ def rename_person_route(
                 windows=_undo_windows(settings),
             )
     except NamingError as exc:
+        seq = run.rematch_seq
         session.rollback()
-        return _naming_error(exc, request.app.state.settings)
+        return _naming_error(exc, request.app.state.settings, seq)
     except ConflictingReplayError as exc:
         session.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -2063,7 +2194,7 @@ def rename_person_route(
     )
 
 
-@router.post("/review/{run_id}/undo/name")
+@router.post("/review/{run_id}/undo/name", openapi_extra=NOT_SPEAKER_WRITE)
 def undo_name_route(
     run_id: uuid.UUID,
     request: Request,
@@ -3390,7 +3521,7 @@ def export_live_pull_quote(
     return Response(content=markdown, media_type=ANNOTATION_MEDIA_TYPES["md"])
 
 
-@router.post("/review/{run_id}/annotations")
+@router.post("/review/{run_id}/annotations", openapi_extra=NOT_SPEAKER_WRITE)
 def create_annotation(
     run_id: uuid.UUID,
     session: SessionDep,
@@ -3444,7 +3575,7 @@ def create_annotation(
     return JSONResponse(_annotation_shapes(session, run_id, [row])[0], status_code=201)
 
 
-@router.patch("/review/{run_id}/annotations/{annotation_id}")
+@router.patch("/review/{run_id}/annotations/{annotation_id}", openapi_extra=NOT_SPEAKER_WRITE)
 def patch_annotation(
     run_id: uuid.UUID,
     annotation_id: uuid.UUID,
@@ -3526,7 +3657,7 @@ def patch_annotation(
     return JSONResponse(_annotation_shapes(session, run_id, [row])[0])
 
 
-@router.delete("/review/{run_id}/annotations/{annotation_id}")
+@router.delete("/review/{run_id}/annotations/{annotation_id}", openapi_extra=NOT_SPEAKER_WRITE)
 def delete_annotation(
     run_id: uuid.UUID,
     annotation_id: uuid.UUID,
@@ -3595,7 +3726,7 @@ def update_annotation_tag(
     return JSONResponse(_tag_shape(tag))
 
 
-@router.post("/review/{run_id}/undo/enroll")
+@router.post("/review/{run_id}/undo/enroll", openapi_extra=NOT_SPEAKER_WRITE)
 def undo_enroll(
     run_id: uuid.UUID,
     request: Request,
@@ -3634,7 +3765,7 @@ def undo_enroll(
     return _labels_response(request, session, run, include_speakers=True)
 
 
-@router.post("/review/{run_id}/undo/merge")
+@router.post("/review/{run_id}/undo/merge", openapi_extra=NOT_SPEAKER_WRITE)
 def undo_merge_action(
     run_id: uuid.UUID,
     request: Request,
@@ -3691,7 +3822,7 @@ def undo_merge_action(
     )
 
 
-@router.post("/review/{run_id}/undo/decide")
+@router.post("/review/{run_id}/undo/decide", openapi_extra=NOT_SPEAKER_WRITE)
 def undo_decide(
     run_id: uuid.UUID,
     request: Request,
@@ -3731,7 +3862,7 @@ def undo_decide(
     return _labels_response(request, session, run)
 
 
-@router.post("/review/{run_id}/labels/{label}/clear")
+@router.post("/review/{run_id}/labels/{label}/clear", openapi_extra=SPEAKER_WRITE)
 def clear_label(
     run_id: uuid.UUID,
     label: str,
@@ -3743,6 +3874,7 @@ def clear_label(
     csrf_token: Annotated[str, Form()],
     decision_id: Annotated[uuid.UUID, Form()],
     nonce: Annotated[str, Form(pattern=CLEAR_NONCE_PATTERN)],
+    rematch_seen: Annotated[int | None, Form()] = None,
 ) -> Response:
     """Return a voice to "no ruling" (issue #901 item 7).
 
@@ -3759,6 +3891,8 @@ def clear_label(
             status_code=409, detail=str(exc), headers=_CLAIM_CONFLICT_HEADERS
         ) from exc
     _require_csrf(request, CSRF_CLAIM, csrf_token)
+    if (refused := _check_rematch_seen(request, session, run, rematch_seen)) is not None:
+        return refused
     if label not in {s.label for s in label_states(session, run_id)}:
         raise HTTPException(status_code=404, detail=f"no label {label!r} in run")
     try:
@@ -3779,7 +3913,7 @@ def clear_label(
     return _labels_response(request, session, run)
 
 
-@router.post("/review/{run_id}/undo/relabel")
+@router.post("/review/{run_id}/undo/relabel", openapi_extra=NOT_SPEAKER_WRITE)
 def undo_relabel(
     run_id: uuid.UUID,
     request: Request,
