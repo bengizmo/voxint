@@ -670,7 +670,7 @@ def test_a_text_save_that_loses_a_lock_is_busy_and_other_errors_stay_500(
     assert "X-Voxint-Conflict" not in other.headers
 
 
-def test_the_editor_page_rebuilds_a_snapshot_a_rematch_split(
+def test_the_editor_page_reads_one_snapshot_a_rematch_cannot_split(
     client: TestClient,
     session_factory: sessionmaker[Session],
     tmp_path: Path,
@@ -695,8 +695,14 @@ def test_the_editor_page_rebuilds_a_snapshot_a_rematch_split(
     monkeypatch.setattr(editor, "label_states", states_while_a_rematch_commits)
     page = client.get(f"/media/{media_id}/editor?run={run_id}")
     assert page.status_code == 200
-    assert len(calls) == 2
-    assert '"rematchSeq": 1' in page.text or "&#34;rematchSeq&#34;: 1" in page.text
+    # Slice 3 reads the page in one REPEATABLE READ snapshot: the re-match
+    # that committed mid-build is not in it, so there is nothing to rebuild,
+    # and the page carries the rematchSeq its labels and lines were read at.
+    # The editor's heartbeat then sees the newer value and refetches.
+    assert len(calls) == 1
+    assert '"rematchSeq": 0' in page.text or "&#34;rematchSeq&#34;: 0" in page.text
+    with session_factory() as s:
+        assert s.scalar(select(PipelineRun.rematch_seq).where(PipelineRun.id == run_id)) == 1
 
 
 def test_a_merge_refusal_built_on_moved_labels_answers_with_fresh_ones(
