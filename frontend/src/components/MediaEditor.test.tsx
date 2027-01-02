@@ -1937,11 +1937,11 @@ describe("split lines (#833)", () => {
   const pieces = [
     {
       ...segments[0], text: "Hello there", wordStart: 0, wordEnd: 2,
-      lineSpeaker: "Alice", splitRevision: "rev-1",
+      lineSpeaker: "Alice", splitRevision: "rev-1", piecesToken: "ptok-1",
     },
     {
       ...segments[0], start: 0.5, text: "big world", reviewTarget: false,
-      wordStart: 2, wordEnd: 4, lineSpeaker: "Alice", splitRevision: "rev-1",
+      wordStart: 2, wordEnd: 4, lineSpeaker: "Alice", splitRevision: "rev-1", piecesToken: "ptok-1",
     },
     segments[1],
   ] satisfies Segment[];
@@ -2154,6 +2154,33 @@ describe("split lines (#833)", () => {
     );
   });
 
+  it("verifies with the line's pieces token and joins with the fresh one (slice 3)", async () => {
+    renderSplit([pieces[0], { ...pieces[1], corrected: true }, pieces[2]]);
+    act(() => { player.onSegmentSelect?.(1); });
+    const verify = await screen.findByRole("button", { name: /^Verify this line \(all pieces\)/ });
+    respond({
+      segmentId: "seg-0", verified: true, corrected: false, text: "", piecesToken: "ptok-2",
+      progress: { verified: 1, total: 2 },
+    });
+    fireEvent.click(verify);
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
+    expect(body(0).get("pieces_token")).toBe("ptok-1");
+    // The line's answer doesn't clear the piece's own edited flag.
+    await waitFor(() => expect(player.segments?.[1]?.corrected).toBe(true));
+    expect(player.segments?.[0]?.corrected).toBe(false);
+    // The walk moves on to the next line; go back to the split one.
+    await waitFor(() => expect(player.cursorIndex).toBe(2));
+    act(() => { player.onSegmentSelect?.(1); });
+    respond({
+      segments: joined, progress: { verified: 0, total: 2 }, labels: defaultLabelStates,
+      joined: true,
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Join back into one line" }));
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(apiFetch).mock.calls[1][0]).toBe("/review/run/undo/split");
+    expect(body(1).get("pieces_token")).toBe("ptok-2");
+  });
+
   it("joins the line back with its revision and keeps the cursor on it", async () => {
     renderSplit();
     act(() => { player.onSegmentSelect?.(1); });
@@ -2192,21 +2219,21 @@ describe("split lines (#833)", () => {
     const three = [
       {
         ...segments[0], text: "Hello", wordStart: 0, wordEnd: 1,
-        lineSpeaker: "Alice", splitRevision: "rev-3",
+        lineSpeaker: "Alice", splitRevision: "rev-3", piecesToken: "ptok-3",
       },
       {
         ...segments[0], segmentId: "seg-0:1", start: 0.3, text: "there", reviewTarget: false,
-        wordStart: 1, wordEnd: 2, lineSpeaker: "Alice", splitRevision: "rev-3",
+        wordStart: 1, wordEnd: 2, lineSpeaker: "Alice", splitRevision: "rev-3", piecesToken: "ptok-3",
       },
       {
         ...segments[0], segmentId: "seg-0:2", start: 0.5, text: "big world", reviewTarget: false,
-        wordStart: 2, wordEnd: 4, lineSpeaker: "Alice", splitRevision: "rev-3",
+        wordStart: 2, wordEnd: 4, lineSpeaker: "Alice", splitRevision: "rev-3", piecesToken: "ptok-3",
       },
       segments[1],
     ] satisfies Segment[];
     const merged = [
       three[0],
-      { ...three[1], text: "there big world", wordEnd: 4, splitRevision: "rev-4" },
+      { ...three[1], text: "there big world", wordEnd: 4, splitRevision: "rev-4", piecesToken: "ptok-4" },
       segments[1],
     ];
 
@@ -2306,7 +2333,7 @@ describe("split lines (#833)", () => {
     respond({
       segments: [pieces[0], pieces[1], segments[1]],
       progress: { verified: 0, total: 2 },
-      undo: { kind: "split", segmentId: "seg-0", wordIndex: 2, revision: "rev-1", expiresAt },
+      undo: { kind: "split", segmentId: "seg-0", wordIndex: 2, revision: "rev-1", piecesToken: "ptok-1", expiresAt },
     });
     act(() => { player.onSplitAt?.("seg-0", 2); });
     await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
@@ -2406,7 +2433,7 @@ describe("split lines (#833)", () => {
     respond({
       segments: [pieces[0], pieces[1], segments[1]],
       progress: { verified: 0, total: 2 },
-      undo: { kind: "split", segmentId: "seg-0", wordIndex: 2, revision: "rev-1", expiresAt },
+      undo: { kind: "split", segmentId: "seg-0", wordIndex: 2, revision: "rev-1", piecesToken: "ptok-1", expiresAt },
     });
     act(() => { player.onSplitAt?.("seg-0", 2); });
     expect(await screen.findByText("Line split.")).toBeTruthy();
@@ -2427,8 +2454,8 @@ describe("split lines (#833)", () => {
 
 describe("split lines after review (#833)", () => {
   const pieces = [
-    { ...segments[0], text: "Hello there", wordStart: 0, wordEnd: 2, lineSpeaker: "Alice", splitRevision: "rev-1" },
-    { ...segments[0], start: 0.5, text: "big world", reviewTarget: false, wordStart: 2, wordEnd: 4, lineSpeaker: "Alice", splitRevision: "rev-1" },
+    { ...segments[0], text: "Hello there", wordStart: 0, wordEnd: 2, lineSpeaker: "Alice", splitRevision: "rev-1", piecesToken: "ptok-1" },
+    { ...segments[0], start: 0.5, text: "big world", reviewTarget: false, wordStart: 2, wordEnd: 4, lineSpeaker: "Alice", splitRevision: "rev-1", piecesToken: "ptok-1" },
     segments[1],
   ] satisfies Segment[];
 
@@ -2455,7 +2482,7 @@ describe("split lines after review (#833)", () => {
     const expiresAt = new Date(Date.now() + 300_000).toISOString();
     respond({
       segments: pieces, progress: { verified: 0, total: 2 },
-      undo: { kind: "split", segmentId: "seg-0", wordIndex: 2, revision: "rev-1", expiresAt },
+      undo: { kind: "split", segmentId: "seg-0", wordIndex: 2, revision: "rev-1", piecesToken: "ptok-1", expiresAt },
     });
     act(() => { player.onSplitAt?.("seg-0", 2); });
     expect(await screen.findByText("Line split.")).toBeTruthy();
@@ -2472,7 +2499,7 @@ describe("split lines after review (#833)", () => {
   });
 
   it("keeps Split off on a split line whose pieces can't be shown", () => {
-    renderLines([{ ...segments[0], text: "Hello there, big world!", splitRevision: "rev-9" }, segments[1]]);
+    renderLines([{ ...segments[0], text: "Hello there, big world!", splitRevision: "rev-9", piecesToken: "ptok-9" }, segments[1]]);
     const split = screen.getByRole("button", { name: "Split" }) as HTMLButtonElement;
     expect(split.disabled).toBe(true);
   });
@@ -2504,7 +2531,7 @@ describe("split lines after review (#833)", () => {
   });
 
   it("offers Join on a split line that renders whole after its text changed", async () => {
-    const stuck = [{ ...segments[0], text: "Hello there, big world!", splitRevision: "rev-9" }, segments[1]];
+    const stuck = [{ ...segments[0], text: "Hello there, big world!", splitRevision: "rev-9", piecesToken: "ptok-9" }, segments[1]];
     renderLines(stuck);
     expect(editBox().disabled).toBe(true);
     expect(screen.getByRole("note").textContent).toContain("its pieces can't be shown");
@@ -2709,8 +2736,8 @@ describe("focus after a save or verify (#872)", () => {
 
 it("offers no Save edit on a split line's pieces (#872)", () => {
   const pieces = [
-    { ...segments[0], text: "Hello there", wordStart: 0, wordEnd: 2, lineSpeaker: "Alice", splitRevision: "rev-1" },
-    { ...segments[0], start: 0.5, text: "big world", reviewTarget: false, wordStart: 2, wordEnd: 4, lineSpeaker: "Alice", splitRevision: "rev-1" },
+    { ...segments[0], text: "Hello there", wordStart: 0, wordEnd: 2, lineSpeaker: "Alice", splitRevision: "rev-1", piecesToken: "ptok-1" },
+    { ...segments[0], start: 0.5, text: "big world", reviewTarget: false, wordStart: 2, wordEnd: 4, lineSpeaker: "Alice", splitRevision: "rev-1", piecesToken: "ptok-1" },
     segments[1],
   ] satisfies Segment[];
   render(<MediaEditor
@@ -3299,7 +3326,7 @@ describe("#893: focus, toasts and the folded rail", () => {
     vi.mocked(apiFetch).mockResolvedValueOnce({
       json: async () => ({
         segments, progress: { verified: 0, total: 2 },
-        undo: { kind: "split", segmentId: "seg-0", wordIndex: 2, revision: "rev-1", expiresAt: new Date(Date.now() + 60_000).toISOString() },
+        undo: { kind: "split", segmentId: "seg-0", wordIndex: 2, revision: "rev-1", piecesToken: "ptok-1", expiresAt: new Date(Date.now() + 60_000).toISOString() },
       }),
     } as unknown as Response);
     act(() => (document.activeElement as HTMLElement | null)?.blur());

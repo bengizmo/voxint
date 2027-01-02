@@ -129,6 +129,13 @@ export interface Segment {
   // join sends back. Null or absent on a whole line.
   lineSpeaker?: string | null;
   splitRevision?: string | null;
+  // The line's pieces token (slice 3): set wherever splitRevision is. The
+  // line's verify and its joins send it back, so a part another tab changed
+  // since is refused. Each write's answer carries a fresh one.
+  piecesToken?: string | null;
+  // A split piece's own verified mark (slice 3). On the line's first piece
+  // (its review target) `verified` says whether every piece is verified.
+  pieceVerified?: boolean | null;
 }
 
 export interface ExportTurn {

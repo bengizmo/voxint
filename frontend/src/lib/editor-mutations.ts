@@ -78,6 +78,30 @@ export function linesAt(segments: readonly Segment[], indexes: readonly number[]
   return lines.size;
 }
 
+// The pieces token the editor shows for the line `sourceSegmentId`, or null:
+// what its verify and joins send back (slice 3).
+export function linePiecesToken(
+  segments: readonly Segment[],
+  sourceSegmentId: string | null,
+): string | null {
+  if (sourceSegmentId === null) return null;
+  return segments.find((s) => s.sourceSegmentId === sourceSegmentId)?.piecesToken ?? null;
+}
+
+// The form fields a line's verify sends: the line's pieces token when it has
+// one, so a part another tab changed since is refused (slice 3).
+export function verifyFields(
+  segments: readonly Segment[],
+  seg: Segment,
+  verified: boolean,
+): Record<string, string> {
+  const token = linePiecesToken(segments, seg.sourceSegmentId);
+  return {
+    verified: verified ? "true" : "false",
+    ...(token === null ? {} : { pieces_token: token }),
+  };
+}
+
 export function siblingCount(
   segments: Segment[],
   sourceSegmentId: string | null,
@@ -103,6 +127,8 @@ export interface SegmentPatchResult {
   corrected: boolean;
   marksCleared?: number;
   text: string;
+  // A split line's fresh pieces token (slice 3), adopted by every piece.
+  piecesToken?: string | null;
   progress: { verified: number; total: number };
 }
 
@@ -205,7 +231,12 @@ export function useSegmentPatch(
         return {
           ...seg,
           verified: result.verified,
-          corrected: result.corrected,
+          // A split line's answer speaks for the whole line (slice 3): each
+          // piece keeps its own edited flag, and a line verify marks every
+          // piece the same.
+          corrected: split ? seg.corrected : result.corrected,
+          ...(split && seg.pieceVerified != null ? { pieceVerified: result.verified } : {}),
+          ...(result.piecesToken !== undefined ? { piecesToken: result.piecesToken } : {}),
           text: split ? seg.text : result.text,
           corrections:
             opts?.supersedeProvenance && result.corrected && !split

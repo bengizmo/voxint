@@ -15,6 +15,7 @@ import {
   isLastPiece,
   isSplitPiece,
   lineIndex,
+  linePiecesToken,
   linesAt,
   nextTarget,
   pieceIndexAt,
@@ -23,6 +24,7 @@ import {
   useFormPost,
   useSegmentPatch,
   useWalkCursor,
+  verifyFields,
 } from "../lib/editor-mutations";
 import {
   jobEndedUnsuccessfully,
@@ -1513,6 +1515,15 @@ export function MediaEditor({
     [postForm],
   );
 
+  // A split's undo toast joins with the pieces token the editor shows now,
+  // as the line's own Join controls do (slice 3): a verify since the split
+  // doesn't make it stale, a part another tab changed does.
+  const toastUndo = useMemo(() => {
+    if (undoInfo?.kind !== "split") return null;
+    const token = linePiecesToken(segments, undoInfo.segmentId);
+    return token === null ? undoInfo : { ...undoInfo, piecesToken: token };
+  }, [undoInfo, segments]);
+
   const verifyAndAdvance = useCallback(async () => {
     if (current?.segmentId == null || busyRef.current) return;
     // A split line is verified once, from its last piece (issue #833): on an
@@ -1537,7 +1548,7 @@ export function MediaEditor({
       const edit = editText;
       const result = await postJson(
         `/review/${runId}/segments/${segmentId}/verify`,
-        { verified: "true" },
+        verifyFields(segments, current, true),
       );
       if (!result) return;
       const patched = applyResult(index, result);
@@ -1753,7 +1764,8 @@ export function MediaEditor({
     if (busyRef.current || !claimCsrf || !cur) return;
     const lineId = cur.sourceSegmentId;
     const revision = cur.splitRevision;
-    if (lineId == null || revision == null) return;
+    const piecesToken = cur.piecesToken;
+    if (lineId == null || revision == null || piecesToken == null) return;
     setConfirmJoinAll(false);
     busyRef.current = true;
     setBusy(true);
@@ -1763,6 +1775,7 @@ export function MediaEditor({
         csrf_token: claimCsrf,
         segment_id: lineId,
         revision,
+        pieces_token: piecesToken,
         nonce: joinNonce(revision, wordIndex ?? "all"),
         ...(wordIndex === undefined ? {} : { word_index: String(wordIndex) }),
       });
@@ -3546,7 +3559,7 @@ export function MediaEditor({
       {undoInfo && writable && reviewToken && (
         <UndoToast
           key={undoInfo.kind === "merge" ? undoInfo.mergeNonce : undoInfo.kind === "word-mark" ? undoInfo.markId : undoInfo.kind === "name" ? undoInfo.eventId : undoInfo.kind === "split" ? undoInfo.revision : undoInfo.kind === "join" ? undoInfo.joinKey : undoInfo.decisionId}
-          undo={undoInfo}
+          undo={toastUndo ?? undoInfo}
           runId={runId}
           reviewToken={reviewToken}
           claimCsrf={claimCsrf}
