@@ -943,7 +943,7 @@ def test_join_undo_after_the_window_is_a_409_and_writes_nothing(
     time.sleep(1.2)
     resp = _undo_join(client, run_id, token, undo)
     assert resp.status_code == 409
-    assert "grace window" in resp.json()["detail"]
+    assert "The time to undo this has passed." in resp.json()["detail"]
     assert _ledger_counts(session_factory, seg_id) == counts
     assert [s["speaker"] for s in _lines(client, run_id)] == ["S0"]
 

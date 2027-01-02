@@ -202,11 +202,14 @@ def _validate_labels(states: dict[str, LabelState], labels: list[str]) -> list[s
     seen: list[str] = []
     for label in labels:
         if label not in states:
-            raise MergeError(f"no label {label!r} in this run — refresh and retry")
+            raise MergeError(
+                "One of these voices is no longer in this recording. Reload the page"
+                " and try again."
+            )
         if label not in seen:
             seen.append(label)
     if len(seen) < 2:
-        raise MergeError("select at least two distinct labels to merge")
+        raise MergeError("Choose at least two different voices to merge.")
     return seen
 
 
@@ -487,7 +490,8 @@ def _check_expected(
         actual_id = actual.id if actual is not None else None
         if actual_id != expected_id:
             raise MergeConflictError(
-                f"label {label!r} changed since you previewed — refresh and re-check"
+                "One of these voices changed since the preview. Preview again before"
+                " merging."
             )
 
 
@@ -522,7 +526,7 @@ def apply_merge(
     (:class:`NamingConfirmRequired`). ``windows`` are the rename's undo windows.
     """
     if (target_speaker_id is None) == (target_name is None):
-        raise MergeError("choose exactly one target: an existing speaker or a new name")
+        raise MergeError("Choose either an existing speaker or a new name.")
 
     states = {s.label: s for s in label_states(session, run_id)}
     clean = _validate_labels(states, labels)
@@ -533,7 +537,7 @@ def apply_merge(
     # matches its preview.
     if set(expected) != set(clean):
         raise MergeConflictError(
-            "the confirm no longer matches its preview — refresh and re-preview"
+            "This merge no longer matches its preview. Preview again before merging."
         )
 
     # Optimistic concurrency, replay-aware ordering. The claim token proves
@@ -589,8 +593,8 @@ def apply_merge(
             raise MergeError(f"no speaker {target_speaker_id}")
         if not is_active(survivor):
             raise MergeError(
-                f"speaker {survivor.display_name!r} is no longer an active roster "
-                "identity — refresh and pick another"
+                f"{survivor.display_name} was archived or merged into another "
+                "speaker. Reload the page and choose someone else."
             )
         assign_labels = clean
     elif rename_label is not None:

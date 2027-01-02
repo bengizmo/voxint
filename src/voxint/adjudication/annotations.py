@@ -573,19 +573,23 @@ def derive_anchor(run_segments: list[CoveredSegment], payload: CapturePayload) -
         start_key, end_key = end_key, start_key
 
     if start_key == end_key:
-        raise AnnotationValidationError("empty selection (start and end coincide)")
+        raise AnnotationValidationError("Select some text to highlight.")
 
     start_pos = position[start_re.covered.segment.id]
     end_pos = position[end_re.covered.segment.id]
     covered_span = run_segments[start_pos : end_pos + 1]
     if len(covered_span) > MAX_ANNOTATION_SPAN_SEGMENTS:
         raise AnnotationValidationError(
-            f"selection spans {len(covered_span)} segments, exceeds {MAX_ANNOTATION_SPAN_SEGMENTS}"
+            f"This selection covers {len(covered_span)} lines. A highlight can cover at"
+            f" most {MAX_ANNOTATION_SPAN_SEGMENTS}."
         )
 
     derived = _classify_and_derive(covered_span, start_re, end_re)
     if payload.client_quote != derived.quote_text:
-        raise AnnotationStaleError("client quote does not match the server-derived quote")
+        raise AnnotationStaleError(
+            "The transcript changed under this selection. Reload the page and select"
+            " the text again."
+        )
     return derived
 
 
@@ -686,7 +690,7 @@ def _resolve_tag_ids(session: Session, tag_ids: list[uuid.UUID]) -> list[uuid.UU
             deduped.append(tid)
     if len(deduped) > MAX_TAGS_PER_ANNOTATION:
         raise AnnotationValidationError(
-            f"{len(deduped)} tags exceeds the {MAX_TAGS_PER_ANNOTATION}-per-annotation cap"
+            f"A highlight can have at most {MAX_TAGS_PER_ANNOTATION} tags."
         )
     if deduped:
         found = set(
@@ -1010,7 +1014,10 @@ def refresh_annotation(
     if row.anchor_kind == WORD_RANGE:
         eligibility = [word_eligible(cs.segment, cs.corrected_text) for cs in span]
         if any(words is None for words in eligibility):
-            raise AnnotationStaleError("word-range anchor lost word-eligibility")
+            raise AnnotationStaleError(
+                "The text under this highlight changed, so Refresh can't update"
+                " it. Select its new location and click Re-anchor."
+            )
         assert row.start_word_index is not None and row.end_word_index is not None
         first_words = eligibility[0]
         last_words = eligibility[-1]
@@ -1030,7 +1037,8 @@ def refresh_annotation(
 
     # text_range with a changed hash: the offsets no longer name the same text.
     raise AnnotationStaleError(
-        "the transcript changed since this highlight was placed — refresh and re-anchor it"
+        "The text under this highlight changed, so Refresh can't update it."
+        " Select its new location and click Re-anchor."
     )
 
 
@@ -1093,7 +1101,7 @@ def _validate_tag_name(name: str) -> str:
     the ``annotation_tags`` name CHECK constraints)."""
     trimmed = name.strip()
     if not trimmed:
-        raise AnnotationValidationError("tag name is empty")
+        raise AnnotationValidationError("Enter a tag name.")
     if len(trimmed) > MAX_TAG_NAME_CHARS:
         raise AnnotationValidationError(
             f"the tag name is too long ({len(trimmed)} characters, limit {MAX_TAG_NAME_CHARS})"
@@ -1168,7 +1176,7 @@ def update_tag(
                 tag.archived_at = datetime.now(UTC) if archived else None
             session.flush()
     except IntegrityError as exc:
-        raise AnnotationTagConflictError("tag name collides with an existing tag") from exc
+        raise AnnotationTagConflictError("Another tag already has that name.") from exc
     return tag
 
 

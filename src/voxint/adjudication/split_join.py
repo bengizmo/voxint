@@ -613,7 +613,7 @@ def undo_join(
     # The join was stamped by the database, so the window is checked on its
     # clock too.
     _check_grace(
-        joined_at, grace_seconds, "the undo grace window has passed",
+        joined_at, grace_seconds, "The time to undo this has passed.",
         now=session.execute(select(func.clock_timestamp())).scalar_one(),
     )
     # A one-boundary join leaves the line's other cuts active; only a cut made

@@ -127,6 +127,11 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Changed
 
+- **Plainer installer, command-line and error messages.** The installer now
+  says in everyday words what each step is doing and what to do when one fails,
+  and the same pass tidied `voxint` command help, `voxint doctor` output and the
+  error messages the console shows. Nothing changed in what Voxint does.
+
 - **Clearer wording across the console's pages.** Setup, sign-in, Home, the
   media library, Settings, error pages and the run, editor and project pages
   use plainer words, point to settings as "Settings → Tab", and call the

@@ -635,8 +635,13 @@ def _reject_if_archived(run: PipelineRun) -> None:
     if run.archived_at is not None:
         raise HTTPException(
             status_code=409,
-            detail="run is archived; un-archive it before requeue/claim",
+            detail="This run is archived. Un-archive it to make changes.",
         )
+
+
+# The JSON detail of every console CSRF refusal. The HTML error renderer in
+# voxint.api.app matches on it to show the expired-form page, so both import it.
+CSRF_REJECTED_DETAIL = "This form is out of date or not valid. Reload the page and try again."
 
 
 def _require_csrf(request: Request, action: str, token: str | None) -> None:
@@ -647,7 +652,7 @@ def _require_csrf(request: Request, action: str, token: str | None) -> None:
     if not verify_csrf_token(request.app.state.csrf_secret, action, token):
         raise HTTPException(
             status_code=403,
-            detail="this form is invalid or expired — reload the page and try again",
+            detail=CSRF_REJECTED_DETAIL,
         )
 
 

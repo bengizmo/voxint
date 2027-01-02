@@ -298,7 +298,7 @@ def test_turns_attribution_matches_the_reviewed_turns(
 
 def test_no_generation_is_409(run_id: uuid.UUID, client: TestClient) -> None:
     for fmt in (*SEGMENT_FORMATS, "md"):
-        assert "generate one from the Cleaned page" in _detail(client, run_id, fmt, 409)
+        assert "Generate one on the LLM clean-up page first." in _detail(client, run_id, fmt, 409)
 
 
 def test_a_running_first_generation_is_409(
@@ -325,7 +325,7 @@ def test_an_edit_stales_the_variant(
     for fmt in (*SEGMENT_FORMATS, "md"):
         detail = _detail(client, run_id, fmt, 409)
         assert detail == adjudication_api._CLEANED_STALE_DETAIL
-        assert "out of date" in detail and "regenerate it from the Cleaned page" in detail
+        assert "out of date" in detail and "Generate it again on the LLM clean-up page" in detail
     # A regeneration in flight says so instead of calling it stale.
     _queue(session_factory, run_id)
     assert "still being generated" in _detail(client, run_id, "txt", 409)

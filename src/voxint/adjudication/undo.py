@@ -276,12 +276,12 @@ def undo_enrollment(
             "is_replay": True,
         }
 
-    _check_grace(original.created_at, grace_seconds, "the undo grace window has passed")
+    _check_grace(original.created_at, grace_seconds, "The time to undo this has passed.")
 
     current = effective_decisions(session, run_id).get(original.diarization_label)
     if current is None or current.id != original.id:
         raise UndoDriftError(
-            f"label {original.diarization_label!r} changed after enrollment — refresh and retry"
+            "This voice was changed again since, so this can't be undone."
         )
 
     revoke = _append_revoke(
@@ -360,12 +360,12 @@ def undo_decision(
     if created_at.tzinfo is None:
         created_at = created_at.replace(tzinfo=UTC)
     if created_at + timedelta(seconds=grace_seconds) <= datetime.now(UTC):
-        raise UndoExpiredError("the undo grace window has passed")
+        raise UndoExpiredError("The time to undo this has passed.")
 
     current = effective_decisions(session, run_id).get(original.diarization_label)
     if current is None or current.id != original.id:
         raise UndoDriftError(
-            f"label {original.diarization_label!r} was re-ruled after this decision"
+            "This voice was changed again since, so this can't be undone."
         )
 
     revoke = _append_revoke(
@@ -456,7 +456,7 @@ def undo_segment_decision(
     if original.pipeline_run_id != run_id:
         raise UndoError("only a segment-scope ruling from this run can be undone")
     if original.detached_at is not None:
-        raise UndoDriftError("the segment this ruling applied to no longer exists")
+        raise UndoDriftError("This line no longer exists, so the change can't be undone.")
     if original.transcript_segment_id is None or original.decision not in (
         Decision.ASSIGN.value,
         Decision.INHERIT.value,
@@ -495,10 +495,13 @@ def undo_segment_decision(
             "is_replay": True,
         }
 
-    _check_grace(original.created_at, grace_seconds, "the undo grace window has passed")
+    _check_grace(original.created_at, grace_seconds, "The time to undo this has passed.")
 
     if position != 0:
-        raise UndoDriftError("this segment's speaker was changed again after this ruling")
+        raise UndoDriftError(
+            "This line's speaker was changed again since, so"
+            " this can't be undone."
+        )
     if restore_speaker is not None:
         # The relabel route only assigns active roster identities; an undo must
         # not re-assert one archived since (an enrollment undo can archive the
@@ -506,7 +509,10 @@ def undo_segment_decision(
         # write the historical id, which the replay comparison above expects.
         restored = session.get(Speaker, canonicalize(restore_speaker, merge_map(session)))
         if restored is None:
-            raise UndoDriftError("the speaker this segment had before no longer exists")
+            raise UndoDriftError(
+                "The speaker this line had before no longer exists, so"
+                " this can't be undone."
+            )
         if not is_active(restored):
             # Name the canonical identity: a merged speaker cannot be restored,
             # but the one it was merged into can, and that makes the undo work.
@@ -518,13 +524,16 @@ def undo_segment_decision(
     if segment is None:
         # Unreachable while the FK's ON DELETE SET NULL detaches rulings (0066);
         # fail closed rather than write a ruling nothing would apply.
-        raise UndoDriftError("the segment this ruling applied to no longer exists")
+        raise UndoDriftError("This line no longer exists, so the change can't be undone.")
     if (
         original.start_word_index is not None
         and (original.start_word_index, original.end_word_index)
         not in child_ranges(session, segment)
     ):
-        raise UndoDriftError("this part of the segment was split again after this ruling")
+        raise UndoDriftError(
+            "This part of the line was split again since, so"
+            " this can't be undone."
+        )
     if original.start_word_index is None and active_cut_indices(session, segment.id):
         # A whole-line ruling is refused on a split line (issue #833); its undo
         # would write one, so refuse that too.
@@ -619,20 +628,21 @@ def undo_merge(
         if expires_at.tzinfo is None:
             expires_at = expires_at.replace(tzinfo=UTC)
         if expires_at <= now:
-            raise UndoExpiredError("the merge undo grace window has passed")
+            raise UndoExpiredError("The time to undo this merge has passed.")
     for child in children if expires_at is None else ():
         created_at = child.created_at
         if created_at.tzinfo is None:
             created_at = created_at.replace(tzinfo=UTC)
         if created_at + timedelta(seconds=grace_seconds) <= now:
-            raise UndoExpiredError("the merge undo grace window has passed")
+            raise UndoExpiredError("The time to undo this merge has passed.")
 
     current = effective_decisions(session, run_id)
     for child in children:
         actual = current.get(child.diarization_label)
         if actual is None or actual.id != child.id:
             raise UndoDriftError(
-                f"label {child.diarization_label!r} changed after the merge — refresh and retry"
+                "One of the merged voices was changed again since, so the merge can't be"
+                    " undone."
             )
 
     revokes: dict[str, AdjudicationDecision] = {}

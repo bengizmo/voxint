@@ -217,7 +217,7 @@ def undo_word_mark(
         session.flush()
         session.refresh(original)
     if now is None:
-        _check_grace(original.created_at, grace_seconds, "the undo grace window has passed")
+        _check_grace(original.created_at, grace_seconds, "The time to undo this has passed.")
     else:
         created_at = original.created_at
         if created_at.tzinfo is None:
@@ -225,7 +225,7 @@ def undo_word_mark(
         if now.tzinfo is None:
             now = now.replace(tzinfo=UTC)
         if created_at + timedelta(seconds=grace_seconds) <= now:
-            raise UndoExpiredError("the undo grace window has passed")
+            raise UndoExpiredError("The time to undo this has passed.")
 
     void = aliased(SegmentWordMark)
     newer = session.scalar(
@@ -242,5 +242,5 @@ def undo_word_mark(
         .limit(1)
     )
     if newer is not None:
-        raise UndoDriftError("this word was marked again after this ruling")
+        raise UndoDriftError("This word was marked again since, so this can't be undone.")
     return _append(session, requested)

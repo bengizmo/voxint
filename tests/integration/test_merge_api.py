@@ -618,7 +618,7 @@ def test_merge_apply_rejects_archived_survivor(
         session.commit()
     resp = client.post(f"/review/{run_id}/merge", data=fields, headers=HX)
     assert resp.status_code == 400
-    assert "active roster identity" in resp.text
+    assert "was archived or merged into another speaker" in resp.text
     with session_factory() as session:
         assert session.execute(
             select(func.count())

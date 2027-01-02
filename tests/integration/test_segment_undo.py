@@ -1097,7 +1097,7 @@ def test_undo_past_the_window_is_a_409(
     resp = _post_undo(client, seeded, token, undo["decisionId"])
 
     assert resp.status_code == 409  # type: ignore[attr-defined]
-    assert "grace window" in resp.json()["detail"]  # type: ignore[attr-defined]
+    assert "The time to undo this has passed." in resp.json()["detail"]  # type: ignore[attr-defined]
 
 
 def test_undo_gates_on_csrf_and_claim(
