@@ -107,7 +107,7 @@ export function heardNameBlockedText(
   const other = candidateName ?? "someone else";
   switch (view.blocked) {
     case "name_taken":
-      return `Someone named ${view.name} is already in your people. If this is them, choose them in the list below.`;
+      return `Someone named ${view.name} is already on your list of people. If this is them, choose them in the list below.`;
     case "name_unavailable":
       return `The name ${view.name} belongs to a merged or archived person, so it can't be used here. The Speakers page can restore them.`;
     case "voice_match":

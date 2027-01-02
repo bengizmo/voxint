@@ -224,7 +224,7 @@ def test_not_found_and_stale_target(
         headers={"HX-Request": "true"},
     )
     assert resp.status_code == 200
-    assert "no longer an active" in resp.text
+    assert "Alice was archived or merged meanwhile. Reload the page and try again." in resp.text
 
 
 def test_display_names_are_escaped_in_attributes_and_text(

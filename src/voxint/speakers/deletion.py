@@ -188,7 +188,8 @@ class SpeakerDeletion:
         if self.voice_samples:
             items.append(_plural(self.voice_samples, "voice sample", "voice samples"))
         if self.profile_fields:
-            items.append("profile details (" + ", ".join(self.profile_fields) + ")")
+            fields = [_FIELD_WORDS.get(field, field) for field in self.profile_fields]
+            items.append("profile details (" + ", ".join(fields) + ")")
         if self.has_notes:
             items.append("notes")
         if self.research_jobs:
@@ -219,6 +220,10 @@ class SpeakerDeletion:
             f"Permanently delete {who}? {what} "
             "This cannot be undone. Backups you already made keep their copies."
         )
+
+
+# Profile fields in the words the profile panel heads them with.
+_FIELD_WORDS = {"bio": "role", "affiliation": "organization", "link": "link"}
 
 
 def _plural(count: int, one: str, many: str) -> str:

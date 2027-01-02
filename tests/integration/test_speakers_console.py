@@ -932,7 +932,7 @@ def test_create_speaker_empty_name_rejected(
         data={"display_name": "   ", "csrf_token": token},
     )
     assert resp.status_code == 200
-    assert "1-120 characters" in resp.text
+    assert "A name must be 1 to 120 characters long." in resp.text
 
 
 def test_create_speaker_duplicate_name_409(
@@ -1003,7 +1003,7 @@ def test_heard_name_annotation_shown(
     page = client.get("/speakers?view=table")
     assert page.status_code == 200
     assert '"Sam?" heard name' in page.text
-    assert "Rule →" in page.text
+    assert "Review →" in page.text
 
 
 def test_create_speaker_requires_csrf(

@@ -44,10 +44,9 @@
   {% endif %}
   {% if overview.possible_duplicates %}
   <span class="spk-todo-item">
-    {{ overview.possible_duplicates_total }} pair{{ "s" if overview.possible_duplicates_total != 1 }} of voices sound alike
-    <a href="/speakers/{{ overview.possible_duplicates[0].speaker_a_id }}" class="spk-todo-action">Compare</a>
+    {{ overview.possible_duplicates_total }} pair{{ "s" if overview.possible_duplicates_total != 1 }} of voices sound alike:
     {% for d in overview.possible_duplicates %}
-    — <a href="/speakers/{{ d.speaker_a_id }}">{{ d.speaker_a_name }}</a>{% if d.speaker_a_id in overview.hidden_voice_ids %} <span class="oc-muted" data-hidden-voice>(unused, hidden below)</span>{% endif %} &amp;
+    <a href="/speakers/{{ d.speaker_a_id }}">{{ d.speaker_a_name }}</a>{% if d.speaker_a_id in overview.hidden_voice_ids %} <span class="oc-muted" data-hidden-voice>(unused, hidden below)</span>{% endif %} &amp;
     <a href="/speakers/{{ d.speaker_b_id }}">{{ d.speaker_b_name }}</a>{% if d.speaker_b_id in overview.hidden_voice_ids %} <span class="oc-muted" data-hidden-voice>(unused, hidden below)</span>{% endif %}
     {%- if d.merge_from_id and shell.can_write %}
     (<a href="/speakers/{{ d.merge_from_id }}?merge_into={{ d.merge_into_id }}#merge" data-merge-pair>merge&hellip;</a>)
@@ -56,6 +55,7 @@
     {% if overview.possible_duplicates_total > overview.possible_duplicates|length %}
     and {{ overview.possible_duplicates_total - overview.possible_duplicates|length }} more
     {% endif %}
+    <a href="/speakers/{{ overview.possible_duplicates[0].speaker_a_id }}" class="spk-todo-action">Compare</a>
   </span>
   {% endif %}
 </div>
@@ -136,7 +136,7 @@
     </span>
     <span class="gt-action">
       {% if row.heard_name and not row.aggregate.verified %}
-      <a href="/speakers/{{ row.entry.speaker.id }}">Rule →</a>
+      <a href="/speakers/{{ row.entry.speaker.id }}">Review →</a>
       {% else %}
       <a href="/speakers/{{ row.entry.speaker.id }}">Open →</a>
       {% endif %}
@@ -158,7 +158,7 @@
       </div>
     </div>
     <p class="oc-muted">
-      {{ row.aggregate.files }} file{{ "s" if row.aggregate.files != 1 }}
+      {{ row.aggregate.files }} recording{{ "s" if row.aggregate.files != 1 }}
       · {{ format_duration(row.aggregate.seconds) }}
       {%- if row.aggregate.last_seen %} · last heard {{ format_age(row.aggregate.last_seen, now=now) }}{% endif %}
     </p>
@@ -172,7 +172,7 @@
     <span></span>
     <span>NAME</span>
     <span>STATUS</span>
-    <span class="num">FILES</span>
+    <span class="num">RECORDINGS</span>
     <span class="num">MINUTES</span>
     <span class="num">VOICE MATCH</span>
     <span>LAST HEARD</span>
@@ -233,7 +233,7 @@
 {% endif %}
 
 {% elif not unused_count %}
-<p class="oc-muted">No speakers yet. Voices join the roster when you name them while reviewing a recording.</p>
+<p class="oc-muted">No speakers yet. A voice joins this list when you name it in a recording, or when Voxint saves it by itself.</p>
 {% endif %}
 
 {# Unused voices (UX audit P12): "Voice N" speakers no current recording

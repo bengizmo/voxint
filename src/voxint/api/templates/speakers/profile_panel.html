@@ -11,7 +11,7 @@
     {% if profile.values()|list %}
     {% set has_accepted = profile.values()|selectattr("provenance", "eq", "enrichment")|list %}
     {{ chip("completed" if has_accepted else "unknown") }}
-    <span class="muted">{% if has_accepted %}Filled in by web research{% else %}Entered by hand{% endif %} — edit anything</span>
+    <span class="muted">{% if has_accepted %}Filled in by web research{% else %}Entered by hand{% endif %}. You can edit any field.</span>
     {% endif %}
   </div>
   {% if profile_error %}<p class="error" role="alert">{{ profile_error }}</p>{% endif %}
@@ -41,7 +41,7 @@
             <input type="hidden" name="field" value="{{ field }}">
             <input type="text" name="value" value="{{ row.value if row else "" }}"
                    maxlength="4000" placeholder="not set"
-                   aria-label="{{ col_label.get(field, field) }} for {{ speaker.display_name }}">
+                   aria-label="{{ col_label.get(field, field)|capitalize }} for {{ speaker.display_name }}">
             <button type="submit" class="secondary small">Save</button>
           </form>
           {% endif %}

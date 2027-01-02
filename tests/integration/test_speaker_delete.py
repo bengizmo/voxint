@@ -152,7 +152,7 @@ def test_unused_speaker_is_deleted_with_everything_it_owns(
         assert confirm.startswith("Permanently delete Audit Person?")
         for part in (
             "1 voice sample",
-            "profile details (bio)",
+            "profile details (role)",
             "notes",
             "1 past web research attempt",
         ):

@@ -286,7 +286,7 @@ Calling", "I'm Married"). The rule reads words, not meaning, so it can still be
 wrong: always check the quote, and play the line when in doubt. Some cases show
 the quote with no **It's Priya** button:
 
-- **Someone with that name is already in your people.** Two people can share a
+- **Someone with that name is already on your list of people.** Two people can share a
   first name, so Voxint will not link this voice to them for you. If it is the
   same person, choose them in the picker below the quote.
 - **The name belongs to a merged or archived person.** Restore them on the

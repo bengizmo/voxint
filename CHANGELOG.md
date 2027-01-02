@@ -8,6 +8,10 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Changed
 
+- **Plainer speaker and naming text.** The Speakers page, speaker profiles,
+  web research and the editor's speaker rail now use the same words for the
+  same things, and their refusals say what to do next in whole sentences.
+
 - **A speaker you named can be deleted** (#935). Delete speaker on a
   speaker's page used to stay greyed out for good once the speaker had any
   name change, naming a voice Voxint saved included, and for any speaker

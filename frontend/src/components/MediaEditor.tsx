@@ -2197,7 +2197,7 @@ export function MediaEditor({
       ? (plan: NamingPlan) => (plan.action === expected
           && (plan.currentSpeakerId ?? null) === shownSpeakerId
           ? null
-          : "This voice was named meanwhile. Reload the editor to see its name, then choose All lines with this voice to give it another.")
+          : "This voice was named meanwhile. Reload the editor to see its name. To give it a different name, choose All lines with this voice.")
       : undefined;
     // V1 naming always covers the entire label, regardless of selected scope.
     return runNaming(
@@ -2954,7 +2954,7 @@ export function MediaEditor({
           <div
             className="me-unresolved-banner"
             role="region"
-            aria-label="Unresolved voices"
+            aria-label="Voices that need you"
             style={{
               padding: "0.5rem 0.75rem",
               background: "var(--surface-2)",
