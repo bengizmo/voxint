@@ -184,8 +184,8 @@ automatically**. A card under **Too little speech to identify** says
   check. The reason reads **Not strong enough to confirm without your check.**
   Press **Confirm Jordan** if the match is right. Confirming assigns the existing
   speaker to this recording. It does not add another voice sample.
-- A possible match can also say **Shown as Voice 6 here, saved automatically
-  as "Voice 1" in your speakers list. Confirm if this is Jordan.** Voxint
+- A possible match can also say **Shown as Voice 6 here, the same voice as
+  Voice 1 in interview.wav. Confirm if this is Jordan.** Voxint
   already saved the voice under a temporary name, but the possible match still
   needs your ruling. Its lines use this recording's own number, **Voice 6**
   (see [Name a saved voice](#name-a-saved-voice)).
@@ -213,7 +213,7 @@ moves to the line, turns on split mode, and outlines the word where this voice
 starts or stops, at the pause nearest that point. Click that word (or another one) to make the
 cut, then give the new piece its speaker (see [Split a segment at a
 word](#split-a-segment-at-a-word)). Nothing changes until you click a word.
-A line splits only once, so when the voice talks in the middle of a line, the
+A line can be split only once, so when the voice talks in the middle of a line, the
 piece you cut off also keeps the words after it stops, and the card says so.
 If you changed the words in that line, the card says it can't be split until
 you undo your edit, and its button reads **Go to that line** (see [Split a
@@ -249,7 +249,14 @@ Open **Why this match?** (or **Why no match?** on a card with no candidate) for
 the reason in plain words, for example "When this recording was processed,
 Voxint knew only one person, Ada, and this voice didn't sound like them." The
 sentence describes the check made when the recording was processed. People you
-have added since were not part of it. Under it,
+have added since were not part of it. When you name a voice, Voxint checks your
+other recordings again, and then the sentence gives the time of that check
+instead, for example "When Voxint last checked (10:07), it knew only one
+person, Ada, and this voice didn't sound like them." A check from an earlier
+day shows the date too, such as "31 Dec, 10:07", and one from an earlier year
+adds the year. If a check fails, the card keeps the time of the last one that
+worked. A voice you already ruled on is not checked again, so its card still
+speaks of processing. Under it,
 **Details** lists the raw scores for anyone who wants them: voice similarity,
 the lead over the next closest person, and the agreement across this voice's
 speech. These scores are never shown as percentages.
@@ -322,14 +329,13 @@ needs you, or to the line above the cards when none is left.
 Open **Matched automatically** to see voices already shown as a known person.
 A voice match has a **voice match** pill and reads **Shown as Jordan**, with the
 reason **Matched by voice.** An automatically saved voice has a **saved
-automatically** pill and reads **Saved as Voice 4**. Its reason is **Saved
-automatically so Voxint can recognise this voice later. To name them, choose
-Change and type their name.** When the speakers list numbers that voice
-differently, the card reads **Shown as Voice 6** and the reason starts **Saved
-automatically as "Voice 1" in your speakers list**. A voice matched to a saved
-voice nobody has named yet reads the same way, with **Matched by voice to
-"Voice 1" in your speakers list**. The **Speakers page** link takes you to the
-roster.
+automatically** pill and reads **Shown as Voice 4**, this recording's own
+number for it. Its reason is **Saved automatically so Voxint can recognise this
+voice later. To name them, choose Change and type their name.** When the voice
+was saved from another recording, the reason starts **Same voice as Voice 1 in
+interview.wav**, naming the voice the way that recording numbers it. A voice
+matched to a saved voice nobody has named yet reads the same way. The
+**Speakers page** link takes you to the roster.
 
 You don't need to go back through earlier recordings after you name someone.
 Within a few minutes Voxint compares them with your updated speakers list.
@@ -338,24 +344,24 @@ up as **Matched by voice**. Nothing you ruled on changes, and a voice already
 matched to someone keeps that person. A voice Voxint saved automatically can
 gain a **Possibly** suggestion, which you confirm or not as usual. The voice
 Voxint first saved as Voice 3 is not offered **Possibly Voice 3**, since that
-would ask nothing. A recording
-you have open for review waits until you close it, and recordings in the trash
-are left alone.
+would ask nothing. A recording you have open in the editor is matched again
+too, and the editor picks up the change within a minute. With several people
+reviewing (`VOXINT_MULTI_USER` on), a recording someone has open waits until
+they close it. Recordings in the trash are left alone.
 
 ### Name a saved voice
 
-A voice Voxint saved automatically keeps its placeholder name, such as
-**Voice 4**, in your speakers list until you name it. Those numbers count across
-all your recordings, so inside a recording the voice keeps that recording's own
-number instead: a voice that is **Voice 6** here and was saved as **Voice 1**
-reads **Voice 6** on its card, on its lines, in the merge list and in every
-download. Its card says **"Voice 1" in your speakers list**, and the download
-menu counts it among the voices with no name yet. In the speaker pickers its
-row reads **Voice 6 · saved as "Voice 1"**. If another row reads Voice 6 too,
-such as a voice from another recording saved as "Voice 6", that row adds
-**in your speakers list**, and so do the picker, the merge preview and the
-message after you choose it. Typing **Voice 1** also finds the voice saved as
-"Voice 1". A voice's own card does not offer the voice itself. When
+A voice Voxint saved automatically has no name until you give it one. Inside a
+recording it always reads by that recording's own number: a voice that is
+**Voice 6** here reads **Voice 6** on its card, on its lines, in the merge list
+and in every download, and the download menu counts it among the voices with no
+name yet. When it was first saved from another recording, its card and its row
+in the speaker pickers also say where, such as **Voice 6 · same voice as
+Voice 1 in interview.wav**. If that recording is in the trash or deleted, they
+say nothing more. If another row reads Voice 6 too, such as a person someone
+named "Voice 6", that row adds **in your speakers list**, and so do the picker,
+the merge preview and the message after you choose it. A voice's own card does
+not offer the voice itself. When
 what you type matches two such rows, Enter picks neither and the picker says
 **Two voices are called Voice 6. Choose one.** Click the one you mean, or move
 to it with the arrow keys and press Enter. Once you name it, the name shows
@@ -386,9 +392,9 @@ they name each voice the way its recording does now. Activity notes keep the
 old name, because they record what was shown at the time.
 
 In Explore and on the quote board, an auto-saved voice reads the way its
-recording numbers it, such as **Voice 6**. Its speakers-list name follows as
-**saved as "Voice 1"**: in Explore it shows when you hover the name, and as
-text on a phone. In the CSV files, `speaker_name` is the name on screen
+recording numbers it, such as **Voice 6**. When it was first saved from another
+recording, **same voice as Voice 1 in interview.wav** follows: in Explore it
+shows when you hover the name, and as text on a phone. In the CSV files, `speaker_name` is the name on screen
 and the last column, `speaker_list_name`, is the name in your speakers list
 ("Voice 1"). One saved voice has the same name there in every recording, so
 sorting or filtering on `speaker_list_name` usually groups a voice across
@@ -487,7 +493,7 @@ After assigning a speaker, excluding a voice, or ruling "can't tell," an **undo
 toast** appears at the bottom of the screen. Click **Undo** within five minutes
 to reverse the ruling and restore the label to its previous state.
 
-Changing the speaker of a single line (or of one part of a split line) shows the
+Changing the speaker of a single line (or of one piece of a split line) shows the
 same toast. **Undo** takes that change back, so the line shows whatever it
 showed before you changed it.
 
@@ -711,7 +717,7 @@ in the **edit box**. Correct the text and press **Save edit** (or **Ctrl+Enter**
   verify, split, or move to another line (clicking a line or the waveform, a
   navigation key, or a jump from the outline or a note), Voxint warns you once
   rather than silently throwing the edit away. Save it (Ctrl/⌘+Enter), or
-  repeat the action to discard and continue. A click on another line or the
+  verify, split or move to another line again to discard it. A click on another line or the
   waveform still plays it, so you can listen around the line you are editing.
 
 ### Corrections your domain pack made
@@ -837,11 +843,12 @@ speakers changed and need a fresh listen.
 - **Clean-up marks and highlights** stay where they were through a split and a
   join.
 
-A few honest limits: a segment can only be split when its words line up cleanly
-with what was transcribed (Voxint tells you plainly when one can't be split), and
-a segment can be split into two parts, not more, in this release. The guided
-tutorial's sample clip has no word timings, so Split and Clean up only work on
-your own recordings.
+A few honest limits: a line can only be split when its words line up cleanly
+with what was transcribed (Voxint tells you plainly when one can't be split),
+and a line can be split into two pieces, not more, in this release. To cut it
+at a different word, join it back into one line first.
+The guided tutorial's sample clip has no word timings, so Split and Clean up
+only work on your own recordings.
 
 ### Keep a filler word, or leave out a word (clean-up mode)
 
@@ -928,7 +935,7 @@ press Enter to select. If you need a new speaker, type their name and choose
   no name yet, **Just this line** shows the row as **Name this voice “Priya”
   on all 6 lines**. For a voice that already has a name, switch to **All lines
   with this voice** first.
-- **Half of a split segment:** after you split a segment, **each part gets its
+- **A piece of a split line:** after you split a line, **each piece gets its
   own speaker picker** in the transcript. Until you choose, each piece goes to
   whoever spoke its words, and the picker reads "Automatic, from who spoke each
   word:" with those speakers' names. If you assigned a speaker to the whole line
@@ -957,7 +964,7 @@ the arrow keys stay with the audio player.](../images/keyboard-shortcuts.png)
 | **n** | Skip to the next unchecked line |
 | **p** | Replay the current line |
 | **e** | Edit the current line's text |
-| **j** / **k** | Go to and play the next / previous line |
+| **j** / **k** | Move to the next or previous line and play it |
 | **1**–**9** | Assign this line to the 1st–9th speaker on your roster |
 | **s** / **@** | Open the speaker menu for this line |
 | **0** | Reset this line to its detected speaker |
@@ -966,8 +973,8 @@ the arrow keys stay with the audio player.](../images/keyboard-shortcuts.png)
 | **d** | Open the **Download transcript** menu |
 | **w** | Turn auto-advance on or off |
 | **c** | Turn clean-up mode on or off for the current line |
-| **f** | In clean-up mode, keep (or stop keeping) the focused filler word |
-| **o** | In clean-up mode, leave out (or bring back) the focused word |
+| **f** | In clean-up mode, keep (or stop keeping) the filler word you have moved to |
+| **o** | In clean-up mode, leave out (or bring back) the word you have moved to |
 | **Escape** | Leave clean-up mode |
 | **?** | Show the cheat-sheet |
 | **Ctrl/⌘+Enter** | Save an edit (while typing in the edit box) |
@@ -976,8 +983,9 @@ A few deliberate rules:
 
 - **Shortcuts never fire while you're typing** in a text box or menu, so `v`
   types a "v" in the edit box instead of verifying.
-- **Space** (play/pause) and the **arrow keys** (scroll) stay with the audio
-  player, as you'd expect.
+- **Space** plays or pauses once you click the audio player's **Play** button,
+  and the **arrow keys** move through the audio once you click its position
+  bar. In clean-up mode, **←** and **→** move between words.
 - **On a phone or tablet** the key hints on the buttons are hidden, since there
   is no keyboard to press them on. The buttons work the same.
 - **Every shortcut also has a visible, clickable control** on the page; the

@@ -24,7 +24,10 @@ import {
   useSegmentPatch,
   useWalkCursor,
 } from "../lib/editor-mutations";
-import { useEnrichmentPolling } from "../lib/enrichment-polling";
+import {
+  jobEndedUnsuccessfully,
+  useEnrichmentPolling,
+} from "../lib/enrichment-polling";
 import { isBusy, RematchContext, type RematchChannel, seqOf } from "../lib/rematch";
 import { rematchChanges, rematchNotice } from "../lib/rematch-notice";
 import { useWordMarks } from "../lib/use-word-marks";
@@ -163,7 +166,6 @@ export interface MediaEditorProps {
     hasTranslation: boolean;
     activeJobId: string | null;
     csrfCancel: string | null;
-    runAnchor: string;
     transcriptUrl: string;
     languageOptions: { code: string; name: string }[];
     detectedLanguage: string | null;
@@ -364,7 +366,7 @@ export function MediaEditor({
       window.history.replaceState(null, "", `?${p}`);
       if (refresh) await syncAfterClaim();
     } catch (err) {
-      setError(err instanceof ApiError ? err.detail : "Could not claim.");
+      setError(err instanceof ApiError ? err.detail : "Could not claim this recording for editing.");
     } finally {
       claimingRef.current = false;
       setClaiming(false);
@@ -612,9 +614,9 @@ export function MediaEditor({
     return new Map(labelStates.map((ls) => [ls.label, {
       speakerId: ls.speakerId,
       speakerName: ls.speakerName,
-      // The speakers-list name of an auto-saved voice shown by its own
-      // "Voice N" here (#880), else null.
-      savedAsName: ls.savedAsName ?? null,
+      // Whether an unnamed auto-saved voice shows its own "Voice N" here
+      // (#880); its stored name is never sent (#935).
+      unnamedSaved: ls.unnamedSaved ?? false,
       // What this label's own lines show, "(saved voice)" included (#846).
       lineName: labelLineName(ls),
       named: NAMED_RESOLUTIONS.has(ls.resolution),
@@ -971,9 +973,9 @@ export function MediaEditor({
   // came in after it began and is newer than it must not be lost.
   const readsOutRef = useRef(new Set<{ reported: number | null }>());
   const reportedDuringRef = useRef(new WeakMap<LabelsResult, number>());
-  // When Voxint last checked this recording's voices; for the copy of a
-  // later slice, kept current with every answer that carries it.
-  const matchedRosterAtRef = useRef<string | null>(initialMatchedRosterAt);
+  // When Voxint last checked this recording's voices, kept current with
+  // every answer that carries it: "Why no match?" dates its reason from it.
+  const [matchedRosterAt, setMatchedRosterAt] = useState<string | null>(initialMatchedRosterAt);
   // What a re-match changed, said once in a polite live region, and the
   // cards it changed, ringed for a moment.
   const [rematchText, setRematchText] = useState<string | null>(null);
@@ -1044,7 +1046,7 @@ export function MediaEditor({
           resyncRef.current();
         }
       }
-      if (result.matchedRosterAt !== undefined) matchedRosterAtRef.current = result.matchedRosterAt;
+      if (result.matchedRosterAt !== undefined) setMatchedRosterAt(result.matchedRosterAt);
       if (newer || refused) {
         const notice = rematchNotice(before, result.labels, { refused });
         if (notice !== null) {
@@ -1214,7 +1216,7 @@ export function MediaEditor({
   heartbeatNoteRef.current = (data: unknown) => {
     if (data && typeof data === "object" && "matchedRosterAt" in data) {
       const at = (data as { matchedRosterAt: unknown }).matchedRosterAt;
-      if (typeof at === "string" || at === null) matchedRosterAtRef.current = at;
+      if (typeof at === "string" || at === null) setMatchedRosterAt(at);
     }
     noteSeq(seqOf(data));
   };
@@ -1790,7 +1792,7 @@ export function MediaEditor({
         ? null
         : result.joined
           ? partial ? "Joined with the line above." : "Joined back into one line."
-          : "This line was split again since, so it was not joined.";
+          : "This line was split again in the meantime, so it was not joined.";
       // The line-change reset clears the status, so hand it over only when the
       // line's text changes; otherwise that reset never runs and it would leak.
       if (after && after.text !== cur.text) lineStatusRef.current = status;
@@ -1872,7 +1874,8 @@ export function MediaEditor({
         if (!result) return false;
         onLabelsChanged(result);
         const shown = name ?? speakers.find((speaker) => speaker.id === speakerId)?.displayName;
-        setAssignStatus(`Assigned ${count} ${count === 1 ? "line" : "lines"} to ${shown ?? "speaker"}.`);
+        const lines = `${count} ${count === 1 ? "line" : "lines"}`;
+        setAssignStatus(shown ? `Assigned ${lines} to ${shown}.` : `Assigned ${lines}.`);
         setMergeSuggestion(findMergeCandidates(result.labels, label, speakerId));
         return true;
       } finally {
@@ -1949,7 +1952,7 @@ export function MediaEditor({
       refuse?: (plan: NamingPlan) => string | null,
     ): Promise<LabelsResult | "taken" | "superseded" | null> => {
       if (!claimCsrf) {
-        setError("Could not name this voice: reload the editor to refresh the security token.");
+        setError("Could not name this voice. Reload the page, then try again.");
         return null;
       }
       busyRef.current = true;
@@ -2361,11 +2364,16 @@ export function MediaEditor({
 
   useEffect(() => {
     if (translatePhase === "started" && translateState && !translateState.active) {
-      const failed =
-        translateState.jobStatus === "FAILED" ||
-        translateState.jobStatus === "CANCELLED";
-      if (failed) {
-        setTranslateError("Translation failed. Reload for details, then retry.");
+      if (jobEndedUnsuccessfully(translateState.jobStatus)) {
+        const sentence =
+          translateState.jobStatus === "cancelled"
+            ? "Translation stopped before finishing because it was cancelled."
+            : "Translation failed.";
+        setTranslateError(
+          translateState.jobError
+            ? `${sentence} ${translateState.jobError}`
+            : sentence,
+        );
         setTranslatePhase("error");
       } else {
         setTranslatePhase("idle");
@@ -2900,7 +2908,7 @@ export function MediaEditor({
             ) : translatePhase === "started" ? (
               <span className="muted text-sm">
                 {translateState?.jobStatus
-                  ? `Translating (${translateState.jobStatus})...`
+                  ? `Translating (${translateState.jobStatus})…`
                   : "Translation started."}{" "}
                 The result appears on the{" "}
                 <a href={translate.transcriptUrl}>transcript page</a>.
@@ -2925,9 +2933,8 @@ export function MediaEditor({
                   onClick={() => setTranslatePhase("idle")}
                   className="text-sm"
                 >
-                  Retry
-                </button>{" "}
-                <a href={`/runs/${runId}`}>Open the run page</a>
+                  Dismiss
+                </button>
               </span>
             ))}
         </section>
@@ -3163,13 +3170,13 @@ export function MediaEditor({
                         )}{" "}
                         {confirmJoinAll ? (
                           <span>
-                            <span>{`Join all ${pieceCount} parts back into one line?`}</span>{" "}
+                            <span>{`Join all ${pieceCount} pieces back into one line?`}</span>{" "}
                             <button
                               type="button"
                               onClick={() => void joinLine()}
                               disabled={busy || !claimCsrf}
                             >
-                              {`Join all ${pieceCount} parts`}
+                              {`Join all ${pieceCount} pieces`}
                             </button>{" "}
                             <button type="button" onClick={() => setConfirmJoinAll(false)}>
                               Cancel
@@ -3181,7 +3188,7 @@ export function MediaEditor({
                             onClick={() => setConfirmJoinAll(true)}
                             disabled={busy || !claimCsrf}
                           >
-                            Join all parts
+                            Join all pieces
                           </button>
                         )}
                       </>
@@ -3317,8 +3324,8 @@ export function MediaEditor({
                 {confirmDiscard && (
                   <p role="alert" className="text-sm">
                     You have an unsaved edit. Press{" "}
-                    <kbd>{SAVE_EDIT_LABEL}</kbd> to save it, or repeat the
-                    action to discard the edit and continue.
+                    <kbd>{SAVE_EDIT_LABEL}</kbd> to save it. To discard it,
+                    verify, split or move to another line again.
                   </p>
                 )}
                 {voiceNotice && (
@@ -3420,7 +3427,7 @@ export function MediaEditor({
                   // Rename starts from the stored name without the "(saved
                   // voice)" mark (#846), but an auto-saved voice is named as
                   // this recording shows it, not by its speakers-list name (#880).
-                  popoverResolution?.savedAsName
+                  popoverResolution?.unnamedSaved
                     ? (popoverResolution.lineName ?? popoverSegment.speaker)
                     : (popoverResolution?.speakerName ?? popoverSegment.speaker)
                 }
@@ -3487,6 +3494,7 @@ export function MediaEditor({
             showAllVoices={showAllVoices}
             onShowAllVoices={setShowAllVoices}
             onGoToLines={goToLines}
+            matchedRosterAt={matchedRosterAt}
           />
         </div>
 
@@ -3512,13 +3520,13 @@ export function MediaEditor({
           onClose={() => setHelpOpen(false)}
           hasRoster={lineChoices.some((choice) => !choice.unavailable)}
           extraShortcuts={[
-            { keys: REVIEW_KEY.cleanup, desc: "Toggle clean-up mode (leaves split mode)" },
-            { keys: REVIEW_KEY.keepFiller, desc: "Toggle keep on the focused filler in clean-up mode" },
-            { keys: REVIEW_KEY.omitWord, desc: "Toggle omit on the focused word in clean-up mode" },
+            { keys: REVIEW_KEY.cleanup, desc: "Turn clean-up mode on or off (this also leaves split mode)" },
+            { keys: REVIEW_KEY.keepFiller, desc: "In clean-up mode, keep (or stop keeping) the filler word you have moved to" },
+            { keys: REVIEW_KEY.omitWord, desc: "In clean-up mode, leave out (or bring back) the word you have moved to" },
             { keys: "Escape", desc: "Leave clean-up mode" },
             {
               keys: REVIEW_KEY.walkMode,
-              desc: "Turn auto-advance on or off (verifying a line moves to the next unchecked one)",
+              desc: "Turn auto-advance on or off (when on, verifying a line moves to the next unchecked one)",
             },
           ]}
         />
@@ -3582,7 +3590,7 @@ export function MediaEditor({
             const index = pieceIndexAt(data.segments, undoInfo.segmentId, undoInfo.wordIndex);
             const joined = (data as LabelsResult & { joined?: boolean }).joined;
             const status = joined === false
-              ? "This line was split again since, so it was not joined."
+              ? "This line was split again in the meantime, so it was not joined."
               : null;
             setAssignStatus(null);
             const after = index >= 0 ? data.segments[index] : undefined;

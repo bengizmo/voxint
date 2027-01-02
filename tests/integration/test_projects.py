@@ -644,8 +644,8 @@ def test_project_detail_supersede_copy_is_per_field(
         pid = project.id
         session.commit()
     html = client.get(f"/projects/{pid}").text
-    assert "vocabulary superseded by this project" in html
-    assert "vocabulary and corrections superseded" not in html
+    assert "this project's own vocabulary used instead" in html
+    assert "this project's own vocabulary and corrections" not in html
 
 
 def test_project_vocabulary_requires_csrf(
@@ -1450,12 +1450,12 @@ def test_archived_detail_hides_controls(
     assert "foo" in text and "bar" in text
     # No reset button
     assert "Reset to inherited" not in text
-    # No "+ link folder"
-    assert "+ link folder" not in text
+    # No "+ assign folder"
+    assert "+ assign folder" not in text
     # No assign form
     assert "Assign a folder" not in text
     # Supersede note suppressed
-    assert "superseded by this project" not in text
+    assert "used instead" not in text
     # Unlink stays
     assert "unlink" in text
     # Restore available

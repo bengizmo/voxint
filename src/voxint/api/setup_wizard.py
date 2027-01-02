@@ -130,7 +130,7 @@ def normalize_media_folders(raw_folders: Iterable[str], media_root: Path) -> lis
             continue
         if Path(folder).is_absolute():
             raise SetupValidationError(
-                f"media folder must be relative to the media root: {folder!r}"
+                f"Enter the folder's path inside your media root, not a full path: {folder!r}"
             )
         try:
             resolved = (root / folder).resolve()
@@ -139,21 +139,23 @@ def normalize_media_folders(raw_folders: Iterable[str], media_root: Path) -> lis
             # raises ``ValueError``). Fail as a validation error the route re-renders,
             # never an uncaught 500 — the add path's counterpart to the browser's
             # recover-to-root guard.
-            raise SetupValidationError(f"media folder path is invalid: {folder!r}") from exc
+            raise SetupValidationError(f"That folder path isn't valid: {folder!r}") from exc
         if not resolved.is_relative_to(root):
-            raise SetupValidationError(f"media folder is outside the media root: {folder!r}")
+            raise SetupValidationError(f"That folder is outside your media root: {folder!r}")
         if _under_reserved(resolved, reserved):
             # incoming/ and artifacts/ are Voxint-owned (uploads and normalized
             # audio); registering them would re-ingest the pipeline's own outputs.
-            raise SetupValidationError(f"media folder is a reserved Voxint directory: {folder!r}")
+            raise SetupValidationError(
+                f"That folder is reserved for Voxint's own files: {folder!r}"
+            )
         if not resolved.is_dir():
-            raise SetupValidationError(f"media folder is not an existing directory: {folder!r}")
+            raise SetupValidationError(f"There is no folder at that path: {folder!r}")
         rel = resolved.relative_to(root).as_posix()  # "." when it is the root itself
         if rel not in seen:
             seen.add(rel)
             out.append(rel)
     if len(out) > MAX_MEDIA_FOLDERS:
-        raise SetupValidationError(f"at most {MAX_MEDIA_FOLDERS} media folders")
+        raise SetupValidationError(f"You can register at most {MAX_MEDIA_FOLDERS} folders.")
     return out
 
 
@@ -172,13 +174,13 @@ def normalize_vocabulary(raw_text: str) -> list[str]:
             continue
         if len(term) > MAX_VOCABULARY_TERM_CHARS:
             raise SetupValidationError(
-                f"vocabulary term exceeds {MAX_VOCABULARY_TERM_CHARS} characters"
+                f"A vocabulary term can be at most {MAX_VOCABULARY_TERM_CHARS} characters long."
             )
         if term not in seen:
             seen.add(term)
             out.append(term)
     if len(out) > MAX_VOCABULARY_TERMS:
-        raise SetupValidationError(f"at most {MAX_VOCABULARY_TERMS} vocabulary terms")
+        raise SetupValidationError(f"You can save at most {MAX_VOCABULARY_TERMS} vocabulary terms.")
     return out
 
 
@@ -194,9 +196,11 @@ def normalize_llm_base_url(raw: str, *, multi_user: bool | None = None) -> str |
     if not value:
         return None
     if len(value) > MAX_LLM_URL_CHARS:
-        raise SetupValidationError(f"LLM base URL exceeds {MAX_LLM_URL_CHARS} characters")
+        raise SetupValidationError(
+            f"The endpoint base URL can be at most {MAX_LLM_URL_CHARS} characters long."
+        )
     if any(ch.isspace() for ch in value):
-        raise SetupValidationError("LLM base URL must not contain whitespace")
+        raise SetupValidationError("The endpoint base URL can't contain spaces.")
     try:
         parts = urlsplit(value)
         # .port is lazily parsed; touch it so a bad ":port" (":abc", out-of-range)
@@ -205,13 +209,21 @@ def normalize_llm_base_url(raw: str, *, multi_user: bool | None = None) -> str |
         # QUEUED for the recovery sweep to re-publish forever.
         _ = parts.port
     except ValueError as exc:
-        raise SetupValidationError("LLM base URL is malformed") from exc
+        raise SetupValidationError(
+            "The endpoint base URL isn't a valid web address. Check for a typo."
+        ) from exc
     if parts.scheme not in ("http", "https"):
-        raise SetupValidationError("LLM base URL must be an absolute http/https URL")
+        raise SetupValidationError(
+            "The endpoint base URL must be a full web address starting with"
+            " http:// or https://."
+        )
     if not parts.hostname:
-        raise SetupValidationError("LLM base URL has no host")
+        raise SetupValidationError("The endpoint base URL has no server name in it.")
     if parts.username is not None or parts.password is not None:
-        raise SetupValidationError("LLM base URL must not embed credentials")
+        raise SetupValidationError(
+            "Don't put a username or password in the endpoint base URL. Use the"
+            " API key field instead."
+        )
     try:
         validate_llm_destination(value, multi_user=multi_user)
     except ValueError as exc:
@@ -225,7 +237,9 @@ def normalize_llm_model(raw: str) -> str | None:
     if not value:
         return None
     if len(value) > MAX_LLM_MODEL_CHARS:
-        raise SetupValidationError(f"LLM model exceeds {MAX_LLM_MODEL_CHARS} characters")
+        raise SetupValidationError(
+            f"The model name can be at most {MAX_LLM_MODEL_CHARS} characters long."
+        )
     return value
 
 
@@ -250,7 +264,7 @@ def normalize_api_key(raw: str, *, label: str, max_chars: int) -> str | None:
     if not value:
         return None
     if len(value) > max_chars:
-        raise SetupValidationError(f"{label} exceeds {max_chars} characters")
+        raise SetupValidationError(f"{label} can be at most {max_chars} characters long.")
     # Printable ASCII only (0x21-0x7E): rejects whitespace, control chars, and any
     # non-ASCII code point that httpx cannot encode into the Authorization header.
     if any(ord(ch) < 0x21 or ord(ch) > 0x7E for ch in value):
@@ -263,7 +277,7 @@ def normalize_api_key(raw: str, *, label: str, max_chars: int) -> str | None:
 
 def normalize_llm_api_key(raw: str) -> str | None:
     """Normalize the optional LLM API key field (see :func:`normalize_api_key`)."""
-    return normalize_api_key(raw, label="LLM API key", max_chars=MAX_LLM_KEY_CHARS)
+    return normalize_api_key(raw, label="The API key", max_chars=MAX_LLM_KEY_CHARS)
 
 
 def normalize_web_search_api_key(raw: str) -> str | None:
@@ -272,7 +286,7 @@ def normalize_web_search_api_key(raw: str) -> str | None:
     message label differs. Reuses ``MAX_LLM_KEY_CHARS`` as the shared length ceiling
     (a generous bound for any provider key — a second knob would not earn its place).
     """
-    return normalize_api_key(raw, label="Web-search API key", max_chars=MAX_LLM_KEY_CHARS)
+    return normalize_api_key(raw, label="The search provider API key", max_chars=MAX_LLM_KEY_CHARS)
 
 
 def validate_llm_enable(
@@ -315,16 +329,16 @@ def validate_llm_enable(
     byo_keyless = llm_endpoint_explicitly_set(effective_base_url)
     if not effective_api_key and not bundled_active and not byo_keyless:
         raise SetupValidationError(
-            "No LLM API key is configured. Enter one here (or set LLM_API_KEY in "
-            "the environment), turn on the bundled local model (Settings → "
-            "Features), or point LLM_BASE_URL at a keyless endpoint before "
-            "enabling LLM enhancement."
+            "No API key is set for AI clean-up. Before turning it on, enter a key"
+            " here, turn on the bundled local model (Settings → General, under"
+            " Advanced), or enter an endpoint base URL for a model that needs no key."
+            " LLM_API_KEY and LLM_BASE_URL in the environment work too."
         )
     if not llm_budget_fits_stage_lease(settings):
         raise SetupValidationError(
-            "The configured LLM run budget plus worst-case overrun does not fit the "
-            "enhance_match stage lease. Lower LLM_RUN_BUDGET_SECONDS or raise "
-            "STAGE_LEASE_SECONDS before enabling enhancement."
+            "AI clean-up can't be turned on: its time budget plus the worst-case"
+            " overrun is longer than the stage lease. Lower LLM_RUN_BUDGET_SECONDS"
+            " or raise STAGE_LEASE_SECONDS, then try again."
         )
 
 

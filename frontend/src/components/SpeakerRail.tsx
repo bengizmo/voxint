@@ -67,6 +67,7 @@ import {
   isHumanRuling,
   partition,
   shownName,
+  suggestionIsNameless,
   suggestionName,
   summary,
   voiceCardId,
@@ -175,6 +176,10 @@ interface SpeakerRailProps {
   onShowAllVoices?: (show: boolean) => void;
   // Stacked, the rail's "Go to the lines": the cursor's line, focused.
   onGoToLines?: () => void;
+  // When Voxint last checked this recording's voices against the people it
+  // knows (#935); null when it never has or the last check failed. "Why no
+  // match?" then dates its reason from that check.
+  matchedRosterAt?: string | null;
 }
 
 /** "9 lines, 45s." on a card: lines as the editor counts them (#893). */
@@ -317,7 +322,7 @@ function RulingRow({
     mode === "change"
       ? `Reassign ${voice}`
       : confirmable
-        ? `Someone else for ${voice}, not ${state.candidateSpeakerName ?? "the suggestion"}`
+        ? `Someone else for ${voice}, not ${state.candidateSpeakerName === null ? "the suggestion" : suggestionName(state)}`
         : canCreate
           ? `Name this voice (${voice})`
           : `Choose who this voice is (${voice})`;
@@ -334,7 +339,7 @@ function RulingRow({
           // Several cards can offer "Confirm this match": the accessible name
           // says which voice, and starts with the visible words.
           aria-label={
-            state.candidateFromRecording
+            suggestionIsNameless(state)
               ? `Confirm this match: ${suggestionName(state)}`
               : undefined
           }
@@ -342,9 +347,9 @@ function RulingRow({
             onDecide(state.label, "assign", state.candidateSpeakerId!)
           }
         >
-          {state.candidateFromRecording
+          {suggestionIsNameless(state)
             ? "Confirm this match"
-            : `Confirm ${state.candidateSpeakerName ?? "this voice"}`}
+            : `Confirm ${state.candidateSpeakerName === null ? "this voice" : suggestionName(state)}`}
         </button>
       )}
       <div className="card-actions my-1">
@@ -487,7 +492,7 @@ function HeardNameNote({
             disabled={busy}
             title={
               heard.placeholder
-                ? `Renames ${state.savedAsName ? `the saved voice \u201c${state.savedAsName}\u201d` : (state.speakerName ?? voice)} to ${heard.name} in every recording it is saved in, after you confirm. You can undo it.`
+                ? `Names ${state.unnamedSaved ? state.displayName : (state.speakerName ?? voice)} as ${heard.name} in every recording it is saved in. You can undo it.`
                 : `Names this voice ${heard.name}, the same as typing the name and choosing Create. You can undo it.`
             }
             onClick={() => void onEnroll(state.label, heard.name)}
@@ -602,6 +607,7 @@ function SpeakerCard({
   anotherNameable = false,
   lineCounts,
   tooShort = false,
+  checkedAt = null,
   onUndoName,
 }: {
   state: LabelStateShape;
@@ -630,12 +636,14 @@ function SpeakerCard({
   lineCounts?: ReadonlyMap<string, number>;
   // Filed under "Too little speech to identify": not asked for (#901).
   tooShort?: boolean;
+  // When Voxint last checked the recording's voices (#935), or null.
+  checkedAt?: string | null;
   // Undoes the naming or rename made here (#935); absent, no undo is shown.
   onUndoName?: (label: string, undo: LabelNameUndo) => void;
 }) {
   const copy = headline(state);
   const pill = cardPill(state, tooShort);
-  const explanation = whyExplanation(state);
+  const explanation = whyExplanation(state, checkedAt);
   const canCreate = canSaveAsNewPerson(state, speakers);
   const problem = canCreate ? null : sampleProblemOf(state);
   const someoneNamed = groups
@@ -816,7 +824,7 @@ export function readsLikeAnotherVoice(
   state: LabelStateShape,
 ): boolean {
   const name = state.speakerName;
-  if (name == null || state.displayQualifier || state.savedAsName) return false;
+  if (name == null || state.displayQualifier || state.unnamedSaved) return false;
   const key = rowNameKey(name);
   return labelStates.some(
     (other) =>
@@ -1095,6 +1103,18 @@ function placeholderIdsOf(speakers: readonly Speaker[]): Set<string> {
   return new Set(speakers.filter((s) => s.placeholder).map((s) => s.id));
 }
 
+/** What a card to name says about the saved voice: where it was saved when
+ *  that is another recording, never its stored "Voice N" (#935). */
+function railTitle(state: LabelStateShape): string {
+  if (state.unnamedSaved) {
+    if (state.savedFrom) return `Same voice as ${state.savedFrom}`;
+    return state.resolution === "auto_enroll" ? "No name yet" : "Matched to a voice with no name yet";
+  }
+  return state.speakerName
+    ? `${state.resolution === "auto_enroll" ? "Saved as" : "Matched to"} ${state.speakerName}`
+    : shownName(state);
+}
+
 function NameVoiceRow({
   state,
   speakers,
@@ -1138,9 +1158,7 @@ function NameVoiceRow({
         </span>
       </h3>
       <span className="rail-title">
-        {state.speakerName
-          ? `${state.resolution === "auto_enroll" ? "Saved as" : "Matched to"} ${state.speakerName}`
-          : shownName(state)}
+        {railTitle(state)}
       </span>
       <div className="flex items-center">
         <span className="muted text-sm">{speechText(state, lineCounts)}</span>
@@ -1336,7 +1354,7 @@ function MergePanel({
       } else {
         // Never leave an earlier preview confirmable after a failed refresh.
         setPreview(null);
-        setError(err instanceof ApiError ? err.detail : "Preview failed.");
+        setError(err instanceof ApiError ? err.detail : "Could not show the preview.");
       }
     } finally {
       if (req === previewReqRef.current) setPreviewBusy(false);
@@ -1433,7 +1451,7 @@ function MergePanel({
         setPreview(null);
         setError("These voices changed since the preview. Preview again before merging.");
       } else {
-        setError(err instanceof ApiError ? err.detail : "Merge failed.");
+        setError(err instanceof ApiError ? err.detail : "Could not merge these voices.");
       }
     } finally {
       writeGuard.busyRef.current = false;
@@ -1615,6 +1633,7 @@ export function SpeakerRail({
   showAllVoices,
   onShowAllVoices,
   onGoToLines,
+  matchedRosterAt = null,
 }: SpeakerRailProps) {
   const stacked = useStackedEditor();
   const [ownShowAll, setOwnShowAll] = useState(false);
@@ -1791,7 +1810,7 @@ export function SpeakerRail({
         } else if (err instanceof ApiError && err.conflictKind === "claim") {
           onClaimLost();
         } else {
-          refuse(label, err instanceof ApiError ? err.detail : "Decision failed.");
+          refuse(label, err instanceof ApiError ? err.detail : "Could not save this decision.");
         }
       } finally {
         busyRef.current = false;
@@ -1813,7 +1832,7 @@ export function SpeakerRail({
     async (label: string, displayName: string): Promise<boolean> => {
       if (!reviewToken || busyRef.current) return false;
       if (!claimCsrf) {
-        refuse(label, "Could not name this voice: reload the page to refresh the security token.");
+        refuse(label, "Could not name this voice. Reload the page, then try again.");
         return false;
       }
       busyRef.current = true;
@@ -1863,7 +1882,7 @@ export function SpeakerRail({
     async (label: string, decisionId: string) => {
       if (!reviewToken || busyRef.current) return;
       if (!claimCsrf) {
-        refuse(label, "Could not clear this ruling: reload the page to refresh the security token.");
+        refuse(label, "Could not clear this ruling. Reload the page, then try again.");
         return;
       }
       busyRef.current = true;
@@ -1938,7 +1957,7 @@ export function SpeakerRail({
     async (label: string, undo: LabelNameUndo) => {
       if (!reviewToken || busyRef.current) return;
       if (!claimCsrf) {
-        refuse(label, "Could not undo: reload the page to refresh the security token.");
+        refuse(label, "Could not undo. Reload the page, then try again.");
         return;
       }
       busyRef.current = true;
@@ -2245,6 +2264,7 @@ export function SpeakerRail({
             >
               <SpeakerCard
                 state={state}
+                checkedAt={matchedRosterAt}
                 reviewToken={reviewToken}
                 writable={writable}
                 speakers={speakers}
@@ -2329,6 +2349,7 @@ export function SpeakerRail({
             <SpeakerCard
               key={state.label}
               state={state}
+              checkedAt={matchedRosterAt}
               reviewToken={reviewToken}
               writable={writable}
               speakers={speakers}

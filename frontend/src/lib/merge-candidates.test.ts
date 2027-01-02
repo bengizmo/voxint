@@ -125,7 +125,7 @@ describe("findMergeCandidates", () => {
         resolution: "human_assign",
         speakerId: SPEAKER_ID,
         speakerName: "Voice 1",
-        savedAsName: "Voice 1",
+        unnamedSaved: true,
       }),
       make({ label: "SPEAKER_02", displayName: "Voice 3", cosineSpeakerId: SPEAKER_ID }),
     ];
@@ -143,7 +143,7 @@ describe("merge names beside a person really called Voice 2 (review High 2)", ()
     }),
     make({
       label: "SPEAKER_01", displayName: "Voice 2", resolution: "auto_enroll",
-      speakerId: PLACEHOLDER, speakerName: "Voice 9", savedAsName: "Voice 9",
+      speakerId: PLACEHOLDER, speakerName: "Voice 9", unnamedSaved: true,
       cosineSpeakerId: PERSON,
     }),
   ];

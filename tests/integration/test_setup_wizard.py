@@ -186,7 +186,7 @@ def test_add_folder_bad_path_rerenders_without_writing(
         headers=_HTMX,
     )
     assert resp.status_code == 200
-    assert "media folder" in resp.text  # visible validation error
+    assert "not a full path: &#39;/etc&#39;" in resp.text  # visible validation error
     # The failed add rolled back — the get_or_create insert never committed.
     assert _row(session_factory) is None
 
@@ -645,7 +645,7 @@ def test_scan_preview_then_confirm_queues_and_publishes(
 
     confirm = client.post("/setup/scan/confirm", data=_form(), headers=_HTMX)
     assert confirm.status_code == 200
-    assert "Queued 2 runs" in confirm.text
+    assert "Queued 2 recordings" in confirm.text
 
     with session_factory() as session:
         runs = session.execute(select(PipelineRun)).scalars().all()
@@ -667,10 +667,10 @@ def test_scan_confirm_is_idempotent(
     _register_folder(client, "pods")
 
     first = client.post("/setup/scan/confirm", data=_form(), headers=_HTMX)
-    assert "Queued 1 run" in first.text
+    assert "Queued 1 recording for transcription" in first.text
     second = client.post("/setup/scan/confirm", data=_form(), headers=_HTMX)
     # The file is already ingested, so the second confirm queues nothing new.
-    assert "Queued 0 runs" in second.text
+    assert "Queued 0 recordings" in second.text
 
     with session_factory() as session:
         assert len(session.execute(select(PipelineRun)).scalars().all()) == 1
@@ -692,9 +692,12 @@ def test_scan_confirm_publish_cap_limits_broker_traffic(
 
     resp = client.post("/setup/scan/confirm", data=_form(), headers=_HTMX)
     assert resp.status_code == 200
-    assert "Queued 12 runs" in resp.text
+    assert "Queued 12 recordings" in resp.text
     # Template shows deferral message when published < queued.
-    assert "3 enqueued now" in resp.text
+    assert "3 handed to the job queue now" in resp.text
+    assert "The rest are saved and will start within about an hour." in " ".join(
+        resp.text.split()
+    )
 
     assert len(published) == 3
     with session_factory() as session:
@@ -727,8 +730,12 @@ def test_scan_confirm_broker_failure_short_circuits(
 
     resp = client.post("/setup/scan/confirm", data=_form(), headers=_HTMX)
     assert resp.status_code == 200
-    assert "Queued 5 runs" in resp.text
-    assert "0 enqueued now" in resp.text
+    assert "Queued 5 recordings" in resp.text
+    assert "0 handed to the job queue now" in resp.text
+    assert (
+        "The rest are saved and will start on their own once the job queue is back,"
+        " within about an hour." in " ".join(resp.text.split())
+    )
 
     # Only one publish was attempted (the first call returned False, so the
     # loop short-circuited).

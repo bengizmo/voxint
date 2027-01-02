@@ -8,15 +8,7 @@ export interface AssetControlsProps {
   gatesOpen: boolean;
   sourceProblem: string | null;
   anyActive: boolean;
-  kinds: {
-    kind: string;
-    title: string;
-    hasAsset: boolean;
-    stale: boolean;
-    jobActive: boolean;
-    jobId: string | null;
-    jobStatus: string | null;
-  }[];
+  kinds: PollableAssetState["kinds"];
   csrfGenerate: string;
   csrfCancel: string;
   polledState?: PollableAssetState | null;
@@ -24,6 +16,60 @@ export interface AssetControlsProps {
 }
 
 type AssetPhase = "idle" | "generating" | "generated" | "completed" | "error";
+
+type GenerationOutcome =
+  | { kind: "completed" }
+  | { kind: "idle" }
+  | { kind: "error"; message: string };
+
+type AssetKindState = PollableAssetState["kinds"][number];
+
+/** The sentence, then each job's own error text where it recorded one. */
+function withJobErrors(sentence: string, entries: AssetKindState[]): string {
+  const details = entries
+    .filter((entry) => entry.jobError)
+    .map((entry) => `${entry.title}: ${entry.jobError}`);
+  return details.length > 0 ? `${sentence} ${details.join("; ")}` : sentence;
+}
+
+/**
+ * How the jobs this panel started ended, once polling reports none active.
+ * A single-kind regenerate is judged by that kind alone, since the poll still
+ * reports older jobs of the other kinds. A job the user cancelled here is
+ * not a failure; one cancelled elsewhere is reported as stopped.
+ */
+function generationOutcome(
+  kinds: PollableAssetState["kinds"],
+  retryKind: string | undefined,
+  userCancelled: Record<string, unknown>,
+): GenerationOutcome {
+  const started = kinds.filter(
+    (entry) => retryKind === undefined || entry.kind === retryKind,
+  );
+  const judged = started.filter(
+    (entry) => !(entry.jobId !== null && entry.jobId in userCancelled),
+  );
+  const failed = judged.filter((entry) => entry.jobStatus === "failed");
+  if (failed.length > 0)
+    return {
+      kind: "error",
+      message: withJobErrors("One or more assets failed to generate.", failed),
+    };
+  const stopped = judged.filter((entry) => entry.jobStatus === "cancelled");
+  if (stopped.length > 0) {
+    const subject = stopped.length === 1 ? "it was" : "they were";
+    const titles = stopped.map((entry) => entry.title).join(", ");
+    return {
+      kind: "error",
+      message: withJobErrors(
+        `Stopped before finishing because ${subject} cancelled: ${titles}.`,
+        stopped,
+      ),
+    };
+  }
+  if (started.length > 0 && judged.length === 0) return { kind: "idle" };
+  return { kind: "completed" };
+}
 
 export function AssetControls({
   runId,
@@ -51,17 +97,15 @@ export function AssetControls({
 
   useEffect(() => {
     if (phase === "generated" && polledState && !polledState.anyActive) {
-      const failed = polledState.kinds.some(
-        (k) => k.jobStatus === "FAILED" || k.jobStatus === "CANCELLED",
-      );
-      if (failed) {
-        setError("One or more assets failed to generate. Reload for details, then retry.");
+      const outcome = generationOutcome(polledState.kinds, retryKind, cancelStates);
+      if (outcome.kind === "error") {
+        setError(outcome.message);
         setPhase("error");
       } else {
-        setPhase("completed");
+        setPhase(outcome.kind);
       }
     }
-  }, [phase, polledState]);
+  }, [phase, polledState, retryKind, cancelStates]);
 
   const generate = useCallback(
     async (kind?: string) => {
@@ -89,7 +133,7 @@ export function AssetControls({
         if (result.error || !result.started || result.created === 0) {
           setError(
             result.error ||
-              "No generation jobs started. Reload to check active jobs, then retry.",
+              "Nothing started. Reload the page to see what is already running, then try again.",
           );
           setPhase("error");
         } else {
@@ -133,7 +177,7 @@ export function AssetControls({
           [jobId]:
             err instanceof ApiError
               ? err.detail
-              : "Cancellation failed. Try again.",
+              : "Could not cancel. Try again.",
         }));
         setCancelStates((states) => {
           const next = { ...states };
@@ -148,7 +192,9 @@ export function AssetControls({
   if (!gatesOpen)
     return (
       <p className="muted text-sm">
-        Run assets are off. Enable in Settings → Features.
+        Summaries and topics are off. They need two settings on: “Turn on AI clean-up”
+        (Settings → AI) and “Summaries and topics” (Settings → General, under
+        Advanced).
       </p>
     );
   if (sourceProblem !== null)
@@ -170,19 +216,19 @@ export function AssetControls({
       )}
       {(phase === "generating" || (phase === "idle" && displayActive)) && (
         <p className="muted" role="status">
-          Generating...
+          Generating…
         </p>
       )}
       {phase === "generated" && (
         <p className="notice" role="status">
           {displayActive
-            ? "Generating..."
-            : "Generated. Reload to see updated content."}
+            ? "Generating…"
+            : "Done. Reload the page to see the new content."}
         </p>
       )}
       {phase === "completed" && (
         <p className="notice" role="status">
-          Generated. Reload to see updated content.{" "}
+          Done. Reload the page to see the new content.{" "}
           <button
             type="button"
             className="inline"
@@ -196,14 +242,14 @@ export function AssetControls({
         <p className="notice" role="alert">
           {error}{" "}
           <button type="button" onClick={() => void generate(retryKind)}>
-            Retry
+            Try again
           </button>
         </p>
       )}
       {displayKinds.map((entry) =>
         entry.jobActive ? (
           <p key={entry.kind}>
-            {entry.title}: {entry.jobStatus || "Generating..."}{" "}
+            {entry.title}: {entry.jobStatus || "Generating…"}{" "}
             {entry.jobId && (
               <>
                 <button
@@ -214,13 +260,13 @@ export function AssetControls({
                   aria-label={`Cancel ${entry.title}`}
                 >
                   {cancelStates[entry.jobId] === "pending"
-                    ? "Cancelling..."
+                    ? "Cancelling…"
                     : "Cancel"}
                 </button>
                 {cancelStates[entry.jobId] === "requested" && (
                   <span className="muted" role="status">
                     {" "}
-                    Cancellation requested. Reload to check status.
+                    Cancel requested. Reload the page to see whether it stopped.
                   </span>
                 )}
                 {cancelErrors[entry.jobId] && (

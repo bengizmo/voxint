@@ -53,7 +53,7 @@ def test_running_stage_and_elapsed(
     assert 'hx-swap-oob="true"' in _row(body, run_id)
     assert "pill running" in body
     assert "Transcrib" in body
-    assert "Processing so far, as of last refresh" in body
+    assert "Processing time so far, as of the last refresh" in body
     assert "1m" in body
     assert "is-just-finished" not in body
 
@@ -100,7 +100,7 @@ def test_non_live_stops(
     if status == RunStatus.CANCELLED:
         assert '<span class="oc-muted">—</span>' in body
         assert "Processing time" not in body
-        assert "Processing so far" not in body
+        assert "Processing time so far" not in body
 
 
 def test_running_to_queued_adapts_interval(

@@ -212,8 +212,8 @@ def test_menu_hides_enhanced_downloads_without_enhanced_text(
     assert "<strong>Enhanced</strong>" not in menu
     assert "For the transcriber's exact words" in menu
     assert (
-        "There is no enhanced version: neither the language model nor your"
-        " corrections list changed this run's words." in menu
+        "There is no enhanced version: neither AI clean-up nor your"
+        " corrections changed this run's words." in menu
     )
     # Raw stays available for every format that takes a variant.
     for fmt in _ENHANCED_FORMATS:
@@ -476,7 +476,7 @@ def test_reading_view_is_titled_with_the_recording_name(
     with session_factory() as session:
         _media, run_id = _seed(session, source="shows/Morning show ep 12.wav")
     html = _read(_client(session_factory), run_id)
-    assert "<title>Voxint — Morning show ep 12.wav</title>" in html
+    assert "<title>Voxint | Morning show ep 12.wav</title>" in html
     assert "<h1>Morning show ep 12.wav</h1>" in html
     assert f"Transcript <code>{run_id.hex[:8]}</code>" not in html
 
@@ -487,13 +487,13 @@ def test_reading_view_prefers_the_sidecar_title_and_escapes_it(
     with session_factory() as session:
         _media, run_id = _seed(session, sidecar_title="Q&A <live>")
     html = _read(_client(session_factory), run_id)
-    assert "<title>Voxint — Q&amp;A &lt;live&gt;</title>" in html
+    assert "<title>Voxint | Q&amp;A &lt;live&gt;</title>" in html
     assert "<h1>Q&amp;A &lt;live&gt;</h1>" in html
 
 
 _FINAL_LINE = (
-    "There is no enhanced version: neither the language model nor your"
-    " corrections list changed this run's words."
+    "There is no enhanced version: neither AI clean-up nor your"
+    " corrections changed this run's words."
 )
 _YET_LINE = "There is no enhanced version yet: the run has not finished."
 

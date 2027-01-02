@@ -1,6 +1,6 @@
 # Plan: carry-over reaches claimed recordings (#935 finding 2)
 
-**Status:** in-progress
+**Status:** done
 **Tier:** High. It changes who may write under a live review claim, defines a lock order, and adds a migration.
 **Base:** `main` at b0567c34 (0.56.0 + slice 0). Order: after voice-cuts slice 1, before the placeholder-voice lifecycle plan.
 
@@ -143,3 +143,15 @@ Plan consult (High), 2 of 2 per seat: codex (gpt-6.2-sol) and glm (z-ai/glm-5.3)
 | CHECK `NOT VALID` + `VALIDATE` | glm 6 | Superseded in the slice 1 review: one transaction gains no lock benefit, so step 9 is a plain replace with the short lock documented. |
 | `matched_roster_at` as the token | glm 7 | Rejected, as GLM concluded: spurious refetches and 409s. |
 | Findings 3, 5, 9, 10 notes in this consult | codex 5, codex 7 | Carried to the placeholder plan. |
+
+## Completion notes
+
+- **Slice 1** shipped in #939: the `rematch_seq` counter (migration 0078), fresh locked reads and bracketed snapshots, `rematchSeq` and `matchedRosterAt` in every payload, the route markers and their contract test, the `reload`, `rematched` and `busy` conflicts, and the editor's refetch and notice.
+- **Slice 2** shipped in #941: claimed runs re-matched with multi-user off, the `speaker_recognised` activity kind and its Home source, `voxint speakers propagate --once`, and the undo-route audit.
+- **Slice 3** shipped in #945. Slices 1 and 2 already carried `matchedRosterAt` to the editor (null for a failed check) but showed it nowhere. Slice 3 adds the copy. "Why no match?" now opens with "When Voxint last checked (10:07)," (the date too, "31 Dec, 10:07", for an earlier day, and the year for an earlier year) on an unresolved or auto-saved voice. A voice with an operator ruling is not re-derived by a re-match (`propagation.py`, `open_labels`), so it keeps "When this recording was processed,". The Runs claim pill renders only with `voxint_multi_user` on (`_run_row.html`, `show_claim`), on all three row paths (list, Failed-tab singleton, live-rows poll). After the Medium review, `matched_roster_at` means the last successful check: a failed attempt keeps it, the tutorial's stamp clears it, and `RematchState` sends it whatever the fingerprint. `stale_run_ids` sorts a run whose last attempt failed after every other stale run (delta review), so runs that always fail cannot take the batch from healthy ones; a failed run still waits for the next roster change.
+- **Follow-ups.**
+  - A run whose re-match failed under 0.56 carries that failure's time in `matched_roster_at`, and its cards name that time as "last checked". It keeps that time until a check of it succeeds, so a run whose check keeps failing keeps it for good. A data migration nulling `matched_roster_at` where the fingerprint starts with `failed:` would end this; not done (coordinator ruling), as such runs are rare.
+  - A voice ruled on after a check keeps the processing wording, though its stored reasons come from that check. The reverse also holds: a ruling made before a check and undone after it leaves an unresolved voice whose reasons predate the check, yet the card says "last checked" until the next tick re-checks it. The payload does not say per voice when its reasons were written.
+  - An editor left open past midnight shows yesterday's check as "10:07" without a date until the card re-renders (accepted).
+  - `?review=claimed` still lists claimed runs with multi-user off, where rows carry no pill. Whether the filter should exist then is open.
+  - The multi-user refinement (skip only other operators' claims) stays open for Ben.

@@ -11,7 +11,7 @@ there, with no files to edit and no services to restart.
 Settings are organized into tabs along the top of the page:
 
 - **General**: appearance, feature toggles, the guided tutorial.
-- **Media**: your media folders, automatic ingest, and sources and research.
+- **Media**: your media folders, automatic pick-up, and sources and research.
 - **AI**: AI clean-up, translation, custom vocabulary, search by meaning, and corrections.
 
 Below the tabs, several read-only pages (Status, Hardware, Database, Plugins)
@@ -97,10 +97,10 @@ settings** button:
 - **Make summaries automatically**: starts the summary and topics as soon as a
   recording finishes, instead of you asking for them. Needs Summaries and topics
   to be on.
-- **Use the bundled local model**: sends AI clean-up and the summaries and
-  mentions to a local model that ships with Voxint, so they work with **no
-  external API key**. It covers only those two; topics, web research, and AI name
-  suggestions still need your own AI endpoint. If you configure both the bundled
+- **Use the bundled local model**: sends AI clean-up, translation, and the
+  summaries and mentions to a local model that ships with Voxint, so they work
+  with **no external API key**. Topics, web research, and AI name suggestions
+  still need your own AI endpoint. If you configure both the bundled
   model and your own endpoint, topics run on your endpoint automatically. Needs
   AI clean-up on and the bundled model service running (the `compose.llm.yaml`
   overlay; see [setup.md](../setup.md#optional-bundled-local-llm-no-api-key)).
@@ -151,7 +151,7 @@ subject area). Assigning packs per folder lets you keep, say, interviews and
 lectures tuned differently. Browsing stays inside your media root; you cannot
 wander off into the rest of the disk. Changes apply to the next job you submit.
 
-**Automatic ingest** *(optional, off by default)* is the toggle below the folder
+**Automatic pick-up** *(optional, off by default)* is the toggle below the folder
 list. When it is on, Voxint checks your registered folders on a schedule and
 starts a run for each **new** recording, skipping files it already knows, so you
 can drop a batch in and let it queue itself. A status line shows the last check.
@@ -162,7 +162,7 @@ recordings are **waiting because a companion .yaml sidecar has a problem**, one
 or more sidecar files next to your recordings could not be applied; the
 recordings are held safely, and fixing the sidecar lets the next check pick
 them up. See
-[Add media and manage runs → automatic ingest](add-media-and-manage-runs.md),
+[Add media and manage runs → automatic pick-up](add-media-and-manage-runs.md),
 which also explains sidecar files.
 
 To learn what domain packs are and how to choose one, see
@@ -403,7 +403,7 @@ down.](../images/setup-wizard.png)
 - **I submitted a run while a model service was down, and it failed.** A run
   submitted while a service it needs is unavailable does not fail instantly. It
   retries with backoff (roughly five attempts over about an hour and a half) and
-  only then lands as **failed**. Bring the services up, then **requeue** the run
+  only then lands as **failed**. Bring the services up, then click **Retry** on the run
   from its page. Nothing is lost; it simply starts over cleanly.
 - **The transcript shows fewer (or more) speakers than I heard.** This is usually
   correct behavior being misread rather than a bug, for example two people with
@@ -431,7 +431,7 @@ links to the releases page.
 Below the banner, the page has two panels:
 
 - **Parts of Voxint** lists each component (Console & API, Transcriber, Voice
-  separation, Voice identity, Database, Task queue, Bundled AI model, Your own
+  separation, Voice identity, Database, Job queue, Bundled AI model, Your own
   AI endpoint) with a colored dot showing its health. The two AI rows are
   independent: the bundled model reports its own health when it is active, and
   the "Your own AI endpoint" row says "not configured" until you point it at a

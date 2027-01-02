@@ -152,7 +152,7 @@ _SERVICE_SPECS: tuple[_ServiceSpec, ...] = (
     ),
     _ServiceSpec(
         role="diarizer",
-        label="Separate voices",
+        label="Voice separation",
         url_attr="diarizer_url",
         configurable=True,
         validated_models=_VALIDATED_DIARIZER_MODELS,
@@ -163,7 +163,7 @@ _SERVICE_SPECS: tuple[_ServiceSpec, ...] = (
     ),
     _ServiceSpec(
         role="embedder",
-        label="Speaker embedding",
+        label="Voice identity",
         url_attr="embedder_url",
         configurable=False,
         validated_models=frozenset(),

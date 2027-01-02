@@ -1,5 +1,5 @@
 {% from "fragments/_chips.html" import chip, needs_review_chip %}
-{% macro run_row(it, progress, now, csrf_requeue, oob=false, just_finished=false) %}
+{% macro run_row(it, progress, now, csrf_requeue, oob=false, just_finished=false, show_claim=false) %}
   {#- not_counted (UX audit B1): a completed run outside the review counts
       (a newer run replaced it, or its recording is in the trash or is
       benchmark media) shows a muted note instead of "N voices need review". -#}
@@ -15,7 +15,7 @@
     </span>
     <span>
       {% if it.status == "running" and progress %}
-      <span class="pill running" title="{% if progress.using_heuristic %}Estimated from a default stage duration, there is not enough history yet; as of last refresh{% else %}Estimated from recent completed attempts of this stage; as of last refresh{% endif %}">{{ humanize_stage_progress(progress.stage) }}{% if progress.overrun %} &middot; taking longer{% else %} ~{{ progress.percent }}%{% endif %}</span>
+      <span class="pill running" title="{% if progress.using_heuristic %}Estimated from a typical time for this stage (not enough history yet), as of the last refresh{% else %}Estimated from recent finished attempts of this stage, as of the last refresh{% endif %}">{{ humanize_stage_progress(progress.stage) }}{% if progress.overrun %} &middot; taking longer{% else %} ~{{ progress.percent }}%{% endif %}</span>
       {% else %}
       {{ chip(humanize_status(it.status)) }}
       {% endif %}
@@ -31,14 +31,16 @@
       {% elif it.status == "failed" and it.error %}
       <span class="oc-muted" style="font-size:var(--t-sm)">{{ humanize_error(it.error) or "—" }}</span>
       {% else %}<span class="oc-muted">—</span>{% endif %}
-      {% if it.claim_live %}<span class="pill grounded">claimed{% if it.claimed_by %} · {{ it.claimed_by }}{% endif %}</span>{% endif %}
+      {#- The claim pill names who holds a recording open: only with several
+          operators (#935). One operator's claim is their own open editor. -#}
+      {% if show_claim and it.claim_live %}<span class="pill grounded">claimed{% if it.claimed_by %} · {{ it.claimed_by }}{% endif %}</span>{% endif %}
     </span>
     <span>{% if it.language %}{{ language_label(it.language) }}{% else %}<span class="oc-muted">—</span>{% endif %}</span>
     <span data-label="Took">
       {% if it.status in ("completed", "failed") and it.elapsed_seconds is not none %}
-      <span title="Processing time across every stage attempt; queue wait and retry gaps are excluded">{{ format_compact_duration(it.elapsed_seconds|int) }}</span>
+      <span title="Processing time across every attempt, not counting time spent waiting in the queue or between retries">{{ format_compact_duration(it.elapsed_seconds|int) }}</span>
       {% elif it.status == "running" and it.elapsed_seconds is not none %}
-      <span class="oc-muted" title="Processing so far, as of last refresh">{{ format_compact_duration(it.elapsed_seconds|int) }}</span>
+      <span class="oc-muted" title="Processing time so far, as of the last refresh">{{ format_compact_duration(it.elapsed_seconds|int) }}</span>
       {% else %}<span class="oc-muted">—</span>{% endif %}
     </span>
     <span data-label="Created"><span title="{{ it.created_at.strftime("%Y-%m-%d %H:%M UTC") }}">{{ format_age(it.created_at, now=now) }}</span></span>
@@ -62,7 +64,7 @@
   <div class="gt-row">
     <span class="oc-muted gt-primary" style="grid-column: 1 / -1; padding: 0 var(--space-3) var(--space-2);">
       ⏱ {{ "%d:%02d" | format(it.snippet.start_seconds // 60, it.snippet.start_seconds % 60) }}
-      — {{ it.snippet.html }}
+      · {{ it.snippet.html }}
     </span>
   </div>
   {% endif %}

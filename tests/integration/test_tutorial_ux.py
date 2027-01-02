@@ -223,7 +223,7 @@ def test_tour_first_step_is_the_editor(
     # straight on to naming the voices (the next page claims again).
     media_id = _media_id(session_factory, tutorial_run_id)
     assert f'action="/media/{media_id}/editor/claim"' not in resp.text
-    assert "Claim the tutorial run" not in resp.text
+    assert "Claim the recording →" not in resp.text
     assert "anyone else" not in resp.text
     assert "Claim it first" not in resp.text
     assert "Claim the recording first" not in resp.text
@@ -967,7 +967,7 @@ def test_multi_user_step_one_offers_the_claim(
     resp = multi_user["admin"].get(f"/media/{media_id}/editor?run={run_id}&tutorial=review")
     assert resp.status_code == 200
     assert f'action="/media/{media_id}/editor/claim"' in resp.text
-    assert "Claim the tutorial run" in resp.text
+    assert "Claim the recording →" in resp.text
     assert "Claim the recording first: claiming saves your changes" in resp.text
     assert "stops other people changing the recording" in resp.text
     assert "anyone else" not in resp.text

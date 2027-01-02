@@ -74,7 +74,7 @@
       <h1>{{ title }}</h1>
       <p>{{ detail }}</p>
       {% if status_code >= 500 %}
-        <p class="advice">Try reloading the page. If the problem continues, check that all services are running.</p>
+        <p class="advice">Try reloading the page. If it keeps happening, check that all of Voxint's services are running (Settings → Status).</p>
       {% endif %}
       {% for line in advice %}
         <p class="advice">{{ line }}</p>

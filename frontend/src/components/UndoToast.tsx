@@ -178,10 +178,9 @@ export function joinUndoText(
   change: JoinSpeakerChange | null | undefined,
   scope: "line" | "parts" = "line",
 ): string {
-  const joined = scope === "parts" ? "Joined the two parts." : UNDO_COPY.join;
+  const joined = scope === "parts" ? "Joined the two pieces." : UNDO_COPY.join;
   if (!change || !change.kept || change.moved.length === 0 || change.pieces === 0) return joined;
-  const noun = scope === "parts" ? "part" : "piece";
-  const reads = change.pieces === 1 ? `${noun} now reads` : `${noun}s now read`;
+    const reads = change.pieces === 1 ? "piece now reads" : "pieces now read";
   return `${joined} It keeps ${change.kept}; ${possessives(change.moved)} ${reads} as ${change.kept}.`;
 }
 
@@ -262,7 +261,7 @@ export function UndoToast({
     if (error !== null && !retryable) return;
     const expire = retryable
       ? () => {
-          setError("Undo window expired.");
+          setError("The time to undo this has run out.");
           setRetryable(false);
         }
       : onDismiss;
@@ -327,7 +326,7 @@ export function UndoToast({
       } else if (isBusy(err)) {
         // Voxint held the recording twice in a row; nothing was undone, and
         // the undo can be tried again.
-        setError(err instanceof ApiError ? err.detail : "Undo failed.");
+        setError(err instanceof ApiError ? err.detail : "Could not undo.");
         setRetryable(true);
       } else if (err instanceof ApiError && err.conflictKind === "archived-speaker") {
         // The server names the speaker to restore, which for a merged speaker
@@ -350,12 +349,12 @@ export function UndoToast({
         const expired = Date.now() >= new Date(undo.expiresAt).getTime();
         setError(
           expired
-            ? "Undo window expired."
+            ? "The time to undo this has run out."
             : "Too late to undo. This was changed again since.",
         );
         await onConflict?.();
       } else {
-        setError(err instanceof ApiError ? err.detail : "Undo failed.");
+        setError(err instanceof ApiError ? err.detail : "Could not undo.");
       }
     } finally {
       busyRef.current = false;

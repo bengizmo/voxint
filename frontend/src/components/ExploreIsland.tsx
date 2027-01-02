@@ -18,9 +18,9 @@ export interface KWICRow {
   // The voice as its recording names it (#880): an auto-saved voice reads
   // "Voice 6" here, as it does in the recording it opens.
   speaker_name: string | null;
-  // Its speakers-list name ("Voice 1") when that differs from how the
-  // recording numbers it; absent or null otherwise.
-  speaker_saved_as?: string | null;
+  // Where an unnamed auto-saved voice was saved when that is another
+  // recording, "Voice 1 in e-5min.wav" (#935); absent or null otherwise.
+  speaker_saved_from?: string | null;
   speaker_id: string | null;
   run_id: string;
   media_title: string;
@@ -102,8 +102,8 @@ interface SimilarResponse {
 }
 
 const SIMILAR_STATE_COPY: Record<string, string> = {
-  off: "The semantic index is disabled, so similar passages are unavailable.",
-  unavailable: "The semantic model is not installed, so similar passages are unavailable.",
+  off: "Search by meaning is off, so similar passages are unavailable. Turn it on in Settings → AI, under Search by meaning.",
+  unavailable: "The model behind Search by meaning is not installed, so similar passages are unavailable.",
   indexing: "Passages are still being indexed. Try again once processing finishes.",
   not_found: "This line no longer exists.",
   empty_text: "This row has no text to match against.",
@@ -153,7 +153,7 @@ function SimilarPanel({
   if (failed) {
     content = (
       <p className="text-sm text-[var(--ink-3)]">
-        Similar passages could not load. Try again after a refresh.
+        Could not load similar passages. Refresh the page to try again.
       </p>
     );
   } else if (!response) {
@@ -288,7 +288,7 @@ function SaveButton({
           : state === "no-project"
             ? (errorMsg.current ?? "Recording not in a project")
             : state === "error"
-              ? "Save failed"
+              ? "Could not save this quote"
               : "Save to quote board";
 
   return (
@@ -478,22 +478,22 @@ export function ExploreIsland({
                             className="mr-1 inline-block rounded-[var(--r-sm)] border border-[var(--ink-3)] px-1 text-[var(--ink-2)]"
                             data-testid="kwic-speaker"
                             title={
-                              row.speaker_saved_as
-                                ? `Saved in your speakers list as \u201c${row.speaker_saved_as}\u201d`
+                              row.speaker_saved_from
+                                ? `Same voice as ${row.speaker_saved_from}`
                                 : undefined
                             }
                           >
                             {row.speaker_name}
                           </span>
                         ) : null}
-                        {row.speaker_name && row.speaker_saved_as ? (
+                        {row.speaker_name && row.speaker_saved_from ? (
                           // A tooltip on a wide screen; on a phone card, where
                           // the line wraps, the note shows as muted text.
                           <span
                             className="sr-only text-[var(--ink-3)] max-[600px]:not-sr-only max-[600px]:mr-1"
-                            data-testid="kwic-speaker-saved-as"
+                            data-testid="kwic-speaker-saved-from"
                           >
-                            {`saved as \u201c${row.speaker_saved_as}\u201d`}
+                            {`same voice as ${row.speaker_saved_from}`}
                           </span>
                         ) : null}
                         <a

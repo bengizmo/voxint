@@ -224,7 +224,7 @@ export function useAnnotations({
         ) {
           onClaimLost();
         } else {
-          setError(err instanceof ApiError ? err.detail : "Request failed.");
+          setError(err instanceof ApiError ? err.detail : "Something went wrong. Try again.");
         }
         return { ok: false };
       } finally {
@@ -476,7 +476,7 @@ export function useAnnotations({
         if (e instanceof ApiError && e.conflictKind === "stale") {
           setCopyStatus("This highlight is stale. Refresh or re-anchor it, then copy.");
         } else {
-          setCopyStatus("Couldn’t copy the highlight. Please try again.");
+          setCopyStatus("Couldn’t copy the highlight. Try again.");
         }
       }
     },
@@ -513,7 +513,7 @@ export function useAnnotations({
           "Some highlights are stale. Refresh or re-anchor them, then copy all.",
         );
       } else {
-        setCopyStatus("Couldn’t copy the highlights. Please try again.");
+        setCopyStatus("Couldn’t copy the highlights. Try again.");
       }
     }
   }, [runId, filterTags]);
@@ -553,13 +553,13 @@ export function useAnnotations({
             "This highlight is stale. Refresh or re-anchor it, then extract the clip.",
           );
         } else if (e instanceof ApiError && e.status === 422) {
-          setCopyStatus("This highlight’s timed span can’t be clipped.");
+          setCopyStatus("This highlight has no exact word timings, so Voxint can’t cut a clip from it.");
         } else if (e instanceof ApiError && e.status === 409) {
           setCopyStatus(
             "The processed audio for this run isn’t available, so a clip can’t be extracted.",
           );
         } else {
-          setCopyStatus("Couldn’t extract the clip. Please try again.");
+          setCopyStatus("Couldn’t extract the clip. Try again.");
         }
       } finally {
         clipBusyRef.current = false;
@@ -879,7 +879,7 @@ function HighlightsPanel({
             <a
               href={annotationsZipUrl(runId, filterTags)}
               className="btn-link"
-              title="Download every matched highlight’s quote, manifest, and clips as one ZIP"
+              title="Download the quote, manifest and clips of every highlight shown, as one ZIP"
             >
               Download all (.zip)
             </a>

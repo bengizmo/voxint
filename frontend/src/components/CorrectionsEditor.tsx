@@ -170,7 +170,7 @@ export function CorrectionsEditor(props: CorrectionsEditorProps) {
         row: body.row ?? null,
       });
     } catch {
-      setError({ message: "The corrections could not be saved (network error).", row: null });
+      setError({ message: "Something went wrong, so the corrections were not saved. Try again.", row: null });
     } finally {
       setSaving(false);
     }

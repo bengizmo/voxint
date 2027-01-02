@@ -158,7 +158,7 @@ export function useFormPost(
         if (err instanceof ApiError && err.conflictKind === "claim") {
           onClaimLost();
         } else {
-          onError(err instanceof ApiError ? err.detail : "Request failed.");
+          onError(err instanceof ApiError ? err.detail : "Something went wrong. Try again.");
         }
         return null;
       }

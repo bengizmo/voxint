@@ -657,7 +657,7 @@ def test_reclaimed_media_returns_410_and_shows_notice(
     assert client.head(f"/media/{run_id}").status_code == 410
 
     body = client.get(f"/runs/{run_id}").text
-    assert "Media reclaimed" in body
+    assert "Audio files deleted on" in body
     assert f"/media/{run_id}" not in body  # no dead audio link
     # The transcript link still stands — decisions and transcript are kept.
     assert f"/runs/{run_id}/transcript" in body

@@ -530,7 +530,9 @@ def test_home_feed_never_calls_a_new_speaker_row_verified(
         session.commit()
     home = client.get("/").text
     assert "Speaker verified" not in home
-    assert re.search(r"Voice saved automatically: <a[^>]*>Voice 9</a>", home)
+    # Titled by where it was saved, never by its stored "Voice 9" (#935).
+    assert re.search(r"Voice saved automatically: <a[^>]*>S0 in auto\.wav</a>", home)
+    assert "Voice 9" not in home
     assert re.search(r"Speaker added: <a[^>]*>Jordan Rivera \(Tutorial\)</a>", home)
 
 

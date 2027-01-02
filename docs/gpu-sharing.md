@@ -303,7 +303,7 @@ for GPU memory.
   `GPU_PHASE_MAX_AUDIO_SECONDS`. The maximum stops new GPU work from starting;
   it does not cut a running stage short.
 - If the lease is lost while a stage is running, the stage retries and can
-  fail. Requeue it from the run's page once the GPU is back.
+  fail. Retry it from the run's page once the GPU is back.
 - The synthdetect plugin's own GPU service is not phase-aware. Leave it off on
   a shared GPU, or budget its memory next to the language model.
 - The default dwell and maximum times are starting points, not tuned values.

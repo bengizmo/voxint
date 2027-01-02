@@ -301,7 +301,10 @@ def test_payloads_carry_the_sequence_and_the_last_good_check(
         f"/review/{run_id}/refresh",
         data={"token": token, "csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_CLAIM)},
     )
-    assert beat.json() == {"ok": True, "rematchSeq": 4, "matchedRosterAt": None}
+    # A failed check leaves the last good check's time standing (#935 slice 3
+    # review): the reasons on the cards still come from that check.
+    assert beat.json()["rematchSeq"] == 4
+    assert beat.json()["matchedRosterAt"].startswith("2027-01-01T10:07:00")
 
     page = client.get(f"/media/{media_id}/editor?run={run_id}&token={token}")
     assert page.status_code == 200

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "settings/_switch.html" import tri_switch %}
-{% block title %}Voxint — media settings{% endblock %}
+{% block title %}Voxint | media settings{% endblock %}
 {% block body %}
 {% from "settings/_tab_strip.html" import settings_tabs with context %}
 {{ settings_tabs("media") }}
@@ -14,11 +14,11 @@
   {# Watch-folder ingest (issue #60, restyled #379): the tri-state switch + status
      line. Lives inside the tab form so it saves with sources/research. #}
   <section id="watch-folder" class="watch-folder" aria-labelledby="wf-heading">
-    <h2 id="wf-heading">Automatic ingest</h2>
+    <h2 id="wf-heading">Automatic pick-up</h2>
     <p class="muted">When this is on, Voxint checks the folders above on a schedule and
        starts a run for each <strong>new</strong> recording it finds. Files it has
-       already picked up are skipped. Drop a batch of recordings into a registered
-       folder and they'll be queued automatically, no manual submitting.</p>
+       already picked up are skipped. Copy recordings into a registered folder and
+       Voxint queues them for you.</p>
     {% if watch_folder_error %}
       <p class="notice" role="alert">{{ watch_folder_error }}</p>
     {% endif %}
@@ -38,13 +38,13 @@
         {{ watch_folder_last_sweep.already_known }} already known;
         {{ watch_folder_last_sweep.settling }} waiting to settle.
         {% if watch_folder_last_sweep.root_missing %}
-          <span class="notice">The media folder could not be found during the check.
-          Is the drive or share mounted?</span>
+          <span class="notice">Voxint couldn't find the media folder during the check.
+          If it is on an external drive or a network share, check that it is connected.</span>
         {% endif %}
         {% if watch_folder_last_sweep.deferred %}
           {{ watch_folder_last_sweep.deferred }} {{ "was" if watch_folder_last_sweep.deferred == 1 else "were" }}
-          queued but could not be handed to a worker yet (the job broker was
-          unavailable). They'll start automatically when it recovers.
+          queued but not started, because the job queue wasn't running. They
+          start on their own once the job queue is back, within about an hour.
         {% endif %}
         {% if watch_folder_last_sweep.stat_errors %}
           {{ watch_folder_last_sweep.stat_errors }} file{{ "" if watch_folder_last_sweep.stat_errors == 1 else "s" }}
@@ -58,7 +58,7 @@
         {% endif %}
         {% if watch_folder_last_sweep.hit_file_cap %}
           <span class="notice">A lot of new recordings appeared at once, so
-          only the first batch was queued this pass. The rest is
+          only the first batch was queued this time. The rest are
           picked up over the next few checks.</span>
         {% endif %}
         {% if watch_folder_last_sweep.hit_entry_cap %}

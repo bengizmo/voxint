@@ -1174,7 +1174,7 @@ export const TranscriptPlayer = forwardRef<
           src={mediaUrl}
           data-run-id={runId}
         >
-          Your browser does not support the audio element.
+          Your browser can’t play this audio.
         </audio>
         <AudioTransport audioRef={audioRef} mediaUrl={mediaUrl} />
         {peaks && (

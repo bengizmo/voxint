@@ -98,7 +98,7 @@ def test_banner_partial_role(outage_role: str | None) -> None:
         html = template.render(outage=outage, shell=shell, outage_role=outage_role)
         assert "role=" not in html
     # Roles that cannot open Settings get the ask-an-admin line, not a link.
-    assert "Ask an admin to check the Status page in Settings." in html
+    assert "Ask an admin to check Settings → Status." in html
     assert "/settings/status" not in html
     assert "\u2014" not in html
 

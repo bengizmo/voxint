@@ -188,7 +188,7 @@ def _tutorial_banner(
         "next_label": None,
         "claim_run_id": None,
         "claim_media_id": str(tutorial_media_id) if tutorial_media_id else None,
-        "claim_label": "Claim the tutorial run →",
+        "claim_label": "Claim the recording →",
         "csrf_claim": None,
         "export_href": None,
         "csrf_tutorial": None,

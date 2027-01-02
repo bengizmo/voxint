@@ -39,7 +39,7 @@ ROW = (
     '\n        <p class="text-sm">\n'
     '          <a href="/runs/RUN_ID/cleanup">LLM clean-up</a>:\n'
     '          <span class="muted">a separate copy with filler phrases removed by the'
-    " language model. Review and download it on its own page.</span>\n"
+    " AI model. Review and download it on its own page.</span>\n"
     "        </p>"
 )
 
@@ -116,7 +116,7 @@ def test_gated_off_hides_generate_and_refuses(
 ) -> None:
     client = _build_client(session_factory, gates_open=False)
     page = _page(client, run_id)
-    assert "Clean-up is off" in page and "/settings#llm" in page
+    assert "LLM clean-up is off: it needs the AI model." in page and "/settings/ai#llm" in page
     assert "/cleanup/generate" not in page
     response = _post_generate(client, run_id)
     assert response.status_code == 409
@@ -139,7 +139,7 @@ def test_cancel_works_with_the_llm_disabled(
     assert job.status == CleanupJobStatus.CANCELLED.value
     page = _page(client, run_id)
     assert "The last clean-up cancelled" in page
-    assert "Clean-up is off" in page
+    assert "LLM clean-up is off: it needs the AI model." in page
 
 
 # ------------------------------------------------------------------ language
@@ -200,7 +200,7 @@ def test_broker_outage_is_reported(
     monkeypatch.setattr(PUBLISH, lambda job_id: False)
     response = _post_generate(_build_client(session_factory), run_id)
     assert response.status_code == 503
-    assert "the worker queue could not be reached" in response.text
+    assert "The clean-up is queued, but Voxint couldn&#39;t reach its job queue." in response.text
     (job,) = _jobs(session_factory, run_id)
     assert job.status == CleanupJobStatus.QUEUED.value
 
