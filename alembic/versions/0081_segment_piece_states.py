@@ -19,19 +19,23 @@ its piece corrections applied, NULL while none applies. It gets its own
 partial GIN index (``segment_review_states_effective_fts_idx``); the 0020
 index on ``corrected_text`` is left as it is.
 
-Backfill, in Python, because the checks that say whether a line's cuts still
-derive pieces live in ``voxint.adjudication.splits``. Every split parent whose
-pieces derive and whose line is verified gets a verified row per piece, with
-the line's timestamp, and the line's own mark is cleared in the same
-transaction (a later join must not bring it back). Row ids are uuid5 of the
-segment and range, so upgrade, downgrade, upgrade gives the same rows. Split
-parents whose pieces no longer derive, and split parents that hold a line
-correction, are skipped; both counts go to the migration log.
+Backfill, in Python, because it needs the checks that say whether a line's
+cuts still derive pieces. This file carries a frozen copy of them (it imports
+nothing from voxint, so a later release's rules can't change what it does).
+Every split parent whose pieces derive and whose line is verified gets a
+verified row per piece, with the line's timestamp, and the line's own mark is
+cleared in the same transaction (a later join must not bring it back). A
+parent that also holds a line correction gets the same rows; its correction
+stays on the line. Row ids are uuid5 of the segment and range, so upgrade,
+downgrade, upgrade gives the same rows. Split parents whose pieces no longer
+derive are skipped. The counts go to the migration log.
 
 Downgrade refuses while any live row holds corrected text: that text has
 nowhere to go in 0080's schema. Otherwise it puts the line's mark back where
 every derived piece is verified (the latest piece timestamp) and drops the
-table, the column and the index.
+table, the column and the index. A verified piece on a line that is only
+partly verified, or whose pieces no longer derive, has no mark to go back to
+and is dropped; the migration log gives the count of such lines.
 
 The backfill rewrites rows and the index build locks the table briefly: stop
 the stack before upgrading.
@@ -44,11 +48,12 @@ Create Date: 2027-01-02 12:00:00.000000
 from __future__ import annotations
 
 import logging
+import math
 import uuid
 from collections.abc import Sequence
 from datetime import datetime
-from types import SimpleNamespace
-from typing import Any, cast
+from itertools import pairwise
+from typing import Any
 
 import sqlalchemy as sa
 from alembic import op
@@ -71,14 +76,88 @@ def piece_row_id(segment_id: uuid.UUID, start: int, end: int) -> uuid.UUID:
     return uuid.uuid5(PIECE_ROW_NAMESPACE, f"{segment_id}:{start}:{end}")
 
 
+# -- Frozen derivation ----------------------------------------------------------
+#
+# A copy of voxint.adjudication.splits (validated_words, trace_has_entries,
+# reconcatenates, splittable_words and derive_children's partition) as it stood
+# when this migration was written. A migration must behave the same on every
+# later release, so it imports nothing from voxint: the app's rules may change
+# and the two copies may drift apart by design. A test checks they agree on
+# today's fixtures.
+
+_WORD_TIME_TOLERANCE = 1e-6
+
+
+def _validated_word_texts(
+    raw: object, lo: float, hi: float, *, min_words: int
+) -> list[str] | None:
+    if not isinstance(raw, list) or len(raw) < min_words:
+        return None
+    out: list[str] = []
+    prev_start = -math.inf
+    for item in raw:
+        if not isinstance(item, dict):
+            return None
+        text = item.get("word")
+        if not isinstance(text, str) or text == "":
+            return None
+        raw_start = item.get("start")
+        raw_end = item.get("end")
+        if isinstance(raw_start, bool) or isinstance(raw_end, bool):
+            return None
+        if not isinstance(raw_start, (int, float)) or not isinstance(raw_end, (int, float)):
+            return None
+        start = float(raw_start)
+        end = float(raw_end)
+        if not (math.isfinite(start) and math.isfinite(end)) or end < start:
+            return None
+        if (
+            start < prev_start
+            or start < lo - _WORD_TIME_TOLERANCE
+            or end > hi + _WORD_TIME_TOLERANCE
+        ):
+            return None
+        prev_start = start
+        out.append(text)
+    return out
+
+
+def _trace_has_entries(trace: object) -> bool:
+    if not isinstance(trace, dict):
+        return False
+    entries = trace.get("entries")
+    return isinstance(entries, list) and len(entries) > 0
+
+
+def frozen_piece_ranges(
+    *,
+    words: object,
+    raw_text: str,
+    enhanced_text: str | None,
+    correction_trace: object,
+    start_seconds: float,
+    end_seconds: float,
+    cuts: list[int],
+) -> list[tuple[int, int]] | None:
+    """The pieces a line's cuts derive, as ``(start, end)`` word ranges, or
+    ``None`` when they don't derive two or more (the line renders whole)."""
+    texts = _validated_word_texts(words, start_seconds, end_seconds, min_words=2)
+    if texts is None or _trace_has_entries(correction_trace):
+        return None
+    joined = "".join(texts)
+    if joined != raw_text and joined.strip() != raw_text.strip():
+        return None
+    if enhanced_text is not None and enhanced_text.strip() != raw_text.strip():
+        return None
+    n = len(texts)
+    bounds = [0, *sorted({c for c in cuts if 0 < c < n}), n]
+    ranges = list(pairwise(bounds))
+    return ranges if len(ranges) >= 2 else None
+
+
 def _derived_pieces(
     conn: sa.Connection, segment_id: uuid.UUID, cuts: list[int]
 ) -> list[tuple[int, int]] | None:
-    """The pieces the parent's cuts derive, as ``(start, end)``, or ``None``
-    when they don't derive two or more (the line renders whole)."""
-    from voxint.adjudication.splits import derive_children
-    from voxint.db.models import TranscriptSegment
-
     row = conn.execute(
         sa.text(
             "SELECT words, raw_text, enhanced_text, correction_trace, start_seconds,"
@@ -86,18 +165,15 @@ def _derived_pieces(
         ),
         {"id": segment_id},
     ).one()
-    seg = SimpleNamespace(
+    return frozen_piece_ranges(
         words=row.words,
         raw_text=row.raw_text,
         enhanced_text=row.enhanced_text,
         correction_trace=row.correction_trace,
         start_seconds=row.start_seconds,
         end_seconds=row.end_seconds,
+        cuts=cuts,
     )
-    children = derive_children(cast(TranscriptSegment, seg), cuts)
-    if children is None or len(children) < 2:
-        return None
-    return [(child.word_start, child.word_end) for child in children]
 
 
 def _active_cuts(conn: sa.Connection) -> dict[uuid.UUID, list[int]]:
@@ -127,8 +203,9 @@ def _backfill(conn: sa.Connection) -> None:
             skipped_underivable += 1
             continue
         if review is not None and review.corrected_text is not None:
+            # The line correction stays on the line (it has no piece to go
+            # to); only its verified mark moves, so it stays counted and shown.
             skipped_corrected += 1
-            continue
         if review is None or review.verified_at is None:
             continue
         verified_at: datetime = review.verified_at
@@ -158,7 +235,8 @@ def _backfill(conn: sa.Connection) -> None:
         moved += 1
     logger.info(
         "0081: moved the verified mark of %d split lines to their pieces; skipped %d"
-        " split lines whose pieces no longer derive and %d that hold a line correction",
+        " split lines whose pieces no longer derive; left the line correction of %d"
+        " split lines on the line",
         moved, skipped_underivable, skipped_corrected,
     )
 
@@ -225,9 +303,11 @@ def upgrade() -> None:
     _backfill(op.get_bind())
 
 
-def _restore_line_marks(conn: sa.Connection) -> int:
+def _restore_line_marks(conn: sa.Connection) -> tuple[int, int]:
     """Put the line's verified mark back on every split parent whose derived
-    pieces are all verified by live rows. Returns how many lines got it."""
+    pieces are all verified by live rows. Returns how many lines got it, and
+    how many lines hold a verified piece whose mark can't go back (partly
+    verified, or pieces that no longer derive)."""
     live: dict[uuid.UUID, dict[tuple[int, int], Any]] = {}
     runs: dict[uuid.UUID, uuid.UUID] = {}
     for row in conn.execute(
@@ -242,16 +322,22 @@ def _restore_line_marks(conn: sa.Connection) -> int:
         ] = row.verified_at
         runs[row.transcript_segment_id] = row.pipeline_run_id
     cuts = _active_cuts(conn)
-    restored = 0
+    restored = dropped = 0
     for segment_id, rows in live.items():
-        if segment_id not in cuts:
-            continue
-        pieces = _derived_pieces(conn, segment_id, cuts[segment_id])
+        any_mark = any(mark is not None for mark in rows.values())
+        pieces = (
+            _derived_pieces(conn, segment_id, cuts[segment_id])
+            if segment_id in cuts
+            else None
+        )
         if pieces is None:
+            dropped += any_mark
             continue
         marks = [rows.get(piece) for piece in pieces]
         if any(mark is None for mark in marks):
+            dropped += any_mark
             continue
+        latest = max(mark for mark in marks if mark is not None)
         conn.execute(
             postgresql.insert(
                 sa.table(
@@ -264,15 +350,15 @@ def _restore_line_marks(conn: sa.Connection) -> int:
             .values(
                 transcript_segment_id=segment_id,
                 pipeline_run_id=runs[segment_id],
-                verified_at=max(marks),
+                verified_at=latest,
             )
             .on_conflict_do_update(
                 index_elements=["transcript_segment_id"],
-                set_={"verified_at": max(marks)},
+                set_={"verified_at": latest},
             )
         )
         restored += 1
-    return restored
+    return restored, dropped
 
 
 def downgrade() -> None:
@@ -289,8 +375,13 @@ def downgrade() -> None:
             " which the older schema has nowhere to keep. Join those lines back into"
             " one line, or clear their edits, first."
         )
-    restored = _restore_line_marks(conn)
-    logger.info("0081 downgrade: put the verified mark back on %d split lines", restored)
+    restored, dropped = _restore_line_marks(conn)
+    logger.info(
+        "0081 downgrade: put the verified mark back on %d split lines; %d split lines"
+        " had verified parts whose mark can't go back (partly verified, or parts that"
+        " no longer derive), and those marks are dropped",
+        restored, dropped,
+    )
     op.execute("DROP INDEX segment_review_states_effective_fts_idx")
     op.drop_column("segment_review_states", "effective_text")
     op.drop_index("ix_segment_piece_states_run", table_name="segment_piece_states")

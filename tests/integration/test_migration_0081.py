@@ -3,8 +3,8 @@ slice 3).
 
 Real Postgres. The upgrade moves a verified split line's mark onto one row per
 derived piece (uuid5 ids, the line's timestamp) and clears the line's mark; it
-skips split lines whose pieces no longer derive and split lines holding a line
-correction. The downgrade refuses while a live piece row holds edited text,
+skips split lines whose pieces no longer derive, and leaves a line correction
+on its line while still moving that line's mark. The downgrade refuses while a live piece row holds edited text,
 puts the line's mark back only where every piece is verified, and a second
 upgrade gives the same rows.
 """
@@ -130,7 +130,8 @@ def _seed_at_0080(engine: Engine) -> dict[str, uuid.UUID]:
             "split": _segment(session, run_id, 0, cuts=(1, 3)),
             # Re-worded after the split: its cuts derive nothing, stays.
             "underivable": _segment(session, run_id, 1, cuts=(2,), enhanced="Won too free for"),
-            # A split line holding a line correction: skipped, stays.
+            # A split line holding a line correction: the mark moves, the
+            # correction stays on the line.
             "corrected": _segment(session, run_id, 2, cuts=(2,)),
             # Unsplit and verified: untouched.
             "whole": _segment(session, run_id, 3),
@@ -162,12 +163,27 @@ def test_upgrade_moves_verified_split_lines_onto_their_pieces(
         (module.piece_row_id(split, 3, 4), 3, 4, _STAMP),
     ]
     assert _line_mark(engine, split) is None
-    for key in ("underivable", "corrected", "whole"):
+    corrected = segs["corrected"]
+    assert _piece_rows(engine, corrected) == [
+        (module.piece_row_id(corrected, 0, 2), 0, 2, _STAMP),
+        (module.piece_row_id(corrected, 2, 4), 2, 4, _STAMP),
+    ]
+    assert _line_mark(engine, corrected) is None
+    with engine.connect() as conn:
+        assert conn.execute(
+            text(
+                "SELECT corrected_text FROM segment_review_states"
+                " WHERE transcript_segment_id = :s"
+            ),
+            {"s": corrected},
+        ).scalar_one() == "One two, three four"
+    for key in ("underivable", "whole"):
         assert _piece_rows(engine, segs[key]) == []
         assert _line_mark(engine, segs[key]) == _STAMP
     assert _piece_rows(engine, segs["unverified"]) == []
-    assert "moved the verified mark of 1 split lines" in caplog.text
-    assert "skipped 1 split lines whose pieces no longer derive and 1 that hold" in caplog.text
+    assert "moved the verified mark of 2 split lines" in caplog.text
+    assert "skipped 1 split lines whose pieces no longer derive" in caplog.text
+    assert "left the line correction of 1 split lines on the line" in caplog.text
     with engine.connect() as conn:
         assert conn.execute(
             text("SELECT count(*) FROM segment_review_states WHERE effective_text IS NOT NULL")
@@ -175,7 +191,7 @@ def test_upgrade_moves_verified_split_lines_onto_their_pieces(
 
 
 def test_downgrade_restores_fully_verified_lines_and_reupgrade_gives_the_same_rows(
-    engine: Engine, alembic_cfg: Config
+    engine: Engine, alembic_cfg: Config, caplog: pytest.LogCaptureFixture
 ) -> None:
     command.downgrade(alembic_cfg, "0080")
     segs = _seed_at_0080(engine)
@@ -191,12 +207,17 @@ def test_downgrade_restores_fully_verified_lines_and_reupgrade_gives_the_same_ro
             ),
             {"id": uuid.uuid4(), "s": segs["unverified"], "r": segs["run"], "v": _STAMP},
         )
-    command.downgrade(alembic_cfg, "0080")
+    with caplog.at_level("INFO", logger="alembic.runtime.migration"):
+        command.downgrade(alembic_cfg, "0080")
+    # "split" and "corrected" get their mark back; the partly verified line's
+    # mark can't go back, and the log says so.
+    assert "put the verified mark back on 2 split lines; 1 split lines" in caplog.text
     assert "segment_piece_states" not in inspect(engine).get_table_names()
     columns = {c["name"] for c in inspect(engine).get_columns("segment_review_states")}
     assert "effective_text" not in columns
     assert _line_mark(engine, segs["split"]) == _STAMP
     assert _line_mark(engine, segs["unverified"]) is None
+    assert _line_mark(engine, segs["corrected"]) == _STAMP
     command.upgrade(alembic_cfg, "0081")
     assert _piece_rows(engine, segs["split"]) == first
     assert _line_mark(engine, segs["split"]) is None
@@ -227,3 +248,54 @@ def test_downgrade_refuses_while_a_piece_holds_edited_text(
             {"s": segs["split"]},
         ).scalar_one() == "Three."
     assert _line_mark(engine, segs["split"]) is None
+
+
+# Lines the frozen derivation must agree with today's derive_children on: the
+# fixtures above plus each reason a line stops deriving.
+_PARITY_CASES: list[tuple[str, dict[str, object], list[int]]] = [
+    ("three pieces", {}, [1, 3]),
+    ("duplicate and unordered cuts", {}, [3, 1, 3]),
+    ("out-of-range cuts only", {}, [0, 4, 9]),
+    ("one cut", {}, [2]),
+    ("re-worded", {"enhanced_text": "Won too free for"}, [2]),
+    ("same words re-spaced", {"enhanced_text": " One two three four "}, [2]),
+    ("a rule fired", {"correction_trace": {"entries": [{"id": "r"}]}}, [2]),
+    ("pure LLM trace", {"correction_trace": {"entries": []}}, [2]),
+    ("no words", {"words": None}, [2]),
+    ("one word", {"words": _WORDS[:1], "raw_text": "One"}, [2]),
+    ("not reconcatenating", {"raw_text": "One two three five"}, [2]),
+    ("word outside the line", {"end_seconds": 1.0}, [2]),
+    ("timings going back", {"words": [_WORDS[1], _WORDS[0], *_WORDS[2:]]}, [2]),
+    ("boolean timing", {"words": [{"start": True, "end": 0.4, "word": "One"}, *_WORDS[1:]]},
+     [2]),
+    ("empty word", {"words": [{"start": 0.0, "end": 0.4, "word": ""}, *_WORDS[1:]]}, [2]),
+]
+
+
+@pytest.mark.parametrize(
+    ("overrides", "cuts"),
+    [(case[1], case[2]) for case in _PARITY_CASES],
+    ids=[case[0] for case in _PARITY_CASES],
+)
+def test_frozen_derivation_agrees_with_todays_derive_children(
+    overrides: dict[str, object], cuts: list[int]
+) -> None:
+    """The migration's frozen copy and the app's derivation agree today. They
+    may drift apart by design once the app's rules change: then this test is
+    updated to the cases where they still agree, never the migration."""
+    from voxint.adjudication.splits import derive_children
+
+    fields: dict[str, object] = {
+        "words": _WORDS, "raw_text": _RAW, "enhanced_text": None,
+        "correction_trace": [], "start_seconds": 0.0, "end_seconds": 2.0,
+    }
+    fields.update(overrides)
+    seg = TranscriptSegment(**fields)
+    children = derive_children(seg, cuts)
+    expected = (
+        [(child.word_start, child.word_end) for child in children]
+        if children is not None and len(children) >= 2
+        else None
+    )
+    frozen = _migration().frozen_piece_ranges(cuts=cuts, **fields)
+    assert frozen == expected
