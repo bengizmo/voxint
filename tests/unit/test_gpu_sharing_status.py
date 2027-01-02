@@ -551,6 +551,13 @@ def test_doctor_prints_expected_stops_as_off_and_exits_zero(
         CheckResult(GPU_SHARING_CHECK, True, False, "the GPU is serving the language model"),
     ]
     monkeypatch.setattr(diagnostics, "run_diagnostics", lambda *a, **k: canned)
+    # doctor appends the filler check itself; against the fake engine its result
+    # depends on process state, and a warn would change the verdict's wording.
+    monkeypatch.setattr(
+        diagnostics,
+        "check_filler_list",
+        lambda *a, **k: CheckResult("filler list", True, False, "preset 1"),
+    )
 
     assert main(["doctor"]) == 0
     out = capsys.readouterr().out
