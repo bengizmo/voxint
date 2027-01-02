@@ -9,7 +9,7 @@ its own formatting (HTML vs plain text).
 import enum
 import uuid
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from sqlalchemy.orm import Session
 
@@ -152,6 +152,12 @@ class TranscriptLine:
     # A piece write sends it back with the line's split revision. ``None``
     # on whole lines.
     piece_revision: int | None = None
+    # On a split piece (slice 3): whether the piece's own row is verified.
+    # ``verified`` says the same on every piece but the first (the line's
+    # review target), where it says whether every piece of the line is
+    # verified, so the queue counts the line done only then. ``None`` on
+    # whole lines.
+    piece_verified: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -328,6 +334,7 @@ def transcript_lines(
                     # routes address it by ``word_start``.
                     segment_id=seg.id,
                     verified=piece is not None and piece.verified_at is not None,
+                    piece_verified=piece is not None and piece.verified_at is not None,
                     corrected=piece is not None and piece.corrected_text is not None,
                     piece_revision=piece.revision if piece is not None else 0,
                     source_segment_id=seg.id,
@@ -368,7 +375,28 @@ def transcript_lines(
                     segment_speaker_id=segment_speaker_id,
                 )
             )
-    return lines
+    return _line_verified_on_targets(lines)
+
+
+def _line_verified_on_targets(lines: list[TranscriptLine]) -> list[TranscriptLine]:
+    """Set ``verified`` on each split line's first piece (its review target)
+    to whether every piece of the line is verified."""
+    done: dict[uuid.UUID, bool] = {}
+    for line in lines:
+        if line.piece_verified is not None and line.source_segment_id is not None:
+            done[line.source_segment_id] = (
+                done.get(line.source_segment_id, True) and line.piece_verified
+            )
+    if not done:
+        return lines
+    return [
+        replace(line, verified=done[line.source_segment_id])
+        if line.piece_verified is not None
+        and line.review_target
+        and line.source_segment_id is not None
+        else line
+        for line in lines
+    ]
 
 
 def emission_text(emission: Emission, variant: TranscriptText) -> str:

@@ -455,7 +455,9 @@ def review_lines_rewritten_text(count: int) -> str:
     Shared by the restart error, the CLI and the run page so the three say the
     same thing. "May show new clean-up text" rather than "will show text you
     have not checked": a corrected line keeps its correction in the default
-    view, and the pass can return the same text.
+    view (a split line with edited parts keeps its clean-up text too, so its
+    parts and their edits stay; see ``_apply_restart_deletes``), and the pass
+    can return the same text.
     """
     if count == 1:
         return (
@@ -1795,11 +1797,22 @@ def _eager_invalidate_downstream(
     # ENHANCE_MATCH: reset enhancement columns, delete match outputs.
     if stage_idx <= STAGE_ORDER.index(Stage.ENHANCE_MATCH):
         if not segments_will_be_deleted:
-            session.execute(
-                update(TranscriptSegment)
-                .where(TranscriptSegment.pipeline_run_id == run_id)
-                .values(enhanced_text=None, correction_trace=[], corrector_version=None)
+            from voxint.adjudication.piece_text import (
+                refresh_run_effective_text,
+                segments_with_piece_edits,
             )
+
+            # A split line with edited piece text keeps its clean-up text
+            # (meeting-lines slice 3): a reset could stop its pieces deriving
+            # and hide the edits. The enhance stage skips it the same way.
+            frozen = segments_with_piece_edits(session, run_id)
+            reset = update(TranscriptSegment).where(TranscriptSegment.pipeline_run_id == run_id)
+            if frozen:
+                reset = reset.where(TranscriptSegment.id.not_in(frozen))
+            session.execute(
+                reset.values(enhanced_text=None, correction_trace=[], corrector_version=None)
+            )
+            refresh_run_effective_text(session, run_id)
         session.execute(
             delete(SpeakerAssignment).where(SpeakerAssignment.pipeline_run_id == run_id)
         )

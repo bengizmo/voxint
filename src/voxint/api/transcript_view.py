@@ -30,7 +30,7 @@ from voxint.adjudication.corrections_view import (
 from voxint.adjudication.naming import placeholder_speaker_ids
 from voxint.adjudication.review_state import verified_progress
 from voxint.adjudication.slots import read_rematch_state
-from voxint.adjudication.split_join import split_revisions
+from voxint.adjudication.split_join import pieces_tokens, split_revisions
 from voxint.adjudication.splits import ACTIVE_CUT, child_ranges
 from voxint.adjudication.transcript import TranscriptLine, TranscriptText, attributed_transcript
 from voxint.adjudication.turns import (
@@ -220,6 +220,7 @@ def _island_segment(
     export_turns: ExportTurns | None = None,
     *,
     split_revision: str | None = None,
+    pieces_token: str | None = None,
 ) -> dict[str, Any]:
     """One transcript line as the island's per-segment shape — the ONE builder the
     hydrated props and the split-route response share, so a page reload and a live
@@ -325,6 +326,14 @@ def _island_segment(
         # back with ``splitRevision`` by the piece's text and verify routes.
         # None on whole lines.
         "pieceRevision": ln.piece_revision if is_split_child else None,
+        # A split piece's own verified mark (slice 3). ``verified`` on the
+        # line's first piece (its review target) says whether every piece is
+        # verified instead. None on whole lines.
+        "pieceVerified": ln.piece_verified if is_split_child else None,
+        # The line's pieces token (slice 3, split_join.pieces_tokens): what
+        # the line's verify and its joins send back, so a piece another tab
+        # changed since is refused. Set wherever ``splitRevision`` is.
+        "piecesToken": pieces_token,
         # Deterministic domain-pack correction provenance (#83): which pack/rule
         # produced each edit, or an honest unavailable state; None when no rule
         # materially fired (or on a split child). Never a text diff — driven by the
@@ -369,6 +378,7 @@ def _island_segments(
     with an active cut carries its revision even when it renders whole (its
     text was re-enhanced since the split), so it can still be joined."""
     revisions = split_revisions(session, run_id)
+    tokens = pieces_tokens(session, run_id) if revisions else {}
     return [
         _island_segment(
             ln,
@@ -377,6 +387,9 @@ def _island_segments(
             export_turns,
             split_revision=(
                 revisions.get(ln.source_segment_id) if ln.source_segment_id is not None else None
+            ),
+            pieces_token=(
+                tokens.get(ln.source_segment_id) if ln.source_segment_id is not None else None
             ),
         )
         for ln in lines

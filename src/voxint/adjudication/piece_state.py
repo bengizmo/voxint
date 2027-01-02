@@ -39,7 +39,7 @@ from voxint.adjudication.piece_text import (
     live_rows,
     refresh_effective_text,
 )
-from voxint.adjudication.split_join import split_revision
+from voxint.adjudication.split_join import PIECES_STALE, pieces_token, split_revision
 from voxint.adjudication.splits import DerivedChild
 from voxint.db.models import (
     MAX_CORRECTED_TEXT_CHARS,
@@ -140,12 +140,19 @@ def _checked(
     session: Session,
     segment: TranscriptSegment,
     word_start: int,
+    word_end: int,
     expected_split_revision: str,
     expected_revision: int,
 ) -> tuple[DerivedChild, SegmentPieceState | None]:
-    """The piece and its live row, after checking the editor's pair."""
+    """The piece and its live row, after checking the editor's pair and the
+    range it saw (``word_end``: a partial join since can make the piece at
+    ``word_start`` a longer one)."""
     piece = _piece_at(derived_pieces(session, segment), word_start)
-    if piece is None or split_revision(session, segment) != expected_split_revision:
+    if (
+        piece is None
+        or piece.word_end != word_end
+        or split_revision(session, segment) != expected_split_revision
+    ):
         raise PieceConflictError(PIECE_GONE)
     row = _row_at(session, segment, piece)
     if (row.revision if row is not None else 0) != expected_revision:
@@ -208,6 +215,7 @@ def save_piece_text(
     *,
     segment: TranscriptSegment,
     word_start: int,
+    word_end: int,
     text: str | None,
     expected_split_revision: str,
     expected_revision: int,
@@ -218,7 +226,7 @@ def save_piece_text(
     gone, and :class:`PieceTextTooLongError` over the limit. A change clears
     the piece's verified mark and rebuilds the line's ``effective_text``."""
     piece, row = _checked(
-        session, segment, word_start, expected_split_revision, expected_revision
+        session, segment, word_start, word_end, expected_split_revision, expected_revision
     )
     submitted = (text or "").strip()
     if len(submitted) > MAX_CORRECTED_TEXT_CHARS:
@@ -244,6 +252,7 @@ def set_piece_verified(
     *,
     segment: TranscriptSegment,
     word_start: int,
+    word_end: int,
     verified: bool,
     expected_split_revision: str,
     expected_revision: int,
@@ -252,7 +261,7 @@ def set_piece_verified(
     :class:`PieceConflictError` on a stale pair. Setting the state it already
     has changes nothing."""
     piece, row = _checked(
-        session, segment, word_start, expected_split_revision, expected_revision
+        session, segment, word_start, word_end, expected_split_revision, expected_revision
     )
     if (row is not None and row.verified_at is not None) == verified:
         return PieceWrite(_view(session, segment, piece, row), changed=False)
@@ -264,14 +273,26 @@ def set_piece_verified(
 
 
 def set_line_pieces_verified(
-    session: Session, *, segment: TranscriptSegment, verified: bool
+    session: Session,
+    *,
+    segment: TranscriptSegment,
+    verified: bool,
+    expected_pieces_token: str | None,
 ) -> bool:
     """The line's own verify on a line whose pieces derive: verify (or
     unverify) every piece at once. Returns ``False``, writing nothing, when the
-    line's pieces don't derive (the caller then uses the line's own mark)."""
+    line's pieces don't derive (the caller then uses the line's own mark).
+
+    ``expected_pieces_token`` is the line's
+    :func:`~voxint.adjudication.split_join.pieces_tokens` token the editor saw.
+    A missing or different one raises :class:`PieceConflictError` before any
+    write: a piece another tab edited or verified since must never be marked
+    from a page that didn't show it."""
     pieces = derived_pieces(session, segment)
     if pieces is None:
         return False
+    if expected_pieces_token is None or pieces_token(session, segment) != expected_pieces_token:
+        raise PieceConflictError(PIECES_STALE)
     rows = applied_rows(pieces, live_rows(session, segment.id))
     now = datetime.now(UTC)
     for piece in pieces:

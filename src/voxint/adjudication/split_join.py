@@ -91,6 +91,7 @@ from voxint.adjudication.ledger import (
 )
 from voxint.adjudication.piece_text import (
     applied_rows,
+    compose_from_words,
     composed_text,
     live_rows,
     refresh_effective_text,
@@ -146,14 +147,22 @@ JOIN_TOO_LONG = (
 # A corrected piece whose line no longer derives its pieces (re-worded since
 # the split): its text can't be put together with the other pieces' words.
 JOIN_UNDERIVABLE_EDITED = (
-    "This line's words changed since it was split, so its edited parts can't be "
-    "joined. Reload to see it."
+    "This line's words changed since it was split, so its edited parts can only "
+    "be joined all together. Join the whole line back into one line instead."
 )
+
+
+def retired_by_join(join_key: str) -> str:
+    """The ``superseded_by`` a join stamps on the piece rows it retires: its
+    key, prefixed by kind, so a split's key (``split:``) can never equal it."""
+    return f"join:{join_key}"
+
 # A split line that also holds a line correction (from before piece text):
 # the composed text would replace it.
 JOIN_LINE_EDITED = (
-    "This line has its own edited text as well as edited parts, so they can't be "
-    "joined. Reload to see it."
+    "This line has its own edited text from before it was split, which can't be "
+    "shown while it is split, so its edited parts can't be joined into it. Clear "
+    "the edits on its parts first, then join it."
 )
 
 
@@ -276,11 +285,66 @@ def split_revision(session: Session, segment: TranscriptSegment) -> str | None:
     return split_revisions(session, segment.pipeline_run_id, segment.id).get(segment.id)
 
 
+PIECES_STALE = (
+    "Parts of this line changed in another tab since you opened it. Reload to see "
+    "them, then try again."
+)
+
+
+def pieces_tokens(
+    session: Session,
+    run_id: uuid.UUID,
+    segment_id: uuid.UUID | None = None,
+) -> dict[uuid.UUID, str]:
+    """A short token per line with an active cut in the run (or just
+    ``segment_id``): its :func:`split_revisions` token plus the range and
+    revision of every live piece row. A write that acts on all of a line's
+    pieces at once (the line's verify, a join) takes the token the editor saw,
+    so a piece another tab edited or verified since is a refusal, never a
+    silent overwrite. Lines without an active cut are absent."""
+    revisions = split_revisions(session, run_id, segment_id)
+    if not revisions:
+        return {}
+    query = select(
+        SegmentPieceState.transcript_segment_id,
+        SegmentPieceState.start_word_index,
+        SegmentPieceState.end_word_index,
+        SegmentPieceState.revision,
+    ).where(
+        SegmentPieceState.pipeline_run_id == run_id,
+        SegmentPieceState.superseded_at.is_(None),
+    )
+    if segment_id is not None:
+        query = query.where(SegmentPieceState.transcript_segment_id == segment_id)
+    rows: dict[uuid.UUID, list[str]] = {}
+    for parent_id, start, end, row_revision in session.execute(query):
+        rows.setdefault(parent_id, []).append(f"{start}:{end}:{row_revision}")
+    out: dict[uuid.UUID, str] = {}
+    for parent_id, revision in revisions.items():
+        material = "|".join(["pieces", revision, *sorted(rows.get(parent_id, []))])
+        out[parent_id] = hashlib.sha256(material.encode()).hexdigest()[:32]
+    return out
+
+
+def pieces_token(session: Session, segment: TranscriptSegment) -> str | None:
+    """The line's pieces token (see :func:`pieces_tokens`), or ``None`` when it
+    has no active cut."""
+    return pieces_tokens(session, segment.pipeline_run_id, segment.id).get(segment.id)
+
+
+def _check_pieces_token(
+    session: Session, segment: TranscriptSegment, expected: str
+) -> None:
+    if pieces_token(session, segment) != expected:
+        raise SplitDriftError(PIECES_STALE)
+
+
 def join_split(
     session: Session,
     *,
     segment: TranscriptSegment,
     expected_revision: str,
+    expected_pieces_token: str,
     join_key: str,
     operator: str,
     user_id: uuid.UUID | None = None,
@@ -288,9 +352,10 @@ def join_split(
     """Join ``segment``'s pieces back into one line. The caller holds the run's
     claim lock (``verify_claim(..., for_update=True)``) and commits.
 
-    Raises :class:`SplitDriftError` when the line is not split or its revision
-    moved, and :class:`ConflictingReplayError` when ``join_key`` already joined
-    a different line.
+    Raises :class:`SplitDriftError` when the line is not split, its revision
+    moved, or its pieces token (:func:`pieces_tokens`) moved, and
+    :class:`ConflictingReplayError` when ``join_key`` already joined a
+    different line.
     """
     prior = session.execute(
         select(SegmentSplitBoundary.parent_segment_id).where(
@@ -302,6 +367,7 @@ def join_split(
             raise ConflictingReplayError(join_key)
         return JoinResult(replay=True, resets=0)
     _check_split_revision(session, segment, expected_revision)
+    _check_pieces_token(session, segment, expected_pieces_token)
     return _join_cuts(
         session,
         segment=segment,
@@ -319,6 +385,7 @@ def join_boundary(
     segment: TranscriptSegment,
     word_index: int,
     expected_revision: str,
+    expected_pieces_token: str,
     join_key: str,
     operator: str,
     user_id: uuid.UUID | None = None,
@@ -339,7 +406,7 @@ def join_boundary(
     re-enhanced since (no derivable words) can still be joined.
 
     Raises :class:`SplitDriftError` when the line is not split, not split at
-    ``word_index``, or its revision moved, and :class:`ConflictingReplayError`
+    ``word_index``, or its revision or pieces token moved, and :class:`ConflictingReplayError`
     when ``join_key`` already joined a different line or cut.
     """
     prior = session.execute(
@@ -352,6 +419,7 @@ def join_boundary(
             raise ConflictingReplayError(join_key)
         return JoinResult(replay=True, resets=0)
     _check_split_revision(session, segment, expected_revision)
+    _check_pieces_token(session, segment, expected_pieces_token)
     cuts = sorted(active_cut_indices(session, segment.id))
     if word_index not in cuts:
         raise SplitDriftError("This line is not split at that word any more. Reload to see it.")
@@ -451,7 +519,7 @@ def _join_cuts(
         cut.joined_at = now
         cut.joined_by = operator
         cut.join_key = join_key
-    retire(pieces.retire, key=join_key, now=now)
+    retire(pieces.retire, key=retired_by_join(join_key), now=now)
     session.flush()
     composed_line_text: str | None = None
     if pieces.composed is not None:
@@ -551,6 +619,15 @@ def _plan_piece_join(
     corrected = [r for r in scope if r.corrected_text is not None]
     if not corrected:
         return _PieceJoin(scope, None, None)
+    if not affected and last_cut:
+        # The pieces don't derive any more (the clean-up text changed since
+        # the split), so the edits are shown nowhere. Joining every part is
+        # the way out: compose the edits with the stored words by range.
+        recovered = compose_from_words(segment, scope)
+        if recovered is None:
+            raise SplitDriftError(JOIN_UNDERIVABLE_EDITED)
+        _check_composed(session, segment, recovered)
+        return _PieceJoin(scope, recovered, None)
     if not affected:
         raise SplitDriftError(JOIN_UNDERIVABLE_EDITED)
     applied = applied_rows(affected, scope)
@@ -559,13 +636,21 @@ def _plan_piece_join(
         raise SplitDriftError(JOIN_UNDERIVABLE_EDITED)
     composed = composed_text(segment, affected, applied)
     assert composed is not None  # a corrected row applies
+    if last_cut:
+        _check_composed(session, segment, composed)
+    elif len(composed) > MAX_CORRECTED_TEXT_CHARS:
+        raise JoinTooLongError(JOIN_TOO_LONG)
+    return _PieceJoin(scope, composed, (affected[0].word_start, affected[-1].word_end))
+
+
+def _check_composed(session: Session, segment: TranscriptSegment, composed: str) -> None:
+    """The refusals of a last-cut join that writes ``composed`` as the line's
+    correction: the length limit, and a line correction already there."""
     if len(composed) > MAX_CORRECTED_TEXT_CHARS:
         raise JoinTooLongError(JOIN_TOO_LONG)
-    if last_cut:
-        review = session.get(SegmentReviewState, segment.id)
-        if review is not None and review.corrected_text is not None:
-            raise SplitDriftError(JOIN_LINE_EDITED)
-    return _PieceJoin(scope, composed, (affected[0].word_start, affected[-1].word_end))
+    review = session.get(SegmentReviewState, segment.id)
+    if review is not None and review.corrected_text is not None:
+        raise SplitDriftError(JOIN_LINE_EDITED)
 
 
 def _piece_voices(session: Session, segment: TranscriptSegment) -> list[_PieceVoice]:
@@ -690,7 +775,7 @@ def join_revision(
                 SegmentPieceState.superseded_at,
             ).where(
                 SegmentPieceState.transcript_segment_id == segment.id,
-                SegmentPieceState.superseded_by == join_key,
+                SegmentPieceState.superseded_by == retired_by_join(join_key),
             )
         ).tuples()
     )
@@ -951,7 +1036,7 @@ def _undo_pieces(
             select(SegmentPieceState)
             .where(
                 SegmentPieceState.transcript_segment_id == segment.id,
-                SegmentPieceState.superseded_by == join_key,
+                SegmentPieceState.superseded_by == retired_by_join(join_key),
             )
             .order_by(SegmentPieceState.start_word_index)
         ).scalars()
@@ -983,13 +1068,18 @@ def _undo_pieces(
         joined_text = joined_row.corrected_text if joined_row is not None else None
     composed: str | None = None
     if any(source.corrected_text is not None for source in sources):
-        if not affected:
+        if not affected and last_cut:
+            # The join recovered edits from a line whose pieces no longer
+            # derive: it composed them with the stored words, as here.
+            composed = compose_from_words(segment, sources)
+        elif affected:
+            composed = composed_text(
+                segment, affected, applied_rows(affected, sources)
+            )
+        if composed is None:
             raise UndoDriftError(
                 "This line's words changed since the join, so it can't be undone."
             )
-        composed = composed_text(
-            segment, affected, applied_rows(affected, sources)
-        )
     return _UndoPieces(sources, composed, joined_text, retiring, last_cut)
 
 

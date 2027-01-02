@@ -31,7 +31,7 @@ from tests.integration.test_voice_split_exports import _bodies
 from tests.integration.test_word_mark_surfaces import mark
 from voxint.adjudication.attribution import walk_attributions
 from voxint.adjudication.ledger import record_decision
-from voxint.adjudication.split_join import join_split, split_revision
+from voxint.adjudication.split_join import join_split, pieces_token, split_revision
 from voxint.adjudication.splits import record_split
 from voxint.adjudication.transcript import TranscriptText
 from voxint.adjudication.turns import emission_anchors, export_walk, word_unit_times
@@ -332,7 +332,10 @@ def test_a_split_and_its_join_write_no_speaker_rulings_and_restore_the_bytes(
         assert segment is not None
         revision = split_revision(session, segment)
         assert revision is not None
+        pieces = pieces_token(session, segment)
+        assert pieces is not None
         result = join_split(session, segment=segment, expected_revision=revision,
+                            expected_pieces_token=pieces,
                             join_key=str(uuid.uuid4()), operator="test")
         session.commit()
     # No piece held a ruling, so the join resets nothing and writes nothing.

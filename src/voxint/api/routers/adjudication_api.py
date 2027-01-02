@@ -146,6 +146,7 @@ from voxint.adjudication.split_join import (
     split_revision,
     undo_join,
 )
+from voxint.adjudication.split_join import pieces_token as pieces_token_of
 from voxint.adjudication.splits import (
     UNSPLITTABLE_NO_TIMINGS,
     CutInEditedPieceError,
@@ -1362,6 +1363,9 @@ def _segment_review_json(
             ),
             "corrected": corrected is not None,
             "text": effective_text(segment, corrected),
+            # A split line's fresh pieces token (slice 3), which the console
+            # adopts so its next verify or join isn't refused. None unsplit.
+            "piecesToken": pieces_token_of(session, segment),
             "progress": {"verified": verified_n, "total": total},
             **({"marksCleared": marks_cleared} if marks_cleared is not None else {}),
             **read_rematch_state(session, run_id).to_json(),
@@ -1379,14 +1383,17 @@ def verify_segment(
     token: Annotated[uuid.UUID, Form()],
     verified: Annotated[bool, Form()] = True,
     rematch_seen: Annotated[int | None, Form()] = None,
+    pieces_token: Annotated[str | None, Form(max_length=64)] = None,
 ) -> Response:
     """Mark (or unmark) a segment verified — the verify-and-advance step
     (issue #53). Claim-gated; a mutable UPSERT, so idempotent without a nonce.
     Returns the updated state and N-of-M progress as JSON.
 
     On a split line whose pieces derive, the mark lives on the pieces (slice
-    3): this verifies (or unverifies) every piece at once. A split line whose
-    cuts no longer derive pieces keeps the line's own mark.
+    3): this verifies (or unverifies) every piece at once, and needs the
+    line's ``piecesToken`` the console showed. A missing or stale one (a piece
+    another tab changed since) is a 409 with nothing written. A split line
+    whose cuts no longer derive pieces keeps the line's own mark.
 
     A speaker write (#935): verifying confirms the line's speaker too, so a
     verify against labels a re-match has since changed is refused."""
@@ -1399,7 +1406,13 @@ def verify_segment(
     segment = session.get(TranscriptSegment, segment_id)
     if segment is None or segment.pipeline_run_id != run_id:
         raise HTTPException(status_code=404, detail="no such segment in this run")
-    if not set_line_pieces_verified(session, segment=segment, verified=verified):
+    try:
+        on_pieces = set_line_pieces_verified(
+            session, segment=segment, verified=verified, expected_pieces_token=pieces_token
+        )
+    except PieceConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not on_pieces:
         set_verified(session, segment=segment, verified=verified)
     return _segment_review_json(session, run_id, segment)
 
@@ -1518,6 +1531,7 @@ def correct_segment_piece(
     session: SessionDep,
     token: Annotated[uuid.UUID, Form()],
     csrf_token: Annotated[str, Form()],
+    word_end: Annotated[int, Form(ge=1)],
     split_revision: Annotated[str, Form(min_length=8, max_length=64)],
     piece_revision: Annotated[int, Form(ge=0)],
     text: Annotated[str, Form(max_length=MAX_CORRECTED_TEXT_CHARS)] = "",
@@ -1530,9 +1544,9 @@ def correct_segment_piece(
     and the clean-up marks inside the piece's words that no longer line up;
     marks in the other pieces stay. Claim- and CSRF-gated. ``split_revision``
     and ``piece_revision`` are the pair the editor showed (``piece_revision``
-    0 for a piece with no row yet); a stale pair, or a piece the line no
-    longer has, is a 409 that writes nothing and carries the piece as it is
-    now."""
+    0 for a piece with no row yet), and ``word_end`` the end of the range it
+    showed; a stale pair, or a piece the line no longer has at that range, is
+    a 409 that writes nothing and carries the piece as it is now."""
     try:
         verify_claim(session, run_id, token, for_update=True)
     except ClaimMismatchError as exc:
@@ -1544,6 +1558,7 @@ def correct_segment_piece(
             session,
             segment=segment,
             word_start=word_start,
+            word_end=word_end,
             text=text,
             expected_split_revision=split_revision,
             expected_revision=piece_revision,
@@ -1595,13 +1610,15 @@ def verify_segment_piece(
     session: SessionDep,
     token: Annotated[uuid.UUID, Form()],
     csrf_token: Annotated[str, Form()],
+    word_end: Annotated[int, Form(ge=1)],
     split_revision: Annotated[str, Form(min_length=8, max_length=64)],
     piece_revision: Annotated[int, Form(ge=0)],
     verified: Annotated[bool, Form()] = True,
     rematch_seen: Annotated[int | None, Form()] = None,
 ) -> Response:
     """Mark (or unmark) one piece of a split line verified (slice 3). Claim-
-    and CSRF-gated, with the same stale-pair 409 as the piece text route. A
+    and CSRF-gated, with the same stale-pair and range 409 as the piece text
+    route. A
     speaker write like the line's verify (#935): refused against labels a
     re-match has changed since."""
     try:
@@ -1617,6 +1634,7 @@ def verify_segment_piece(
             session,
             segment=segment,
             word_start=word_start,
+            word_end=word_end,
             verified=verified,
             expected_split_revision=split_revision,
             expected_revision=piece_revision,
@@ -1738,6 +1756,7 @@ def split_segment(
             # The undo joins only the cut this split made.
             "wordIndex": word_index,
             "revision": revision,
+            "piecesToken": pieces_token_of(session, segment) or "",
             "expiresAt": (
                 datetime.now(UTC) + timedelta(seconds=settings.UNDO_GRACE_SECONDS)
             ).isoformat(),
@@ -1766,6 +1785,7 @@ def join_split_line(
     csrf_token: Annotated[str, Form()],
     segment_id: Annotated[uuid.UUID, Form()],
     revision: Annotated[str, Form(min_length=8, max_length=64)],
+    pieces_token: Annotated[str, Form(min_length=8, max_length=64)],
     nonce: Annotated[str, Form(min_length=8, max_length=64)],
     word_index: Annotated[int | None, Form()] = None,
 ) -> Response:
@@ -1780,7 +1800,9 @@ def join_split_line(
 
     Claim- and CSRF-gated like every undo. ``revision`` is the line's split
     revision the console showed; a newer cut or speaker ruling on the line since
-    is a 409 (nothing written), the drift treatment every undo uses. ``nonce``
+    is a 409 (nothing written), the drift treatment every undo uses.
+    ``pieces_token`` is the line's pieces token the console showed (slice 3):
+    a piece another tab edited or verified since is the same 409. ``nonce``
     makes a retry adopt the first join. Returns the label-states shape every
     undo returns, so the island adopts it the same way. No grace window: joining
     is always available while the line is split; only the toast expires.
@@ -1805,6 +1827,7 @@ def join_split_line(
                 session,
                 segment=segment,
                 expected_revision=revision,
+                expected_pieces_token=pieces_token,
                 join_key=nonce,
                 operator=operator,
                 user_id=identity.user_id,
@@ -1815,6 +1838,7 @@ def join_split_line(
                 segment=segment,
                 word_index=word_index,
                 expected_revision=revision,
+                expected_pieces_token=pieces_token,
                 join_key=nonce,
                 operator=operator,
                 user_id=identity.user_id,

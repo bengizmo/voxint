@@ -37,6 +37,7 @@ from voxint.adjudication.splits import (
     active_cut_indices,
     derive_children,
     splittable_words,
+    validated_words,
 )
 from voxint.db.models import SegmentPieceState, SegmentReviewState, TranscriptSegment
 
@@ -146,6 +147,37 @@ def composed_text(
     return compose(parts) if corrected else None
 
 
+def compose_from_words(
+    segment: TranscriptSegment, rows: Iterable[SegmentPieceState]
+) -> str | None:
+    """The line's text with ``rows``' corrections applied, for a line whose
+    pieces no longer derive (its clean-up text changed since the split): each
+    corrected row gives its text, and every word range no corrected row covers
+    gives its stored words. ``None`` when the line has no usable stored words,
+    or the corrected rows overlap, so nothing can be put together safely. The
+    recovery path of Join all for such a line."""
+    words = validated_words(segment, min_words=1)
+    if words is None:
+        return None
+    corrected = sorted(
+        (row for row in rows if row.corrected_text is not None),
+        key=lambda row: row.start_word_index,
+    )
+    parts: list[tuple[str, bool]] = []
+    position = 0
+    for row in corrected:
+        if row.start_word_index < position or row.end_word_index > len(words):
+            return None
+        if row.start_word_index > position:
+            parts.append(("".join(w.text for w in words[position:row.start_word_index]), False))
+        assert row.corrected_text is not None
+        parts.append((row.corrected_text, True))
+        position = row.end_word_index
+    if position < len(words):
+        parts.append(("".join(w.text for w in words[position:]), False))
+    return compose(parts)
+
+
 def compute_effective_text(session: Session, segment: TranscriptSegment) -> str | None:
     """What ``effective_text`` should hold for ``segment`` now."""
     pieces = derived_pieces(session, segment)
@@ -175,6 +207,49 @@ def refresh_effective_text(session: Session, segment_id: uuid.UUID) -> str | Non
         review.effective_text = value
     session.flush()
     return value
+
+
+def segments_with_piece_edits(session: Session, run_id: uuid.UUID) -> set[uuid.UUID]:
+    """The run's segments with a live piece row holding edited text. New
+    clean-up text would stop their pieces deriving and hide the edits, so
+    the clean-up reset and the enhance stage leave these lines as they are
+    (the slice 5 freeze, brought forward for this path)."""
+    return set(
+        session.execute(
+            select(SegmentPieceState.transcript_segment_id).where(
+                SegmentPieceState.pipeline_run_id == run_id,
+                LIVE_ROW,
+                SegmentPieceState.corrected_text.is_not(None),
+            )
+        ).scalars()
+    )
+
+
+def refresh_run_effective_text(session: Session, run_id: uuid.UUID) -> None:
+    """:func:`refresh_effective_text` for every line of the run it can
+    concern: each line with a cut, a live piece row, or a cached value (one
+    query). Called by the writers that change whether lines derive pieces
+    (the clean-up reset and the enhance stage)."""
+    from sqlalchemy import union
+
+    from voxint.db.models import SegmentSplitBoundary
+
+    ids = session.execute(
+        union(
+            select(SegmentSplitBoundary.parent_segment_id).where(
+                SegmentSplitBoundary.pipeline_run_id == run_id
+            ),
+            select(SegmentPieceState.transcript_segment_id).where(
+                SegmentPieceState.pipeline_run_id == run_id, LIVE_ROW
+            ),
+            select(SegmentReviewState.transcript_segment_id).where(
+                SegmentReviewState.pipeline_run_id == run_id,
+                SegmentReviewState.effective_text.is_not(None),
+            ),
+        )
+    ).scalars()
+    for segment_id in sorted(ids):
+        refresh_effective_text(session, segment_id)
 
 
 def retire(rows: Iterable[SegmentPieceState], *, key: str, now: datetime) -> int:

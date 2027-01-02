@@ -382,7 +382,8 @@ def record_split(
     Piece state (slice 3): a cut inside a piece with edited text is refused
     (:class:`CutInEditedPieceError`), since the edit can't be divided. A new cut
     inside a piece that is only verified retires that piece's row (its mark no
-    longer describes a shown line), keyed by this cut's key. Either way the
+    longer describes a shown line), keyed ``split:`` plus this cut's key (or
+    its id). Either way the
     line's ``effective_text`` is rebuilt.
     """
     from voxint.adjudication.piece_text import live_rows, refresh_effective_text, retire
@@ -433,7 +434,9 @@ def record_split(
     session.flush()
     if inserted is None:
         return False
-    retire(inside, key=idempotency_key or f"split:{inserted.id}", now=inserted.created_at)
+    # Prefixed by kind, so a split's key can never equal a join's
+    # (``split_join.retired_by_join``).
+    retire(inside, key=f"split:{idempotency_key or inserted.id}", now=inserted.created_at)
     refresh_effective_text(session, parent.id)
     return True
 

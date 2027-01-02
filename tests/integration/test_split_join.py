@@ -127,6 +127,7 @@ def _join(
         "token": token,
         "segment_id": str(seg_id),
         "revision": revision,
+        "pieces_token": _pieces_token(client, run_id, seg_id) or "stale-pieces-token",
         "nonce": nonce or f"join:{revision}",
     }
     if csrf:
@@ -155,10 +156,34 @@ def _assign_piece(
     return resp.json()  # type: ignore[no-any-return]
 
 
+def _pieces_token(client: TestClient, run_id: uuid.UUID, seg_id: uuid.UUID) -> str | None:
+    """The line's pieces token as the editor shows it (slice 3), or None."""
+    resp = client.get(f"/review/{run_id}/labels", headers={"Accept": "application/json"})
+    assert resp.status_code == 200, resp.text
+    return next(
+        (
+            s["piecesToken"] for s in resp.json()["segments"]
+            if s["sourceSegmentId"] == str(seg_id) and s.get("piecesToken")
+        ),
+        None,
+    )
+
+
+def _verify_data(
+    client: TestClient, run_id: uuid.UUID, seg_id: uuid.UUID, token: str, verified: bool = True
+) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "rematch_seen": 0, "token": token, "verified": "true" if verified else "false",
+    }
+    if (pieces := _pieces_token(client, run_id, seg_id)) is not None:
+        data["pieces_token"] = pieces
+    return data
+
+
 def _verify(client: TestClient, run_id: uuid.UUID, seg_id: uuid.UUID, token: str) -> None:
     resp = client.post(
         f"/review/{run_id}/segments/{seg_id}/verify",
-        data={"rematch_seen": 0, "token": token, "verified": "true"},
+        data=_verify_data(client, run_id, seg_id, token),
     )
     assert resp.status_code == 200, resp.text
 
@@ -224,11 +249,8 @@ def test_new_split_clears_verified_and_counter_counts_the_line_once(
     assert [p["verified"] for p in lines] == [True, True]
     # Two pieces, one line: the counter never counts a piece on its own.
     resp = client.post(
-        f"/review/{run_id}/segments/{seg_id}/verify", data={
-            "rematch_seen": 0,
-            "token": token,
-            "verified": "true",
-        }
+        f"/review/{run_id}/segments/{seg_id}/verify",
+        data=_verify_data(client, run_id, seg_id, token),
     )
     assert resp.json()["progress"] == {"verified": 1, "total": 1}
     # Replaying the same split is not a new split, so it keeps the mark.
@@ -821,9 +843,13 @@ def _undo_join(
 
 def _without_revision(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
     # A re-made cut is a new row, so the line's split revision is new by design,
-    # and so is a restored piece row's revision (slice 3).
+    # and so are a restored piece row's revision and the line's pieces token
+    # (slice 3).
     return [
-        {k: v for k, v in line.items() if k not in ("splitRevision", "pieceRevision")}
+        {
+            k: v for k, v in line.items()
+            if k not in ("splitRevision", "pieceRevision", "piecesToken")
+        }
         for line in lines
     ]
 

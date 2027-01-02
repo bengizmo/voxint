@@ -12,6 +12,7 @@ writer, lines whose cuts no longer derive, and the operator-work predicate.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -37,12 +38,14 @@ from voxint.adjudication.split_join import (
     join_boundary,
     join_revision,
     join_split,
+    pieces_token,
     split_revision,
     undo_join,
 )
 from voxint.adjudication.splits import (
     SYSTEM_CUT_OPERATOR,
     CutInEditedPieceError,
+    active_cut_indices,
     derive_children,
     record_split,
 )
@@ -120,6 +123,22 @@ def _seed(
         return run.id, seg.id
 
 
+def _end(session: Session, seg: TranscriptSegment, word_start: int) -> int:
+    """The end of the derived piece at ``word_start``, as the editor shows it."""
+    return next(
+        child.word_end
+        for child in derive_children(seg, sorted(active_cut_indices(session, seg.id))) or []
+        if child.word_start == word_start
+    )
+
+
+def _ptok(session: Session, seg: TranscriptSegment) -> str:
+    """The line's pieces token, as the editor shows it."""
+    token = pieces_token(session, seg)
+    assert token is not None
+    return token
+
+
 def _claim(client: TestClient, run_id: uuid.UUID) -> str:
     resp = client.post(
         f"/review/{run_id}/claim",
@@ -137,8 +156,27 @@ def _lines(client: TestClient, run_id: uuid.UUID) -> list[dict[str, Any]]:
     return resp.json()["segments"]  # type: ignore[no-any-return]
 
 
+def _line_verify(
+    client: TestClient, run_id: uuid.UUID, token: str, verified: bool
+) -> dict[str, Any]:
+    """A line verify's form, with the pieces token the editor shows."""
+    data: dict[str, Any] = {
+        "rematch_seen": 0, "token": token, "verified": "true" if verified else "false",
+    }
+    if (pieces := _lines(client, run_id)[0]["piecesToken"]) is not None:
+        data["pieces_token"] = pieces
+    return data
+
+
 def _piece(client: TestClient, run_id: uuid.UUID, word_start: int) -> dict[str, Any]:
     return next(p for p in _lines(client, run_id) if p["wordStart"] == word_start)
+
+
+def _word_end(client: TestClient, run_id: uuid.UUID, word_start: int) -> int:
+    """The end of the piece at ``word_start`` as the editor shows it (the
+    next word when it shows none there, for a request that must be refused)."""
+    piece = next((p for p in _lines(client, run_id) if p["wordStart"] == word_start), None)
+    return int(piece["wordEnd"]) if piece is not None else word_start + 1
 
 
 def _csrf() -> str:
@@ -148,12 +186,14 @@ def _csrf() -> str:
 def _save(
     client: TestClient, run_id: uuid.UUID, seg_id: uuid.UUID, token: str, word_start: int,
     text: str, *, split_rev: str | None = None, piece_rev: int | None = None,
+    word_end: int | None = None,
 ) -> Response:
     piece = _piece(client, run_id, word_start) if split_rev is None or piece_rev is None else {}
     resp: Response = client.post(
         f"/review/{run_id}/segments/{seg_id}/pieces/{word_start}/text",
         data={
             "token": token, "csrf_token": _csrf(), "text": text,
+            "word_end": word_end if word_end is not None else _word_end(client, run_id, word_start),
             "split_revision": split_rev if split_rev is not None else piece["splitRevision"],
             "piece_revision": piece_rev if piece_rev is not None else piece["pieceRevision"],
         },
@@ -164,12 +204,14 @@ def _save(
 def _verify_piece(
     client: TestClient, run_id: uuid.UUID, seg_id: uuid.UUID, token: str, word_start: int,
     *, verified: bool = True, split_rev: str | None = None, piece_rev: int | None = None,
+    word_end: int | None = None,
 ) -> Response:
     piece = _piece(client, run_id, word_start)
     resp: Response = client.post(
         f"/review/{run_id}/segments/{seg_id}/pieces/{word_start}/verify",
         data={
             "token": token, "csrf_token": _csrf(), "rematch_seen": 0,
+            "word_end": word_end if word_end is not None else piece["wordEnd"],
             "verified": "true" if verified else "false",
             "split_revision": split_rev if split_rev is not None else piece["splitRevision"],
             "piece_revision": piece_rev if piece_rev is not None else piece["pieceRevision"],
@@ -182,10 +224,11 @@ def _join(
     client: TestClient, run_id: uuid.UUID, seg_id: uuid.UUID, token: str,
     word_index: int | None,
 ) -> Response:
-    revision = _lines(client, run_id)[0]["splitRevision"]
+    line = _lines(client, run_id)[0]
+    revision = line["splitRevision"]
     data: dict[str, Any] = {
         "token": token, "csrf_token": _csrf(), "segment_id": str(seg_id),
-        "revision": revision,
+        "revision": revision, "pieces_token": line["piecesToken"],
         "nonce": f"join:{revision}:{word_index if word_index is not None else 'all'}",
     }
     if word_index is not None:
@@ -326,9 +369,9 @@ def test_a_text_change_clears_the_pieces_verified_mark_only(
     token = _claim(client, run_id)
     for start in (0, 2):
         assert _verify_piece(client, run_id, seg_id, token, start).status_code == 200
-    assert [p["verified"] for p in _lines(client, run_id)] == [True, True, False, False]
+    assert [p["pieceVerified"] for p in _lines(client, run_id)] == [True, True, False, False]
     _save(client, run_id, seg_id, token, 2, "Charlie")
-    assert [p["verified"] for p in _lines(client, run_id)] == [True, False, False, False]
+    assert [p["pieceVerified"] for p in _lines(client, run_id)] == [True, False, False, False]
 
 
 def test_a_stale_pair_is_a_409_with_the_fresh_piece_and_writes_nothing(
@@ -396,7 +439,7 @@ def test_two_tabs_creating_a_pieces_first_row_get_a_conflict_not_a_500(
         # The second tab read revision 0 before the first committed its row.
         [_, piece, *_] = derive_children(seg2, [2, 4, 6]) or []
         save_piece_text(
-            first, segment=seg1, word_start=2, text="Charlie",
+            first, segment=seg1, word_start=2, word_end=_end(first, seg1, 2), text="Charlie",
             expected_split_revision=rev, expected_revision=0,
         )
         first.commit()
@@ -420,11 +463,13 @@ def test_piece_text_over_the_limit_is_refused(
         assert rev is not None
         with pytest.raises(PieceTextTooLongError):
             save_piece_text(
-                session, segment=seg, word_start=0, text="x" * (MAX_CORRECTED_TEXT_CHARS + 1),
+                session, segment=seg, word_start=0,
+                word_end=_end(session, seg, 0), text="x" * (MAX_CORRECTED_TEXT_CHARS + 1),
                 expected_split_revision=rev, expected_revision=0,
             )
         at_limit = save_piece_text(
-            session, segment=seg, word_start=0, text="x" * MAX_CORRECTED_TEXT_CHARS,
+            session, segment=seg, word_start=0,
+            word_end=_end(session, seg, 0), text="x" * MAX_CORRECTED_TEXT_CHARS,
             expected_split_revision=rev, expected_revision=0,
         )
         assert at_limit.changed
@@ -488,7 +533,7 @@ def test_the_lines_own_verify_marks_every_piece(
     token = _claim(client, run_id)
     resp = client.post(
         f"/review/{run_id}/segments/{seg_id}/verify",
-        data={"rematch_seen": 0, "token": token, "verified": "true"},
+        data=_line_verify(client, run_id, token, True),
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["verified"] is True
@@ -498,7 +543,7 @@ def test_the_lines_own_verify_marks_every_piece(
     assert review is None or review.verified_at is None  # never the line's own mark
     off = client.post(
         f"/review/{run_id}/segments/{seg_id}/verify",
-        data={"rematch_seen": 0, "token": token, "verified": "false"},
+        data=_line_verify(client, run_id, token, False),
     )
     assert off.json()["verified"] is False
     assert [r.verified_at for r in _live(session_factory, seg_id)] == [None] * 4
@@ -518,7 +563,7 @@ def test_a_line_whose_cuts_no_longer_derive_keeps_its_own_mark(
     assert line["wordStart"] is None  # shown whole
     resp = client.post(
         f"/review/{run_id}/segments/{seg_id}/verify",
-        data={"rematch_seen": 0, "token": token, "verified": "true"},
+        data=_line_verify(client, run_id, token, True),
     )
     assert resp.json()["verified"] is True
     review = _review(session_factory, seg_id)
@@ -558,7 +603,7 @@ def test_a_last_cut_join_writes_the_composed_text_on_the_line_and_the_undo_bring
     assert review is not None and review.corrected_text == line["text"]
     assert _live(session_factory, seg_id) == []
     retired = _rows(session_factory, seg_id)
-    assert {r.superseded_by for r in retired} == {body["undo"]["joinKey"]}
+    assert {r.superseded_by for r in retired} == {f"join:{body['undo']['joinKey']}"}
     assert _assert_cache_fresh(session_factory, seg_id) is None
     undo = body["undo"]
     assert undo is not None  # a composed join still offers its undo
@@ -591,7 +636,12 @@ def test_a_partial_join_writes_one_composed_piece_and_leaves_the_others(
     assert resp.status_code == 200, resp.text
     assert _texts(client, run_id) == ["alpha bravo", "Charlie! echo foxtrot", "Golf Hotel"]
     lines = _lines(client, run_id)
-    assert [p["verified"] for p in lines] == [True, False, False]
+    # Piece 1 keeps its mark; the joined rest are unverified. The first
+    # piece is the line's review target, so its `verified` says the line is
+    # not done, matching the server's counter (High review item 6).
+    assert [p["pieceVerified"] for p in lines] == [True, False, False]
+    assert [p["verified"] for p in lines] == [False, False, False]
+    assert resp.json()["progress"]["verified"] == 0
     assert [p["corrected"] for p in lines] == [False, True, True]
     live = {(r.start_word_index, r.end_word_index): r for r in _live(session_factory, seg_id)}
     assert set(live) == {(0, 2), (2, 6), (6, 8)}
@@ -714,7 +764,9 @@ def test_an_over_long_join_is_refused_and_writes_nothing(
         rev = split_revision(session, seg)
         assert rev is not None
         with pytest.raises(JoinTooLongError):
-            join_split(session, segment=seg, expected_revision=rev, join_key="join:x:all",
+            join_split(session, segment=seg,
+                       expected_pieces_token=_ptok(session, seg),
+                       expected_revision=rev, join_key="join:x:all",
                        operator="reviewer")
         assert not session.new and not session.dirty
 
@@ -750,15 +802,17 @@ def test_join_revision_binds_the_retired_piece_rows(
         rev = split_revision(session, seg)
         assert rev is not None
         save_piece_text(
-            session, segment=seg, word_start=2, text="Charlie!",
+            session, segment=seg, word_start=2, word_end=_end(session, seg, 2), text="Charlie!",
             expected_split_revision=rev, expected_revision=0,
         )
-        join_boundary(session, segment=seg, word_index=4, expected_revision=rev,
+        join_boundary(session, segment=seg,
+                      expected_pieces_token=_ptok(session, seg),
+                      word_index=4, expected_revision=rev,
                       join_key="join:k:4", operator="reviewer")
         token = join_revision(session, seg, "join:k:4", was_verified=False)
         [source] = [
             r for r in session.execute(select(SegmentPieceState)).scalars()
-            if r.superseded_by == "join:k:4"
+            if r.superseded_by == "join:join:k:4"  # prefixed by kind
         ]
         source.revision += 1  # never written in practice: a retired row is fixed
         session.flush()
@@ -780,9 +834,11 @@ def test_a_cut_inside_a_corrected_piece_is_refused_and_inside_a_verified_one_ret
         assert seg is not None
         rev = split_revision(session, seg)
         assert rev is not None
-        save_piece_text(session, segment=seg, word_start=0, text="Alpha Bravo",
+        save_piece_text(session, segment=seg, word_start=0,
+                        word_end=_end(session, seg, 0), text="Alpha Bravo",
                         expected_split_revision=rev, expected_revision=0)
-        set_piece_verified(session, segment=seg, word_start=4, verified=True,
+        set_piece_verified(session, segment=seg, word_start=4,
+                           word_end=_end(session, seg, 4), verified=True,
                            expected_split_revision=rev, expected_revision=0)
         session.commit()
     with session_factory() as session:
@@ -799,7 +855,7 @@ def test_a_cut_inside_a_corrected_piece_is_refused_and_inside_a_verified_one_ret
         session.commit()
     rows = _rows(session_factory, seg_id)
     verified = next(r for r in rows if r.start_word_index == 4)
-    assert verified.superseded_by == f"voice-cut:v1:{run_id}:{seg_id}:6:c1"
+    assert verified.superseded_by == f"split:voice-cut:v1:{run_id}:{seg_id}:6:c1"
     assert [(r.start_word_index, r.corrected_text) for r in _live(session_factory, seg_id)] == [
         (0, "Alpha Bravo")
     ]
@@ -853,7 +909,8 @@ def test_effective_text_matches_a_fresh_recomputation_after_every_writer(
                 )
             ).scalar_one_or_none()
             save_piece_text(
-                session, segment=seg, word_start=word_start, text=text,
+                session, segment=seg, word_start=word_start,
+                word_end=_end(session, seg, word_start), text=text,
                 expected_split_revision=rev,
                 expected_revision=row.revision if row is not None else 0,
             )
@@ -865,7 +922,9 @@ def test_effective_text_matches_a_fresh_recomputation_after_every_writer(
         def write(session: Session, seg: TranscriptSegment) -> None:
             rev = split_revision(session, seg)
             assert rev is not None
-            join_boundary(session, segment=seg, word_index=word, expected_revision=rev,
+            join_boundary(session, segment=seg,
+                          expected_pieces_token=_ptok(session, seg),
+                          word_index=word, expected_revision=rev,
                           join_key=key, operator="reviewer")
         return write
 
@@ -895,7 +954,9 @@ def test_effective_text_matches_a_fresh_recomputation_after_every_writer(
         def write(session: Session, seg: TranscriptSegment) -> None:
             rev = split_revision(session, seg)
             assert rev is not None
-            join_split(session, segment=seg, expected_revision=rev, join_key=key,
+            join_split(session, segment=seg,
+                       expected_pieces_token=_ptok(session, seg),
+                       expected_revision=rev, join_key=key,
                        operator="reviewer")
         return write
 
@@ -924,11 +985,13 @@ def test_any_live_piece_row_is_operator_work(
         rev = split_revision(session, seg)
         assert rev is not None
         # A verified-only row counts.
-        set_piece_verified(session, segment=seg, word_start=2, verified=True,
+        set_piece_verified(session, segment=seg, word_start=2,
+                           word_end=_end(session, seg, 2), verified=True,
                            expected_split_revision=rev, expected_revision=0)
         assert line_has_operator_work(session, seg)
         # Still counts after the mark is taken off: the row stays live.
-        set_piece_verified(session, segment=seg, word_start=2, verified=False,
+        set_piece_verified(session, segment=seg, word_start=2,
+                           word_end=_end(session, seg, 2), verified=False,
                            expected_split_revision=rev, expected_revision=1)
         assert lines_with_operator_work(session, run_id) == {seg_id}
         other = session.get(TranscriptSegment, untouched)
@@ -946,7 +1009,9 @@ def test_a_join_tombstone_is_operator_work(session_factory: sessionmaker[Session
         assert seg is not None
         rev = split_revision(session, seg)
         assert rev is not None
-        join_boundary(session, segment=seg, word_index=4, expected_revision=rev,
+        join_boundary(session, segment=seg,
+                      expected_pieces_token=_ptok(session, seg),
+                      word_index=4, expected_revision=rev,
                       join_key="join:t:4", operator="reviewer")
         # The join's resets are rulings too, but the tombstone alone freezes it.
         assert line_has_operator_work(session, seg)
@@ -981,10 +1046,12 @@ def test_a_restart_that_deletes_segments_counts_the_pieces_work(
         assert seg is not None
         rev = split_revision(session, seg)
         assert rev is not None
-        save_piece_text(session, segment=seg, word_start=2, text="Charlie",
+        save_piece_text(session, segment=seg, word_start=2,
+                        word_end=_end(session, seg, 2), text="Charlie",
                         expected_split_revision=rev, expected_revision=0)
         for start in (4, 6):
-            set_piece_verified(session, segment=seg, word_start=start, verified=True,
+            set_piece_verified(session, segment=seg, word_start=start,
+                               word_end=_end(session, seg, start), verified=True,
                                expected_split_revision=rev, expected_revision=0)
         session.commit()
     with session_factory() as session:
@@ -992,3 +1059,269 @@ def test_a_restart_that_deletes_segments_counts_the_pieces_work(
         assert impact.corrections == 1
         assert impact.verifications == 2
         assert review_work_line_count(session, run_id) == 1
+
+
+# --------------------------------------------------------------------------- #
+# High review round 1: re-enhancement, stale tabs, ranges, the first-row race
+# --------------------------------------------------------------------------- #
+
+
+def _reword(session_factory: sessionmaker[Session], seg_id: uuid.UUID) -> None:
+    """New clean-up text, as a re-enhance writes: the line's pieces stop deriving."""
+    with session_factory() as session:
+        seg = session.get(TranscriptSegment, seg_id)
+        assert seg is not None
+        seg.enhanced_text = "Alpha, bravo: a new wording entirely."
+        seg.correction_trace = {"version": 1, "input_base": "llm", "entries": []}
+        seg.corrector_version = 1
+        session.commit()
+
+
+def test_join_all_recovers_the_edits_of_a_line_whose_pieces_no_longer_derive(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id = _seed(session_factory)
+    token = _claim(client, run_id)
+    assert _save(client, run_id, seg_id, token, 2, "Charlie, Delta!").status_code == 200
+    _reword(session_factory, seg_id)
+    # A one-cut join can't compose the edits: it is refused, nothing written.
+    partial = _join(client, run_id, seg_id, token, 4)
+    assert partial.status_code == 409
+    assert "can only be joined all together" in partial.json()["detail"]
+    assert [r.corrected_text for r in _live(session_factory, seg_id)] == ["Charlie, Delta!"]
+    # Join all composes the edit with the stored words: the way out.
+    resp = _join(client, run_id, seg_id, token, None)
+    assert resp.status_code == 200, resp.text
+    review = _review(session_factory, seg_id)
+    assert review is not None
+    assert review.corrected_text == "alpha bravo Charlie, Delta! echo foxtrot golf hotel"
+    assert _live(session_factory, seg_id) == []
+    assert _texts(client, run_id) == ["alpha bravo Charlie, Delta! echo foxtrot golf hotel"]
+    assert _assert_cache_fresh(session_factory, seg_id) is None
+
+
+def test_join_all_over_a_line_correction_is_refused_and_says_how_to_go_on(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id = _seed(session_factory)
+    token = _claim(client, run_id)
+    assert _save(client, run_id, seg_id, token, 2, "Charlie!").status_code == 200
+    # A line correction from before the split (legacy data): hidden while split.
+    with session_factory() as session:
+        review = session.get(SegmentReviewState, seg_id)
+        assert review is not None
+        review.corrected_text = "An older line edit."
+        review.corrected_at = datetime.now(UTC)
+        session.commit()
+    resp = _join(client, run_id, seg_id, token, None)
+    assert resp.status_code == 409
+    assert "Clear the edits on its parts first" in resp.json()["detail"]
+    review = _review(session_factory, seg_id)
+    assert review is not None and review.corrected_text == "An older line edit."
+    assert [r.corrected_text for r in _live(session_factory, seg_id)] == ["Charlie!"]
+    with session_factory() as session:
+        assert session.execute(
+            select(func.count()).select_from(SegmentSplitBoundary).where(
+                SegmentSplitBoundary.parent_segment_id == seg_id,
+                SegmentSplitBoundary.joined_at.is_not(None),
+            )
+        ).scalar_one() == 0
+
+
+def _with_upstream_stages(session_factory: sessionmaker[Session], run_id: uuid.UUID) -> None:
+    from voxint.db.models import Stage, StageRun, StageStatus
+
+    with session_factory() as session:
+        for stage in (Stage.TRANSCRIBE, Stage.DIARIZE_EMBED):
+            session.add(StageRun(
+                pipeline_run_id=run_id, stage=stage.value, status=StageStatus.COMPLETED.value,
+            ))
+        session.commit()
+
+
+@pytest.mark.parametrize("from_stage", ["diarize_embed", "enhance_match"])
+def test_a_restart_keeps_the_clean_up_text_of_a_line_with_edited_pieces(
+    client: TestClient, session_factory: sessionmaker[Session], from_stage: str
+) -> None:
+    from voxint.db.models import Stage
+    from voxint.ingest.service import restart_run
+
+    run_id, seg_id = _seed(session_factory)
+    token = _claim(client, run_id)
+    assert _save(client, run_id, seg_id, token, 2, "Charlie!").status_code == 200
+    _with_upstream_stages(session_factory, run_id)
+    with session_factory() as session:
+        plain = TranscriptSegment(
+            pipeline_run_id=run_id, segment_index=1, start_seconds=4.0, end_seconds=8.0,
+            raw_text=_RAW, diarization_label="S0", words=_WORDS,
+        )
+        session.add(plain)
+        session.commit()
+        plain_id = plain.id
+    with session_factory() as session:
+        for sid in (seg_id, plain_id):
+            seg = session.get(TranscriptSegment, sid)
+            assert seg is not None
+            # Whitespace-only clean-up text: the pieces still derive.
+            seg.enhanced_text = f" {_RAW} "
+            seg.corrector_version = 1
+        session.commit()
+    with session_factory() as session:
+        restart_run(session, run_id, from_stage=Stage(from_stage), acknowledge_editorial=True)
+        session.commit()
+    with session_factory() as session:
+        seg = session.get(TranscriptSegment, seg_id)
+        assert seg is not None
+        assert seg.enhanced_text == f" {_RAW} " and seg.corrector_version == 1
+        # A line without piece edits is reset as before.
+        other = session.get(TranscriptSegment, plain_id)
+        assert other is not None
+        assert other.enhanced_text is None and other.corrector_version is None
+    # The warning's claim holds: the edited piece still shows in the default view.
+    with session_factory() as session:
+        texts = [
+            ln.text
+            for ln in attributed_transcript(session, run_id, text=TranscriptText.CORRECTED)
+        ]
+    assert "Charlie!" in texts
+    assert _assert_cache_fresh(session_factory, seg_id) == (
+        "alpha bravo Charlie! echo foxtrot golf hotel"
+    )
+
+
+def test_the_enhance_stage_leaves_a_line_with_edited_pieces_as_it_is(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    from tests.fakes import FakeLLM
+    from tests.integration.test_enhance_match_corrections import GENERIC, build_ctx
+    from voxint.pipeline.stages import enhance_match
+
+    run_id, seg_id = _seed(session_factory)
+    token = _claim(client, run_id)
+    assert _save(client, run_id, seg_id, token, 6, "Golf Hotel.").status_code == 200
+    # A second line of the same run, with no edits, that the stage rewrites.
+    with session_factory() as session:
+        other = TranscriptSegment(
+            pipeline_run_id=run_id, segment_index=1, start_seconds=4.0, end_seconds=8.0,
+            raw_text="india juliet", diarization_label="S0",
+        )
+        session.add(other)
+        session.commit()
+        other_id = other.id
+    with session_factory() as session:
+        enhance_match.run(build_ctx(FakeLLM(), GENERIC), session, run_id)
+        session.commit()
+    with session_factory() as session:
+        seg = session.get(TranscriptSegment, seg_id)
+        assert seg is not None and seg.enhanced_text is None and seg.correction_trace == []
+        rewritten = session.get(TranscriptSegment, other_id)
+        assert rewritten is not None and rewritten.enhanced_text == "India juliet"
+    assert _assert_cache_fresh(session_factory, seg_id) == (
+        "alpha bravo charlie delta echo foxtrot Golf Hotel."
+    )
+
+
+def test_a_line_verify_from_a_stale_tab_is_refused_and_writes_nothing(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id = _seed(session_factory)
+    token = _claim(client, run_id)
+    stale = _line_verify(client, run_id, token, True)
+    # Another tab edits piece 2, which clears its mark.
+    assert _save(client, run_id, seg_id, token, 2, "Charlie").status_code == 200
+    resp = client.post(f"/review/{run_id}/segments/{seg_id}/verify", data=stale)
+    assert resp.status_code == 409
+    assert "changed in another tab" in resp.json()["detail"]
+    assert [r.verified_at for r in _live(session_factory, seg_id)] == [None]
+    # No token at all is refused the same way.
+    bare = {k: v for k, v in stale.items() if k != "pieces_token"}
+    assert client.post(
+        f"/review/{run_id}/segments/{seg_id}/verify", data=bare
+    ).status_code == 409
+    # A fresh token works, and the answer's token carries the next write.
+    fresh = client.post(
+        f"/review/{run_id}/segments/{seg_id}/verify",
+        data=_line_verify(client, run_id, token, True),
+    )
+    assert fresh.status_code == 200, fresh.text
+    again = client.post(
+        f"/review/{run_id}/segments/{seg_id}/verify",
+        data={**stale, "verified": "false", "pieces_token": fresh.json()["piecesToken"]},
+    )
+    assert again.status_code == 200, again.text
+    assert [r.verified_at for r in _live(session_factory, seg_id)] == [None] * 4
+
+
+def test_a_join_from_a_stale_tab_keeps_the_mark_another_tab_set(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id = _seed(session_factory)
+    token = _claim(client, run_id)
+    line = _lines(client, run_id)[0]
+    assert _verify_piece(client, run_id, seg_id, token, 2).status_code == 200
+    resp = client.post(
+        f"/review/{run_id}/undo/split",
+        data={
+            "token": token, "csrf_token": _csrf(), "segment_id": str(seg_id),
+            "revision": line["splitRevision"], "pieces_token": line["piecesToken"],
+            "nonce": f"join:{line['splitRevision']}:4", "word_index": 4,
+        },
+    )
+    assert resp.status_code == 409
+    assert "changed in another tab" in resp.json()["detail"]
+    [row] = _live(session_factory, seg_id)
+    assert row.verified_at is not None and row.superseded_at is None
+
+
+def test_a_piece_write_for_a_range_the_line_no_longer_has_is_refused(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id = _seed(session_factory)
+    token = _claim(client, run_id)
+    assert _join(client, run_id, seg_id, token, 4).status_code == 200  # [2, 6) now
+    piece = _piece(client, run_id, 2)
+    assert piece["wordEnd"] == 6
+    # The pair is current; the range is the one an older snapshot showed.
+    text = _save(
+        client, run_id, seg_id, token, 2, "Charlie!", split_rev=piece["splitRevision"],
+        piece_rev=piece["pieceRevision"], word_end=4,
+    )
+    assert text.status_code == 409
+    verify = _verify_piece(client, run_id, seg_id, token, 2, word_end=4)
+    assert verify.status_code == 409
+    assert _live(session_factory, seg_id) == []
+
+
+def test_a_second_tabs_first_row_insert_waits_then_gets_a_conflict(
+    session_factory: sessionmaker[Session],
+) -> None:
+    import threading
+
+    _, seg_id = _seed(session_factory)
+    outcome: list[BaseException | None] = []
+    with session_factory() as first:
+        seg1 = first.get(TranscriptSegment, seg_id)
+        assert seg1 is not None
+        [_, piece, *_] = derive_children(seg1, [2, 4, 6]) or []
+        _create_row(first, seg1, piece)  # uncommitted
+
+        def second_tab() -> None:
+            with session_factory() as second:
+                seg2 = second.get(TranscriptSegment, seg_id)
+                assert seg2 is not None
+                try:
+                    _create_row(second, seg2, piece)
+                    outcome.append(None)
+                except PieceConflictError as exc:
+                    outcome.append(exc)
+                second.rollback()
+
+        thread = threading.Thread(target=second_tab)
+        thread.start()
+        thread.join(timeout=1.0)
+        assert thread.is_alive(), "the second insert should wait on the first"
+        first.commit()
+    thread.join(timeout=10.0)
+    assert not thread.is_alive()
+    assert len(outcome) == 1 and isinstance(outcome[0], PieceConflictError)
+    assert len(_live(session_factory, seg_id)) == 1

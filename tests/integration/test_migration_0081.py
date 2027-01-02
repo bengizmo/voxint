@@ -4,9 +4,9 @@ slice 3).
 Real Postgres. The upgrade moves a verified split line's mark onto one row per
 derived piece (uuid5 ids, the line's timestamp) and clears the line's mark; it
 skips split lines whose pieces no longer derive, and leaves a line correction
-on its line while still moving that line's mark. The downgrade refuses while a live piece row holds edited text,
-puts the line's mark back only where every piece is verified, and a second
-upgrade gives the same rows.
+on its line while still moving that line's mark. The downgrade refuses while
+a live piece row holds edited text, puts the line's mark back only where every
+piece is verified, and a second upgrade gives the same rows.
 """
 
 from __future__ import annotations
