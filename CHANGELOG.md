@@ -15,9 +15,9 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   deleted with its name history, and a merge target goes together with the
   speakers merged into it when none of them is used. The confirm names the
   merged speakers and counts the name changes, and a refusal names the
-  merged speaker that is still in use. If a speaker is merged in after the
-  confirm was shown, for example from another tab, the delete refuses rather
-  than remove someone you were not shown. A speaker merged into another one is
+  merged speaker that is still in use. If a speaker is merged in, renamed or
+  named after the confirm was shown, for example from another tab, the delete
+  refuses rather than remove something you were not shown. A speaker merged into another one is
   still never deleted by itself. Emptying the trash still never deletes a
   name. Migration 0080 replaces the name history's blanket DELETE block with
   a guard that lets those rows go only as part of such a delete.

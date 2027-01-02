@@ -49,6 +49,7 @@ from voxint.speakers.matching import (
 )
 from voxint.speakers.profile import set_profile_field
 from voxint.speakers.roster import (
+    RosterBusyError,
     RosterError,
     RosterNotFoundError,
     archive_speaker,
@@ -300,6 +301,27 @@ def test_speaker_is_deletable_once_its_recording_is_purged(
         assert session.get(Speaker, speaker_id) is None
 
 
+def _await_lock_wait(session_factory: sessionmaker[Session]) -> None:
+    """Block until some backend of this database is waiting on a lock: the
+    other thread has reached the lock the test is about, not merely started."""
+    import time
+
+    deadline = time.monotonic() + 20
+    with session_factory() as probe:
+        while time.monotonic() < deadline:
+            waiting = probe.execute(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+                    " AND wait_event_type = 'Lock'"
+                )
+            ).scalar_one()
+            probe.rollback()
+            if waiting:
+                return
+            time.sleep(0.05)
+    raise AssertionError("no backend started waiting on a lock")
+
+
 def _rename_and_undo(session: Session, speaker_id: uuid.UUID, new_name: str) -> None:
     """A Speakers-page rename and its undo: two name events, no ruling."""
     plan = plan_rename(session, speaker_id, new_name, run_id=None)
@@ -338,7 +360,7 @@ def test_name_history_goes_with_an_unused_speaker(
         assert deletion.confirm_text().startswith(
             "Permanently delete Dana? This also deletes its 2 name changes."
         )
-        counts = delete_speaker(session, speaker_id)
+        counts = delete_speaker(session, speaker_id, expected_scope=deletion.scope)
         session.commit()
         assert counts["speaker_name_events"] == 2
         assert session.get(Speaker, speaker_id) is None
@@ -469,7 +491,8 @@ def test_the_permission_ends_when_the_delete_returns(
         session.commit()
         _rename_and_undo(session, doomed, "Doomed Two")
         _rename_and_undo(session, kept, "Kept Two")
-        delete_speaker(session, doomed)
+        scope = speaker_deletion(session, session.get_one(Speaker, doomed)).scope
+        delete_speaker(session, doomed, expected_scope=scope)
         assert (
             session.execute(
                 text("SELECT current_setting('voxint.delete_speaker_ids', true)")
@@ -505,6 +528,74 @@ def test_a_delete_never_takes_a_speaker_the_confirm_did_not_show(
         session.rollback()
         assert session.get(Speaker, newcomer) is not None
         assert session.get(Speaker, target) is not None
+
+
+def test_a_rename_after_the_confirm_makes_the_delete_refuse(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """The confirm's fingerprint covers names and name history: a rename from
+    another tab after it was shown refuses the delete, as does a form with no
+    scope for a speaker with history."""
+    with session_factory() as session:
+        speaker_id = create_speaker(session, "Dana").id
+        session.commit()
+        shown = speaker_deletion(session, session.get_one(Speaker, speaker_id)).scope
+        _rename_and_undo(session, speaker_id, "Dana Audit6")
+        with pytest.raises(RosterError, match="changed while you were deleting it"):
+            delete_speaker(session, speaker_id, expected_scope=shown)
+        session.rollback()
+        with pytest.raises(RosterError, match="changed while you were deleting it"):
+            delete_speaker(session, speaker_id)
+        session.rollback()
+        assert session.get(Speaker, speaker_id) is not None
+
+
+def test_a_busy_alias_refuses_at_once(session_factory: sessionmaker[Session]) -> None:
+    """Another writer holding an alias makes the delete refuse without
+    waiting (it holds the root by then), and nothing is deleted."""
+    with session_factory() as setup:
+        target = create_speaker(setup, "Real").id
+        alias = create_speaker(setup, "Dup").id
+        setup.commit()
+        merge_speakers(setup, alias, target)
+        setup.commit()
+        scope = speaker_deletion(setup, setup.get_one(Speaker, target)).scope
+    holder = session_factory()
+    holder.execute(text("SELECT id FROM speakers WHERE id = :s FOR SHARE"), {"s": alias})
+    try:
+        with session_factory() as session:
+            with pytest.raises(RosterBusyError, match="Try again"):
+                delete_speaker(session, target, expected_scope=scope)
+            session.rollback()
+    finally:
+        holder.rollback()
+        holder.close()
+    with session_factory() as session:
+        assert session.get(Speaker, target) is not None
+        delete_speaker(session, target, expected_scope=scope)
+        session.commit()
+        assert session.get(Speaker, alias) is None
+
+
+def test_an_alias_with_aliases_is_refused_for_being_merged(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        target = create_speaker(session, "Real").id
+        middle = create_speaker(session, "Middle").id
+        deep = create_speaker(session, "Deep").id
+        session.commit()
+        merge_speakers(session, middle, target)
+        session.commit()
+        session.execute(
+            text("UPDATE speakers SET merged_into_id = :up, merged_at = now() WHERE id = :s"),
+            {"up": middle, "s": deep},
+        )
+        session.commit()
+        scope = speaker_deletion(session, session.get_one(Speaker, middle)).scope
+        with pytest.raises(RosterError, match="merged into another speaker"):
+            delete_speaker(session, middle, expected_scope=scope)
+        session.rollback()
 
 
 def test_a_merge_chain_too_deep_is_refused_not_truncated(
@@ -569,7 +660,7 @@ def test_a_merge_into_a_family_being_deleted_waits_then_fails_cleanly(
 
     def _merge() -> None:
         with session_factory() as session:
-            session.execute(text("SET lock_timeout = '20s'"))
+            session.execute(text("SET LOCAL lock_timeout = '20s'"))
             try:
                 merge_speakers(session, newcomer, target)
                 session.commit()
@@ -579,7 +670,7 @@ def test_a_merge_into_a_family_being_deleted_waits_then_fails_cleanly(
 
     worker = threading.Thread(target=_merge)
     worker.start()
-    worker.join(timeout=1.0)
+    _await_lock_wait(session_factory)
     assert worker.is_alive(), "the merge must wait for the delete's lock"
     deleting.commit()
     deleting.close()
@@ -665,13 +756,13 @@ def test_a_merge_rewriting_the_aliases_does_not_deadlock_with_a_delete(
         scope = speaker_deletion(setup, setup.get_one(Speaker, target)).scope
 
     merging = session_factory()
-    merging.execute(text("SET lock_timeout = '20s'"))
+    merging.execute(text("SET LOCAL lock_timeout = '20s'"))
     merging.execute(text("SELECT id FROM speakers WHERE id = :s FOR UPDATE"), {"s": target})
     outcome: dict[str, BaseException | None] = {}
 
     def _delete() -> None:
         with session_factory() as session:
-            session.execute(text("SET lock_timeout = '20s'"))
+            session.execute(text("SET LOCAL lock_timeout = '20s'"))
             try:
                 delete_speaker(session, target, expected_scope=scope)
                 session.commit()
@@ -681,7 +772,7 @@ def test_a_merge_rewriting_the_aliases_does_not_deadlock_with_a_delete(
 
     worker = threading.Thread(target=_delete)
     worker.start()
-    worker.join(timeout=1.0)
+    _await_lock_wait(session_factory)
     assert worker.is_alive(), "the delete must wait for the target"
     # What merge_speakers does next: collapse the source's aliases.
     merging.execute(
@@ -696,8 +787,9 @@ def test_a_merge_rewriting_the_aliases_does_not_deadlock_with_a_delete(
     merging.close()
     worker.join(timeout=30)
     assert not worker.is_alive()
+    # By then the target itself was merged away, so that is the refusal.
     assert isinstance(outcome["error"], RosterError)
-    assert "changed while you were deleting it" in str(outcome["error"])
+    assert "merged into another speaker" in str(outcome["error"])
     with session_factory() as session:
         assert session.get(Speaker, alias) is not None
         assert session.get(Speaker, target) is not None
@@ -725,7 +817,7 @@ def test_emptying_the_trash_keeps_a_placeholder_history_with_the_guard_on(
         speaker = session.get_one(Speaker, placeholder)
         deletion = speaker_deletion(session, speaker)
         assert deletion.allowed, deletion.blockers
-        delete_speaker(session, placeholder)
+        delete_speaker(session, placeholder, expected_scope=deletion.scope)
         session.commit()
         assert session.get(Speaker, placeholder) is None
         assert _events(session, placeholder) == 0
@@ -908,7 +1000,10 @@ def test_profile_delete_posts_the_family_it_showed(
     assert "together with Dup (merged into Real)" in html_lib.unescape(page.text)
     match = re.search(r'name="scope" value="([^"]+)"', page.text)
     assert match is not None
-    assert set(match.group(1).split(",")) == {str(target), str(alias)}
+    with session_factory() as session:
+        shown = speaker_deletion(session, session.get_one(Speaker, target))
+    assert match.group(1) == shown.scope
+    assert shown.merged == ("Dup",)
     done = client.post(
         f"/speakers/{target}/delete",
         data={
@@ -1095,7 +1190,7 @@ def test_rematch_and_merge_do_not_deadlock(session_factory: sessionmaker[Session
 
     def _merge() -> None:
         with session_factory() as session:
-            session.execute(text("SET lock_timeout = '20s'"))
+            session.execute(text("SET LOCAL lock_timeout = '20s'"))
             try:
                 merge_speakers(session, source_id, target_id)
                 session.commit()

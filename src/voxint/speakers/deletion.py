@@ -43,12 +43,14 @@ research jobs and cached speaker summary; the corpus summary cache; the
 family's name events; then the speakers, the deepest alias first and the
 target last.
 
-Concurrency: :func:`delete_speaker` locks the family's root (the speaker being
-deleted) ``FOR UPDATE`` first, then its aliases in id order in one statement:
-the order a merge uses, since a merge locks a root and then rewrites that
-root's aliases, and naming locks the speaker it shows before any other. It then
-reads the family again and refuses if it changed, or if it differs from the
-family the operator was shown (``expected_scope``, from the confirm). It
+Concurrency: :func:`delete_speaker` waits only for the family's root (the
+speaker being deleted), holding nothing, then takes the aliases ``NOWAIT`` in
+id order in one statement: a replayed merge, a rename to an alias's name or a
+matcher's stale snapshot can lock an alias before the root, so waiting for one
+while holding the root could deadlock. A busy alias refuses with
+:class:`RosterBusyError`. It then reads the family again and refuses if it
+changed, or if the family, a name or the name history differs from what the
+operator's confirm showed (``expected_scope``, a fingerprint). It
 re-checks every member under the locks, so a reference that committed first
 makes it refuse. A merge locks its target ``FOR UPDATE`` too, so none can add a
 member while the delete holds the root, and a merge into an alias is refused
@@ -67,15 +69,19 @@ merge that moves those assignments.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from voxint.db.models import ResearchJobStatus, Speaker
-from voxint.speakers.roster import RosterError, RosterNotFoundError
+from voxint.speakers.roster import RosterBusyError, RosterError, RosterNotFoundError
 
 logger = logging.getLogger(__name__)
 
@@ -112,10 +118,21 @@ def _family(session: Session, speaker_id: uuid.UUID) -> dict[uuid.UUID, int]:
     }
 
 
-def scope_token(family: dict[uuid.UUID, int] | list[uuid.UUID]) -> str:
-    """The family a confirm showed, as the delete form posts it back: the
-    members' ids, sorted and comma-joined."""
-    return ",".join(sorted(str(sid) for sid in family))
+def scope_token(session: Session, ids: Iterable[uuid.UUID]) -> str:
+    """A fingerprint of what a confirm showed, which the delete form posts
+    back: each member's id and name, and how many name changes it has. A
+    merge, a rename or a naming in another tab changes it, so the delete then
+    refuses instead of removing something the operator was not shown."""
+    rows = session.execute(
+        text(
+            "SELECT s.id, s.display_name,"
+            " (SELECT count(*) FROM speaker_name_events e WHERE e.speaker_id = s.id) AS events"
+            " FROM speakers s WHERE s.id = ANY(:ids) ORDER BY s.id"
+        ),
+        {"ids": list(ids)},
+    ).all()
+    payload = json.dumps([[str(row.id), row.display_name, int(row.events)] for row in rows])
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -360,7 +377,7 @@ def speaker_deletion(session: Session, speaker: Speaker) -> SpeakerDeletion:
         name_changes=_count_in(
             session, "SELECT count(*) FROM speaker_name_events WHERE speaker_id = ANY(:ids)", ids
         ),
-        scope=scope_token(ids),
+        scope=scope_token(session, ids),
     )
 
 
@@ -400,34 +417,58 @@ def delete_speaker(
     """Permanently delete a speaker no recording uses, with its merge family,
     inside the caller's transaction. Raises :class:`RosterNotFoundError` for a
     missing speaker and :class:`RosterError` (having deleted nothing) when
-    something still keeps a member, or the family changed while it was being
-    locked or since the operator's confirm showed it (``expected_scope``, a
-    :func:`scope_token`; ``None`` means the speaker alone, as a form from
-    before families were shown posts nothing). Returns the rows each table
-    lost. The caller commits."""
+    something still keeps a member, or the family, a name or the name history
+    changed since the operator's confirm showed it (``expected_scope``, a
+    :func:`scope_token`; ``None`` means the speaker alone with no name
+    history, all a form from before families were shown could have shown).
+    Raises :class:`RosterBusyError` when another writer holds an alias.
+    Returns the rows each table lost. The caller commits."""
     family = _family(session, speaker_id)
     if not family:
         raise RosterNotFoundError("speaker not found")
-    # The root first, then its aliases in id order in one statement: a merge
-    # locks a root before it rewrites that root's aliases, and naming locks the
-    # speaker it shows first, so neither can hold an alias while waiting for
-    # the root this delete holds.
+    # The root is the one lock this waits for, holding nothing. The aliases are
+    # then taken without waiting: a replayed merge, a rename to an alias's name
+    # or a matcher's stale snapshot can lock an alias before the root, and
+    # waiting for one while holding the root could deadlock. A busy alias
+    # refuses the delete; trying again works once the other writer commits.
     session.execute(
         select(Speaker.id).where(Speaker.id == speaker_id).with_for_update()
     ).all()
     alias_ids = sorted(sid for sid in family if sid != speaker_id)
     if alias_ids:
-        session.execute(
-            select(Speaker.id).where(Speaker.id.in_(alias_ids)).order_by(Speaker.id)
-            .with_for_update()
-        ).all()
+        try:
+            with session.begin_nested():
+                session.execute(
+                    select(Speaker.id).where(Speaker.id.in_(alias_ids)).order_by(Speaker.id)
+                    .with_for_update(nowait=True)
+                ).all()
+        except OperationalError as exc:
+            if getattr(exc.orig, "sqlstate", None) == "55P03":
+                raise RosterBusyError(
+                    "Another change to this speaker was saving. Nothing was deleted."
+                    " Try again."
+                ) from exc
+            raise
     speaker = session.execute(
         select(Speaker).where(Speaker.id == speaker_id).execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if speaker is None:
         raise RosterNotFoundError("speaker not found")
-    shown = expected_scope if expected_scope is not None else str(speaker_id)
-    if _family(session, speaker_id) != family or scope_token(family) != shown:
+    if speaker.merged_into_id is not None:
+        raise RosterError(
+            f"{speaker.display_name} can't be deleted. This speaker was merged into another"
+            " speaker."
+        )
+    current = _family(session, speaker_id)
+    if expected_scope is None:
+        # A form that posts no scope showed the speaker alone, with no history.
+        unchanged = current == family and len(family) == 1 and not _count(
+            session, "SELECT count(*) FROM speaker_name_events WHERE speaker_id = :speaker",
+            speaker_id,
+        )
+    else:
+        unchanged = current == family and scope_token(session, family) == expected_scope
+    if not unchanged:
         raise RosterError(
             f"{speaker.display_name} can't be deleted. This speaker changed while you were"
             " deleting it. Reload the page and try again."

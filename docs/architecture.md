@@ -273,13 +273,14 @@ ever writes the decision ledger:
   transaction, plain DELETEs remove the family's embeddings, profile rows,
   research jobs, speaker summaries and the corpus summary cache, then its name
   events in one statement (an undo points at the rename it voids), then the
-  speakers, deepest alias first. It locks the root (the speaker being deleted)
-  `FOR UPDATE` first, then the aliases in id order in one statement: a merge
-  locks a root before it rewrites that root's aliases, and naming locks the
-  speaker it shows first, so neither can hold an alias while waiting for the
-  root. It then reads the family again and refuses if it changed, or if it is
-  not the family the confirm showed (the form posts it back as `scope`), and
-  re-checks every member under the locks. A merge into an alias is refused
+  speakers, deepest alias first. It waits only for the root (the speaker being
+  deleted), holding nothing, then takes the aliases `NOWAIT` in id order: a
+  replayed merge, a rename to an alias's name or a matcher's stale snapshot
+  can lock an alias before the root, so waiting for one while holding the
+  root could deadlock, and a busy alias refuses with "try again". It then reads
+  the family again and refuses if it changed, or if the family, a name or the
+  name history differs from what the confirm showed (the form posts back a
+  fingerprint as `scope`), and re-checks every member under the locks. A merge into an alias is refused
   because the alias is not active. A chain deeper than 64 is refused, never
   truncated.
   Every writer that can add a reference locks the row first and re-reads it:
