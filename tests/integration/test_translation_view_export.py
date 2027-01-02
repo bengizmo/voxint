@@ -360,3 +360,22 @@ class TestFreshTranslations:
         with session_factory() as session:
             run_id = seed_run(session)
             assert _fresh_translations(session, run_id) == []
+
+    def test_unreadable_source_lists_nothing(
+        self, session_factory: sessionmaker[Session]
+    ) -> None:
+        # No readable source fails closed: every generation counts as out of
+        # date, so the menu offers no translated download that would 409.
+        from voxint.api.routers.legacy_runs import _fresh_translations
+
+        with session_factory() as session:
+            run_id = seed_run(session)
+        _translate(session_factory, run_id)
+        with session_factory() as session:
+            for segment in session.execute(
+                select(TranscriptSegment).where(TranscriptSegment.pipeline_run_id == run_id)
+            ).scalars():
+                session.delete(segment)
+            session.commit()
+        with session_factory() as session:
+            assert _fresh_translations(session, run_id) == []

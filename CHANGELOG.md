@@ -8,10 +8,11 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Fixed
 
-- **The editor's translation link opens the downloads.** While a translation
+- **The editor's translation link now opens the reading view.** While a translation
   ran, the editor said the result would appear on the transcript page, but the
   link led back to the editor. It now opens the reading view, whose
-  **Download transcript** menu lists the translated files. The translation
+  **Download transcript** menu lists the translated files, and the link stays
+  on screen, with **Re-translate**, once the translation finishes. The translation
   how-to and the README no longer describe a side-by-side view that the
   console stopped showing when the old transcript page became the editor.
 

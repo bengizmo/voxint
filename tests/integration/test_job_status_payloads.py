@@ -241,7 +241,7 @@ def test_translation_props_link_no_missing_run_page_anchor(
 def test_translation_props_link_the_reading_view(
     session_factory: sessionmaker[Session], tmp_path: Path
 ) -> None:
-    """The card's link opens the reading view, whose Download menu lists the
+    """The translating message's link opens the reading view, whose Download menu lists the
     translation. Without ``read=1`` the transcript route redirects back to the
     editor, so the link went nowhere."""
     with session_factory() as session:

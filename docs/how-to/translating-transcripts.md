@@ -45,15 +45,19 @@ instead.
    the job's state, and offers **Cancel**. Translation of a long recording can
    take several minutes, depending on your LLM.
 
+When it finishes, the editor says **Translated.** and links to the reading
+view, where you download it.
+
 If the translation fails, the editor says **Translation failed.** followed by
-the error Voxint recorded, if there is one. If it was cancelled, it says so.
+the error Voxint recorded, if there is one. If you click **Cancel**, the
+controls come back. If the job was cancelled another way, the editor says so.
 Click **Dismiss**, then **Translate** to try again.
 
 Once a recording has a translation, the button reads **Re-translate**.
 
 ## Download the translation
 
-Open the recording's reading view: the link in the editor's "Translating"
+Open the recording's reading view: the link in the editor's translation
 message goes there, and so does **Read on screen** in the editor's
 **Download transcript** menu. In the reading view, open the **Download
 transcript** menu. Each translated language has its own group, such as
@@ -69,13 +73,13 @@ the original transcript are unchanged.
 
 A translation is a snapshot of the transcript at the moment it was made. If
 you correct a line, split a segment, or edit the text afterwards, the
-translation no longer matches, and Voxint says so honestly:
+translation no longer matches, so Voxint stops offering it:
 
 - The translated download links disappear from the reading view's menu.
 - A direct download request for it is refused rather than served stale.
 
-To fix it, click **Re-translate** in the editor. The new
-translation replaces the old one. Renaming a speaker does not make a
+To fix it, pick the language again in the editor and click **Re-translate**.
+The new translation replaces the old one. Renaming a speaker does not make a
 translation out of date; only changes to the spoken text do.
 
 ## Next steps

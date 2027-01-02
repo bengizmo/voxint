@@ -61,7 +61,7 @@ function open(active = true) {
     translate={{
       csrf: "t-csrf", defaultTarget: "fr", defaultTargetLabel: "French", active,
       hasTranslation: false, activeJobId: active ? "job-1" : null, csrfCancel: "c-csrf",
-      transcriptUrl: "/runs/run/transcript", languageOptions: [{ code: "fr", name: "French" }],
+      transcriptUrl: "/runs/run/transcript?read=1", languageOptions: [{ code: "fr", name: "French" }],
       detectedLanguage: "en",
     }}
   />);
@@ -125,9 +125,11 @@ it("shows a start error without pointing at the run page", async () => {
   expectNoRunPagePointer(alert);
 });
 
-it("returns to the translate control when the job succeeds", async () => {
+it("returns to the translate control when the job succeeds, with the way to the downloads", async () => {
   finished("succeeded");
   open();
-  expect(await screen.findByRole("button", { name: "Translate" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Re-translate" })).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
+  const done = screen.getByText(/^Translated\. Download it from/);
+  expect(done.querySelector("a")?.getAttribute("href")).toBe("/runs/run/transcript?read=1");
 });
