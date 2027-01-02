@@ -141,6 +141,7 @@ None (no living spec declared). Contract changes, recorded for the CHANGELOG and
 
 ## Implementation notes
 
+- Shipped: slices 1 and 2 in #943, slice 3 in #947. Slice 4 is next.
 - Slice 1: the inline merge rename (#856) lives in `adjudication/merge.py` and goes through `name_label`, so the one writer in `naming._write_rename` covers it, as it covers the Speakers-page rename. `roster.py` writes no flag.
 - Slice 1: a placeholder whose source recording was purged before 0079 cannot be proven auto-created (its creating ruling cascaded away), so it backfills false with null provenance, as the read-time rule already read it. Placeholders saved after 0079 keep their flag and source through a purge.
 - Slice 1: rulings-level provenance readers (`auto_created_decisions` in `resolver`, `voice_suggestions`, `home_query`) still identify the creating ruling; slice 3 decides whether they move to `source_media_id`.
