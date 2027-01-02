@@ -978,7 +978,8 @@ describe("refusals show in the card that caused them (#880)", () => {
     // The card starts over: no box stuck on Create "Bob", focus on its picker.
     expect(screen.queryByRole("option", { name: 'Create "Bob"' })).toBeNull();
     const picker = screen.getByRole("button", { name: "Name this voice (Voice 1)" });
-    expect(document.activeElement).toBe(picker);
+    // The alert can render a frame before the picker takes focus.
+    await waitFor(() => expect(document.activeElement).toBe(picker));
   });
 
   it("offers the person a taken name belongs to inside the card", async () => {
