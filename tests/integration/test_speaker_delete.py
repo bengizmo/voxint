@@ -301,25 +301,27 @@ def test_speaker_is_deletable_once_its_recording_is_purged(
         assert session.get(Speaker, speaker_id) is None
 
 
-def _await_lock_wait(session_factory: sessionmaker[Session]) -> None:
-    """Block until some backend of this database is waiting on a lock: the
-    other thread has reached the lock the test is about, not merely started."""
+def _await_blocked_by(session_factory: sessionmaker[Session], holder: Session) -> None:
+    """Block until a backend is waiting on a lock ``holder`` holds: the other
+    thread has reached the lock the test is about, not merely started."""
     import time
 
+    holder_pid = holder.execute(text("SELECT pg_backend_pid()")).scalar_one()
     deadline = time.monotonic() + 20
     with session_factory() as probe:
         while time.monotonic() < deadline:
             waiting = probe.execute(
                 text(
-                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
-                    " AND wait_event_type = 'Lock'"
-                )
+                    "SELECT count(*) FROM pg_stat_activity"
+                    " WHERE :holder = ANY(pg_blocking_pids(pid))"
+                ),
+                {"holder": holder_pid},
             ).scalar_one()
             probe.rollback()
             if waiting:
                 return
             time.sleep(0.05)
-    raise AssertionError("no backend started waiting on a lock")
+    raise AssertionError("nothing started waiting on the holder's lock")
 
 
 def _rename_and_undo(session: Session, speaker_id: uuid.UUID, new_name: str) -> None:
@@ -564,6 +566,8 @@ def test_a_busy_alias_refuses_at_once(session_factory: sessionmaker[Session]) ->
     holder.execute(text("SELECT id FROM speakers WHERE id = :s FOR SHARE"), {"s": alias})
     try:
         with session_factory() as session:
+            # A NOWAIT that regressed to waiting fails here instead of hanging.
+            session.execute(text("SET LOCAL statement_timeout = '5s'"))
             with pytest.raises(RosterBusyError, match="Try again"):
                 delete_speaker(session, target, expected_scope=scope)
             session.rollback()
@@ -670,7 +674,7 @@ def test_a_merge_into_a_family_being_deleted_waits_then_fails_cleanly(
 
     worker = threading.Thread(target=_merge)
     worker.start()
-    _await_lock_wait(session_factory)
+    _await_blocked_by(session_factory, deleting)
     assert worker.is_alive(), "the merge must wait for the delete's lock"
     deleting.commit()
     deleting.close()
@@ -772,7 +776,7 @@ def test_a_merge_rewriting_the_aliases_does_not_deadlock_with_a_delete(
 
     worker = threading.Thread(target=_delete)
     worker.start()
-    _await_lock_wait(session_factory)
+    _await_blocked_by(session_factory, merging)
     assert worker.is_alive(), "the delete must wait for the target"
     # What merge_speakers does next: collapse the source's aliases.
     merging.execute(

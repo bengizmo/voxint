@@ -118,20 +118,37 @@ def _family(session: Session, speaker_id: uuid.UUID) -> dict[uuid.UUID, int]:
     }
 
 
-def scope_token(session: Session, ids: Iterable[uuid.UUID]) -> str:
-    """A fingerprint of what a confirm showed, which the delete form posts
-    back: each member's id and name, and how many name changes it has. A
-    merge, a rename or a naming in another tab changes it, so the delete then
-    refuses instead of removing something the operator was not shown."""
+@dataclass(frozen=True)
+class _Shown:
+    """One member as a confirm shows it: its name and name-change count."""
+
+    speaker_id: uuid.UUID
+    display_name: str
+    events: int
+
+
+def _shown(session: Session, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, _Shown]:
+    """Names and name-change counts of ``ids``, in one statement, so the
+    confirm's text and its fingerprint come from the same snapshot."""
     rows = session.execute(
         text(
             "SELECT s.id, s.display_name,"
             " (SELECT count(*) FROM speaker_name_events e WHERE e.speaker_id = s.id) AS events"
-            " FROM speakers s WHERE s.id = ANY(:ids) ORDER BY s.id"
+            " FROM speakers s WHERE s.id = ANY(:ids)"
         ),
         {"ids": list(ids)},
     ).all()
-    payload = json.dumps([[str(row.id), row.display_name, int(row.events)] for row in rows])
+    return {row.id: _Shown(row.id, row.display_name, int(row.events)) for row in rows}
+
+
+def scope_token(shown: dict[uuid.UUID, _Shown]) -> str:
+    """A fingerprint of what a confirm showed, which the delete form posts
+    back: each member's id and name, and how many name changes it has. A
+    merge, a rename or a naming in another tab changes it, so the delete then
+    refuses instead of removing something the operator was not shown."""
+    payload = json.dumps(
+        [[str(m.speaker_id), m.display_name, m.events] for _, m in sorted(shown.items())]
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -361,9 +378,11 @@ def speaker_deletion(session: Session, speaker: Speaker) -> SpeakerDeletion:
             {"ids": ids},
         ).scalars()
     )
+    shown = _shown(session, ids)
+    root = shown.get(speaker.id)
     return SpeakerDeletion(
         speaker_id=speaker.id,
-        display_name=speaker.display_name,
+        display_name=root.display_name if root is not None else speaker.display_name,
         blockers=tuple(_family_blockers(session, speaker, aliases, family)),
         voice_samples=_count_in(
             session, "SELECT count(*) FROM speaker_embeddings WHERE speaker_id = ANY(:ids)", ids
@@ -373,11 +392,9 @@ def speaker_deletion(session: Session, speaker: Speaker) -> SpeakerDeletion:
         research_jobs=_count_in(
             session, "SELECT count(*) FROM research_jobs WHERE speaker_id = ANY(:ids)", ids
         ),
-        merged=tuple(alias.display_name for alias in aliases),
-        name_changes=_count_in(
-            session, "SELECT count(*) FROM speaker_name_events WHERE speaker_id = ANY(:ids)", ids
-        ),
-        scope=scope_token(session, ids),
+        merged=tuple(shown[alias.id].display_name for alias in aliases if alias.id in shown),
+        name_changes=sum(member.events for member in shown.values()),
+        scope=scope_token(shown),
     )
 
 
@@ -467,7 +484,7 @@ def delete_speaker(
             speaker_id,
         )
     else:
-        unchanged = current == family and scope_token(session, family) == expected_scope
+        unchanged = current == family and scope_token(_shown(session, family)) == expected_scope
     if not unchanged:
         raise RosterError(
             f"{speaker.display_name} can't be deleted. This speaker changed while you were"
