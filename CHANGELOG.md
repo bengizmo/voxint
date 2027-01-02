@@ -6,7 +6,7 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
-## [0.57.0] - 2027-01-01
+## [0.57.0] - 2027-01-02
 
 ### Added
 
