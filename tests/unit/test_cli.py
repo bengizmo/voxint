@@ -258,7 +258,10 @@ def test_doctor_prints_results_and_maps_exit_code(
     assert "[ok  ] postgres: connected" in out
     assert "[FAIL] redis:" in out
     assert "[warn] hugging face token:" in out  # advisory failure ⇒ warn, not FAIL
-    assert "a hard dependency is down" in out
+    assert (
+        "doctor: a required service is down; see the FAIL lines above."
+        " Recordings can't be processed until it is fixed"
+    ) in out
 
 
 def test_doctor_prints_both_llm_lanes_without_changing_exit_code(
@@ -290,7 +293,10 @@ def test_doctor_prints_both_llm_lanes_without_changing_exit_code(
         diagnostics,
         "check_filler_list",
         lambda *a, **k: diagnostics.CheckResult(
-            "filler list", False, False, "settings unavailable; environment only (provisional)"
+            "filler list",
+            False,
+            False,
+            "could not read the saved settings; only the environment's lists are known",
         ),
     )
 
@@ -298,14 +304,17 @@ def test_doctor_prints_both_llm_lanes_without_changing_exit_code(
     out = capsys.readouterr().out
     assert "[ok  ] llm bundled: reachable (HTTP 200)" in out
     assert "[ok  ] llm endpoint: not configured" in out
-    assert "[warn] filler list: settings unavailable; environment only (provisional)" in out
+    assert (
+        "[warn] filler list: could not read the saved settings;"
+        " only the environment's lists are known"
+    ) in out
 
 
 def test_doctor_fails_verdict_when_a_plugin_cannot_load(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # Dependencies all green, but a builtin that would abort real api/worker
-    # startup must not let doctor report "all hard dependencies OK".
+    # startup must not let doctor report "every required service is working".
     import voxint.db.session as db_session
     import voxint.diagnostics as diagnostics
     import voxint.plugins as plugins
@@ -331,7 +340,36 @@ def test_doctor_fails_verdict_when_a_plugin_cannot_load(
     assert main(["doctor"]) == 1
     out = capsys.readouterr().out
     assert "[FAIL] plugins: duplicate plugin id 'x'" in out
-    assert "a plugin failed to load" in out
+    assert "doctor: a plugin failed to load, so Voxint won't start; see the FAIL line above" in out
+
+
+def test_doctor_verdict_points_at_a_plugin_kill_switch_warning(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The unknown-id [warn] line comes from the plugin block, not the check
+    # results, but the verdict must still point at it rather than read clean.
+    import voxint.db.session as db_session
+    import voxint.diagnostics as diagnostics
+    import voxint.plugins as plugins
+    from voxint.plugins.registry import PluginRegistry
+
+    class _Engine:
+        def dispose(self) -> None:
+            pass
+
+    monkeypatch.setattr(db_session, "build_engine", lambda *a, **k: _Engine())
+    monkeypatch.setattr(
+        diagnostics,
+        "run_diagnostics",
+        lambda *a, **k: [diagnostics.CheckResult("postgres", True, True, "connected")],
+    )
+    registry = PluginRegistry((), frozenset({"ghost"}), frozenset({"ghost"}))
+    monkeypatch.setattr(plugins, "load_plugins", lambda _settings: registry)
+
+    assert main(["doctor"]) == 0
+    out = capsys.readouterr().out
+    assert "[warn] VOXINT_PLUGINS_DISABLED lists plugin ids that don't exist" in out
+    assert "\ndoctor: every required service is working; see the warn lines above\n" in out
 
 
 # ---- watch / submit --wait: the poll loop (no DB, injected clock/sleep) ------

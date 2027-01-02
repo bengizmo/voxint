@@ -419,8 +419,8 @@ def test_doctor_status_lists_active_disabled_and_unknown() -> None:
     status = format_plugins_status(reg)
     assert status is not None
     assert "plugins active: keep" in status
-    assert "plugins disabled (kill switch): off" in status
-    assert "unknown plugin ids: ghost" in status
+    assert "plugins turned off by VOXINT_PLUGINS_DISABLED: off" in status
+    assert "lists plugin ids that don't exist (check the spelling): ghost" in status
 
 
 # --------------------------------------------------------------------------- #

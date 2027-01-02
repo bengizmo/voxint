@@ -368,8 +368,8 @@ def test_resume_callers_keep_publish_failure_policy(
     assert cli._queue_resume(argparse.Namespace()) == 0
     assert [call.args[0] for call in publish.call_args_list] == [first.id, second.id]
     assert capsys.readouterr().out == (
-        "queue resumed; 1 queued runs dispatched; "
-        "remaining queued runs drain via the recovery sweep\n"
+        "queue resumed; 1 queued runs dispatched; the rest start on their own within about"
+        " an hour\n"
     )
     task = MagicMock()
     task.apply_async.side_effect = OperationalError("broker unavailable")

@@ -779,10 +779,10 @@ will reject downloads without it. Docker images bundle Deno; native installs
 should install it separately (`curl -fsSL https://deno.land/install.sh | sh`).
 The advisory `filler list` line says where the add and keep lists come from,
 for example `preset en-1; additions from settings (2), overriding the
-environment; keeps: none`. It warns `settings unavailable; environment only
-(provisional)` when the saved settings cannot be read, and warns when the saved
-list is not valid, because filler-dropping exports are refused until it is
-saved again.
+environment; keeps: none`. It warns `could not read the saved settings; only
+the environment's lists are known` when the saved settings cannot be read, and
+warns when the saved list is not valid, because filler-dropping exports are
+refused until it is saved again.
 After the checks it prints an advisory hardware-telemetry section (aggregated GPU utilization, VRAM,
 temperature and throttle state, plus each service's admission depth) read from
 the same `/healthz` `resources` block described under "Metrics & monitoring". A
@@ -1131,7 +1131,7 @@ deliberately does **not** substitute adjudicated speaker names.
 #### The `cleaned` text variant (issue #758; needs the LLM)
 
 `text=cleaned` exports the run's current LLM clean-up: a deletions-only copy of
-the corrected text, generated on demand from the Cleaned page
+the corrected text, generated on demand from the LLM clean-up page
 (`/runs/{run_id}/cleanup`, see
 [Clean up with the LLM](how-to/cleaning-up-with-the-llm.md)). It is accepted
 only by the console routes, `GET /review/{run_id}/export.{txt,md,srt,vtt,json}`.
@@ -1151,9 +1151,9 @@ Besides the 422s above, the export returns 409 when:
 
 | Situation | Message |
 |---|---|
-| no clean-up exists | `no cleaned variant exists for this run; generate one from the Cleaned page first` |
-| the only clean-up is being generated | `the cleaned variant is still being generated; retry when it finishes` |
-| the transcript text changed since the clean-up was made (an edit or split; a speaker rename, filler-list change or word mark does not count) | `the cleaned variant is out of date: the transcript changed since it was generated; regenerate it from the Cleaned page and retry` |
+| no clean-up exists | `This recording has no LLM clean-up yet. Generate one on the LLM clean-up page first.` |
+| the only clean-up is being generated | `The LLM clean-up is still being generated. Try again when it finishes.` |
+| the transcript text changed since the clean-up was made (an edit or split; a speaker rename, filler-list change or word mark does not count) | `The LLM clean-up is out of date because the transcript changed after it was made. Generate it again on the LLM clean-up page, then try again.` |
 
 A current clean-up stays exportable while a regeneration runs. The freshness
 check and the render read one `REPEATABLE READ` snapshot. Generation details
@@ -2617,7 +2617,7 @@ auto-generated value (useful when multiple app instances share no filesystem).
 
 ### LLM clean-up (issue #758; on demand, needs the LLM)
 
-The Cleaned page (`GET /runs/{run_id}/cleanup`) asks the configured LLM for a
+The LLM clean-up page (`GET /runs/{run_id}/cleanup`) asks the configured LLM for a
 deletions-only copy of a run's corrected transcript, aimed at contextual
 fillers (`I mean`, `you know`, false starts) that the fixed filler list cannot
 catch. It has no feature flag of its own: it is available whenever the LLM is

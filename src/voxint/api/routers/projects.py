@@ -575,7 +575,8 @@ def handle_suggestion(
         raise HTTPException(status_code=404, detail="That suggestion no longer exists.")
     if learned.status != "suggested":
         raise HTTPException(
-            status_code=409, detail="That suggestion was already accepted or dismissed."
+            status_code=409,
+            detail="That suggestion was already accepted or dismissed. Reload the page.",
         )
     if decision == "dismiss":
         dismiss_suggestion(session, learned)

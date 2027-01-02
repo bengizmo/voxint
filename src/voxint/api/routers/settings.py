@@ -4010,7 +4010,7 @@ def settings_users_role(
     if user is None:
         raise HTTPException(status_code=404, detail="user not found")
     if user.username == admin.username:
-        raise HTTPException(status_code=403, detail="cannot change your own role")
+        raise HTTPException(status_code=403, detail="You can't change your own role.")
     if role not in ("admin", "reviewer", "viewer"):
         raise HTTPException(status_code=422, detail="invalid role")
     try:
@@ -4050,7 +4050,7 @@ def settings_users_toggle(
     if user is None:
         raise HTTPException(status_code=404, detail="user not found")
     if user.username == admin.username:
-        raise HTTPException(status_code=403, detail="cannot disable yourself")
+        raise HTTPException(status_code=403, detail="You can't disable your own account.")
     currently_disabled = user.disabled_at is not None
     try:
         set_disabled(session, user, disabled=not currently_disabled)
@@ -4093,7 +4093,7 @@ def settings_users_reset_password(
     if user.username == admin.username:
         raise HTTPException(
             status_code=403,
-            detail="use /account/password to change your own password",
+            detail="To change your own password, use the Account page.",
         )
     try:
         reset_password(session, user, new_password)

@@ -416,7 +416,7 @@ def _pull_quote_markdown(
     ):
         raise HTTPException(
             status_code=409,
-            detail="highlight is stale; refresh or re-anchor it before exporting",
+            detail="This highlight is stale. Refresh or re-anchor it, then export again.",
             headers=_ANNOTATION_STALE_HEADERS,
         )
     return annotation_pull_quote(
@@ -745,7 +745,7 @@ def enrich_names(
 ) -> Response:
     settings: Settings = request.app.state.settings
     if not resolve_effective_enrichment_names_enabled(get_app_settings(session), settings):
-        raise HTTPException(status_code=404, detail="name enrichment is disabled")
+        raise HTTPException(status_code=404, detail="Name suggestions are turned off.")
     try:
         run = verify_claim(session, run_id, token)
     except ClaimMismatchError as exc:
@@ -771,7 +771,7 @@ def decide_name_candidate(
 ) -> Response:
     settings: Settings = request.app.state.settings
     if not resolve_effective_enrichment_names_enabled(get_app_settings(session), settings):
-        raise HTTPException(status_code=404, detail="name enrichment is disabled")
+        raise HTTPException(status_code=404, detail="Name suggestions are turned off.")
     try:
         run = verify_claim(session, run_id, token)
     except ClaimMismatchError as exc:
@@ -799,7 +799,10 @@ def decide_name_candidate(
     except StaleCandidateError as exc:
         raise HTTPException(
             status_code=409,
-            detail="superseded by a newer sweep — refresh and re-review",
+            detail=(
+                "This name suggestion was replaced by a newer one or already"
+                " decided. Reload the page to see the current suggestions."
+            ),
         ) from exc
     except EnrichmentReplayError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -855,8 +858,8 @@ def decide(
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"speaker {speaker.display_name!r} is no longer an active"
-                    " roster identity — refresh and pick another"
+                    f"{speaker.display_name} was archived or merged into another"
+                    " speaker. Reload the page and choose someone else."
                 ),
             )
     states = label_states(session, run_id)
@@ -978,7 +981,7 @@ def merge_preview(
         try:
             target_speaker = session.get(Speaker, uuid.UUID(target))
         except ValueError as exc:
-            raise HTTPException(status_code=422, detail="choose a survivor speaker") from exc
+            raise HTTPException(status_code=422, detail="Choose which speaker to keep.") from exc
         if target_speaker is None:
             raise HTTPException(status_code=400, detail="that speaker no longer exists")
     try:
@@ -1262,8 +1265,8 @@ def relabel_segment(
             raise HTTPException(
                 status_code=409,
                 detail=(
-                    "that word range does not match a current split — split "
-                    "the segment at that boundary first, then try again"
+                    "Those words are not one piece of this line any more. Reload"
+                    " the page, split the line at that word, then try again."
                 ),
             )
     speaker: Speaker | None = None
@@ -1277,8 +1280,8 @@ def relabel_segment(
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"speaker {speaker.display_name!r} is no longer an active"
-                    " roster identity — refresh and pick another"
+                    f"{speaker.display_name} was archived or merged into another"
+                    " speaker. Reload the page and choose someone else."
                 ),
             )
     # Only a fresh ruling announces; a replay returns the existing row unchanged.
@@ -2337,8 +2340,8 @@ def _export_translated_texts(
         raise HTTPException(
             status_code=422,
             detail=(
-                "a translation renders the reviewed transcript only — drop"
-                " text= (or use text=corrected) with lang="
+                "A translation covers the reviewed transcript only. Leave out"
+                " text= (or use text=corrected) when you set lang=."
             ),
         )
     label = language_label(target)
@@ -2356,10 +2359,11 @@ def _export_translated_texts(
         raise HTTPException(
             status_code=409,
             detail=(
-                f"a {label} translation is still being generated — retry when it finishes"
+                f"The {label} translation is still being generated. Try again"
+                " when it finishes."
                 if running
-                else f"no {label} translation exists for this run — generate"
-                " one from the run page first"
+                else f"This recording has no {label} translation yet. Translate it"
+                f" into {label} in the editor first, then try again."
             ),
         )
     try:
@@ -2391,11 +2395,13 @@ def _export_cleaned_variant(session: Session, run_id: uuid.UUID) -> CleanedVaria
             return CleanedVariant(cleanup_texts(head), cleanup_omits(head))
     job = active_or_last_cleanup_job(session, run_id)
     if job is not None and cleanup_job_active(job):
-        detail = "the cleaned variant is still being generated; retry when it finishes"
+        detail = (
+            "The LLM clean-up is still being generated. Try again when it finishes."
+        )
     elif head is None:
         detail = (
-            "no cleaned variant exists for this run; generate one from the"
-            " Cleaned page first"
+            "This recording has no LLM clean-up yet. Generate one on the LLM"
+            " clean-up page first."
         )
     else:
         detail = _CLEANED_STALE_DETAIL
@@ -2403,8 +2409,8 @@ def _export_cleaned_variant(session: Session, run_id: uuid.UUID) -> CleanedVaria
 
 
 _CLEANED_STALE_DETAIL = (
-    "the cleaned variant is out of date: the transcript changed since it was"
-    " generated; regenerate it from the Cleaned page and retry"
+    "The LLM clean-up is out of date because the transcript changed after it"
+    " was made. Generate it again on the LLM clean-up page, then try again."
 )
 
 
@@ -2519,9 +2525,8 @@ def _translation_stale_detail(lang: str) -> str:
     """Use the same stale response for content and emission-count mismatches."""
     label = language_label(normalized_language(lang) or lang)
     return (
-        f"the {label} translation is out of date — the transcript"
-        " changed since it was generated; re-translate from the run"
-        " page and retry"
+        f"The {label} translation is out of date because the transcript"
+        " changed after it was made. Use Re-translate, then try again."
     )
 
 
@@ -2957,7 +2962,7 @@ def _manifest_for_resolved(
     ):
         raise HTTPException(
             status_code=409,
-            detail="highlight is stale; refresh or re-anchor it before exporting",
+            detail="This highlight is stale. Refresh or re-anchor it, then export again.",
             headers=_ANNOTATION_STALE_HEADERS,
         )
     quote_lines = [
@@ -3160,7 +3165,10 @@ def _zip_add_clip(
         if clip.filename in archive.namelist():
             raise HTTPException(
                 status_code=500,
-                detail="clip member name collision in the bundle; report this",
+                detail=(
+                    "Two clips in this download have the same file name. This is"
+                    " a bug in Voxint; please report it."
+                ),
             )
         with archive.open(zipfile.ZipInfo(clip.filename), mode="w") as dest:
             shutil.copyfileobj(servable.handle, dest)
@@ -3494,7 +3502,7 @@ def extract_annotation_clip(
     if resolved.stale:
         raise HTTPException(
             status_code=409,
-            detail="this highlight is stale; refresh or re-anchor it before extracting a clip",
+            detail="This highlight is stale. Refresh or re-anchor it, then extract the clip.",
             headers=_ANNOTATION_STALE_HEADERS,
         )
     if (
@@ -3504,7 +3512,7 @@ def extract_annotation_clip(
     ):
         raise HTTPException(
             status_code=422,
-            detail="this highlight has no precise word timing to clip",
+            detail="This highlight has no word-level timing, so it can't be clipped.",
         )
     try:
         clip_id = generate_or_adopt_clip(

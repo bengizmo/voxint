@@ -189,7 +189,7 @@ def test_fetch_degrades_cleanly_on_broker_outage(
     assert main(["fetch", "https://www.youtube.com/watch?v=abc"]) == 0
     captured = capsys.readouterr()
     printed_id = captured.out.strip()
-    assert "warning: broker unavailable" in captured.err
+    assert "warning: the job queue (Redis) is unavailable" in captured.err
     with session_factory() as session:
         run = session.execute(select(PipelineRun)).scalar_one()
         assert str(run.id) == printed_id
@@ -349,7 +349,7 @@ def test_requeue_degrades_cleanly_on_broker_outage(
     assert main(["requeue", str(run_id)]) == 0
     captured = capsys.readouterr()
     assert captured.out.strip() == f"requeued {run_id}"
-    assert "warning: broker unavailable" in captured.err
+    assert "warning: the job queue (Redis) is unavailable" in captured.err
     with session_factory() as session:
         run = session.get(PipelineRun, run_id)
         assert run is not None
@@ -474,7 +474,7 @@ def test_submit_degrades_cleanly_on_broker_outage(
     assert main(["submit", "incoming/a.wav"]) == 0
     captured = capsys.readouterr()
     printed_id = captured.out.strip()
-    assert "warning: broker unavailable" in captured.err
+    assert "warning: the job queue (Redis) is unavailable" in captured.err
     with session_factory() as session:
         run = session.execute(select(PipelineRun)).scalar_one()
         assert str(run.id) == printed_id  # the id reached stdout despite the outage
@@ -1048,7 +1048,7 @@ def test_embed_backfill_skips_a_running_active_job(
 
     assert main(["embed", "backfill"]) == 0
     out = capsys.readouterr().out
-    assert f"{run_id}: skipped — a job is already running" in out
+    assert f"{run_id}: skipped, a job is already running" in out
 
 
 def test_embed_backfill_reports_lost_claim_race_not_failure(
@@ -1093,7 +1093,7 @@ def test_embed_backfill_reports_lost_claim_race_not_failure(
     assert main(["embed", "backfill"]) == 0
     out = capsys.readouterr().out
     assert f"recovering stranded run {run_id}" in out
-    assert f"{run_id}: claimed by another worker — skipped" in out
+    assert f"{run_id}: skipped, another worker picked it up" in out
     assert str(job_id) in out
 
 

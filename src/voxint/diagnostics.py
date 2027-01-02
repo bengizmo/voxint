@@ -128,7 +128,7 @@ def check_filler_list(settings: Settings, engine: Engine) -> CheckResult:
         )
     except SQLAlchemyError:
         # DB down (check_database reports it) or unmigrated: no effective list to claim.
-        detail = "settings unavailable; environment only (provisional)"
+        detail = "could not read the saved settings; only the environment's lists are known"
     except Exception as exc:  # a check reports, never raises (module contract)
         detail = f"check failed ({_safe(exc)})"
     return CheckResult("filler list", False, False, detail)

@@ -200,7 +200,7 @@ def test_undo_after_a_later_ruling_is_a_409_and_changes_nothing(
     resp = _undo(client, run_id, token, undo["decisionId"], csrf=_csrf())
 
     assert resp.status_code == 409  # type: ignore[attr-defined]
-    assert "re-ruled" in resp.json()["detail"]  # type: ignore[attr-defined]
+    assert "This voice was changed again since, so this can't be undone." in resp.json()["detail"]  # type: ignore[attr-defined]
     # A drift 409 is a state conflict, never a lost claim: the island keeps
     # its claim and shows "too late to undo".
     assert "x-voxint-conflict" not in resp.headers  # type: ignore[attr-defined]
@@ -233,7 +233,7 @@ def test_undo_past_the_grace_window_is_a_409(
     resp = _undo(client, run_id, token, undo["decisionId"], csrf=_csrf())
 
     assert resp.status_code == 409  # type: ignore[attr-defined]
-    assert "grace window" in resp.json()["detail"]  # type: ignore[attr-defined]
+    assert "The time to undo this has passed." in resp.json()["detail"]  # type: ignore[attr-defined]
     with session_factory() as session:
         assert effective_decisions(session, run_id)["S1"].decision == Decision.EXCLUDE.value
 
