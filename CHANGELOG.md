@@ -23,12 +23,14 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   Enhance + match leaves the clean-up text of a split line with edited parts
   as it is, so the parts and their edits stay. If a line's words changed
   anyway, Join all puts its edited parts back into one line, and that join
-  can't be undone. A second tab can
-  no longer verify or join parts it hasn't shown: that is refused with a
-  reload prompt. Stop Voxint before upgrading: the migration rewrites rows
+  can't be undone. A second tab can no longer verify or join parts it
+  hasn't shown: that is refused with a reload prompt. Stop Voxint before upgrading: the migration rewrites rows
   and briefly locks the review table. Downgrading below 0081 is refused while
   any part holds edited text, and drops the marks of lines only partly
   verified (the migration log gives the count).
+- **Plainer speaker and naming text.** The Speakers page, speaker profiles,
+  web research and the editor's speaker rail now use the same words for the
+  same things, and their refusals say what to do next in whole sentences.
 
 - **A speaker you named can be deleted** (#935). Delete speaker on a
   speaker's page used to stay greyed out for good once the speaker had any

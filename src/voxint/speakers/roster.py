@@ -73,7 +73,7 @@ def normalize_display_name(raw: str) -> str:
     """The one trim + length rule for speaker names (enrollment shares it)."""
     name = raw.strip()
     if not name or len(name) > MAX_DISPLAY_NAME_LENGTH:
-        raise ValueError("display name must be 1-120 characters")
+        raise ValueError("A name must be 1 to 120 characters long.")
     return name
 
 
@@ -98,7 +98,7 @@ def new_display_name(raw: str) -> str:
     if ends_with_qualifier(name):
         raise ValueError(
             f'"{name}" ends with "{_QUALIFIER_TAIL}", which Voxint adds on screen to tell '
-            "two voices with the same name apart; choose a name without it"
+            "two voices with the same name apart. Choose a name without it."
         )
     return name
 
@@ -160,7 +160,9 @@ def create_speaker(session: Session, raw_name: str) -> Speaker:
         with session.begin_nested():
             session.add(speaker)
     except IntegrityError as exc:
-        raise RosterConflictError(f"speaker {name!r} already exists") from exc
+        raise RosterConflictError(
+            f"A speaker named {name} already exists. Choose another name."
+        ) from exc
     return speaker
 
 
@@ -187,7 +189,7 @@ def describe_name_owner(owner: Speaker) -> str:
             f"{name} was merged into another person. Choose that person instead, "
             "or choose another name."
         )
-    return f"speaker {name!r} already exists"
+    return f"A speaker named {name} already exists. Choose another name."
 
 
 def describe_saved_voice(speaker: Speaker) -> str:
@@ -464,7 +466,7 @@ def rename_speaker(session: Session, speaker_id: uuid.UUID, new_name: str) -> Sp
     names, so historical attribution re-renders under the new name."""
     speaker = _require_speaker(session, speaker_id, for_update=True)
     if not is_active(speaker):
-        raise RosterError("only active speakers can be renamed")
+        raise RosterError("An archived or merged speaker can't be renamed.")
     try:
         name = new_display_name(new_name)
     except ValueError as exc:
@@ -483,7 +485,9 @@ def rename_speaker(session: Session, speaker_id: uuid.UUID, new_name: str) -> Sp
         with session.begin_nested():
             speaker.display_name = name
     except IntegrityError as exc:
-        raise RosterConflictError(f"speaker {name!r} already exists") from exc
+        raise RosterConflictError(
+            f"A speaker named {name} already exists. Choose another name."
+        ) from exc
     return speaker
 
 
@@ -512,7 +516,7 @@ def merge_speakers(
     (*runs_locked* when the caller took them before its own speaker locks)
     and their ``rematch_seq`` moves with the assignments (#935)."""
     if source_id == target_id:
-        raise RosterError("a speaker cannot be merged into itself")
+        raise RosterError("A speaker can't be merged into itself.")
     if runs_locked is None:
         runs_locked = lock_grounded_runs(session, [source_id])
 
@@ -536,15 +540,16 @@ def merge_speakers(
                 already_merged=True,
             )
         raise RosterConflictError(
-            f"{source.display_name!r} was already merged into a different speaker"
+            f"{source.display_name} was already merged into another speaker."
         )
     if source.deleted_at is not None:
         raise RosterError(
-            f"{source.display_name!r} is archived — restore it before merging"
+            f"{source.display_name} is archived. Restore them before merging."
         )
     if not is_active(target):
         raise RosterConflictError(
-            f"{target.display_name!r} is no longer an active speaker — refresh and retry"
+            f"{target.display_name} was archived or merged meanwhile. Reload the page"
+            " and try again."
         )
 
     embeddings_moved = cast(CursorResult[Any], session.execute(
@@ -725,7 +730,9 @@ def archive_speaker(
         runs_locked = lock_grounded_runs(session, [speaker_id])
     speaker = _require_speaker(session, speaker_id, for_update=True)
     if speaker.merged_into_id is not None:
-        raise RosterError("merged speakers are historical tombstones — nothing to archive")
+        raise RosterError(
+            "This speaker was merged into another one, so there is nothing to archive."
+        )
     if speaker.deleted_at is not None:
         return 0  # replayed archive — already done
     speaker.deleted_at = datetime.now(tz=UTC)
@@ -745,7 +752,10 @@ def restore_speaker(session: Session, speaker_id: uuid.UUID) -> Speaker:
     matching re-proposes on future runs."""
     speaker = _require_speaker(session, speaker_id, for_update=True)
     if speaker.merged_into_id is not None:
-        raise RosterError("merged speakers cannot be restored — they live on in the target")
+        raise RosterError(
+            "This speaker was merged into another one, so it can't be restored. Its"
+            " recordings and voice samples belong to that speaker now."
+        )
     if speaker.deleted_at is None:
         return speaker  # replayed restore — already active
     speaker.deleted_at = None

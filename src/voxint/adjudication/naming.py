@@ -910,7 +910,7 @@ def _person_plan(
     session: Session, speaker: Speaker, name: str, *, run_id: uuid.UUID | None
 ) -> NamingPlan:
     if not is_active(speaker):
-        raise NamingError("only active speakers can be renamed")
+        raise NamingError("An archived or merged speaker can't be renamed.")
     owner = _owner(session, name, lock=False)
     if owner is not None and owner.id != speaker.id:
         raise NamingError(describe_name_owner(owner))

@@ -53,7 +53,7 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_merge }}">
       <select name="target_id" required
               aria-label="Merge {{ entry.speaker.display_name }} into">
-        <option value="" disabled selected>— merge into… —</option>
+        <option value="" disabled selected>Merge into…</option>
         {% for other in targets %}
         <option value="{{ other.speaker.id }}">{{ other.speaker.display_name }}</option>
         {% endfor %}
@@ -89,7 +89,7 @@
         {% if e.source_pipeline_run_id %}· <a href="/runs/{{ e.source_pipeline_run_id }}">source run</a>{% endif %}
       </span>
       {% if last_in_space %}
-      <span class="muted">last one — removing it makes this speaker unmatchable in {{ e.embedding_space }}</span>
+      <span class="muted">The last one. Removing it makes this speaker unmatchable in {{ e.embedding_space }}.</span>
       {% endif %}
       {% if shell.can_write %}
       <form class="inline" method="post"
@@ -107,7 +107,7 @@
   {% endif %}
 </div>
 {% else %}
-<p class="muted">No speakers yet — enroll voices from the review workbench.</p>
+<p class="muted">No speakers yet. Speakers appear here when you name a voice in a recording, or when Voxint saves one.</p>
 {% endfor %}
 
 {% if overview.inactive %}

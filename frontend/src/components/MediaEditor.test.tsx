@@ -2595,7 +2595,7 @@ describe("one count of the voices that need you (#872)", () => {
 
   it("counts a voice that owns a line in the banner and hands the rail its lines", () => {
     render2(false);
-    const banner = screen.getByRole("region", { name: "Unresolved voices" });
+    const banner = screen.getByRole("region", { name: "Voices that need you" });
     expect(banner.textContent).toContain("1 voice needs you, in 1 line");
     expect(banner.textContent).not.toMatch(/unidentified|segments? affected/);
     expect([...(rail.props?.lineOwners ?? [])].sort()).toEqual(["VOICE/A", "VOICE/B"]);
@@ -2606,7 +2606,7 @@ describe("one count of the voices that need you (#872)", () => {
     expect(screen.getByText(/All lines checked\. 1 voice still has no name\./)).toBeTruthy();
     expect(screen.queryByText(/You have checked every line/)).toBeNull();
     // The banner would repeat the message; the completion line replaces it.
-    expect(screen.queryByRole("region", { name: "Unresolved voices" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Voices that need you" })).toBeNull();
     const card = document.createElement("div");
     card.id = "rail-voice-VOICE/B";
     card.tabIndex = -1;

@@ -189,7 +189,7 @@ describe("heardNameBlockedText", () => {
   it("says why there is no button, in plain words", () => {
     expect(
       heardNameBlockedText({ ...view, blocked: "name_taken" }, null),
-    ).toMatch(/already in your people/);
+    ).toMatch(/already on your list of people/);
     expect(
       heardNameBlockedText({ ...view, blocked: "name_unavailable" }, null),
     ).toMatch(/merged or archived/);

@@ -157,7 +157,7 @@ export function SpeakerTimelineIsland({
           className="block w-full"
           viewBox={`0 0 ${width} ${model.height}`}
           role="img"
-          aria-label={`Speaker timeline with ${timeline.lanes.length} lanes over ${formatTime(timeline.duration_seconds, { long: model.longTime })}`}
+          aria-label={`Speaker timeline: ${timeline.lanes.length} ${timeline.lanes.length === 1 ? "voice" : "voices"} over ${formatTime(timeline.duration_seconds, { long: model.longTime })}`}
         >
           <title>Speaker activity over the recording</title>
           <defs>
@@ -319,7 +319,7 @@ export function SpeakerTimelineIsland({
           className="text-xs"
           style={{ color: "var(--ink-3)", marginTop: "0.25rem" }}
         >
-          {model.filteredCount} very short turns not shown at this scale.
+          {model.filteredCount} very short {model.filteredCount === 1 ? "turn" : "turns"} not shown at this scale.
         </p>
       )}
 

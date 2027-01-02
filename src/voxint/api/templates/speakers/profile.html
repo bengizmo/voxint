@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "fragments/_chips.html" import chip %}
-{% block title %}Voxint — {{ speaker.display_name }}{% endblock %}
+{% block title %}Voxint | {{ speaker.display_name }}{% endblock %}
 
 {% block cb_breadcrumb %}speakers / <strong class="cb-name">{{ speaker.display_name }}</strong>{% endblock %}
 {% block cb_summary %}
@@ -140,9 +140,9 @@
   .wpm-unit { font-size: var(--t-sm); color: var(--ink-3); }
 </style>
 {% if archived %}
-<p class="notice error" role="alert">This speaker is archived: the profile is read-only
-and web research is off. Restore the speaker from the
-<a href="/speakers">speakers page</a> to edit again.</p>
+<p class="notice error" role="alert">This speaker is archived, so you can't edit the
+profile or run web research. To make changes, restore the speaker on the
+<a href="/speakers">Speakers page</a>.</p>
 {% endif %}
 
 {% if merge_notice %}
@@ -357,8 +357,8 @@ and web research is off. Restore the speaker from the
   <summary class="oc-muted">Voice match details</summary>
   <p class="oc-muted">
     {{ tier.strong }} strong, {{ tier.moderate }} moderate, {{ tier.weak }} weak{% if tier.unavailable %},
-    {{ tier.unavailable }} without recorded numbers{% endif %} —
-    graded against the current gates (strong needs cosine ≥ {{ "%.2f"|format(gates.grounded_min_cosine) }},
+    {{ tier.unavailable }} without recorded numbers{% endif %}.
+    Graded against the current match settings (strong needs cosine ≥ {{ "%.2f"|format(gates.grounded_min_cosine) }},
     margin ≥ {{ "%.2f"|format(gates.grounded_min_margin) }},
     vote agreement ≥ {{ "%.2f"|format(gates.grounded_min_vote_agreement) }};
     moderate needs cosine ≥ {{ "%.2f"|format(gates.min_cosine) }},

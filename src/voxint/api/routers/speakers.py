@@ -695,7 +695,7 @@ def speaker_merge(
         # The form came from a profile page that is switched off now: it was
         # checked against names this path does not check, so refuse.
         raise HTTPException(
-            status_code=409, detail="The speakers pages changed. Reload and merge again."
+            status_code=409, detail="This page is out of date. Reload it and merge again."
         )
     return_profile = return_ == "profile"
     # The source's grounded recordings first, then the speakers: the lock
@@ -853,7 +853,7 @@ def speaker_embedding_delete(
     _require_csrf(request, CSRF_ROSTER_EMBEDDING_DELETE, csrf_token)
     if return_ == "profile" and not _speakers_flag_on(request):
         raise HTTPException(
-            status_code=409, detail="The speakers pages changed. Reload and try again."
+            status_code=409, detail="This page is out of date. Reload it and try again."
         )
     # From a speaker's page (slice 10): back to that page, with a note.
     return_profile = return_ == "profile"
@@ -985,7 +985,10 @@ def research_start(
     if speaker.deleted_at is not None:
         raise HTTPException(
             status_code=409,
-            detail="speaker is archived; restore it before starting research",
+            detail=(
+                "This speaker is archived. Restore them on the Speakers page to run web"
+                " research."
+            ),
         )
     settings: Settings = request.app.state.settings
     if (
@@ -1000,7 +1003,7 @@ def research_start(
         is not None
     ):
         return _research_response(
-            request, session, speaker, error="a research job is already active"
+            request, session, speaker, error="Web research for this speaker is already running."
         )
     try:
         job = create_job(
@@ -1020,7 +1023,7 @@ def research_start(
         # start the friendly pre-check raced past (double-submit, two tabs).
         session.rollback()
         return _research_response(
-            request, session, speaker, error="a research job is already active"
+            request, session, speaker, error="Web research for this speaker is already running."
         )
     job_id = job.id
     session.commit()
@@ -1074,7 +1077,10 @@ def decide_profile_candidate(
     if speaker.deleted_at is not None:
         raise HTTPException(
             status_code=409,
-            detail="speaker is archived; restore it before deciding drafts",
+            detail=(
+                "This speaker is archived. Restore them on the Speakers page to accept or"
+                " reject drafts."
+            ),
         )
     try:
         decision = ProfileDecision(verdict)
@@ -1103,7 +1109,10 @@ def decide_profile_candidate(
     except StaleCandidateError as exc:
         raise HTTPException(
             status_code=409,
-            detail="superseded by a newer research run — refresh and re-review",
+            detail=(
+                "A newer web research run replaced this draft. Reload the page and review"
+                " the new drafts."
+            ),
         ) from exc
     except EnrichmentReplayError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -1604,7 +1613,10 @@ def speaker_profile_edit(
     if speaker.deleted_at is not None:
         raise HTTPException(
             status_code=409,
-            detail="speaker is archived; restore it before editing the profile",
+            detail=(
+                "This speaker is archived. Restore them on the Speakers page to edit the"
+                " profile."
+            ),
         )
     try:
         if action == "clear" or not (value or "").strip():
