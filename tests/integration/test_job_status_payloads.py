@@ -236,3 +236,21 @@ def test_translation_props_link_no_missing_run_page_anchor(
     assert translate is not None
     assert "runAnchor" not in translate
     assert "run-translation-" not in json.dumps(translate)
+
+
+def test_translation_props_link_the_reading_view(
+    session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """The card's link opens the reading view, whose Download menu lists the
+    translation. Without ``read=1`` the transcript route redirects back to the
+    editor, so the link went nowhere."""
+    with session_factory() as session:
+        run_id = seed_run(session)
+        media_id = session.get(PipelineRun, run_id).media_item_id  # type: ignore[union-attr]
+    client = _client(session_factory, tmp_path)
+    page = client.get(f"/media/{media_id}/editor?run={run_id}")
+    url = _island_props(page.text, "media-editor")["translate"]["transcriptUrl"]
+    assert url == f"/runs/{run_id}/transcript?read=1"
+    reading = client.get(url, follow_redirects=False)
+    assert reading.status_code == 200
+    assert 'aria-label="Reading view options"' in reading.text

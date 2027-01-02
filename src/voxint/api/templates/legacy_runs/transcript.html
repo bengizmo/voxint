@@ -1,6 +1,5 @@
 {% extends "base.html" %}
 {% from "fragments/export_menu.html" import export_menu %}
-{% from "fragments/outline_fallback.html" import outline_fallback %}
 {% block title %}Voxint | {{ recording_title if recording_title else "transcript " ~ run.id.hex[:8] }}{% endblock %}
 {# #880: a transcript is read from its recording, so the header keeps the Media
    context and names the recording rather than the run id. #}
@@ -21,7 +20,7 @@
   {% for v in variants %}
   {#- #833: no enhanced tab when the run has no enhanced text (kept if open). #}
   {%- if v.value != "enhanced" or text == v or menu_facts is not defined or menu_facts.has_enhanced %}
-  <a href="/runs/{{ run.id }}/transcript?text={{ v.value }}{% if read %}&read=1&timestamps={{ 'true' if read_timestamps else 'false' }}{% if drop_fillers %}&fillers=drop{% endif %}{% if drop_repeats %}&repeats=drop{% endif %}{% endif %}"
+  <a href="/runs/{{ run.id }}/transcript?text={{ v.value }}&read=1&timestamps={{ 'true' if read_timestamps else 'false' }}{% if drop_fillers %}&fillers=drop{% endif %}{% if drop_repeats %}&repeats=drop{% endif %}"
      {% if text == v %}aria-current="page"{% endif %}>{{ variant_names.get(v.value, v.value) }}</a>
   {%- endif %}
   {% endfor %}
@@ -33,57 +32,21 @@
   As transcribed: the words exactly as the transcriber first wrote them, with no corrections.</p>
 
 {# Read mode (issue #65): plain-anchor toggles, no JS. Each link preserves the
-   current text variant so switching views never loses the reading position. The
-   reading-view entry deliberately opens timestamp-free (the shareable "reading
-   copy"); a within-mode toggle brings timestamps back. #}
+   current text variant so switching views never loses the reading position.
+   This page is only the reading view: without ?read=1 the route sends the
+   reader to the editor (#158). #}
 <nav class="top tab-strip" aria-label="Reading view options">
-  {% if read %}
   <a href="/runs/{{ run.id }}/transcript?text={{ text.value }}">Exit reading view</a>
   <a href="/runs/{{ run.id }}/transcript?text={{ text.value }}&read=1&timestamps={{ 'false' if read_timestamps else 'true' }}{% if drop_fillers %}&fillers=drop{% endif %}{% if drop_repeats %}&repeats=drop{% endif %}">{% if read_timestamps %}Hide timestamps{% else %}Show timestamps{% endif %}</a>
   <a href="/runs/{{ run.id }}/transcript?text={{ text.value }}&read=1&timestamps={{ 'true' if read_timestamps else 'false' }}{% if not drop_fillers %}&fillers=drop{% endif %}{% if drop_repeats %}&repeats=drop{% endif %}">{% if drop_fillers %}Show filler words{% else %}Remove filler words{% endif %}</a>
   <a href="/runs/{{ run.id }}/transcript?text={{ text.value }}&read=1&timestamps={{ 'true' if read_timestamps else 'false' }}{% if drop_fillers %}&fillers=drop{% endif %}{% if not drop_repeats %}&repeats=drop{% endif %}">{% if drop_repeats %}Show repeated words{% else %}Remove repeated words{% endif %}</a>
   {% if cleanup_offered %}<a href="/runs/{{ run.id }}/cleanup">LLM clean-up</a>{% endif %}
-  {% else %}
-  <a href="/runs/{{ run.id }}/transcript?text={{ text.value }}&read=1&timestamps=false">Reading view</a>
-  {% endif %}
 </nav>
-
-{# Translation toggle (issue #133): one link per current generation. A fresh
-   generation links to the interleaved view; a stale one links to the run page
-   card, where Re-translate lives. Rendered on the CORRECTED variant only —
-   translations pair with the reviewed text, so raw/enhanced views never
-   advertise a toggle whose links would silently switch the rendition (review
-   finding). Absent in reading view and when the run has no translations. #}
-{% if not read and text.value == "corrected" and translation_ctx.views %}
-<nav class="top tab-strip" aria-label="Translation">
-  <a href="/runs/{{ run.id }}/transcript?text=corrected"
-     {% if not translation_ctx.active %}aria-current="page"{% endif %}>Original only</a>
-  {% for tv in translation_ctx.views %}
-  {% if tv.stale %}
-  <a href="/runs/{{ run.id }}#run-translation-{{ run.id }}"
-     title="Out of date: the transcript changed since this translation was generated. Re-translate in the editor.">{{ tv.label }} (out of date)</a>
-  {% else %}
-  <a href="/runs/{{ run.id }}/transcript?text=corrected&amp;translation={{ tv.code }}"
-     {% if translation_ctx.active and translation_ctx.active.language == tv.code %}aria-current="page"{% endif %}>{{ tv.label }}</a>
-  {% endif %}
-  {% endfor %}
-</nav>
-{% endif %}
-{% if not read and translation_ctx.note %}
-<p class="muted">{{ translation_ctx.note }}</p>
-{% endif %}
-{% if not read and translation_ctx.active %}
-<p class="muted">Machine-translated to {{ translation_ctx.active.label }}
-  {%- if translation_ctx.active.source_language %} from {{ language_label(translation_ctx.active.source_language) }}{% endif %}
-  by {{ translation_ctx.active.model }},
-  {{ translation_ctx.active.completed_at.strftime("%Y-%m-%d %H:%M") }}.
-  It is a working translation, not a certified one.</p>
-{% endif %}
 
 {#- #880: every reviewed download applies the Omit marks, as this page does,
    and the menu mirrors the page's one "Remove filler words" toggle. #}
-{%- set filler_toggle_href = "/runs/" ~ run.id ~ "/transcript?text=" ~ text.value ~ "&read=1&timestamps=" ~ ('true' if read_timestamps else 'false') ~ ('' if drop_fillers else '&fillers=drop') ~ ('&repeats=drop' if drop_repeats else '') if read else none %}
-{{ export_menu(run, text, translation_ctx.fresh, {"fillers": drop_fillers, "repeats": drop_repeats} if read else none, cleanup=cleanup_offered, facts=menu_facts, naming_href=("/media/" ~ run.media_item_id ~ "/editor?run=" ~ run.id) if shell.can_write else none, honour_marks=read, can_edit_marks=shell.can_write, filler_toggle_href=filler_toggle_href, editor_href=("/media/" ~ run.media_item_id ~ "/editor?run=" ~ run.id) if shell.can_write else none) }}
+{%- set filler_toggle_href = "/runs/" ~ run.id ~ "/transcript?text=" ~ text.value ~ "&read=1&timestamps=" ~ ('true' if read_timestamps else 'false') ~ ('' if drop_fillers else '&fillers=drop') ~ ('&repeats=drop' if drop_repeats else '') %}
+{{ export_menu(run, text, fresh_translations, {"fillers": drop_fillers, "repeats": drop_repeats}, cleanup=cleanup_offered, facts=menu_facts, naming_href=("/media/" ~ run.media_item_id ~ "/editor?run=" ~ run.id) if shell.can_write else none, honour_marks=true, can_edit_marks=shell.can_write, filler_toggle_href=filler_toggle_href, editor_href=("/media/" ~ run.media_item_id ~ "/editor?run=" ~ run.id) if shell.can_write else none) }}
 
 {# "your filler list" links to its settings section only for someone who can open
    Settings (admin-only); a reviewer in a multi-user install sees plain text. #}
@@ -94,51 +57,21 @@
 your filler list
 {%- endif -%}
 {%- endmacro %}
-{% if read and filter_note and (read_rows or omitted or kept) %}
+{% if filter_note and (read_rows or omitted or kept) %}
 <p class="muted">{{ filter_note }}{% if custom_fillers %} Filler words are matched using {{ filler_list_link() }}.{% endif %}{% if filler_language_note %} {{ filler_language_note }}.{% endif %}</p>
 {% endif %}
 
-{% if read and all_filtered %}
+{% if all_filtered %}
 <p>The filters left out every word{% if custom_fillers %}, using {{ filler_list_link() }}{% endif %}. The saved transcript is unchanged.{% if filler_language_note %} {{ filler_language_note }}.{% endif %}</p>
-{% elif (read and not read_rows) or (not read and not lines) %}
+{% elif not read_rows %}
 <p>This run has no transcript lines.</p>
-{% elif read %}
+{% else %}
 {# Shared reading paragraphs: Python decides grouping, clocks and markers;
    Jinja autoescape keeps hostile transcript text literal. #}
 <div class="read-mode">
   {% for row in read_rows %}
   <p class="read-para{% if row.speaker is none %} read-cont{% endif %}">{% if row.clock %}<span class="t">{{ row.clock }}</span> {% endif %}{% if row.speaker is not none %}<strong class="read-speaker">{{ row.speaker }}:</strong> {% endif %}{% for run in row.runs %}{% if not loop.first %} {% endif %}{% if run.marker %}<span class="t">{{ run.marker }}</span> {% endif %}{{ run.text }}{% endfor %}</p>
   {% endfor %}
-</div>
-{% else %}
-{# Island mount point (issue #48): the transcript-player island renders the
-   audio-synced view over this fallback once hydrated. The server-rendered loop
-   below is fully functional with JS disabled, htmx off, or the asset route
-   misconfigured — the same "degrades to plain HTML" guarantee the rest of the
-   console has. Islands are leaf nodes htmx does not swap. #}
-<div data-island="transcript-player" data-props='{{ island_props|tojson }}'>
-  {# Navigable outline (issue #87): the same INERT JS-off / pre-hydration list
-     the review workbench shows, from the shared macro. The transcript-player
-     island root replaces this markup (OutlinePanel + player) on its first
-     render; without JS it stays a readable, non-interactive list. #}
-  {{ outline_fallback(island_props.outline) }}
-  {% for ln in lines[:200] %}
-  {% set idx = palette.get(ln.diarization_label) %}
-  {% set uncertain = ln.confidence is not none and ln.confidence < low_confidence_threshold %}
-  <p class="preview tp-line{% if idx is not none %} spk-{{ idx }}{% endif %}{% if uncertain %} tp-uncertain{% endif %}">
-    <span class="t">[{{ "%.2f"|format(ln.start_seconds) }}–{{ "%.2f"|format(ln.end_seconds) }}]</span>
-    {% if uncertain %}<span class="tp-uncertain-chip" title="The transcriber was not sure of these words. They may still be right.">uncertain</span>{% endif %}
-    {% if ln.diarization_label %}<span class="spk-badge">{{ ln.diarization_label }}</span>{% endif %}
-    {% if ln.speaker != ln.diarization_label %}<strong>{{ ln.speaker }}:</strong>{% endif %}
-    {{ ln.text }}
-    {% if translation_ctx.active and translation_ctx.active.texts[loop.index0] %}
-    <span class="tp-translation" lang="{{ translation_ctx.active.language }}">{{ translation_ctx.active.texts[loop.index0] }}</span>
-    {% endif %}
-  </p>
-  {% endfor %}
-  {% if lines|length > 200 %}
-  <p class="muted text-center py-4">{{ lines|length - 200 }} more lines. Turn on JavaScript to see the full transcript.</p>
-  {% endif %}
 </div>
 {% endif %}
 {% endblock %}

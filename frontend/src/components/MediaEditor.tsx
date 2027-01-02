@@ -2910,8 +2910,8 @@ export function MediaEditor({
                 {translateState?.jobStatus
                   ? `Translating (${translateState.jobStatus})…`
                   : "Translation started."}{" "}
-                The result appears on the{" "}
-                <a href={translate.transcriptUrl}>transcript page</a>.
+                When it finishes, download it from the Download transcript menu in the{" "}
+                <a href={translate.transcriptUrl}>reading view</a>.
                 {translateJobId && translate.csrfCancel && (
                   <>
                     {" "}

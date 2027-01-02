@@ -105,8 +105,8 @@ link straight to that spot. This search runs locally too.
   endpoint to tidy the wording. A bundled local model (Qwen3-4B, Apache-2.0)
   works without an API key. You can also point it at your own llama.cpp,
   vLLM, or Ollama instance.
-- Optional **translation** renders the transcript in another language,
-  side by side with the original.
+- Optional **translation** renders the transcript in another language, as
+  downloadable text, subtitles and data.
 
 ### Review in the console
 
@@ -221,7 +221,7 @@ Once it is running, these short guides cover the day-to-day tasks:
 - **[Settings and troubleshooting](docs/how-to/settings-and-troubleshooting.md)**:
   configure everything from the browser, and fix common problems.
 - **[Translate transcripts](docs/how-to/translating-transcripts.md)**:
-  generate a translated version and read it side by side.
+  generate a translated version and download it.
 - **[Check for AI-generated speech](docs/how-to/checking-for-ai-generated-speech.md)**:
   score recordings for synthetic speech risk.
 - **[Change pipeline models](docs/how-to/changing-pipeline-models.md)**:

@@ -6,6 +6,22 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Fixed
+
+- **The editor's translation link opens the downloads.** While a translation
+  ran, the editor said the result would appear on the transcript page, but the
+  link led back to the editor. It now opens the reading view, whose
+  **Download transcript** menu lists the translated files. The translation
+  how-to and the README no longer describe a side-by-side view that the
+  console stopped showing when the old transcript page became the editor.
+
+### Removed
+
+- The code behind the old interactive transcript page (`/runs/{id}/transcript`
+  without `read=1`), which has redirected to the editor since #158: its
+  translation switcher, notes and line-by-line fallback. The reading view is
+  unchanged.
+
 ## [0.57.0] - 2027-01-02
 
 ### Added
