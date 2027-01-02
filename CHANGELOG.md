@@ -8,6 +8,21 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Changed
 
+- **Joining the parts of a line always clears their verified mark.** Joining
+  a split line back, or joining two of its parts, used to keep the line's
+  verified mark when no word changed speaker. Now the joined line always needs
+  a fresh Verify, since it is a different line from the parts you checked.
+  Undoing the join puts the parts' marks back.
+- **Each part of a split line keeps its own verified mark** (migration 0081).
+  Verifying a split line marks each of its parts, and the line counts as
+  verified once every part is. Upgrading moves the mark of each verified split
+  line onto its parts. A split line whose words were reworded since the split
+  keeps its mark on the line. The server can now also store edited text per
+  part, and joining edited parts keeps their text; the editor controls for
+  this come in a later change. Stop Voxint before upgrading: the migration
+  rewrites rows and briefly locks the review table. Downgrading below 0081 is
+  refused while any part holds edited text.
+
 - **A speaker you named can be deleted** (#935). Delete speaker on a
   speaker's page used to stay greyed out for good once the speaker had any
   name change, naming a voice Voxint saved included, and for any speaker
