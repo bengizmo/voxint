@@ -344,9 +344,10 @@ up as **Matched by voice**. Nothing you ruled on changes, and a voice already
 matched to someone keeps that person. A voice Voxint saved automatically can
 gain a **Possibly** suggestion, which you confirm or not as usual. The voice
 Voxint first saved as Voice 3 is not offered **Possibly Voice 3**, since that
-would ask nothing. A recording
-you have open for review waits until you close it, and recordings in the trash
-are left alone.
+would ask nothing. A recording you have open in the editor is matched again
+too, and the editor picks up the change within a minute. With several people
+reviewing (`VOXINT_MULTI_USER` on), a recording someone has open waits until
+they close it. Recordings in the trash are left alone.
 
 ### Name a saved voice
 
