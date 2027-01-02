@@ -202,6 +202,7 @@ function undoRequest(undo: UndoPayload): [string, Record<string, string>] {
         segment_id: undo.segmentId,
         word_index: String(undo.wordIndex),
         revision: undo.revision,
+        pieces_token: undo.piecesToken,
         nonce: joinNonce(undo.revision, undo.wordIndex),
       },
     ];

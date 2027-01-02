@@ -18,8 +18,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, TypeVar, cast
 
-from sqlalchemy import CursorResult, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import CursorResult, event, select, update
+from sqlalchemy.orm import Session, SessionTransaction
 
 from voxint.adjudication.review_scope import media_gone, media_gone_text, run_media_shown
 from voxint.db.models import MediaItem, PipelineRun, RunStatus
@@ -124,6 +124,34 @@ def require_unclaimed(
     return run
 
 
+# What a transaction is known to hold, for the builders of the editor state
+# (slice 3): the run ids it locked FOR UPDATE, and whether it is a REPEATABLE
+# READ snapshot. Both end with the transaction.
+RUN_LOCKS_KEY = "voxint.run_locks"
+READ_SNAPSHOT_KEY = "voxint.read_snapshot"
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _forget_transaction_state(session: Session, transaction: SessionTransaction) -> None:
+    if transaction.parent is None:
+        session.info.pop(RUN_LOCKS_KEY, None)
+        session.info.pop(READ_SNAPSHOT_KEY, None)
+
+
+def holds_run_lock(session: Session, run_id: uuid.UUID) -> bool:
+    """Whether this session's transaction locked the run row FOR UPDATE."""
+    return session.in_transaction() and run_id in session.info.get(RUN_LOCKS_KEY, set())
+
+
+def lock_run(session: Session, run_id: uuid.UUID) -> None:
+    """Lock the run row FOR UPDATE for the rest of the transaction, the lock
+    every review writer takes first, and record that it is held."""
+    session.execute(
+        select(PipelineRun.id).where(PipelineRun.id == run_id).with_for_update()
+    )
+    session.info.setdefault(RUN_LOCKS_KEY, set()).add(run_id)
+
+
 def verify_claim(
     session: Session, run_id: uuid.UUID, token: uuid.UUID, *, for_update: bool = False
 ) -> PipelineRun:
@@ -142,6 +170,8 @@ def verify_claim(
     # waiting on the lock must see what the holder committed (a re-match's
     # ``rematch_seq``, #935).
     run = session.execute(stmt.execution_options(populate_existing=True)).scalar_one_or_none()
+    if for_update and run is not None:
+        session.info.setdefault(RUN_LOCKS_KEY, set()).add(run_id)
     if run is None or run.status != RunStatus.COMPLETED.value:
         raise ClaimMismatchError(f"run {run_id} is not open for review")
     now = datetime.now(tz=UTC)

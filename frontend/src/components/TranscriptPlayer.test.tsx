@@ -351,6 +351,30 @@ it("marks verified lines, and only those, as verified", () => {
   expect(rows[1].querySelector(".tp-verified-mark")).toBeNull();
 });
 
+// Slice 3: after a partial join piece 1 keeps its own mark while the line as
+// a whole is not verified. Each piece shows its own check.
+it("shows each piece's own mark, not the line's, after a partial join", () => {
+  const piece = {
+    ...twoLines[0], sourceSegmentId: "line", wordStart: 0, wordEnd: 2,
+    splitRevision: "rev", piecesToken: "tok",
+  };
+  const lines = [
+    { ...piece, reviewTarget: true, verified: false, pieceVerified: true },
+    { ...piece, ...twoLines[1], sourceSegmentId: "line", reviewTarget: false, wordStart: 2,
+      wordEnd: 4, verified: false, pieceVerified: false },
+  ] satisfies Segment[];
+  const { container } = render(<TranscriptPlayer
+    runId="run" mediaUrl="/audio" segments={lines}
+    capability={{ seekEnabled: true, reasons: [], mediaDuration: 2 }}
+    lowConfidenceThreshold={0.5}
+  />);
+  const marks = screen.getAllByRole("img", { name: "Verified" });
+  expect(marks).toHaveLength(1);
+  const rows = container.querySelectorAll("p.tp-line");
+  expect(rows[0].contains(marks[0])).toBe(true);
+  expect(rows[1].querySelector(".tp-verified-mark")).toBeNull();
+});
+
 // #833: a piece names the voice it follows in plain words, never "inherit".
 // Under a whole-line ruling it follows that ruling (#901).
 it("names a piece's speaker in plain words", () => {

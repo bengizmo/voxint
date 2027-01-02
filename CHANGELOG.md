@@ -8,6 +8,26 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ### Changed
 
+- **Joining the parts of a line always clears their verified mark.** Joining
+  a split line back, or joining two of its parts, used to keep the line's
+  verified mark when no word changed speaker. Now the joined line always needs
+  a fresh Verify, since it is a different line from the parts you checked.
+  Undoing the join puts the parts' marks back.
+- **Each part of a split line keeps its own verified mark** (migration 0081).
+  Verifying a split line marks each of its parts, and the line counts as
+  verified once every part is. Upgrading moves the mark of each verified split
+  line onto its parts. A split line whose words were reworded since the split
+  keeps its mark on the line. The server can now also store edited text per
+  part, and joining edited parts keeps their text; the editor controls for
+  this come in a later change. Starting a run again from Diarize + embed or
+  Enhance + match leaves the clean-up text of a split line with edited parts
+  as it is, so the parts and their edits stay. If a line's words changed
+  anyway, Join all puts its edited parts back into one line, and that join
+  can't be undone. A second tab can no longer verify or join parts it
+  hasn't shown: that is refused with a reload prompt. Stop Voxint before upgrading: the migration rewrites rows
+  and briefly locks the review table. Downgrading below 0081 is refused while
+  any part holds edited text, and drops the marks of lines only partly
+  verified (the migration log gives the count).
 - **Plainer speaker and naming text.** The Speakers page, speaker profiles,
   web research and the editor's speaker rail now use the same words for the
   same things, and their refusals say what to do next in whole sentences.

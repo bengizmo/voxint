@@ -27,6 +27,7 @@ from voxint.adjudication.split_join import (
     join_boundary,
     join_revision,
     join_split,
+    pieces_token,
     split_revision,
     undo_join,
 )
@@ -133,6 +134,37 @@ def _claim(client: TestClient, run_id: uuid.UUID) -> str:
     return resp.headers["location"].split("token=")[1].split("&")[0]
 
 
+def _pieces_token(client: TestClient, run_id: uuid.UUID, seg_id: uuid.UUID) -> str | None:
+    """The line's pieces token as the editor shows it (slice 3), or None."""
+    resp = client.get(f"/review/{run_id}/labels", headers={"Accept": "application/json"})
+    assert resp.status_code == 200, resp.text
+    return next(
+        (
+            s["piecesToken"] for s in resp.json()["segments"]
+            if s["sourceSegmentId"] == str(seg_id) and s.get("piecesToken")
+        ),
+        None,
+    )
+
+
+def _verify_data(
+    client: TestClient, run_id: uuid.UUID, seg_id: uuid.UUID, token: str, verified: bool = True
+) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "rematch_seen": 0, "token": token, "verified": "true" if verified else "false",
+    }
+    if (pieces := _pieces_token(client, run_id, seg_id)) is not None:
+        data["pieces_token"] = pieces
+    return data
+
+
+def _ptok(session: Session, seg: TranscriptSegment) -> str:
+    """The line's pieces token, as the editor shows it (slice 3)."""
+    token = pieces_token(session, seg)
+    assert token is not None
+    return token
+
+
 def _lines(client: TestClient, run_id: uuid.UUID) -> list[dict[str, Any]]:
     resp = client.get(f"/review/{run_id}/labels", headers={"Accept": "application/json"})
     assert resp.status_code == 200, resp.text
@@ -150,6 +182,7 @@ def _join_at(
             "csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_CLAIM),
             "segment_id": str(seg_id),
             "revision": revision,
+            "pieces_token": _pieces_token(client, run_id, seg_id) or "stale-pieces-token",
             "nonce": nonce or f"join:{revision}:{word_index}",
             "word_index": str(word_index),
         },
@@ -265,7 +298,8 @@ def test_join_boundary_leaves_a_ruling_outside_the_merged_range_alone(
         revision = split_revision(session, seg)
         assert revision is not None
         join_boundary(
-            session, segment=seg, word_index=2, expected_revision=revision,
+            session, segment=seg, expected_pieces_token=_ptok(session, seg),
+            word_index=2, expected_revision=revision,
             join_key="join:stale-outside:2", operator="reviewer",
         )
         session.commit()
@@ -288,23 +322,31 @@ def test_join_boundary_of_the_last_boundary_reaches_the_line_end(
     assert _resets(session_factory, seg_id) == [(4, 6)]
 
 
-def test_join_boundary_keeps_verified_without_resets_and_clears_it_with_them(
+def test_join_boundary_clears_verified_on_the_joined_pieces_only(
     client: TestClient, session_factory: sessionmaker[Session]
 ) -> None:
+    # Slice 3 (Ben, 2026-12-31): a join always clears the verified state of
+    # the pieces it changes, with or without resets; this replaces slice 2's
+    # keep-when-nothing-moved rule. The piece outside the join keeps its mark.
     run_id, seg_id, bob, _ = _seed(session_factory)
     token = _claim(client, run_id)
     verify = client.post(
         f"/review/{run_id}/segments/{seg_id}/verify",
-        data={"rematch_seen": 0, "token": token, "verified": "true"},
+        data=_verify_data(client, run_id, seg_id, token),
     )
     assert verify.status_code == 200, verify.text
     revision = _lines(client, run_id)[0]["splitRevision"]
-    kept = _join_at(client, run_id, seg_id, token, revision, 4).json()
-    assert kept["progress"] == {"verified": 1, "total": 1}
-    assert kept["undo"]["restoreVerified"] is True
+    joined = _join_at(client, run_id, seg_id, token, revision, 4).json()
+    # Each piece's own mark; the first piece, the line's review target, says
+    # whether the whole line is verified (slice 3, High review item 6).
+    assert [p["pieceVerified"] for p in joined["segments"]] == [True, False]
+    assert [p["verified"] for p in joined["segments"]] == [False, False]
+    assert joined["progress"] == {"verified": 0, "total": 1}
+    assert joined["undo"]["restoreVerified"] is False
     _assign(session_factory, run_id, seg_id, bob, 2, 4)
     revision = _lines(client, run_id)[0]["splitRevision"]
     cleared = _join_at(client, run_id, seg_id, token, revision, 2).json()
+    assert [p["verified"] for p in cleared["segments"]] == [False]
     assert cleared["progress"] == {"verified": 0, "total": 1}
 
 
@@ -319,7 +361,8 @@ def test_join_boundary_at_a_word_with_no_active_cut_is_drift(
         assert revision is not None
         with pytest.raises(SplitDriftError, match="not split at that word"):
             join_boundary(
-                session, segment=seg, word_index=3, expected_revision=revision,
+                session, segment=seg, expected_pieces_token=_ptok(session, seg),
+                word_index=3, expected_revision=revision,
                 join_key="join:no-cut-here:3", operator="reviewer",
             )
 
@@ -360,7 +403,8 @@ def test_join_boundary_replay_adopts_and_a_reused_key_elsewhere_conflicts(
         assert seg is not None
         with pytest.raises(ConflictingReplayError):
             join_boundary(
-                session, segment=seg, word_index=4, expected_revision="x" * 32,
+                session, segment=seg, expected_pieces_token=_ptok(session, seg),
+                word_index=4, expected_revision="x" * 32,
                 join_key=f"join:{revision}:2", operator="reviewer",
             )
 
@@ -377,12 +421,15 @@ def test_whole_join_key_replayed_as_a_boundary_join_of_a_two_piece_line_adopts(
         revision = split_revision(session, seg)
         assert revision is not None
         join_split(
-            session, segment=seg, expected_revision=revision, join_key="join:shared-key",
+            session, segment=seg, expected_pieces_token=_ptok(session, seg),
+            expected_revision=revision, join_key="join:shared-key",
             operator="reviewer",
         )
         session.commit()
         result = join_boundary(
-            session, segment=seg, word_index=3, expected_revision=revision,
+            # A replay adopts before any check: the line has no token now.
+            session, segment=seg, expected_pieces_token="x" * 32,
+            word_index=3, expected_revision=revision,
             join_key="join:shared-key", operator="reviewer",
         )
     assert result.replay is True
@@ -430,7 +477,8 @@ def test_undo_of_a_whole_join_restores_each_cut_with_its_own_operator(
         revision = split_revision(session, seg)
         assert revision is not None
         join_split(
-            session, segment=seg, expected_revision=revision, join_key="join:whole-prov",
+            session, segment=seg, expected_pieces_token=_ptok(session, seg),
+            expected_revision=revision, join_key="join:whole-prov",
             operator="ben",
         )
         session.commit()
@@ -524,7 +572,7 @@ def _add_turns(
 def _verify_line(client: TestClient, run_id: uuid.UUID, seg_id: uuid.UUID, token: str) -> None:
     resp = client.post(
         f"/review/{run_id}/segments/{seg_id}/verify",
-        data={"rematch_seen": 0, "token": token, "verified": "true"},
+        data=_verify_data(client, run_id, seg_id, token),
     )
     assert resp.status_code == 200, resp.text
 
@@ -545,7 +593,8 @@ def test_join_that_moves_words_to_another_voice_clears_verified(
     body = _join_at(client, run_id, seg_id, token, revision, 4).json()
     assert [p["label"] for p in body["segments"]] == ["S0", "S1"]
     assert body["progress"] == {"verified": 0, "total": 1}
-    assert body["undo"]["restoreVerified"] is True
+    # The pieces hold the marks (slice 3); the line's own mark was never set.
+    assert body["undo"]["restoreVerified"] is False
 
 
 def test_whole_join_of_pieces_in_two_voices_clears_verified(
@@ -561,16 +610,20 @@ def test_whole_join_of_pieces_in_two_voices_clears_verified(
         f"/review/{run_id}/undo/split",
         data={
             "token": token, "csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_CLAIM),
-            "segment_id": str(seg_id), "revision": revision, "nonce": f"join:{revision}:all",
+            "segment_id": str(seg_id), "revision": revision,
+            "pieces_token": _pieces_token(client, run_id, seg_id), "nonce": f"join:{revision}:all",
         },
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["progress"] == {"verified": 0, "total": 1}
 
 
-def test_join_that_keeps_every_words_voice_keeps_verified(
+def test_join_that_keeps_every_words_voice_still_clears_the_joined_piece(
     client: TestClient, session_factory: sessionmaker[Session]
 ) -> None:
+    # Slice 3 (Ben, 2026-12-31) replaces slice 2's rule, which kept the mark
+    # here: a join always clears the verified state of the pieces it changes.
+    # The piece outside the join keeps its own.
     run_id, seg_id, _, _ = _seed(session_factory, cuts=(2, 4))
     _add_turns(session_factory, run_id, [(0.0, 1.95, "S0"), (2.0, 3.0, "S1")])
     token = _claim(client, run_id)
@@ -578,7 +631,8 @@ def test_join_that_keeps_every_words_voice_keeps_verified(
     revision = _lines(client, run_id)[0]["splitRevision"]
     body = _join_at(client, run_id, seg_id, token, revision, 2).json()
     assert [p["label"] for p in body["segments"]] == ["S0", "S1"]
-    assert body["progress"] == {"verified": 1, "total": 1}
+    assert [p["verified"] for p in body["segments"]] == [False, True]
+    assert body["progress"] == {"verified": 0, "total": 1}
 
 
 @pytest.mark.parametrize("first", ["boundary", "all"])
@@ -597,6 +651,7 @@ def test_two_tabs_joining_one_boundary_and_all_parts_never_adopt_each_other(
             data={
                 "token": token, "csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_CLAIM),
                 "segment_id": str(seg_id), "revision": revision,
+                "pieces_token": _pieces_token(client, run_id, seg_id),
                 "nonce": f"join:{revision}:all",
             },
         )
@@ -627,7 +682,8 @@ def test_join_boundary_leaves_a_ruling_straddling_the_merged_range_alone(
         revision = split_revision(session, seg)
         assert revision is not None
         result = join_boundary(
-            session, segment=seg, word_index=4, expected_revision=revision,
+            session, segment=seg, expected_pieces_token=_ptok(session, seg),
+            word_index=4, expected_revision=revision,
             join_key="join:straddle:4", operator="reviewer",
         )
         session.commit()
@@ -668,7 +724,8 @@ def test_join_stamp_uses_the_database_clock(
         revision = split_revision(session, seg)
         assert revision is not None
         join_boundary(
-            session, segment=seg, word_index=2, expected_revision=revision,
+            session, segment=seg, expected_pieces_token=_ptok(session, seg),
+            word_index=2, expected_revision=revision,
             join_key="join:clock:2", operator="reviewer",
         )
         db_now = session.execute(select(func.now())).scalar_one()
@@ -728,7 +785,7 @@ def test_join_undo_deadline_is_the_join_stamp_plus_the_window(
     assert datetime.fromisoformat(undo["expiresAt"]) == joined_at + timedelta(seconds=grace)
 
 
-def test_a_straddling_ruling_alone_neither_resets_nor_unverifies_until_its_cut_joins(
+def test_a_straddling_ruling_alone_is_not_reset_until_its_cut_joins(
     client: TestClient, session_factory: sessionmaker[Session]
 ) -> None:
     # Cuts 2, 4, 5 and one stale ruling on [1, 3), which straddles cut 2.
@@ -739,7 +796,11 @@ def test_a_straddling_ruling_alone_neither_resets_nor_unverifies_until_its_cut_j
     revision = _lines(client, run_id)[0]["splitRevision"]
     body = _join_at(client, run_id, seg_id, token, revision, 4).json()
     assert _resets(session_factory, seg_id) == []
-    assert body["progress"] == {"verified": 1, "total": 1}
+    # Slice 3: the join clears only the joined pieces' marks (it used to keep
+    # the line's mark when nothing was reset); the pieces either side keep theirs.
+    assert [p["pieceVerified"] for p in body["segments"]] == [True, False, True]
+    assert [p["verified"] for p in body["segments"]] == [False, False, True]
+    assert body["progress"] == {"verified": 0, "total": 1}
     # Joining cut 2 puts [1, 3) inside the merged piece: now it is retired.
     revision = _lines(client, run_id)[0]["splitRevision"]
     assert _join_at(client, run_id, seg_id, token, revision, 2).status_code == 200

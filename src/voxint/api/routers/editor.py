@@ -80,6 +80,7 @@ from voxint.api.speaker_colors import run_label_universe, speaker_palette
 from voxint.api.speaker_timeline import build_speaker_timeline
 from voxint.api.transcript_view import (
     _transcript_island_props,
+    begin_read_snapshot,
     speaker_choices,
 )
 from voxint.api.tutorial_view import _tutorial_banner
@@ -242,15 +243,19 @@ def media_detail_page(
 
     if detail.selected_run is not None:
         run_id = detail.selected_run.id
+        # The editor's state in one snapshot (slice 3): its lines, split
+        # revisions, pieces tokens and progress must agree, or a piece edit
+        # committing mid-build pairs old text with a token that covers it.
+        begin_read_snapshot(session)
         selected_run_obj = session.get(PipelineRun, run_id)
         if selected_run_obj is None:
             raise HTTPException(status_code=404, detail="not found")
 
         if detail.selected_run.status == RunStatus.COMPLETED.value:
-            # Labels and lines are one snapshot no re-match split (#935): the
-            # page reads without the run lock, so a re-match committing while
-            # it is assembled rebuilds it (at most SNAPSHOT_RETRIES times) and
-            # the editor gets the rematchSeq it was read at.
+            # Labels and lines are one snapshot no re-match split (#935), and
+            # the editor gets the rematchSeq it was read at. The REPEATABLE
+            # READ snapshot above already guarantees that; the rebuild loop
+            # stays as the check it was before (it finds nothing to redo).
             rematch = read_rematch_state(session, run_id)
             for _attempt in range(SNAPSHOT_RETRIES + 1):
                 speaker_timeline = build_speaker_timeline(session, run_id)

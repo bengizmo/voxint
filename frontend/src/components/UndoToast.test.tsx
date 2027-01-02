@@ -122,7 +122,10 @@ describe("UndoToast", () => {
       "Kept 'uh'.",
     ],
     [
-      { kind: "split", segmentId: "seg-1", wordIndex: 3, revision: "rev-1", expiresAt: inMinutes(5) },
+      {
+        kind: "split", segmentId: "seg-1", wordIndex: 3, revision: "rev-1", piecesToken: "ptok-1",
+        expiresAt: inMinutes(5),
+      },
       "Line split.",
     ],
     [
@@ -169,10 +172,13 @@ describe("UndoToast", () => {
     [
       {
         kind: "split", segmentId: "seg-1", wordIndex: 3, revision: "rev-1",
-        expiresAt: inMinutes(5),
+        piecesToken: "ptok-1", expiresAt: inMinutes(5),
       },
       "/review/run-1/undo/split",
-      { segment_id: "seg-1", word_index: "3", revision: "rev-1", nonce: "join:rev-1:3" },
+      {
+        segment_id: "seg-1", word_index: "3", revision: "rev-1", pieces_token: "ptok-1",
+        nonce: "join:rev-1:3",
+      },
     ],
     [
       {

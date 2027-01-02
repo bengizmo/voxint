@@ -108,7 +108,16 @@ export type UndoPayload =
   | { kind: "relabel"; decisionId: string; expiresAt: string; summary?: string }
   // A fresh split (issue #833): undo joins the cut it made (before word
   // wordIndex) while the line's revision still matches.
-  | { kind: "split"; segmentId: string; wordIndex: number; revision: string; expiresAt: string }
+  // piecesToken is the line's pieces token (slice 3); the editor hands the
+  // toast the one it shows now, as its own Join controls send.
+  | {
+    kind: "split";
+    segmentId: string;
+    wordIndex: number;
+    revision: string;
+    piecesToken: string;
+    expiresAt: string;
+  }
   // A join (issue #880): undo splits the line again with each piece's own
   // speaker. speakerChange is the server's account of whose words the join
   // moved (null when none); summary is filled in client-side from it.

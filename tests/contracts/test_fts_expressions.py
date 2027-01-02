@@ -15,6 +15,7 @@ from sqlalchemy.dialects import postgresql
 from voxint.db.models import SegmentReviewState, TranscriptSegment
 from voxint.db.search import (
     CORRECTED_FTS_INDEX_NAME,
+    EFFECTIVE_FTS_INDEX_NAME,
     ENHANCED_FTS_INDEX_NAME,
     RAW_FTS_INDEX_NAME,
     TS_CONFIG,
@@ -29,6 +30,9 @@ MIGRATION = REPO_ROOT / "alembic" / "versions" / "0008_transcript_fts_indexes.py
 MIGRATION_CORRECTED = (
     REPO_ROOT / "alembic" / "versions" / "0020_segment_review_states.py"
 )
+# The effective-text partial GIN index (slice 3 of the meeting-lines plan)
+# rides the piece-state migration.
+MIGRATION_EFFECTIVE = REPO_ROOT / "alembic" / "versions" / "0081_segment_piece_states.py"
 
 
 def _compiled(expr: object) -> str:
@@ -101,3 +105,33 @@ def test_corrected_migration_ddl_matches_search_module() -> None:
         "WHERE corrected_text IS NOT NULL" in normalized
     ), "migration DDL drifted from db/search.py for the corrected FTS index"
     assert f"DROP INDEX {CORRECTED_FTS_INDEX_NAME}" in normalized
+
+
+def test_effective_query_expression_uses_the_pinned_config() -> None:
+    compiled = _compiled(ts_vector(SegmentReviewState.effective_text))
+    assert compiled == f"to_tsvector('{TS_CONFIG}', segment_review_states.effective_text)"
+    assert "%(" not in compiled
+
+
+def test_effective_orm_index_matches_search_module() -> None:
+    indexes = {i.name: i for i in SegmentReviewState.__table__.indexes}
+    assert EFFECTIVE_FTS_INDEX_NAME in indexes
+    index = indexes[EFFECTIVE_FTS_INDEX_NAME]
+    assert _compiled(next(iter(index.expressions))) == (
+        f"to_tsvector('{TS_CONFIG}', effective_text)"
+    )
+    assert index.dialect_options["postgresql"]["using"] == "gin"
+    where = _compiled(index.dialect_options["postgresql"]["where"])
+    assert where == "effective_text IS NOT NULL"
+    # The corrected-text index is kept beside it, unchanged.
+    assert CORRECTED_FTS_INDEX_NAME in indexes
+
+
+def test_effective_migration_ddl_matches_search_module() -> None:
+    normalized = " ".join(MIGRATION_EFFECTIVE.read_text().replace('"', " ").split())
+    assert (
+        f"CREATE INDEX {EFFECTIVE_FTS_INDEX_NAME} ON segment_review_states "
+        f"USING gin (to_tsvector('{TS_CONFIG}', effective_text)) "
+        "WHERE effective_text IS NOT NULL" in normalized
+    ), "migration DDL drifted from db/search.py for the effective FTS index"
+    assert f"DROP INDEX {EFFECTIVE_FTS_INDEX_NAME}" in normalized

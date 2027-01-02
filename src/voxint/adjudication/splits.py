@@ -115,6 +115,16 @@ class SplitReplayConflictError(ValueError):
     """A split idempotency key was replayed for a different line or word."""
 
 
+class CutInEditedPieceError(ValueError):
+    """The cut would fall inside a piece whose text the operator edited: the
+    edit covers the whole piece and can't be divided between two."""
+
+
+CUT_IN_EDITED_PIECE = (
+    "This part has edited text, so it can't be split. Clear the changes on this part first."
+)
+
+
 class UnsplittableError(ValueError):
     """A segment cannot be word-split. Surfaced to the operator, never guessed
     around: the read path renders such a parent whole, and the split route rejects
@@ -368,7 +378,15 @@ def record_split(
     NOTHING`` on the active ``(parent_segment_id, word_index)``: a double-click
     on a live cut is a structural no-op. The caller owns the claim lock and the
     corrected-segment guard.
+
+    Piece state (slice 3): a cut inside a piece with edited text is refused
+    (:class:`CutInEditedPieceError`), since the edit can't be divided. A new cut
+    inside a piece that is only verified retires that piece's row (its mark no
+    longer describes a shown line), keyed ``split:`` plus this cut's key (or
+    its id). Either way the
+    line's ``effective_text`` is rebuilt.
     """
+    from voxint.adjudication.piece_text import live_rows, refresh_effective_text, retire
     if idempotency_key is not None:
         prior = session.execute(
             select(SegmentSplitBoundary).where(
@@ -388,6 +406,15 @@ def record_split(
         raise UnsplittableError(
             f"split word_index must be in (0, {count}); got {word_index}"
         )
+    # The piece rows the new cut would fall inside (strictly: a cut at a
+    # piece's first word is an existing boundary and changes no piece).
+    inside = [
+        row
+        for row in live_rows(session, parent.id)
+        if row.start_word_index < word_index < row.end_word_index
+    ]
+    if any(row.corrected_text is not None for row in inside):
+        raise CutInEditedPieceError(CUT_IN_EDITED_PIECE)
     inserted = session.execute(
         pg_insert(SegmentSplitBoundary)
         .values(
@@ -402,10 +429,16 @@ def record_split(
             index_elements=["parent_segment_id", "word_index"],
             index_where=text("joined_at IS NULL"),
         )
-        .returning(SegmentSplitBoundary.id)
+        .returning(SegmentSplitBoundary.id, SegmentSplitBoundary.created_at)
     ).first()
     session.flush()
-    return inserted is not None
+    if inserted is None:
+        return False
+    # Prefixed by kind, so a split's key can never equal a join's
+    # (``split_join.retired_by_join``).
+    retire(inside, key=f"split:{idempotency_key or inserted.id}", now=inserted.created_at)
+    refresh_effective_text(session, parent.id)
+    return True
 
 
 def child_ranges(session: Session, segment: TranscriptSegment) -> set[tuple[int, int]]:

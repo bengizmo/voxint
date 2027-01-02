@@ -455,7 +455,9 @@ def review_lines_rewritten_text(count: int) -> str:
     Shared by the restart error, the CLI and the run page so the three say the
     same thing. "May show new clean-up text" rather than "will show text you
     have not checked": a corrected line keeps its correction in the default
-    view, and the pass can return the same text.
+    view (a split line with edited parts keeps its clean-up text too, so its
+    parts and their edits stay; see ``_apply_restart_deletes``), and the pass
+    can return the same text.
     """
     if count == 1:
         return (
@@ -1265,6 +1267,7 @@ def restart_impact(
         AdjudicationDecision,
         Decision,
         EnrichmentCandidateEvidence,
+        SegmentPieceState,
         SegmentReviewState,
         SpeakerEmbedding,
         TranscriptSegment,
@@ -1366,28 +1369,32 @@ def restart_impact(
         )
         or 0
     )
-    corrections = (
-        session.scalar(
+    # A split line's pieces carry their own text and marks (slice 3); a
+    # restart that deletes the segments loses those too. One query per count:
+    # the line rows plus the live piece rows.
+    def _with_pieces(line_column: Any, piece_column: Any) -> int:
+        lines = (
             select(func.count())
             .select_from(SegmentReviewState)
-            .where(
-                SegmentReviewState.pipeline_run_id == run_id,
-                SegmentReviewState.corrected_text.is_not(None),
-            )
+            .where(SegmentReviewState.pipeline_run_id == run_id, line_column.is_not(None))
+            .scalar_subquery()
         )
-        or 0
-    )
-    verifications = (
-        session.scalar(
+        pieces = (
             select(func.count())
-            .select_from(SegmentReviewState)
+            .select_from(SegmentPieceState)
             .where(
-                SegmentReviewState.pipeline_run_id == run_id,
-                SegmentReviewState.verified_at.is_not(None),
+                SegmentPieceState.pipeline_run_id == run_id,
+                SegmentPieceState.superseded_at.is_(None),
+                piece_column.is_not(None),
             )
+            .scalar_subquery()
         )
-        or 0
+        return int(session.scalar(select(lines + pieces)) or 0)
+
+    corrections = _with_pieces(
+        SegmentReviewState.corrected_text, SegmentPieceState.corrected_text
     )
+    verifications = _with_pieces(SegmentReviewState.verified_at, SegmentPieceState.verified_at)
     return RestartImpact(
         label_scope_decisions=label_scope,
         segment_scope_decisions=segment_scope,
@@ -1414,8 +1421,9 @@ def _review_work_segment_count(
 ) -> int:
     """Count the run's segments that carry review work a re-enhance can strand (#830).
 
-    A segment counts once if it has any of: a verified mark, an active split
-    cut, an effective clean-up (word) mark, or a live highlight covering it.
+    A segment counts once if it has any of: a verified mark, a live piece row
+    (a split line's piece text or mark), an active split cut, an effective
+    clean-up (word) mark, or a live highlight covering it.
     Every segment counts whatever its current clean-up state: the pass clears
     and rewrites ``enhanced_text`` on all of them, and a different model or
     endpoint can change text that was cleaned up before. Text corrections do
@@ -1429,6 +1437,7 @@ def _review_work_segment_count(
     from voxint.adjudication.splits import ACTIVE_CUT
     from voxint.adjudication.word_marks import effective_marks
     from voxint.db.models import (
+        SegmentPieceState,
         SegmentReviewState,
         SegmentSplitBoundary,
         TranscriptAnnotation,
@@ -1438,6 +1447,11 @@ def _review_work_segment_count(
     verified = select(SegmentReviewState.transcript_segment_id.label("segment_id")).where(
         SegmentReviewState.pipeline_run_id == run_id,
         SegmentReviewState.verified_at.is_not(None),
+    )
+    # A split line's piece rows (slice 3): its pieces' marks and edits.
+    pieces = select(SegmentPieceState.transcript_segment_id.label("segment_id")).where(
+        SegmentPieceState.pipeline_run_id == run_id,
+        SegmentPieceState.superseded_at.is_(None),
     )
     split = select(SegmentSplitBoundary.parent_segment_id.label("segment_id")).where(
         SegmentSplitBoundary.pipeline_run_id == run_id, ACTIVE_CUT
@@ -1455,7 +1469,9 @@ def _review_work_segment_count(
             TranscriptAnnotation.deleted_at.is_(None),
         )
     )
-    ids: set[uuid.UUID] = set(session.execute(union(verified, split, highlighted)).scalars())
+    ids: set[uuid.UUID] = set(
+        session.execute(union(verified, pieces, split, highlighted)).scalars()
+    )
     overlay = marks if marks is not None else effective_marks(session, run_id)
     ids.update(segment_id for segment_id, _start, _end in overlay)
     return len(ids)
@@ -1781,11 +1797,22 @@ def _eager_invalidate_downstream(
     # ENHANCE_MATCH: reset enhancement columns, delete match outputs.
     if stage_idx <= STAGE_ORDER.index(Stage.ENHANCE_MATCH):
         if not segments_will_be_deleted:
-            session.execute(
-                update(TranscriptSegment)
-                .where(TranscriptSegment.pipeline_run_id == run_id)
-                .values(enhanced_text=None, correction_trace=[], corrector_version=None)
+            from voxint.adjudication.piece_text import (
+                refresh_run_effective_text,
+                segments_with_piece_edits,
             )
+
+            # A split line with edited piece text keeps its clean-up text
+            # (meeting-lines slice 3): a reset could stop its pieces deriving
+            # and hide the edits. The enhance stage skips it the same way.
+            frozen = segments_with_piece_edits(session, run_id)
+            reset = update(TranscriptSegment).where(TranscriptSegment.pipeline_run_id == run_id)
+            if frozen:
+                reset = reset.where(TranscriptSegment.id.not_in(frozen))
+            session.execute(
+                reset.values(enhanced_text=None, correction_trace=[], corrector_version=None)
+            )
+            refresh_run_effective_text(session, run_id)
         session.execute(
             delete(SpeakerAssignment).where(SpeakerAssignment.pipeline_run_id == run_id)
         )

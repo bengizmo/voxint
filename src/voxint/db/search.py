@@ -45,6 +45,12 @@ ENHANCED_FTS_INDEX_NAME = "transcript_segments_enhanced_fts_idx"
 # (WHERE corrected_text IS NOT NULL) — sparse and cheap. Declared in migration
 # 0020 alongside the table; an EXPLAIN test proves the planner uses it.
 CORRECTED_FTS_INDEX_NAME = "segment_review_states_corrected_fts_idx"
+# A split line's text with its piece corrections applied (plan 2026-12-31-09-54,
+# slice 3): ``segment_review_states.effective_text``, NULL unless a piece of
+# the line is corrected. Its own PARTIAL GIN index beside the corrected-text
+# one (migration 0081), so a phrase that runs across a cut is still one
+# document. The same config and shape as the corrected-text index.
+EFFECTIVE_FTS_INDEX_NAME = "segment_review_states_effective_fts_idx"
 
 _CONFIG_LITERAL: ColumnElement[str] = literal_column(f"'{TS_CONFIG}'")
 _SIMPLE_CONFIG_LITERAL: ColumnElement[str] = literal_column(f"'{SIMPLE_TS_CONFIG}'")

@@ -127,6 +127,7 @@ def _join(
         "token": token,
         "segment_id": str(seg_id),
         "revision": revision,
+        "pieces_token": _pieces_token(client, run_id, seg_id) or "stale-pieces-token",
         "nonce": nonce or f"join:{revision}",
     }
     if csrf:
@@ -155,10 +156,34 @@ def _assign_piece(
     return resp.json()  # type: ignore[no-any-return]
 
 
+def _pieces_token(client: TestClient, run_id: uuid.UUID, seg_id: uuid.UUID) -> str | None:
+    """The line's pieces token as the editor shows it (slice 3), or None."""
+    resp = client.get(f"/review/{run_id}/labels", headers={"Accept": "application/json"})
+    assert resp.status_code == 200, resp.text
+    return next(
+        (
+            s["piecesToken"] for s in resp.json()["segments"]
+            if s["sourceSegmentId"] == str(seg_id) and s.get("piecesToken")
+        ),
+        None,
+    )
+
+
+def _verify_data(
+    client: TestClient, run_id: uuid.UUID, seg_id: uuid.UUID, token: str, verified: bool = True
+) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "rematch_seen": 0, "token": token, "verified": "true" if verified else "false",
+    }
+    if (pieces := _pieces_token(client, run_id, seg_id)) is not None:
+        data["pieces_token"] = pieces
+    return data
+
+
 def _verify(client: TestClient, run_id: uuid.UUID, seg_id: uuid.UUID, token: str) -> None:
     resp = client.post(
         f"/review/{run_id}/segments/{seg_id}/verify",
-        data={"rematch_seen": 0, "token": token, "verified": "true"},
+        data=_verify_data(client, run_id, seg_id, token),
     )
     assert resp.status_code == 200, resp.text
 
@@ -224,11 +249,8 @@ def test_new_split_clears_verified_and_counter_counts_the_line_once(
     assert [p["verified"] for p in lines] == [True, True]
     # Two pieces, one line: the counter never counts a piece on its own.
     resp = client.post(
-        f"/review/{run_id}/segments/{seg_id}/verify", data={
-            "rematch_seen": 0,
-            "token": token,
-            "verified": "true",
-        }
+        f"/review/{run_id}/segments/{seg_id}/verify",
+        data=_verify_data(client, run_id, seg_id, token),
     )
     assert resp.json()["progress"] == {"verified": 1, "total": 1}
     # Replaying the same split is not a new split, so it keeps the mark.
@@ -287,16 +309,19 @@ def test_join_restores_the_line_and_keeps_the_cut_as_history(
     assert cut.joined_by == CREDS[0] and cut.join_key == f"join:{revision}"
 
 
-def test_join_keeps_verified_when_no_piece_had_its_own_speaker(
+def test_join_clears_verified_even_when_no_piece_had_its_own_speaker(
     client: TestClient, session_factory: sessionmaker[Session]
 ) -> None:
+    # Slice 3 (Ben, 2026-12-31): a join always clears the verified state of
+    # the pieces it changes. This replaces slice 2's rule that a join with no
+    # voice moved kept the line's mark.
     run_id, seg_id, _ = _seed(session_factory)
     token = _claim(client, run_id)
     revision = _split(client, run_id, seg_id, token, 2)["undo"]["revision"]
     _verify(client, run_id, seg_id, token)
     body = _join(client, run_id, seg_id, token, revision).json()
-    assert [s["verified"] for s in body["segments"]] == [True]
-    assert body["progress"] == {"verified": 1, "total": 1}
+    assert [s["verified"] for s in body["segments"]] == [False]
+    assert body["progress"] == {"verified": 0, "total": 1}
 
 
 def test_join_resets_piece_speakers_and_clears_verified(
@@ -817,8 +842,16 @@ def _undo_join(
 
 
 def _without_revision(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    # A re-made cut is a new row, so the line's split revision is new by design.
-    return [{k: v for k, v in line.items() if k != "splitRevision"} for line in lines]
+    # A re-made cut is a new row, so the line's split revision is new by design,
+    # and so are a restored piece row's revision and the line's pieces token
+    # (slice 3).
+    return [
+        {
+            k: v for k, v in line.items()
+            if k not in ("splitRevision", "pieceRevision", "piecesToken")
+        }
+        for line in lines
+    ]
 
 
 def _split_assign_verify_join(
@@ -861,7 +894,9 @@ def test_join_undo_restores_pieces_piece_speakers_and_verified(
     assert [p["speaker"] for p in before] == ["S0", "Other Person"]
     assert undo["kind"] == "join" and undo["segmentId"] == str(seg_id)
     assert undo["joinKey"] == f"join:{before[0]['splitRevision']}"
-    assert undo["restoreVerified"] is True  # the join cleared the mark
+    # The pieces hold their own marks (slice 3), so the line's own mark was
+    # never set; the undo brings the pieces' marks back from their rows.
+    assert undo["restoreVerified"] is False
     resp = _undo_join(client, run_id, token, undo)
     assert resp.status_code == 200, resp.text
     body = resp.json()
@@ -1170,8 +1205,11 @@ def test_join_of_a_verified_line_without_piece_speakers_keeps_it_on_undo(
     pieces = _split(client, run_id, seg_id, token, 2)["segments"]
     _verify(client, run_id, seg_id, token)
     undo = _join(client, run_id, seg_id, token, pieces[0]["splitRevision"]).json()["undo"]
-    assert undo["restoreVerified"] is True
+    # The marks are the pieces' own (slice 3): the undo restores them with
+    # their rows, not through the line's mark.
+    assert undo["restoreVerified"] is False
     body = _undo_join(client, run_id, token, undo).json()
+    assert [p["verified"] for p in body["segments"]] == [True, True]
     assert body["progress"] == {"verified": 1, "total": 1}
 
 

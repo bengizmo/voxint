@@ -9,7 +9,7 @@ its own formatting (HTML vs plain text).
 import enum
 import uuid
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from sqlalchemy.orm import Session
 
@@ -148,6 +148,16 @@ class TranscriptLine:
     # and this records that the downloads moved it there.
     identity: tuple[str, ...] | None = field(default=None, compare=False)
     voiced_by: tuple[str, ...] | None = field(default=None, compare=False)
+    # On a split piece (slice 3): its review row's revision, 0 with no row.
+    # A piece write sends it back with the line's split revision. ``None``
+    # on whole lines.
+    piece_revision: int | None = None
+    # On a split piece (slice 3): whether the piece's own row is verified.
+    # ``verified`` says the same on every piece but the first (the line's
+    # review target), where it says whether every piece of the line is
+    # verified, so the queue counts the line done only then. ``None`` on
+    # whole lines.
+    piece_verified: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -308,20 +318,25 @@ def transcript_lines(
             child_speaker = (
                 names.override(child_override, seg) if child_override is not None else speaker
             )
+            # A piece's own review state (slice 3): its verified mark and
+            # correction, never the line's.
+            piece = emission.piece_state
             lines.append(
                 TranscriptLine(
                     start_seconds=child.start_seconds,
                     end_seconds=child.end_seconds,
                     speaker=child_speaker,
-                    text=child.text,
+                    text=emission_text(emission, text),
                     diarization_label=emission.label,
                     confidence=seg.confidence,
                     # Verify/correct/split all target the immutable parent;
-                    # segment_id stays the parent id so a child's write lands
-                    # on the parent, and review state is parent-scoped.
+                    # segment_id stays the parent id, and the piece's own
+                    # routes address it by ``word_start``.
                     segment_id=seg.id,
-                    verified=verified,
-                    corrected=corrected,
+                    verified=piece is not None and piece.verified_at is not None,
+                    piece_verified=piece is not None and piece.verified_at is not None,
+                    corrected=piece is not None and piece.corrected_text is not None,
+                    piece_revision=piece.revision if piece is not None else 0,
                     source_segment_id=seg.id,
                     # One queue entry per parent: only the first child counts.
                     review_target=emission.child_index == 0,
@@ -360,7 +375,44 @@ def transcript_lines(
                     segment_speaker_id=segment_speaker_id,
                 )
             )
-    return lines
+    return _line_verified_on_targets(lines)
+
+
+def _line_verified_on_targets(lines: list[TranscriptLine]) -> list[TranscriptLine]:
+    """Set ``verified`` on each split line's first piece (its review target)
+    to whether every piece of the line is verified."""
+    done: dict[uuid.UUID, bool] = {}
+    for line in lines:
+        if line.piece_verified is not None and line.source_segment_id is not None:
+            done[line.source_segment_id] = (
+                done.get(line.source_segment_id, True) and line.piece_verified
+            )
+    if not done:
+        return lines
+    return [
+        replace(line, verified=done[line.source_segment_id])
+        if line.piece_verified is not None
+        and line.review_target
+        and line.source_segment_id is not None
+        else line
+        for line in lines
+    ]
+
+
+def emission_text(emission: Emission, variant: TranscriptText) -> str:
+    """The text one emission shows in ``variant``: a split piece's words, or
+    under CORRECTED its own correction (slice 3; a line's pieces never
+    follow the line's correction); a whole line's :func:`resolve_body`."""
+    if emission.child is not None:
+        corrected = emission.piece_corrected_text
+        if variant is TranscriptText.CORRECTED and corrected is not None:
+            return corrected
+        return emission.child.text
+    return resolve_body(
+        emission.seg,
+        emission.review.corrected_text if emission.review is not None else None,
+        variant,
+    )
 
 
 def resolve_body(

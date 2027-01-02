@@ -570,6 +570,18 @@
     ]
   ],
   [
+    "/review/{run_id}/segments/{segment_id}/pieces/{word_start}/text",
+    [
+      "POST"
+    ]
+  ],
+  [
+    "/review/{run_id}/segments/{segment_id}/pieces/{word_start}/verify",
+    [
+      "POST"
+    ]
+  ],
+  [
     "/review/{run_id}/segments/{segment_id}/split",
     [
       "POST"

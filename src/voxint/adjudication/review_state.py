@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from voxint.adjudication.piece_text import live_piece_states
+from voxint.adjudication.splits import boundaries_for_run, derive_children
 from voxint.adjudication.transcript import effective_text
 from voxint.db.models import SegmentReviewState, TranscriptSegment
 
@@ -81,18 +83,41 @@ def set_correction(
 
 
 def verified_progress(session: Session, run_id: uuid.UUID) -> tuple[int, int]:
-    """``(verified, total)`` segment counts for a run — the "N of M" counter."""
+    """``(verified, total)`` segment counts for a run — the "N of M" counter.
+
+    One count per recorded line. A split line whose pieces derive counts as
+    verified once every piece is (slice 3: its verified state lives on the
+    piece rows); every other line counts by its own mark."""
     total = session.execute(
         select(func.count())
         .select_from(TranscriptSegment)
         .where(TranscriptSegment.pipeline_run_id == run_id)
     ).scalar_one()
-    verified = session.execute(
-        select(func.count())
-        .select_from(SegmentReviewState)
-        .where(
-            SegmentReviewState.pipeline_run_id == run_id,
-            SegmentReviewState.verified_at.is_not(None),
-        )
-    ).scalar_one()
-    return verified, total
+    marked = set(
+        session.execute(
+            select(SegmentReviewState.transcript_segment_id).where(
+                SegmentReviewState.pipeline_run_id == run_id,
+                SegmentReviewState.verified_at.is_not(None),
+            )
+        ).scalars()
+    )
+    cuts = boundaries_for_run(session, run_id)
+    if not cuts:
+        return len(marked), total
+    rows = live_piece_states(session, run_id)
+    derivable: set[uuid.UUID] = set()
+    pieces_verified = 0
+    for seg in session.execute(
+        select(TranscriptSegment).where(TranscriptSegment.id.in_(list(cuts)))
+    ).scalars():
+        pieces = derive_children(seg, cuts[seg.id])
+        if pieces is None or len(pieces) < 2:
+            continue
+        derivable.add(seg.id)
+        if all(
+            (row := rows.get((seg.id, piece.word_start, piece.word_end))) is not None
+            and row.verified_at is not None
+            for piece in pieces
+        ):
+            pieces_verified += 1
+    return len(marked - derivable) + pieces_verified, total

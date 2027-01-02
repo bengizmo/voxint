@@ -1475,6 +1475,14 @@ class SegmentReviewState(Base):
             postgresql_using="gin",
             postgresql_where=text("corrected_text IS NOT NULL"),
         ),
+        # A split line's text with its piece corrections applied (migration
+        # 0081). Its own partial GIN index; the corrected-text one is untouched.
+        Index(
+            search.EFFECTIVE_FTS_INDEX_NAME,
+            text(f"to_tsvector('{search.TS_CONFIG}', effective_text)"),
+            postgresql_using="gin",
+            postgresql_where=text("effective_text IS NOT NULL"),
+        ),
     )
 
     transcript_segment_id: Mapped[uuid.UUID] = mapped_column(
@@ -1488,6 +1496,13 @@ class SegmentReviewState(Base):
     # normalized to NULL at the writer, so this is never an empty rendering.
     corrected_text: Mapped[str | None] = mapped_column(Text)
     corrected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # A split line's text with its piece corrections applied, for search
+    # (migration 0081): the derived pieces in order, a corrected piece's own
+    # text in place of its words. NULL while no live piece correction applies.
+    # A cache with exactly one writer,
+    # :func:`voxint.adjudication.piece_text.refresh_effective_text`, which
+    # every piece and cut writer calls in its own transaction.
+    effective_text: Mapped[str | None] = mapped_column(Text)
 
 
 class SegmentSplitBoundary(Base):
@@ -1563,6 +1578,72 @@ class SegmentSplitBoundary(Base):
     joined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     joined_by: Mapped[str | None] = mapped_column(Text)
     join_key: Mapped[str | None] = mapped_column(Text)
+
+
+class SegmentPieceState(Base):
+    """Operator review state of one piece of a split line (migration 0081;
+    plan 2026-12-31-09-54, slice 3): its corrected text and its verified mark.
+
+    A piece is a half-open word range ``[start_word_index, end_word_index)`` of
+    the immutable parent's ``words``. A live row (``superseded_at IS NULL``)
+    applies only while its range equals a piece the parent's active cuts derive
+    right now (:func:`voxint.adjudication.splits.derive_children`); the writers
+    never leave a live correction without its piece. A cut write that changes a
+    piece retires its row instead of deleting it: ``superseded_at`` and
+    ``superseded_by`` (the key of that write, a join key for a join) are set
+    together, once. A retired row never applies again.
+
+    ``revision`` starts at 1 and rises on every write to the row, a clear or an
+    unverify included, so a second tab's stale write is refused
+    (:mod:`voxint.adjudication.piece_state`). Text and verified share one row
+    because they share a lifetime: a text change clears the piece's mark.
+    """
+
+    __tablename__ = "segment_piece_states"
+    __table_args__ = (
+        CheckConstraint(
+            "start_word_index >= 0 AND end_word_index > start_word_index",
+            name="segment_piece_states_word_range_check",
+        ),
+        CheckConstraint(
+            "(corrected_text IS NULL) = (corrected_at IS NULL)",
+            name="segment_piece_states_corrected_pair_check",
+        ),
+        CheckConstraint(
+            f"corrected_text IS NULL OR char_length(corrected_text) <= {MAX_CORRECTED_TEXT_CHARS}",
+            name="segment_piece_states_corrected_len_check",
+        ),
+        CheckConstraint(
+            "(superseded_at IS NULL) = (superseded_by IS NULL)",
+            name="segment_piece_states_superseded_pair_check",
+        ),
+        CheckConstraint("revision >= 1", name="segment_piece_states_revision_check"),
+        # One live row per piece range; retired rows stay as history.
+        Index(
+            "uq_segment_piece_states_live_range",
+            "transcript_segment_id",
+            "start_word_index",
+            "end_word_index",
+            unique=True,
+            postgresql_where=text("superseded_at IS NULL"),
+        ),
+        Index("ix_segment_piece_states_run", "pipeline_run_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    transcript_segment_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("transcript_segments.id", ondelete="CASCADE")
+    )
+    pipeline_run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("pipeline_runs.id"))
+    start_word_index: Mapped[int] = mapped_column(Integer)
+    end_word_index: Mapped[int] = mapped_column(Integer)
+    corrected_text: Mapped[str | None] = mapped_column(Text)
+    corrected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    superseded_by: Mapped[str | None] = mapped_column(Text)
 
 
 class WordMarkAction(enum.StrEnum):

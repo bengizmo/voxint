@@ -15,6 +15,7 @@ import {
   isLastPiece,
   isSplitPiece,
   lineIndex,
+  linePiecesToken,
   linesAt,
   nextTarget,
   pieceIndexAt,
@@ -23,6 +24,7 @@ import {
   useFormPost,
   useSegmentPatch,
   useWalkCursor,
+  verifyFields,
 } from "../lib/editor-mutations";
 import {
   jobEndedUnsuccessfully,
@@ -1513,6 +1515,15 @@ export function MediaEditor({
     [postForm],
   );
 
+  // A split's undo toast joins with the pieces token the editor shows now,
+  // as the line's own Join controls do (slice 3): a verify since the split
+  // doesn't make it stale, a part another tab changed does.
+  const toastUndo = useMemo(() => {
+    if (undoInfo?.kind !== "split") return null;
+    const token = linePiecesToken(segments, undoInfo.segmentId);
+    return token === null ? undoInfo : { ...undoInfo, piecesToken: token };
+  }, [undoInfo, segments]);
+
   const verifyAndAdvance = useCallback(async () => {
     if (current?.segmentId == null || busyRef.current) return;
     // A split line is verified once, from its last piece (issue #833): on an
@@ -1537,7 +1548,7 @@ export function MediaEditor({
       const edit = editText;
       const result = await postJson(
         `/review/${runId}/segments/${segmentId}/verify`,
-        { verified: "true" },
+        verifyFields(segments, current, true),
       );
       if (!result) return;
       const patched = applyResult(index, result);
@@ -1753,16 +1764,18 @@ export function MediaEditor({
     if (busyRef.current || !claimCsrf || !cur) return;
     const lineId = cur.sourceSegmentId;
     const revision = cur.splitRevision;
-    if (lineId == null || revision == null) return;
+    const piecesToken = cur.piecesToken;
+    if (lineId == null || revision == null || piecesToken == null) return;
     setConfirmJoinAll(false);
     busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
-      const result = await postForm<LabelsResult & { joined?: boolean }>(`/review/${runId}/undo/split`, {
+      const result = await postForm<LabelsResult & { joined?: boolean; recovered?: boolean }>(`/review/${runId}/undo/split`, {
         csrf_token: claimCsrf,
         segment_id: lineId,
         revision,
+        pieces_token: piecesToken,
         nonce: joinNonce(revision, wordIndex ?? "all"),
         ...(wordIndex === undefined ? {} : { word_index: String(wordIndex) }),
       });
@@ -1794,7 +1807,13 @@ export function MediaEditor({
       const status = undo
         ? null
         : result.joined
-          ? partial ? "Joined with the line above." : "Joined back into one line."
+          ? partial
+            ? "Joined with the line above."
+            : result.recovered
+              // Join all put back the edited parts of a line whose words
+              // changed since the split (slice 3): there is no undo.
+              ? "Joined back into one line with your edits. This join can't be undone."
+              : "Joined back into one line."
           : "This line was split again in the meantime, so it was not joined.";
       // The line-change reset clears the status, so hand it over only when the
       // line's text changes; otherwise that reset never runs and it would leak.
@@ -2791,7 +2810,7 @@ export function MediaEditor({
           aria-atomic="true"
         >
           {writable && current
-            ? `Cursor on line at ${current.start.toFixed(1)} seconds, speaker ${speakerDisplayName}${current.verified ? ", verified" : ""}${current.corrected ? ", edited" : ""}`
+            ? `Cursor on line at ${current.start.toFixed(1)} seconds, speaker ${speakerDisplayName}${(current.pieceVerified ?? current.verified) ? ", verified" : ""}${current.corrected ? ", edited" : ""}`
             : ""}
         </p>
 
@@ -3079,7 +3098,7 @@ export function MediaEditor({
                     current.confidence < lowConfidenceThreshold && (
                       <span className="tp-uncertain-chip">uncertain</span>
                     )}
-                  {current.verified && (
+                  {(current.pieceVerified ?? current.verified) && (
                     <span className="spk-badge">verified</span>
                   )}
                   {current.corrected && (
@@ -3546,7 +3565,7 @@ export function MediaEditor({
       {undoInfo && writable && reviewToken && (
         <UndoToast
           key={undoInfo.kind === "merge" ? undoInfo.mergeNonce : undoInfo.kind === "word-mark" ? undoInfo.markId : undoInfo.kind === "name" ? undoInfo.eventId : undoInfo.kind === "split" ? undoInfo.revision : undoInfo.kind === "join" ? undoInfo.joinKey : undoInfo.decisionId}
-          undo={undoInfo}
+          undo={toastUndo ?? undoInfo}
           runId={runId}
           reviewToken={reviewToken}
           claimCsrf={claimCsrf}

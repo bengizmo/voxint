@@ -952,6 +952,86 @@ flow that genuinely blocks downstream processing; nothing enters it today.)
   (above) and surfaced separately in the console as "auto-corrected"
   (#83, renamed in #880); an operator edit *supersedes* that marker for the segment. See
   [domain-packs.md](domain-packs.md).
+- **Piece state of split lines** (migration 0081, plan 2026-12-31-09-54 slice 3):
+  each piece of a split line has its own review row in
+  **`segment_piece_states`**: the half-open word range
+  `[start_word_index, end_word_index)` of the immutable parent, a
+  `corrected_text`/`corrected_at` pair (20,000 characters at most), a
+  `verified_at` mark and a `revision`. A live row (`superseded_at IS NULL`, one
+  per range by a partial unique index) applies only while its range equals a
+  piece the active cuts derive now. A cut write that changes a piece retires
+  its row (`superseded_at`, and `superseded_by` with the write's key, prefixed
+  `split:` or `join:` by kind) instead of deleting it, and a retired row never
+  applies again.
+  - **Writers** (`adjudication/piece_state.py`): piece text and piece verify
+    (`POST /review/{run}/segments/{seg}/pieces/{word_start}/text` and `/verify`,
+    claim- and CSRF-gated) take the pair the editor saw, the line's structural
+    `split_revision` and the row's `revision` (0 with no row), and the piece's
+    `word_end`, all checked under the claim lock before no-op detection. A
+    stale pair, or a piece whose range differs, is a 409 that writes nothing
+    and returns the piece as it is now. Text is trimmed; empty text or the
+    piece's own words is no correction. A change clears the piece's verified
+    mark and the clean-up marks inside the piece that no longer line up. A
+    clear or unverify keeps the row and raises its `revision`.
+  - **Reads**: the attribution walk attaches the live row to its piece, so the
+    editor, the reading view and every download show a corrected piece's text
+    under `?text=corrected`. A corrected piece takes no clean-up marks.
+  - **Pieces token** (`split_join.pieces_tokens`): the line's `split_revision`
+    plus the range and `revision` of every live piece row, in the editor props
+    and in every line verify's answer as `piecesToken`. The line's verify (on a
+    line whose pieces derive), every join and every piece write (text or
+    verify) take it back and refuse a missing or different one with a 409
+    before writing, so a tab never verifies, joins or edits parts another tab
+    changed since. A token sent for a line joined since is refused the same
+    way. The piece routes' answers carry the fresh token, and the line
+    verify's answer each piece's new revision and mark.
+    The editor page and the labels refetch read the lines, revisions, tokens
+    and progress in one REPEATABLE READ snapshot, so the token always covers
+    exactly the text shown. Every other answer that carries the labels follows
+    one rule (`transcript_view.ensure_read_snapshot`): built after its route
+    committed, it reads in a fresh snapshot; built inside a transaction that
+    holds the run lock (which every piece writer takes first) it reads there;
+    in any other transaction it takes the run lock first. A refusal that wrote
+    nothing (`rematched`) rolls back and reads in a fresh snapshot.
+  - **Verified**: on a line whose pieces derive, the mark lives on the pieces.
+    The line's own verify marks every piece, and the "N of M" counter counts the
+    line once every piece is verified. Each piece's own mark goes out as
+    `pieceVerified`; `verified` on the first piece (the line's review target)
+    says whether every piece is verified, so the editor's count agrees with
+    the server's. A line whose cuts no longer derive
+    pieces (re-worded since the split) shows whole and keeps the line's own
+    mark and correction.
+  - **Joins** (`adjudication/split_join.py`) carry piece text with them. The
+    joined pieces' text is composed (`piece_text.compose`: a corrected piece's
+    own text, an uncorrected piece's words with their recorded spacing) and
+    checked against the limit before anything is written; an over-long join is
+    refused. A join that removes the last cut writes the composed text as the
+    line's own correction; a partial join writes one composed piece row. A join
+    always clears the verified state of the pieces it changes. The undo
+    recomputes the composition from the retired rows and refuses when the
+    joined text changed since; it restores the pieces with their own text,
+    timestamps and marks. On a line whose pieces no longer derive, Join all
+    composes its edited rows with the stored words by range; a partial join
+    there is refused. That join offers no undo, and its answer says
+    `recovered`. It retires the rows with its own key prefix
+    (`join-recovered:`), so a replay of the same request says `recovered`
+    again. A piece takes no edited text while its line holds a line
+    correction (clearing a piece's edit stays allowed).
+  - **Cuts**: `record_split` refuses a cut inside a piece with edited text and
+    retires the row of a verified-only piece it cuts.
+  - **Search cache**: `segment_review_states.effective_text` holds a split
+    line's text with its piece corrections applied (NULL when none applies),
+    with its own partial GIN index beside the `corrected_text` one. Its one
+    writer, `piece_text.refresh_effective_text`, runs in every piece and cut
+    writer's transaction, and for every split line of the run in the clean-up
+    reset of a restart and in the Enhance + match stage.
+  - **Freeze on re-enhance**: the clean-up reset of a restart and the
+    Enhance + match stage leave a segment with a live edited piece row as it
+    is (its `enhanced_text`, `correction_trace` and `corrector_version`), so
+    its pieces keep deriving and its edits stay shown.
+  - **Operator work**: `adjudication/operator_work.py` says which lines carry
+    operator work of any kind, any live piece row included. A restart that
+    redoes automatic cuts must leave those lines as they are.
 - **Auth**: dual-mode, controlled by `VOXINT_MULTI_USER`. In single-operator
   mode (the default): HTTP Basic (constant-time compare) on every route but
   `/healthz`, fragments and media included; operator identity comes only from

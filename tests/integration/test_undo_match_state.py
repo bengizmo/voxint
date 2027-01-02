@@ -209,7 +209,9 @@ def _split(world: World, seg: uuid.UUID, at: int) -> dict[str, Any]:
     )
 
 
-def _join_request(world: World, seg: uuid.UUID, revision: str) -> UndoRequest:
+def _join_request(
+    world: World, seg: uuid.UUID, revision: str, pieces_token: str
+) -> UndoRequest:
     return UndoRequest(
         f"/review/{world.run_id}/undo/split",
         {
@@ -217,6 +219,7 @@ def _join_request(world: World, seg: uuid.UUID, revision: str) -> UndoRequest:
             "csrf_token": world.csrf(),
             "segment_id": str(seg),
             "revision": revision,
+            "pieces_token": pieces_token,
             "nonce": f"join:{revision}"[:64],
         },
     )
@@ -224,14 +227,14 @@ def _join_request(world: World, seg: uuid.UUID, revision: str) -> UndoRequest:
 
 def forward_split(world: World) -> UndoRequest:
     seg = world.segments[2]
-    revision = _split(world, seg, 1)["undo"]["revision"]
-    return _join_request(world, seg, revision)
+    undo = _split(world, seg, 1)["undo"]
+    return _join_request(world, seg, undo["revision"], undo["piecesToken"])
 
 
 def forward_join(world: World) -> UndoRequest:
     seg = world.segments[2]
-    revision = _split(world, seg, 1)["undo"]["revision"]
-    join = _join_request(world, seg, revision)
+    split_undo = _split(world, seg, 1)["undo"]
+    join = _join_request(world, seg, split_undo["revision"], split_undo["piecesToken"])
     undo = _ok(world.client.post(join.url, data=join.data, headers=JSON))["undo"]
     return UndoRequest(
         f"/review/{world.run_id}/undo/join",

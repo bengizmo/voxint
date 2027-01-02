@@ -175,7 +175,11 @@ class TestEagerInvalidateDownstream:
     ) -> None:
         session = self._make_session()
         _eager_invalidate_downstream(session, uuid.uuid4(), Stage.ENHANCE_MATCH)
-        assert self._execute_count(session) == 4
+        # enhancement reset + assignments delete + candidates delete + review
+        # claim = 4, plus (slice 3) the query for lines with edited pieces,
+        # which the reset leaves alone, and the one for the split lines whose
+        # search cache it rebuilds = 6.
+        assert self._execute_count(session) == 6
         session.flush.assert_called_once()
 
     def test_diarize_embed_includes_enhance_match(
@@ -185,7 +189,8 @@ class TestEagerInvalidateDownstream:
     ) -> None:
         session = self._make_session()
         _eager_invalidate_downstream(session, uuid.uuid4(), Stage.DIARIZE_EMBED)
-        assert self._execute_count(session) == 7
+        # 7, plus slice 3's two queries for the enhancement reset (see above).
+        assert self._execute_count(session) == 9
 
     def test_transcribe_includes_diarize(
         self,

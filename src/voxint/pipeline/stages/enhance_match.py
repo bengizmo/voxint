@@ -32,6 +32,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from voxint.adjudication.piece_text import refresh_run_effective_text, segments_with_piece_edits
 from voxint.clients.base import (
     EnhancementRequestSegment,
     LLMClient,
@@ -126,15 +127,19 @@ def _compose_correction(
 def run(ctx: StageContext, session: Session, run_id: uuid.UUID) -> dict[str, Any] | None:
     """Enhance and match; return the attempt's stage metrics (the #769
     enhancement outcome) when the language model ran, else None."""
-    segments = (
-        session.execute(
+    # A split line with edited piece text is frozen (meeting-lines slice 3):
+    # new clean-up text would stop its pieces deriving and hide the edits, so
+    # its enhanced text, trace and version stay exactly as they are.
+    frozen = segments_with_piece_edits(session, run_id)
+    segments = [
+        segment
+        for segment in session.execute(
             select(TranscriptSegment)
             .where(TranscriptSegment.pipeline_run_id == run_id)
             .order_by(TranscriptSegment.segment_index)
-        )
-        .scalars()
-        .all()
-    )
+        ).scalars()
+        if segment.id not in frozen
+    ]
     # Atomic re-enhance reset: enhanced_text, correction trace, and version clear
     # together on every invocation (retry-idempotent — a stale trace must never
     # outlive the enhanced_text it described).
@@ -206,6 +211,10 @@ def run(ctx: StageContext, session: Session, run_id: uuid.UUID) -> dict[str, Any
             segment.enhanced_text = None
             segment.correction_trace = []
             segment.corrector_version = None
+
+    # Whether a split line's pieces derive can change with its clean-up text:
+    # rebuild the search cache of every split line in this transaction.
+    refresh_run_effective_text(session, run_id)
 
     if ctx.llm_bundled:
         # Scoped bundled local model (issue #67): it powers enhancement text ONLY,
