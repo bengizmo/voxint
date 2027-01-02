@@ -290,6 +290,9 @@ export function MediaEditor({
     translate?.defaultTarget ?? "",
   );
   const [translateError, setTranslateError] = useState<string | null>(null);
+  // A translation finished while the editor was open: keep the way to its
+  // downloads on screen, since the job's own message goes with the job.
+  const [translateDone, setTranslateDone] = useState(false);
   const translateBusyRef = useRef(false);
   const [assetPollTrigger, setAssetPollTrigger] = useState(false);
   const [claiming, setClaiming] = useState(false);
@@ -2286,6 +2289,7 @@ export function MediaEditor({
     if (!translate || !translateTarget) return;
     translateBusyRef.current = true;
     setTranslateError(null);
+    setTranslateDone(false);
     setTranslatePhase("starting");
     try {
       const body = new URLSearchParams({
@@ -2376,6 +2380,7 @@ export function MediaEditor({
         );
         setTranslatePhase("error");
       } else {
+        setTranslateDone(true);
         setTranslatePhase("idle");
       }
     }
@@ -2900,8 +2905,14 @@ export function MediaEditor({
                   disabled={!translateTarget}
                   className="text-sm"
                 >
-                  {translate.hasTranslation ? "Re-translate" : "Translate"}
+                  {translate.hasTranslation || translateDone ? "Re-translate" : "Translate"}
                 </button>
+                {translateDone && (
+                  <span role="status" className="muted text-sm">
+                    Translated. Download it from the Download transcript menu in the{" "}
+                    <a href={translate.transcriptUrl}>reading view</a>.
+                  </span>
+                )}
               </div>
             ) : translatePhase === "starting" ? (
               <span className="muted text-sm">Starting translation…</span>
@@ -2910,8 +2921,8 @@ export function MediaEditor({
                 {translateState?.jobStatus
                   ? `Translating (${translateState.jobStatus})…`
                   : "Translation started."}{" "}
-                The result appears on the{" "}
-                <a href={translate.transcriptUrl}>transcript page</a>.
+                When it finishes, download it from the Download transcript menu in the{" "}
+                <a href={translate.transcriptUrl}>reading view</a>.
                 {translateJobId && translate.csrfCancel && (
                   <>
                     {" "}
