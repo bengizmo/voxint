@@ -6,6 +6,7 @@ import type { Segment } from "../components/TranscriptPlayer";
 import {
   adoptPieceWrite,
   linePiecesToken,
+  pieceWriteFields,
   useSegmentPatch,
   verifyFields,
 } from "./editor-mutations";
@@ -113,5 +114,24 @@ describe("adoptPieceWrite", () => {
     const all = adoptPieceWrite(rest, "seg-0", answer);
     expect(all[0].verified).toBe(true);
     expect(all[0].pieceVerified).toBe(true);
+  });
+});
+
+describe("pieceWriteFields", () => {
+  it("sends the line's token with every piece write", () => {
+    const fields = pieceWriteFields([...pieces, whole], { ...pieces[1], pieceRevision: 3 });
+    expect(fields).toEqual({
+      word_end: "4", split_revision: "rev-1", piece_revision: "3", pieces_token: "ptok-1",
+    });
+  });
+
+  it("sends the token this tab holds, so a stale tab's write is the server's to refuse", () => {
+    // Tab B wrote piece 1; tab A never saw it and still holds ptok-1.
+    const tabA = [...pieces, whole];
+    expect(pieceWriteFields(tabA, tabA[2])?.pieces_token).toBe("ptok-1");
+  });
+
+  it("is null for a line that isn't split", () => {
+    expect(pieceWriteFields([...pieces, whole], whole)).toBeNull();
   });
 });

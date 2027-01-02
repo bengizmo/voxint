@@ -120,6 +120,26 @@ export function nextTarget(segments: Segment[], from: number): number {
   return -1;
 }
 
+// The form fields every piece write (text or verify) sends: the range and
+// revisions the editor showed, and the line's pieces token. The server
+// refuses a stale token, so a tab that missed another tab's edit to a
+// sibling piece writes nothing and never adopts a token covering that edit
+// (slice 3). Null for a line that isn't split.
+export function pieceWriteFields(
+  segments: readonly Segment[],
+  seg: Segment,
+): Record<string, string> | null {
+  if (seg.wordStart == null || seg.wordEnd == null || seg.splitRevision == null) return null;
+  const token = linePiecesToken(segments, seg.sourceSegmentId);
+  if (token === null) return null;
+  return {
+    word_end: String(seg.wordEnd),
+    split_revision: seg.splitRevision,
+    piece_revision: String(seg.pieceRevision ?? 0),
+    pieces_token: token,
+  };
+}
+
 // -- Shared mutation hooks ---------------------------------------------------
 
 export interface PieceState {
@@ -154,7 +174,9 @@ function withLineVerified(line: Segment[]): Segment[] {
 
 // Adopt a piece route's answer: the piece's own text, flags and revision,
 // and the line's fresh pieces token on every sibling, so the next line
-// verify or join isn't refused as stale (slice 3).
+// verify or join isn't refused as stale (slice 3). Safe because the write
+// was sent with pieceWriteFields: it succeeded only if this tab's token was
+// current, so its siblings were current too.
 export function adoptPieceWrite(
   segments: readonly Segment[],
   sourceSegmentId: string,

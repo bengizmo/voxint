@@ -235,6 +235,7 @@ from voxint.api.transcript_view import (
     _segment_is_corrected,
     _segment_is_split,
     begin_read_snapshot,
+    begin_refusal_snapshot,
     ensure_read_snapshot,
     speaker_choices,
 )
@@ -579,10 +580,11 @@ def _labels_response(
 
     The labels and lines are one snapshot no re-match split, with the
     ``rematchSeq`` they were read at (:func:`bracketed_snapshot`, #935): a
-    route that committed before calling this no longer holds the run lock,
-    so the build then runs in one REPEATABLE READ snapshot (slice 3: the
-    lines and the pieces tokens must agree)."""
-    ensure_read_snapshot(session)
+    route that committed before calling this no longer holds the run lock.
+    The lines and the pieces tokens must agree (slice 3), so the build runs
+    under the run lock or in one REPEATABLE READ snapshot
+    (:func:`ensure_read_snapshot` says which)."""
+    ensure_read_snapshot(session, run.id)
     payload, rematch = bracketed_snapshot(
         session, run.id, lambda: _labels_payload(request, session, run)
     )
@@ -650,7 +652,10 @@ def _check_rematch_seen(
 
 
 def _rematched_response(request: Request, session: Session, run: PipelineRun) -> Response:
-    """The 409 ``rematched`` with the fresh labels: nothing was written."""
+    """The 409 ``rematched`` with the fresh labels: nothing was written, so
+    the answer is read in a fresh REPEATABLE READ snapshot (slice 3), whether
+    or not the route took the run lock."""
+    begin_refusal_snapshot(session)
     return _labels_response(
         request,
         session,
@@ -766,7 +771,9 @@ def enrich_names(
     if not resolve_effective_enrichment_names_enabled(get_app_settings(session), settings):
         raise HTTPException(status_code=404, detail="Name suggestions are turned off.")
     try:
-        run = verify_claim(session, run_id, token)
+        # The run lock, as every review writer takes it first: the labels
+        # answer is then built with no piece write able to commit (slice 3).
+        run = verify_claim(session, run_id, token, for_update=True)
     except ClaimMismatchError as exc:
         raise _claim_conflict(exc) from exc
     try:
@@ -792,7 +799,8 @@ def decide_name_candidate(
     if not resolve_effective_enrichment_names_enabled(get_app_settings(session), settings):
         raise HTTPException(status_code=404, detail="Name suggestions are turned off.")
     try:
-        run = verify_claim(session, run_id, token)
+        # The run lock first, as for enrich_names (slice 3).
+        run = verify_claim(session, run_id, token, for_update=True)
     except ClaimMismatchError as exc:
         raise _claim_conflict(exc) from exc
     try:
@@ -1565,6 +1573,7 @@ def correct_segment_piece(
     word_end: Annotated[int, Form(ge=1)],
     split_revision: Annotated[str, Form(min_length=8, max_length=64)],
     piece_revision: Annotated[int, Form(ge=0)],
+    pieces_token: Annotated[str, Form(min_length=8, max_length=64)],
     text: Annotated[str, Form(max_length=MAX_CORRECTED_TEXT_CHARS)] = "",
 ) -> JSONResponse:
     """Set or clear the corrected text of one piece of a split line (plan
@@ -1576,8 +1585,9 @@ def correct_segment_piece(
     marks in the other pieces stay. Claim- and CSRF-gated. ``split_revision``
     and ``piece_revision`` are the pair the editor showed (``piece_revision``
     0 for a piece with no row yet), and ``word_end`` the end of the range it
-    showed; a stale pair, or a piece the line no longer has at that range, is
-    a 409 that writes nothing and carries the piece as it is now."""
+    showed, and ``pieces_token`` the line's token it showed; a stale pair or
+    token, or a piece the line no longer has at that range, is a 409 that
+    writes nothing and carries the piece as it is now."""
     try:
         verify_claim(session, run_id, token, for_update=True)
     except ClaimMismatchError as exc:
@@ -1593,6 +1603,7 @@ def correct_segment_piece(
             text=text,
             expected_split_revision=split_revision,
             expected_revision=piece_revision,
+            expected_pieces_token=pieces_token,
         )
     except PieceConflictError as exc:
         return _piece_conflict(session, segment, word_start, str(exc))
@@ -1646,6 +1657,7 @@ def verify_segment_piece(
     word_end: Annotated[int, Form(ge=1)],
     split_revision: Annotated[str, Form(min_length=8, max_length=64)],
     piece_revision: Annotated[int, Form(ge=0)],
+    pieces_token: Annotated[str, Form(min_length=8, max_length=64)],
     verified: Annotated[bool, Form()] = True,
     rematch_seen: Annotated[int | None, Form()] = None,
 ) -> Response:
@@ -1671,6 +1683,7 @@ def verify_segment_piece(
             verified=verified,
             expected_split_revision=split_revision,
             expected_revision=piece_revision,
+            expected_pieces_token=pieces_token,
         )
     except PieceConflictError as exc:
         return _piece_conflict(session, segment, word_start, str(exc))

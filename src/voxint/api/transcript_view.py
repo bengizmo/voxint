@@ -29,7 +29,12 @@ from voxint.adjudication.corrections_view import (
 )
 from voxint.adjudication.naming import placeholder_speaker_ids
 from voxint.adjudication.review_state import verified_progress
-from voxint.adjudication.slots import read_rematch_state
+from voxint.adjudication.slots import (
+    READ_SNAPSHOT_KEY,
+    holds_run_lock,
+    lock_run,
+    read_rematch_state,
+)
 from voxint.adjudication.split_join import pieces_tokens, split_revisions
 from voxint.adjudication.splits import ACTIVE_CUT, child_ranges
 from voxint.adjudication.transcript import TranscriptLine, TranscriptText, attributed_transcript
@@ -406,16 +411,39 @@ def begin_read_snapshot(session: Session) -> None:
     (slice 3). Ends the current transaction first, so call it before the
     reads and only in a request with nothing to write before it."""
     session.commit()
+    _start_snapshot(session)
+
+
+def begin_refusal_snapshot(session: Session) -> None:
+    """For a refusal that wrote nothing and answers with the editor state:
+    roll back whatever the request read (a lock it took included), then read
+    the answer in a fresh REPEATABLE READ snapshot."""
+    session.rollback()
+    _start_snapshot(session)
+
+
+def _start_snapshot(session: Session) -> None:
     session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+    session.info[READ_SNAPSHOT_KEY] = True
 
 
-def ensure_read_snapshot(session: Session) -> None:
-    """:func:`begin_read_snapshot` for a response builder that may run after
-    its route committed (and so no longer holds the run lock): between
-    transactions it starts the snapshot; inside one it changes nothing,
-    since that transaction holds the run lock every writer takes."""
+def ensure_read_snapshot(session: Session, run_id: uuid.UUID) -> None:
+    """Make sure the editor state built next is consistent, by an explicit
+    rule rather than by guessing from the transaction (slice 3):
+
+    - between transactions (the route committed first), it starts a
+      REPEATABLE READ snapshot;
+    - in a snapshot, or in a transaction that locked the run row FOR UPDATE
+      (``verify_claim(..., for_update=True)`` or :func:`lock_run`), nothing
+      is needed: every piece writer takes that lock first;
+    - in any other transaction it takes the run lock now, so no piece write
+      can commit while the state is built."""
     if not session.in_transaction():
-        session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        _start_snapshot(session)
+        return
+    if session.info.get(READ_SNAPSHOT_KEY) or holds_run_lock(session, run_id):
+        return
+    lock_run(session, run_id)
 
 
 def _run_reconcile_response(
@@ -429,7 +457,7 @@ def _run_reconcile_response(
     ``undo`` rides along for a fresh relabel (issue #573). The run's
     ``rematchSeq`` rides too (#935): the caller holds the run lock, and the
     console refetches its labels when the value is newer than its own."""
-    ensure_read_snapshot(session)
+    ensure_read_snapshot(session, run_id)
     verified_n, total = verified_progress(session, run_id)
     payload: dict[str, Any] = {
         "segments": _run_island_segments(session, run_id),

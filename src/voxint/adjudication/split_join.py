@@ -169,6 +169,23 @@ def retired_by_join(join_key: str) -> str:
     key, prefixed by kind, so a split's key (``split:``) can never equal it."""
     return f"join:{join_key}"
 
+
+def retired_by_recovery(join_key: str) -> str:
+    """The ``superseded_by`` of the rows a recovering Join all retires: its
+    own prefix, so a replay of that join can tell from stored state that it
+    recovered (and can't be undone). It never reads as a join's key: the
+    character after ``join`` differs."""
+    return f"join-recovered:{join_key}"
+
+
+def _was_recovered(session: Session, segment: TranscriptSegment, join_key: str) -> bool:
+    return session.execute(
+        select(SegmentPieceState.id).where(
+            SegmentPieceState.transcript_segment_id == segment.id,
+            SegmentPieceState.superseded_by == retired_by_recovery(join_key),
+        ).limit(1)
+    ).first() is not None
+
 # A split line that also holds a line correction (from before piece text):
 # the composed text would replace it.
 JOIN_LINE_EDITED = (
@@ -380,7 +397,10 @@ def join_split(
     if prior:
         if set(prior) != {segment.id}:
             raise ConflictingReplayError(join_key)
-        return JoinResult(replay=True, resets=0)
+        # A lost answer must not hide that the join can't be undone.
+        return JoinResult(
+            replay=True, resets=0, recovered=_was_recovered(session, segment, join_key)
+        )
     _check_split_revision(session, segment, expected_revision)
     _check_pieces_token(session, segment, expected_pieces_token)
     return _join_cuts(
@@ -432,7 +452,10 @@ def join_boundary(
     if prior:
         if set(prior) != {(segment.id, word_index)}:
             raise ConflictingReplayError(join_key)
-        return JoinResult(replay=True, resets=0)
+        # A lost answer must not hide that the join can't be undone.
+        return JoinResult(
+            replay=True, resets=0, recovered=_was_recovered(session, segment, join_key)
+        )
     _check_split_revision(session, segment, expected_revision)
     _check_pieces_token(session, segment, expected_pieces_token)
     cuts = sorted(active_cut_indices(session, segment.id))
@@ -534,7 +557,11 @@ def _join_cuts(
         cut.joined_at = now
         cut.joined_by = operator
         cut.join_key = join_key
-    retire(pieces.retire, key=retired_by_join(join_key), now=now)
+    retire(
+        pieces.retire,
+        key=retired_by_recovery(join_key) if pieces.recovered else retired_by_join(join_key),
+        now=now,
+    )
     session.flush()
     composed_line_text: str | None = None
     if pieces.composed is not None:

@@ -152,10 +152,11 @@ def _checked(
     word_end: int,
     expected_split_revision: str,
     expected_revision: int,
+    expected_pieces_token: str,
 ) -> tuple[DerivedChild, SegmentPieceState | None]:
     """The piece and its live row, after checking the editor's pair and the
     range it saw (``word_end``: a partial join since can make the piece at
-    ``word_start`` a longer one)."""
+    ``word_start`` a longer one), and the line's pieces token it saw."""
     piece = _piece_at(derived_pieces(session, segment), word_start)
     if (
         piece is None
@@ -163,6 +164,10 @@ def _checked(
         or split_revision(session, segment) != expected_split_revision
     ):
         raise PieceConflictError(PIECE_GONE)
+    # The line's token too: a tab that hasn't seen another tab's write to a
+    # sibling must not write this piece and then adopt a token covering it.
+    if pieces_token(session, segment) != expected_pieces_token:
+        raise PieceConflictError(PIECES_STALE)
     row = _row_at(session, segment, piece)
     if (row.revision if row is not None else 0) != expected_revision:
         raise PieceConflictError(PIECE_STALE)
@@ -228,6 +233,7 @@ def save_piece_text(
     text: str | None,
     expected_split_revision: str,
     expected_revision: int,
+    expected_pieces_token: str,
 ) -> PieceWrite:
     """Set or clear the corrected text of the piece starting at ``word_start``.
 
@@ -237,7 +243,8 @@ def save_piece_text(
     correction. A change clears
     the piece's verified mark and rebuilds the line's ``effective_text``."""
     piece, row = _checked(
-        session, segment, word_start, word_end, expected_split_revision, expected_revision
+        session, segment, word_start, word_end, expected_split_revision, expected_revision,
+        expected_pieces_token,
     )
     submitted = (text or "").strip()
     if len(submitted) > MAX_CORRECTED_TEXT_CHARS:
@@ -274,12 +281,14 @@ def set_piece_verified(
     verified: bool,
     expected_split_revision: str,
     expected_revision: int,
+    expected_pieces_token: str,
 ) -> PieceWrite:
     """Verify or unverify the piece starting at ``word_start``. Raises
     :class:`PieceConflictError` on a stale pair. Setting the state it already
     has changes nothing."""
     piece, row = _checked(
-        session, segment, word_start, word_end, expected_split_revision, expected_revision
+        session, segment, word_start, word_end, expected_split_revision, expected_revision,
+        expected_pieces_token,
     )
     if (row is not None and row.verified_at is not None) == verified:
         return PieceWrite(_view(session, segment, piece, row), changed=False)

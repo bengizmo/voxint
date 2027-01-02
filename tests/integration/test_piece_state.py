@@ -179,6 +179,13 @@ def _word_end(client: TestClient, run_id: uuid.UUID, word_start: int) -> int:
     return int(piece["wordEnd"]) if piece is not None else word_start + 1
 
 
+def _line_token(client: TestClient, run_id: uuid.UUID) -> str:
+    """The pieces token the editor shows for the run's line (a placeholder
+    when it has none, for a request that must be refused)."""
+    token = _lines(client, run_id)[0]["piecesToken"]
+    return str(token) if token is not None else "no-pieces-token"
+
+
 def _csrf() -> str:
     return mint_csrf_token(_CSRF_KEY, CSRF_CLAIM)
 
@@ -186,7 +193,7 @@ def _csrf() -> str:
 def _save(
     client: TestClient, run_id: uuid.UUID, seg_id: uuid.UUID, token: str, word_start: int,
     text: str, *, split_rev: str | None = None, piece_rev: int | None = None,
-    word_end: int | None = None,
+    word_end: int | None = None, pieces_tok: str | None = None,
 ) -> Response:
     piece = _piece(client, run_id, word_start) if split_rev is None or piece_rev is None else {}
     resp: Response = client.post(
@@ -196,6 +203,7 @@ def _save(
             "word_end": word_end if word_end is not None else _word_end(client, run_id, word_start),
             "split_revision": split_rev if split_rev is not None else piece["splitRevision"],
             "piece_revision": piece_rev if piece_rev is not None else piece["pieceRevision"],
+            "pieces_token": pieces_tok or _line_token(client, run_id),
         },
     )
     return resp
@@ -204,7 +212,7 @@ def _save(
 def _verify_piece(
     client: TestClient, run_id: uuid.UUID, seg_id: uuid.UUID, token: str, word_start: int,
     *, verified: bool = True, split_rev: str | None = None, piece_rev: int | None = None,
-    word_end: int | None = None,
+    word_end: int | None = None, pieces_tok: str | None = None,
 ) -> Response:
     piece = _piece(client, run_id, word_start)
     resp: Response = client.post(
@@ -215,6 +223,7 @@ def _verify_piece(
             "verified": "true" if verified else "false",
             "split_revision": split_rev if split_rev is not None else piece["splitRevision"],
             "piece_revision": piece_rev if piece_rev is not None else piece["pieceRevision"],
+            "pieces_token": pieces_tok or _line_token(client, run_id),
         },
     )
     return resp
@@ -441,6 +450,7 @@ def test_two_tabs_creating_a_pieces_first_row_get_a_conflict_not_a_500(
         save_piece_text(
             first, segment=seg1, word_start=2, word_end=_end(first, seg1, 2), text="Charlie",
             expected_split_revision=rev, expected_revision=0,
+            expected_pieces_token=_ptok(first, seg1),
         )
         first.commit()
         with pytest.raises(PieceConflictError):
@@ -466,11 +476,13 @@ def test_piece_text_over_the_limit_is_refused(
                 session, segment=seg, word_start=0,
                 word_end=_end(session, seg, 0), text="x" * (MAX_CORRECTED_TEXT_CHARS + 1),
                 expected_split_revision=rev, expected_revision=0,
+                expected_pieces_token=_ptok(session, seg),
             )
         at_limit = save_piece_text(
             session, segment=seg, word_start=0,
             word_end=_end(session, seg, 0), text="x" * MAX_CORRECTED_TEXT_CHARS,
             expected_split_revision=rev, expected_revision=0,
+            expected_pieces_token=_ptok(session, seg),
         )
         assert at_limit.changed
     assert _live(session_factory, seg_id) == []  # that session never committed
@@ -804,6 +816,7 @@ def test_join_revision_binds_the_retired_piece_rows(
         save_piece_text(
             session, segment=seg, word_start=2, word_end=_end(session, seg, 2), text="Charlie!",
             expected_split_revision=rev, expected_revision=0,
+            expected_pieces_token=_ptok(session, seg),
         )
         join_boundary(session, segment=seg,
                       expected_pieces_token=_ptok(session, seg),
@@ -836,10 +849,12 @@ def test_a_cut_inside_a_corrected_piece_is_refused_and_inside_a_verified_one_ret
         assert rev is not None
         save_piece_text(session, segment=seg, word_start=0,
                         word_end=_end(session, seg, 0), text="Alpha Bravo",
-                        expected_split_revision=rev, expected_revision=0)
+                        expected_split_revision=rev, expected_revision=0,
+                        expected_pieces_token=_ptok(session, seg))
         set_piece_verified(session, segment=seg, word_start=4,
                            word_end=_end(session, seg, 4), verified=True,
-                           expected_split_revision=rev, expected_revision=0)
+                           expected_split_revision=rev, expected_revision=0,
+                           expected_pieces_token=_ptok(session, seg))
         session.commit()
     with session_factory() as session:
         seg = session.get(TranscriptSegment, seg_id)
@@ -913,6 +928,7 @@ def test_effective_text_matches_a_fresh_recomputation_after_every_writer(
                 word_end=_end(session, seg, word_start), text=text,
                 expected_split_revision=rev,
                 expected_revision=row.revision if row is not None else 0,
+                expected_pieces_token=_ptok(session, seg),
             )
         return write
 
@@ -987,12 +1003,14 @@ def test_any_live_piece_row_is_operator_work(
         # A verified-only row counts.
         set_piece_verified(session, segment=seg, word_start=2,
                            word_end=_end(session, seg, 2), verified=True,
-                           expected_split_revision=rev, expected_revision=0)
+                           expected_split_revision=rev, expected_revision=0,
+                           expected_pieces_token=_ptok(session, seg))
         assert line_has_operator_work(session, seg)
         # Still counts after the mark is taken off: the row stays live.
         set_piece_verified(session, segment=seg, word_start=2,
                            word_end=_end(session, seg, 2), verified=False,
-                           expected_split_revision=rev, expected_revision=1)
+                           expected_split_revision=rev, expected_revision=1,
+                           expected_pieces_token=_ptok(session, seg))
         assert lines_with_operator_work(session, run_id) == {seg_id}
         other = session.get(TranscriptSegment, untouched)
         assert other is not None and not line_has_operator_work(session, other)
@@ -1048,11 +1066,13 @@ def test_a_restart_that_deletes_segments_counts_the_pieces_work(
         assert rev is not None
         save_piece_text(session, segment=seg, word_start=2,
                         word_end=_end(session, seg, 2), text="Charlie",
-                        expected_split_revision=rev, expected_revision=0)
+                        expected_split_revision=rev, expected_revision=0,
+                        expected_pieces_token=_ptok(session, seg))
         for start in (4, 6):
             set_piece_verified(session, segment=seg, word_start=start,
                                word_end=_end(session, seg, start), verified=True,
-                               expected_split_revision=rev, expected_revision=0)
+                               expected_split_revision=rev, expected_revision=0,
+                               expected_pieces_token=_ptok(session, seg))
         session.commit()
     with session_factory() as session:
         impact = restart_impact(session, run_id, from_stage=Stage.TRANSCRIBE)
@@ -1374,6 +1394,7 @@ def _edit_between_reads(
                 save_piece_text(
                     other, segment=seg, word_start=2, word_end=4, text="Charlie",
                     expected_split_revision=rev, expected_revision=0,
+                    expected_pieces_token=_ptok(other, seg),
                 )
                 other.commit()
         return real(session, run_id, segment_id)
@@ -1507,3 +1528,174 @@ def test_a_recovering_join_all_offers_no_undo_and_says_so(
     other_token = _claim(client, other_run)
     plain = _join(client, other_run, other_seg, other_token, None).json()
     assert plain["recovered"] is False and plain["undo"] is not None
+
+
+# --------------------------------------------------------------------------- #
+# Round 3: label builds outside the snapshot, piece writes and the line token
+# --------------------------------------------------------------------------- #
+
+
+def _tab_b_edits_mid_build(
+    monkeypatch: pytest.MonkeyPatch, session_factory: sessionmaker[Session],
+    run_id: uuid.UUID, seg_id: uuid.UUID,
+) -> tuple[list[bool], Any]:
+    """While the answer is built, a second tab's piece edit (taking the run
+    lock first, as the piece route does) tries to commit. Returns whether it
+    had committed when the build read its tokens, and the thread to join."""
+    import threading
+
+    import voxint.api.transcript_view as transcript_view
+    from voxint.adjudication.slots import lock_run
+    from voxint.adjudication.split_join import pieces_tokens as real
+
+    landed_mid_build: list[bool] = []
+    done = threading.Event()
+
+    def tab_b() -> None:
+        with session_factory() as other:
+            lock_run(other, run_id)
+            seg = other.get(TranscriptSegment, seg_id)
+            assert seg is not None
+            rev = split_revision(other, seg)
+            assert rev is not None
+            save_piece_text(
+                other, segment=seg, word_start=2, word_end=4, text="Charlie",
+                expected_split_revision=rev, expected_revision=0,
+                expected_pieces_token=_ptok(other, seg),
+            )
+            other.commit()
+        done.set()
+
+    thread = threading.Thread(target=tab_b)
+
+    def racing(session: Session, rid: uuid.UUID, segment_id: uuid.UUID | None = None) -> Any:
+        if not landed_mid_build:
+            thread.start()
+            landed_mid_build.append(done.wait(timeout=1.0))
+        return real(session, rid, segment_id)
+
+    monkeypatch.setattr(transcript_view, "pieces_tokens", racing)
+    return landed_mid_build, thread
+
+
+def test_a_mutation_building_labels_holds_the_run_lock_through_the_build(
+    client: TestClient, session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id, seg_id = _seed(session_factory)
+    token = _claim(client, run_id)
+    before = _lines(client, run_id)[0]["piecesToken"]
+    landed, thread = _tab_b_edits_mid_build(monkeypatch, session_factory, run_id, seg_id)
+    resp = client.post(
+        f"/review/{run_id}/enrich/names", data={"token": token},
+        headers={"Accept": "application/json"},
+    )
+    assert resp.status_code == 200, resp.text
+    thread.join(timeout=10.0)
+    assert not thread.is_alive()
+    # Tab B waited on the run lock: the answer is the state before its edit.
+    assert landed == [False]
+    segments = resp.json()["segments"]
+    assert segments[1]["text"] == "charlie delta"
+    assert {s["piecesToken"] for s in segments} == {before}
+    assert _texts(client, run_id)[1] == "Charlie"  # and then it landed
+
+
+def test_a_refusal_building_labels_reads_one_fresh_snapshot(
+    client: TestClient, session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id, seg_id = _seed(session_factory)
+    token = _claim(client, run_id)
+    before = _lines(client, run_id)[0]["piecesToken"]
+    landed, thread = _tab_b_edits_mid_build(monkeypatch, session_factory, run_id, seg_id)
+    # An unlocked preview refused as re-matched answers with fresh labels.
+    resp = client.post(
+        f"/review/{run_id}/merge/preview",
+        data={"token": token, "labels": ["S0"], "target": "new", "new_name": "Ann",
+              "rematch_seen": 99},
+    )
+    assert resp.status_code == 409, resp.text
+    thread.join(timeout=10.0)
+    # Tab B committed mid-build, but the snapshot was taken before it.
+    assert landed == [True]
+    segments = resp.json()["segments"]
+    assert segments[1]["text"] == "charlie delta"
+    assert {s["piecesToken"] for s in segments} == {before}
+
+
+def test_a_piece_write_from_a_tab_that_missed_a_siblings_edit_is_refused(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id = _seed(session_factory)
+    token = _claim(client, run_id)
+    tab_a = _lines(client, run_id)
+    stale = tab_a[0]["piecesToken"]
+    assert _save(client, run_id, seg_id, token, 0, "Alpha!").status_code == 200  # tab B
+    piece = tab_a[1]
+    for resp in (
+        _save(client, run_id, seg_id, token, 2, "Charlie", split_rev=piece["splitRevision"],
+              piece_rev=piece["pieceRevision"], word_end=4, pieces_tok=stale),
+        _verify_piece(client, run_id, seg_id, token, 2, pieces_tok=stale),
+    ):
+        assert resp.status_code == 409
+        assert "changed in another tab" in resp.json()["detail"]
+    assert [(r.start_word_index, r.corrected_text) for r in _live(session_factory, seg_id)] == [
+        (0, "Alpha!")
+    ]
+
+
+def test_a_replayed_recovering_join_all_still_says_it_recovered(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id = _seed(session_factory)
+    token = _claim(client, run_id)
+    assert _save(client, run_id, seg_id, token, 2, "Charlie!").status_code == 200
+    _reword(session_factory, seg_id)
+    line = _lines(client, run_id)[0]
+    data = {
+        "token": token, "csrf_token": _csrf(), "segment_id": str(seg_id),
+        "revision": line["splitRevision"], "pieces_token": line["piecesToken"],
+        "nonce": f"join:{line['splitRevision']}:all",
+    }
+    first = client.post(f"/review/{run_id}/undo/split", data=data)
+    assert first.status_code == 200 and first.json()["recovered"] is True
+    # The answer was lost; the same request again adopts the join and says so.
+    again = client.post(f"/review/{run_id}/undo/split", data=data)
+    assert again.status_code == 200, again.text
+    assert again.json()["joined"] is True and again.json()["recovered"] is True
+    assert again.json().get("undo") is None
+
+
+def test_the_state_builder_locks_or_snapshots_by_an_explicit_rule(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """ensure_read_snapshot never reads a bare transaction as a locked one:
+    an unlocked transaction takes the run lock, a fresh one is a snapshot."""
+    import sqlalchemy as sa
+
+    from voxint.adjudication.slots import holds_run_lock
+    from voxint.api.transcript_view import ensure_read_snapshot
+
+    run_id, _seg_id = _seed(session_factory)
+
+    def locked_elsewhere() -> bool:
+        with session_factory() as other:
+            try:
+                other.execute(sa.text(
+                    "SELECT id FROM pipeline_runs WHERE id = :id FOR UPDATE NOWAIT"
+                ), {"id": run_id})
+            except sa.exc.OperationalError:
+                return True
+            return False
+
+    with session_factory() as session:
+        session.execute(sa.text("SELECT 1"))  # a transaction, no lock
+        assert session.in_transaction() and not holds_run_lock(session, run_id)
+        ensure_read_snapshot(session, run_id)
+        assert holds_run_lock(session, run_id)
+        assert locked_elsewhere()
+        session.rollback()
+        assert not holds_run_lock(session, run_id)
+        ensure_read_snapshot(session, run_id)  # between transactions
+        level = session.execute(sa.text("SHOW transaction_isolation")).scalar_one()
+        assert level == "repeatable read"
+        assert not locked_elsewhere()
