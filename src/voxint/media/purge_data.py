@@ -168,10 +168,13 @@ _DELETES: tuple[tuple[str, str], ...] = (
 # Every table that can name a speaker. A placeholder still named by any of
 # these after the deletes is used elsewhere and stays. Deleting a speaker by
 # hand (speakers.deletion, #901) follows the same list: the rows a recording
-# or a ledger owns (rulings, assignments, match diagnostics, research findings,
-# merges) block it, and the speaker's own rows (profile, research jobs, voice
-# samples of no recording) go with it. A table added here needs a decision
-# there too.
+# or a ledger owns (rulings, assignments, match diagnostics, research findings)
+# block it, and the speaker's own rows (profile, research jobs, voice samples
+# of no recording) go with it, for every member of its merge family
+# (``merged_into_id``, #935). Its name history (``speaker_name_events``, not
+# listed here) goes with a hand delete too, but never with a purge: the
+# history's delete guard (0080) ignores the purge's setting. A table added
+# here needs a decision there too.
 _SPEAKER_REFERENCES: tuple[tuple[str, str], ...] = (
     ("speaker_embeddings", "speaker_id"),
     ("speaker_assignments", "speaker_id"),

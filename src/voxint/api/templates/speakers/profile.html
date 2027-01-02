@@ -82,6 +82,7 @@
           style="padding: var(--space-2) var(--space-3);"
           onsubmit='return confirm({{ deletion.confirm_text()|tojson }})'>
       <input type="hidden" name="csrf_token" value="{{ csrf_delete }}">
+      <input type="hidden" name="scope" value="{{ deletion.scope }}">
       <button type="submit" class="danger" style="width:100%">Delete speaker</button>
     </form>
     {% else %}

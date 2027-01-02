@@ -2940,7 +2940,9 @@ the ruling's ids with no foreign key, so a name event never blocks deleting a
 run. A successful
 undo prints how many summaries and topic lists are up to date again and how
 many were made again under the new name since; those stay out of date. Every rename and undo is recorded in the
-append-only `speaker_name_events` table.
+append-only `speaker_name_events` table. Its rows go only when the speaker is
+deleted from the Speakers page (revision 0080), which needs the speaker and
+every speaker merged into it to be unused.
 
 The list of other recordings is a snapshot. The console and the command both
 compare a fingerprint of the plan just before writing and refuse when it

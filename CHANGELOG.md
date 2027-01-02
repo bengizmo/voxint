@@ -6,6 +6,22 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
 
 ## [Unreleased]
 
+### Changed
+
+- **A speaker you named can be deleted** (#935). Delete speaker on a
+  speaker's page used to stay greyed out for good once the speaker had any
+  name change, naming a voice Voxint saved included, and for any speaker
+  other speakers had been merged into. Now a speaker no recording uses can be
+  deleted with its name history, and a merge target goes together with the
+  speakers merged into it when none of them is used. The confirm names the
+  merged speakers and counts the name changes, and a refusal names the
+  merged speaker that is still in use. If a speaker is merged in, renamed or
+  named after the confirm was shown, for example from another tab, the delete
+  refuses rather than remove something you were not shown. A speaker merged
+  into another one is still never deleted by itself. Emptying the trash still never deletes a
+  name. Migration 0080 replaces the name history's blanket DELETE block with
+  a guard that lets those rows go only as part of such a delete.
+
 ### Fixed
 
 - **The editor's translation link now opens the reading view.** While a translation

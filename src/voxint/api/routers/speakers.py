@@ -820,12 +820,15 @@ def speaker_delete(
     operator: OperatorDep,
     session: SessionDep,
     csrf_token: Annotated[str | None, Form()] = None,
+    scope: Annotated[str | None, Form()] = None,
 ) -> Response:
-    """Permanently delete a speaker no recording uses (#901). Refusals (the
-    speaker is still named somewhere) re-render the roster with the reason."""
+    """Permanently delete a speaker no recording uses (#901), with the merge
+    family its confirm showed (``scope``, #935). Refusals (the speaker is still
+    named somewhere, or the family changed) re-render the roster with the
+    reason."""
     _require_csrf(request, CSRF_ROSTER_DELETE, csrf_token)
     try:
-        delete_speaker(session, speaker_id)
+        delete_speaker(session, speaker_id, expected_scope=scope)
     except RosterNotFoundError:
         # A double submit, a second tab, or a refresh of the POST.
         session.rollback()

@@ -252,18 +252,37 @@ ever writes the decision ledger:
   assignments: stale machine grounding must not outlive the operator's verdict.
   Embeddings and human decisions are preserved; restore does not resurrect the
   purged proposals (matching re-proposes on future runs).
-- **Delete** (`speakers.deletion`, #901) hard-deletes a speaker that appears
-  in no append-only table: no `adjudication_decisions` row (revoked ones
-  count, on any run still in the database), no `speaker_name_events`, no
-  `enrichment_candidates` or `enrichment_producer_runs`. No existing run,
-  trashed ones included, may still use it for matching (`speaker_assignments`,
-  or `match_candidates`/`auto_enroll_evidence` naming it as top candidate), so
-  a run's match diagnostics are never trimmed. It also needs no queued or
-  running research job, no voice sample whose source run exists, and no merge
-  on either side. These are the purge's `_SPEAKER_REFERENCES`, split into what
-  blocks and what goes. Plain DELETEs on unguarded tables then remove its
-  embeddings, profile rows, research jobs, its speaker summary and the corpus
-  summary cache. It holds the speaker row `FOR UPDATE` and re-checks under it.
+- **Delete** (`speakers.deletion`, #901, #935) hard-deletes a speaker with
+  its merge family: itself and every speaker whose `merged_into_id` chain
+  reaches it. A merged speaker is never deleted alone. Every member must be
+  unused: no `adjudication_decisions` row (revoked ones count, on any run
+  still in the database), no `enrichment_candidates` or
+  `enrichment_producer_runs`. No existing run, trashed ones included, may
+  still use it for matching (`speaker_assignments`, or
+  `match_candidates`/`auto_enroll_evidence` naming it as top candidate), so a
+  run's match diagnostics are never trimmed. It also needs no queued or
+  running research job and no voice sample whose source run exists. These are
+  the purge's `_SPEAKER_REFERENCES`, split into what blocks and what goes.
+  Name history does not block (#935 finding 5): the family's
+  `speaker_name_events` rows go with it. That table's DELETE guard (revision
+  0080) lets a row go only while the transaction-local
+  `voxint.delete_speaker_ids` lists its speaker and no ruling names that
+  speaker, and a deferred constraint trigger refuses a commit that removed a
+  speaker's history but kept the speaker. The guard ignores the purge's
+  setting, so emptying the trash still never deletes a name. In one
+  transaction, plain DELETEs remove the family's embeddings, profile rows,
+  research jobs, speaker summaries and the corpus summary cache, then its name
+  events in one statement (an undo points at the rename it voids), then the
+  speakers, deepest alias first. It waits only for the root (the speaker being
+  deleted), holding nothing, then takes the aliases `NOWAIT` in id order: a
+  replayed merge, a rename to an alias's name or a matcher's stale snapshot
+  can lock an alias before the root, so waiting for one while holding the
+  root could deadlock, and a busy alias refuses with "try again". It then reads
+  the family again and refuses if it changed, or if the family, a name or the
+  name history differs from what the confirm showed (the form posts back a
+  fingerprint as `scope`), and re-checks every member under the locks. A merge into an alias is refused
+  because the alias is not active. A chain deeper than 64 is refused, never
+  truncated.
   Every writer that can add a reference locks the row first and re-reads it:
   rulings and research starts `FOR SHARE`, profile edits `FOR UPDATE`, match
   diagnostics and auto-enroll evidence `FOR KEY SHARE` in id order
