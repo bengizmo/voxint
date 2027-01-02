@@ -169,9 +169,10 @@ speaker, but only when no recording uses them. That happens when you added a
 speaker by hand and never used them, or when every recording they were in has
 been emptied from the trash.
 
-The confirm lists what is deleted with the speaker: their voice samples,
-profile details (bio, affiliation, link), notes and past web research
-attempts. Deleting cannot be undone. Backups you already made keep their
+The confirm lists what is deleted with the speaker: their name changes
+(naming a saved voice counts as one), voice samples, profile details (bio,
+affiliation, link), notes and past web research attempts. If you merged other
+speakers into this one, they are deleted with it, and the confirm names them. Deleting cannot be undone. Backups you already made keep their
 copies.
 
 **Delete speaker** is greyed out, with the reason under it, when:
@@ -180,9 +181,10 @@ copies.
   trash does (empty the trash first),
 - Voxint's voice matching on a recording still points at the speaker, even as
   a near miss (archive them instead, or empty those recordings from the trash),
-- the speaker was renamed, since Voxint keeps every name change,
 - web research found anything about them, or a research job is still running,
-- other speakers were merged into them.
+- a speaker merged into them is still used in one of these ways (the reason
+  names that speaker),
+- they were merged into another speaker (delete that speaker instead).
 
 ### Remove a bad voice sample
 

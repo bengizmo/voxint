@@ -16,8 +16,10 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
 from tests.integration.conftest import seed_onboarded
+from tests.integration.test_shared_naming import WINDOWS, confirmed, placeholder_in, undo
 from tests.integration.test_speaker_enrollment import add_turn, make_completed_run, unit
 from tests.integration.test_speaker_roster import add_cosine_assignment, enroll
+from voxint.adjudication.naming import plan_rename, rename_speaker_recorded, undo_naming
 from voxint.api.app import create_app
 from voxint.api.csrf import (
     CSRF_RESEARCH_START,
@@ -298,46 +300,210 @@ def test_speaker_is_deletable_once_its_recording_is_purged(
         assert session.get(Speaker, speaker_id) is None
 
 
-def test_name_history_keeps_the_speaker(session_factory: sessionmaker[Session]) -> None:
+def _rename_and_undo(session: Session, speaker_id: uuid.UUID, new_name: str) -> None:
+    """A Speakers-page rename and its undo: two name events, no ruling."""
+    plan = plan_rename(session, speaker_id, new_name, run_id=None)
+    outcome = rename_speaker_recorded(
+        session, speaker_id, new_name, run_id=None, operator="ben", user_id=None,
+        idempotency_key=uuid.uuid4().hex, expected=plan.fingerprint, windows=WINDOWS,
+    )
+    session.commit()
+    undo_naming(
+        session, outcome.event_id, operator="ben", user_id=None,
+        idempotency_key=f"undo:{uuid.uuid4().hex}", run_id=None, allow_decision=False,
+    )
+    session.commit()
+
+
+def _events(session: Session, speaker_id: uuid.UUID) -> int:
+    return _count(
+        session, "SELECT count(*) FROM speaker_name_events WHERE speaker_id = :s", s=speaker_id
+    )
+
+
+def test_name_history_goes_with_an_unused_speaker(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """#935 finding 5: a name change no longer keeps a speaker forever. The
+    delete counts the history in its confirm and removes it."""
     with session_factory() as session:
-        # Created directly: people can't choose "Voice 7" any more (#935).
-        speaker = Speaker(display_name="Voice 7")
-        session.add(speaker)
-        session.flush()
-        speaker_id = speaker.id
+        speaker_id = create_speaker(session, "Dana").id
+        session.commit()
+        _rename_and_undo(session, speaker_id, "Dana Audit6")
+        assert _events(session, speaker_id) == 2
+        speaker = session.get_one(Speaker, speaker_id)
+        deletion = speaker_deletion(session, speaker)
+        assert deletion.allowed
+        assert deletion.name_changes == 2
+        assert deletion.confirm_text().startswith(
+            "Permanently delete Dana? This also deletes its 2 name changes."
+        )
+        counts = delete_speaker(session, speaker_id)
+        session.commit()
+        assert counts["speaker_name_events"] == 2
+        assert session.get(Speaker, speaker_id) is None
+        assert _events(session, speaker_id) == 0
+
+
+def test_merge_family_is_deleted_together(session_factory: sessionmaker[Session]) -> None:
+    """A merge target whose merged speakers are unused goes with all of them,
+    a deeper chain left by older data included, in one transaction."""
+    with session_factory() as session:
+        target = create_speaker(session, "Real").id
+        source = create_speaker(session, "Dup").id
+        older = create_speaker(session, "Old").id
+        session.commit()
+        _rename_and_undo(session, source, "Dup Two")
+        merge_speakers(session, source, target)
+        session.commit()
+        # Merges collapse chains to depth 1; a depth-2 chain only exists in
+        # older data, so it is written directly.
         session.execute(
-            text(
-                "INSERT INTO speaker_name_events (id, speaker_id, kind, old_name, new_name,"
-                " operator, idempotency_key, affected_run_ids, placeholder, undo_expires_at)"
-                " VALUES (:id, :s, 'rename', 'Voice 7', 'Dana', 'ben', :key, '[]'::jsonb, false,"
-                " now() + interval '1 minute')"
-            ),
-            {"id": uuid.uuid4(), "s": speaker_id, "key": f"k-{uuid.uuid4()}"},
+            text("UPDATE speakers SET merged_into_id = :up, merged_at = now() WHERE id = :s"),
+            {"up": source, "s": older},
         )
         session.commit()
-        speaker = session.get(Speaker, speaker_id)
-        assert speaker is not None
-        assert "renamed" in speaker_deletion(session, speaker).reason
-        with pytest.raises(RosterError):
-            delete_speaker(session, speaker_id)
+        deletion = speaker_deletion(session, session.get_one(Speaker, target))
+        assert deletion.allowed, deletion.blockers
+        assert deletion.merged == ("Dup", "Old")
+        assert deletion.name_changes == 2
+        assert deletion.confirm_text().startswith(
+            "Permanently delete Real, together with Dup and Old (merged into Real)?"
+            " This also deletes their 2 name changes."
+        )
+        counts = delete_speaker(session, target)
+        session.commit()
+        assert counts["speakers"] == 3
+        for speaker_id in (target, source, older):
+            assert session.get(Speaker, speaker_id) is None
+            assert _events(session, speaker_id) == 0
 
 
-def test_merges_keep_both_sides(session_factory: sessionmaker[Session]) -> None:
+def test_a_merged_speaker_is_not_deleted_alone(session_factory: sessionmaker[Session]) -> None:
     with session_factory() as session:
         source = create_speaker(session, "Dup").id
         target = create_speaker(session, "Real").id
         merge_speakers(session, source, target)
         session.commit()
-        for speaker_id, reason in (
-            (target, "Other speakers were merged into this one"),
-            (source, "merged into another speaker"),
-        ):
-            speaker = session.get(Speaker, speaker_id)
-            assert speaker is not None
-            assert reason in speaker_deletion(session, speaker).reason
-            with pytest.raises(RosterError):
-                delete_speaker(session, speaker_id)
-            session.rollback()
+        speaker = session.get_one(Speaker, source)
+        assert "merged into another speaker" in speaker_deletion(session, speaker).reason
+        with pytest.raises(RosterError, match="merged into another speaker"):
+            delete_speaker(session, source)
+        session.rollback()
+        assert session.get(Speaker, source) is not None
+
+
+def test_a_used_alias_keeps_the_whole_family(session_factory: sessionmaker[Session]) -> None:
+    """The target is unused, but a speaker merged into it is named in a
+    recording: nothing is deleted, and the reason names that speaker."""
+    with session_factory() as session:
+        _run_id, alias = _enrolled(session, "Alice")
+        target = create_speaker(session, "Real").id
+        session.commit()
+        merge_speakers(session, alias, target)
+        session.commit()
+        speaker = session.get_one(Speaker, target)
+        reason = (
+            "Alice (merged into this speaker) is named in 1 recording."
+            " Archive the speaker instead."
+        )
+        assert reason in speaker_deletion(session, speaker).blockers
+        with pytest.raises(RosterError, match="can't be deleted"):
+            delete_speaker(session, target)
+        session.rollback()
+        assert session.get(Speaker, target) is not None
+        assert session.get(Speaker, alias) is not None
+
+
+def test_a_family_that_changes_while_locking_is_refused(
+    session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The family is read, locked, then read again: a member that joined in
+    between (a merge that committed first) makes the delete refuse."""
+    from voxint.speakers import deletion
+
+    with session_factory() as session:
+        target = create_speaker(session, "Real").id
+        session.commit()
+        real = deletion._family
+        calls = {"n": 0}
+
+        def _growing(session: Session, speaker_id: uuid.UUID) -> dict[uuid.UUID, int]:
+            calls["n"] += 1
+            family = real(session, speaker_id)
+            return family if calls["n"] == 1 else {**family, uuid.uuid4(): 1}
+
+        monkeypatch.setattr(deletion, "_family", _growing)
+        with pytest.raises(RosterError, match="changed while you were deleting it"):
+            delete_speaker(session, target)
+        session.rollback()
+        assert session.get(Speaker, target) is not None
+
+
+def test_a_merge_into_a_family_being_deleted_waits_then_fails_cleanly(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """The delete holds the family; a merge into the target waits on its
+    lock, then finds the target gone and raises the roster's not-found."""
+    with session_factory() as setup:
+        target = create_speaker(setup, "Real").id
+        newcomer = create_speaker(setup, "Newcomer").id
+        setup.commit()
+
+    deleting = session_factory()
+    delete_speaker(deleting, target)
+    outcome: dict[str, BaseException | None] = {}
+
+    def _merge() -> None:
+        with session_factory() as session:
+            session.execute(text("SET lock_timeout = '20s'"))
+            try:
+                merge_speakers(session, newcomer, target)
+                session.commit()
+                outcome["error"] = None
+            except BaseException as exc:  # reported to the test thread
+                outcome["error"] = exc
+
+    worker = threading.Thread(target=_merge)
+    worker.start()
+    worker.join(timeout=1.0)
+    assert worker.is_alive(), "the merge must wait for the delete's lock"
+    deleting.commit()
+    deleting.close()
+    worker.join(timeout=30)
+    assert not worker.is_alive()
+    assert isinstance(outcome["error"], RosterNotFoundError)
+    with session_factory() as session:
+        assert session.get(Speaker, target) is None
+        assert session.get_one(Speaker, newcomer).merged_into_id is None
+
+
+def test_emptying_the_trash_keeps_a_placeholder_history_with_the_guard_on(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Purge never deletes name events: with the 0080 guard installed it still
+    succeeds for a saved voice named and un-named in the recording, and keeps
+    that history. The voice can then be deleted, history and all."""
+    with session_factory() as session:
+        run_id, placeholder, _others = placeholder_in(session, linked_runs=0)
+        outcome = confirmed(session, run_id, "Priya")
+        session.commit()
+        undo(session, outcome.event_id, run_id=run_id)
+        session.commit()
+        assert _events(session, placeholder) == 2
+        media_id = _media_of(session, run_id)
+        _trash(session, media_id)
+        session.commit()
+        delete_recording_data(session, media_id)
+        session.commit()
+        assert _events(session, placeholder) == 2
+        speaker = session.get_one(Speaker, placeholder)
+        deletion = speaker_deletion(session, speaker)
+        assert deletion.allowed, deletion.blockers
+        delete_speaker(session, placeholder)
+        session.commit()
+        assert session.get(Speaker, placeholder) is None
+        assert _events(session, placeholder) == 0
 
 
 def test_running_research_job_keeps_the_speaker(session_factory: sessionmaker[Session]) -> None:
