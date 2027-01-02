@@ -43,12 +43,16 @@ research jobs and cached speaker summary; the corpus summary cache; the
 family's name events; then the speakers, the deepest alias first and the
 target last.
 
-Concurrency: :func:`delete_speaker` takes every family row ``FOR UPDATE``, in
-id order and in one statement, then reads the family again and refuses if it
-changed; it re-checks every member under the locks, so a reference that
-committed first makes it refuse. A merge locks its target ``FOR UPDATE`` too,
-so none can add a member while the delete holds the family, and a merge into
-an alias is refused because the alias is not active. The
+Concurrency: :func:`delete_speaker` locks the family's root (the speaker being
+deleted) ``FOR UPDATE`` first, then its aliases in id order in one statement:
+the order a merge uses, since a merge locks a root and then rewrites that
+root's aliases, and naming locks the speaker it shows before any other. It then
+reads the family again and refuses if it changed, or if it differs from the
+family the operator was shown (``expected_scope``, from the confirm). It
+re-checks every member under the locks, so a reference that committed first
+makes it refuse. A merge locks its target ``FOR UPDATE`` too, so none can add a
+member while the delete holds the root, and a merge into an alias is refused
+because the alias is not active. The
 writers that can add one lock the row before writing and re-read it: rulings
 (assign, merge, auto-enroll's link) and research-job starts ``FOR SHARE``,
 profile edits ``FOR UPDATE``, match diagnostics and auto-enroll evidence ``FOR
@@ -80,8 +84,9 @@ _ACTIVE_RESEARCH = (ResearchJobStatus.QUEUED.value, ResearchJobStatus.RUNNING.va
 
 # The merge family of a speaker: itself (depth 0) and every speaker whose
 # ``merged_into_id`` chain reaches it. Merges collapse chains to depth 1, but a
-# deeper chain left by older data is followed too; the depth bound only stops a
-# corrupt cycle from recursing forever.
+# deeper chain left by older data is followed too. The bound stops a corrupt
+# cycle from recursing forever; a family that reaches it is refused, never
+# truncated (_MAX_DEPTH).
 _FAMILY_SQL = text(
     "WITH RECURSIVE family(id, depth) AS ("
     " SELECT id, 0 FROM speakers WHERE id = :speaker"
@@ -92,6 +97,12 @@ _FAMILY_SQL = text(
 )
 
 
+_MAX_DEPTH = 64
+_TOO_DEEP = (
+    "Its merge history is too deep to delete safely. Archive the speaker instead."
+)
+
+
 def _family(session: Session, speaker_id: uuid.UUID) -> dict[uuid.UUID, int]:
     """``{speaker id: depth}`` of ``speaker_id``'s merge family, or ``{}``
     when the speaker does not exist."""
@@ -99,6 +110,12 @@ def _family(session: Session, speaker_id: uuid.UUID) -> dict[uuid.UUID, int]:
         row.id: int(row.depth)
         for row in session.execute(_FAMILY_SQL, {"speaker": speaker_id})
     }
+
+
+def scope_token(family: dict[uuid.UUID, int] | list[uuid.UUID]) -> str:
+    """The family a confirm showed, as the delete form posts it back: the
+    members' ids, sorted and comma-joined."""
+    return ",".join(sorted(str(sid) for sid in family))
 
 
 @dataclass(frozen=True)
@@ -116,6 +133,9 @@ class SpeakerDeletion:
     merged: tuple[str, ...] = ()
     # Rows of name history (namings, renames and their undos) deleted with it.
     name_changes: int = 0
+    # The family this preview describes (scope_token), posted back by the
+    # confirm so a delete never removes a speaker the operator was not shown.
+    scope: str = ""
 
     @property
     def allowed(self) -> bool:
@@ -291,10 +311,14 @@ def _members(
     )
 
 
-def _family_blockers(session: Session, speaker: Speaker, aliases: list[Speaker]) -> list[str]:
+def _family_blockers(
+    session: Session, speaker: Speaker, aliases: list[Speaker], family: dict[uuid.UUID, int]
+) -> list[str]:
     reasons = _blockers(session, speaker)
     if speaker.merged_into_id is not None:
         return reasons
+    if max(family.values(), default=0) >= _MAX_DEPTH:
+        return [*reasons, _TOO_DEEP]
     for alias in aliases:
         reasons.extend(_blockers(session, alias, target=speaker))
     return reasons
@@ -323,7 +347,7 @@ def speaker_deletion(session: Session, speaker: Speaker) -> SpeakerDeletion:
     return SpeakerDeletion(
         speaker_id=speaker.id,
         display_name=speaker.display_name,
-        blockers=tuple(_family_blockers(session, speaker, aliases)),
+        blockers=tuple(_family_blockers(session, speaker, aliases, family)),
         voice_samples=_count_in(
             session, "SELECT count(*) FROM speaker_embeddings WHERE speaker_id = ANY(:ids)", ids
         ),
@@ -336,6 +360,7 @@ def speaker_deletion(session: Session, speaker: Speaker) -> SpeakerDeletion:
         name_changes=_count_in(
             session, "SELECT count(*) FROM speaker_name_events WHERE speaker_id = ANY(:ids)", ids
         ),
+        scope=scope_token(ids),
     )
 
 
@@ -369,33 +394,46 @@ _DELETES: tuple[tuple[str, str], ...] = (
 _PERMIT = "SELECT set_config('voxint.delete_speaker_ids', :ids, true)"
 
 
-def delete_speaker(session: Session, speaker_id: uuid.UUID) -> dict[str, int]:
+def delete_speaker(
+    session: Session, speaker_id: uuid.UUID, *, expected_scope: str | None = None
+) -> dict[str, int]:
     """Permanently delete a speaker no recording uses, with its merge family,
     inside the caller's transaction. Raises :class:`RosterNotFoundError` for a
     missing speaker and :class:`RosterError` (having deleted nothing) when
     something still keeps a member, or the family changed while it was being
-    locked. Returns the rows each table lost. The caller commits."""
+    locked or since the operator's confirm showed it (``expected_scope``, a
+    :func:`scope_token`; ``None`` means the speaker alone, as a form from
+    before families were shown posts nothing). Returns the rows each table
+    lost. The caller commits."""
     family = _family(session, speaker_id)
     if not family:
         raise RosterNotFoundError("speaker not found")
-    # Every member, in id order and in one statement, so two deletes (or a
-    # delete and a merge, which locks its target the same way) cannot deadlock.
+    # The root first, then its aliases in id order in one statement: a merge
+    # locks a root before it rewrites that root's aliases, and naming locks the
+    # speaker it shows first, so neither can hold an alias while waiting for
+    # the root this delete holds.
     session.execute(
-        select(Speaker.id).where(Speaker.id.in_(list(family))).order_by(Speaker.id)
-        .with_for_update()
+        select(Speaker.id).where(Speaker.id == speaker_id).with_for_update()
     ).all()
+    alias_ids = sorted(sid for sid in family if sid != speaker_id)
+    if alias_ids:
+        session.execute(
+            select(Speaker.id).where(Speaker.id.in_(alias_ids)).order_by(Speaker.id)
+            .with_for_update()
+        ).all()
     speaker = session.execute(
         select(Speaker).where(Speaker.id == speaker_id).execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if speaker is None:
         raise RosterNotFoundError("speaker not found")
-    if _family(session, speaker_id) != family:
+    shown = expected_scope if expected_scope is not None else str(speaker_id)
+    if _family(session, speaker_id) != family or scope_token(family) != shown:
         raise RosterError(
             f"{speaker.display_name} can't be deleted. This speaker changed while you were"
             " deleting it. Reload the page and try again."
         )
     aliases = _members(session, speaker, family) if speaker.merged_into_id is None else []
-    blockers = _family_blockers(session, speaker, aliases)
+    blockers = _family_blockers(session, speaker, aliases, family)
     if blockers:
         raise RosterError(f"{speaker.display_name} can't be deleted. {blockers[0]}")
     name = speaker.display_name
