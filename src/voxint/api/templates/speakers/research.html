@@ -70,7 +70,7 @@
 
   {% for view in research.proposed %}
   <div class="candidate">
-    {% set field_label = {"bio": "Role", "affiliation": "Organization", "link": "Link", "name": "Name"} %}
+    {% set field_label = {"bio": "Role", "affiliation": "Organization", "link": "Links", "name": "Name"} %}
     <p><strong>{{ field_label.get(view.candidate.field, view.candidate.field) }}</strong>: {{ view.candidate.value }}</p>
     {# Review-priority ordering (issue #42): raw facts, not a probability. #}
     {% set t = research.triage.get(view.candidate.id) %}

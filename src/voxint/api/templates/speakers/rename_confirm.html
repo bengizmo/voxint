@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{% if plan and plan.placeholder %}Name{% else %}Rename{% endif %} {{ speaker.display_name }} - Voxint{% endblock %}
+{% block title %}Voxint | {% if plan and plan.placeholder %}Name{% else %}Rename{% endif %} {{ speaker.display_name }}{% endblock %}
 {% block body %}
 {% if error %}
 <h1>Rename {{ speaker.display_name }}</h1>

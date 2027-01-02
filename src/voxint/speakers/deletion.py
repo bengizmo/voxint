@@ -223,7 +223,7 @@ class SpeakerDeletion:
 
 
 # Profile fields in the words the profile panel heads them with.
-_FIELD_WORDS = {"bio": "role", "affiliation": "organization", "link": "link"}
+_FIELD_WORDS = {"bio": "role", "affiliation": "organization", "link": "links"}
 
 
 def _plural(count: int, one: str, many: str) -> str:

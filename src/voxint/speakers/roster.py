@@ -161,7 +161,7 @@ def create_speaker(session: Session, raw_name: str) -> Speaker:
             session.add(speaker)
     except IntegrityError as exc:
         raise RosterConflictError(
-            f"A speaker called {name} already exists. Choose another name."
+            f"A speaker named {name} already exists. Choose another name."
         ) from exc
     return speaker
 
@@ -189,7 +189,7 @@ def describe_name_owner(owner: Speaker) -> str:
             f"{name} was merged into another person. Choose that person instead, "
             "or choose another name."
         )
-    return f"A speaker called {name} already exists. Choose another name."
+    return f"A speaker named {name} already exists. Choose another name."
 
 
 def describe_saved_voice(speaker: Speaker) -> str:
@@ -486,7 +486,7 @@ def rename_speaker(session: Session, speaker_id: uuid.UUID, new_name: str) -> Sp
             speaker.display_name = name
     except IntegrityError as exc:
         raise RosterConflictError(
-            f"A speaker called {name} already exists. Choose another name."
+            f"A speaker named {name} already exists. Choose another name."
         ) from exc
     return speaker
 
