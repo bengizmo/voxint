@@ -1296,14 +1296,18 @@ def test_a_second_tabs_first_row_insert_waits_then_gets_a_conflict(
     session_factory: sessionmaker[Session],
 ) -> None:
     import threading
+    import time
+
+    from sqlalchemy import text as sql_text
 
     _, seg_id = _seed(session_factory)
     outcome: list[BaseException | None] = []
-    with session_factory() as first:
+    with session_factory() as first, session_factory() as watcher:
         seg1 = first.get(TranscriptSegment, seg_id)
         assert seg1 is not None
         [_, piece, *_] = derive_children(seg1, [2, 4, 6]) or []
         _create_row(first, seg1, piece)  # uncommitted
+        holder = first.execute(sql_text("SELECT pg_backend_pid()")).scalar_one()
 
         def second_tab() -> None:
             with session_factory() as second:
@@ -1318,10 +1322,188 @@ def test_a_second_tabs_first_row_insert_waits_then_gets_a_conflict(
 
         thread = threading.Thread(target=second_tab)
         thread.start()
-        thread.join(timeout=1.0)
-        assert thread.is_alive(), "the second insert should wait on the first"
+        # Wait (bounded) until PostgreSQL shows a backend blocked by the
+        # first session: the second insert is then really waiting on it.
+        blocked = False
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            blocked = bool(watcher.execute(
+                sql_text(
+                    "SELECT count(*) FROM pg_stat_activity"
+                    " WHERE :holder = ANY(pg_blocking_pids(pid))"
+                ),
+                {"holder": holder},
+            ).scalar_one())
+            watcher.rollback()
+            if blocked:
+                break
+            time.sleep(0.05)
+        assert blocked, "the second insert never waited on the first"
+        assert not outcome  # still waiting
         first.commit()
     thread.join(timeout=10.0)
     assert not thread.is_alive()
     assert len(outcome) == 1 and isinstance(outcome[0], PieceConflictError)
     assert len(_live(session_factory, seg_id)) == 1
+
+
+# --------------------------------------------------------------------------- #
+# High review round 2
+# --------------------------------------------------------------------------- #
+
+
+def _edit_between_reads(
+    monkeypatch: pytest.MonkeyPatch, session_factory: sessionmaker[Session],
+    seg_id: uuid.UUID,
+) -> list[bool]:
+    """Commit a piece edit from a second session just before the editor state
+    reads its pieces tokens: after the lines were read, the interleaving the
+    one-snapshot read must make harmless."""
+    import voxint.api.transcript_view as transcript_view
+    from voxint.adjudication.split_join import pieces_tokens as real
+    fired: list[bool] = []
+
+    def racing(session: Session, run_id: uuid.UUID, segment_id: uuid.UUID | None = None) -> Any:
+        if not fired:
+            fired.append(True)
+            with session_factory() as other:
+                seg = other.get(TranscriptSegment, seg_id)
+                assert seg is not None
+                rev = split_revision(other, seg)
+                assert rev is not None
+                save_piece_text(
+                    other, segment=seg, word_start=2, word_end=4, text="Charlie",
+                    expected_split_revision=rev, expected_revision=0,
+                )
+                other.commit()
+        return real(session, run_id, segment_id)
+
+    monkeypatch.setattr(transcript_view, "pieces_tokens", racing)
+    return fired
+
+
+def test_a_refetch_pairs_its_text_with_the_token_of_the_same_snapshot(
+    client: TestClient, session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id, seg_id = _seed(session_factory)
+    token = _claim(client, run_id)
+    before = _lines(client, run_id)[0]["piecesToken"]
+    fired = _edit_between_reads(monkeypatch, session_factory, seg_id)
+    resp = client.get(f"/review/{run_id}/labels", headers={"Accept": "application/json"})
+    assert resp.status_code == 200, resp.text
+    assert fired == [True]
+    segments = resp.json()["segments"]
+    # The text read before the edit, and the token of that same state.
+    assert segments[1]["text"] == "charlie delta"
+    assert {s["piecesToken"] for s in segments} == {before}
+    # So a verify from that page can't take in the edit it never showed.
+    stale = client.post(
+        f"/review/{run_id}/segments/{seg_id}/verify",
+        data={"rematch_seen": 0, "token": token, "verified": "true", "pieces_token": before},
+    )
+    assert stale.status_code == 409
+    assert [r.verified_at for r in _live(session_factory, seg_id)] == [None]
+
+
+def test_the_editor_page_pairs_its_text_with_the_token_of_the_same_snapshot(
+    client: TestClient, session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id, seg_id = _seed(session_factory)
+    before = _lines(client, run_id)[0]["piecesToken"]
+    with session_factory() as session:
+        run = session.get(PipelineRun, run_id)
+        assert run is not None
+        media_id = run.media_item_id
+    fired = _edit_between_reads(monkeypatch, session_factory, seg_id)
+    page = client.get(f"/media/{media_id}/editor")
+    assert page.status_code == 200, page.text
+    assert fired == [True]
+    assert before in page.text
+    assert "Charlie" not in page.text
+    # The edit did land: a fresh read shows it with a new token.
+    fresh = _lines(client, run_id)
+    assert fresh[1]["text"] == "Charlie" and fresh[0]["piecesToken"] != before
+
+
+def test_a_verify_from_before_a_join_all_is_refused_and_the_line_stays_unverified(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id = _seed(session_factory)
+    token = _claim(client, run_id)
+    stale = _line_verify(client, run_id, token, True)  # tab A, split view
+    assert _save(client, run_id, seg_id, token, 2, "Charlie").status_code == 200
+    assert _join(client, run_id, seg_id, token, None).status_code == 200  # tab B
+    resp = client.post(f"/review/{run_id}/segments/{seg_id}/verify", data=stale)
+    assert resp.status_code == 409
+    assert "changed in another tab" in resp.json()["detail"]
+    review = _review(session_factory, seg_id)
+    assert review is not None and review.verified_at is None
+    assert review.corrected_text == "alpha bravo Charlie echo foxtrot golf hotel"
+
+
+def test_a_piece_of_a_line_with_its_own_edit_takes_no_text_but_can_be_cleared(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id = _seed(session_factory)
+    token = _claim(client, run_id)
+    assert _save(client, run_id, seg_id, token, 4, "Echo!").status_code == 200
+    with session_factory() as session:
+        review = session.get(SegmentReviewState, seg_id)
+        assert review is not None
+        review.corrected_text = "An older line edit."
+        review.corrected_at = datetime.now(UTC)
+        session.commit()
+    refused = _save(client, run_id, seg_id, token, 2, "Charlie")
+    assert refused.status_code == 409
+    assert "Join it back into one line" in refused.json()["detail"]
+    assert [r.start_word_index for r in _live(session_factory, seg_id)] == [4]
+    # Clearing a part's edit stays allowed: the way out JOIN_LINE_EDITED names.
+    assert _save(client, run_id, seg_id, token, 4, "").status_code == 200
+    assert _join(client, run_id, seg_id, token, None).status_code == 200
+    review = _review(session_factory, seg_id)
+    assert review is not None and review.corrected_text == "An older line edit."
+
+
+def test_piece_answers_carry_the_fresh_token_and_a_line_verify_the_piece_revisions(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id = _seed(session_factory)
+    token = _claim(client, run_id)
+    saved = _save(client, run_id, seg_id, token, 2, "Charlie")
+    assert saved.status_code == 200
+    assert saved.json()["piecesToken"] == _lines(client, run_id)[0]["piecesToken"]
+    verified = _verify_piece(client, run_id, seg_id, token, 4)
+    assert verified.json()["piecesToken"] == _lines(client, run_id)[0]["piecesToken"]
+    # The line verify answers with each piece's new revision and mark, and
+    # its token carries the next write.
+    line = client.post(
+        f"/review/{run_id}/segments/{seg_id}/verify",
+        data={**_line_verify(client, run_id, token, True), "pieces_token": verified.json()[
+            "piecesToken"]},
+    )
+    assert line.status_code == 200, line.text
+    body = line.json()
+    assert body["pieces"] == [
+        {"wordStart": p["wordStart"], "pieceRevision": p["pieceRevision"], "pieceVerified": True}
+        for p in _lines(client, run_id)
+    ]
+    # Piece 4 was verified already: the line verify leaves its row alone.
+    assert [p["pieceRevision"] for p in body["pieces"]] == [1, 2, 1, 1]
+    assert body["piecesToken"] == _lines(client, run_id)[0]["piecesToken"]
+
+
+def test_a_recovering_join_all_offers_no_undo_and_says_so(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    run_id, seg_id = _seed(session_factory)
+    token = _claim(client, run_id)
+    assert _save(client, run_id, seg_id, token, 2, "Charlie!").status_code == 200
+    _reword(session_factory, seg_id)
+    body = _join(client, run_id, seg_id, token, None).json()
+    assert body["joined"] is True and body["recovered"] is True
+    assert "undo" not in body or body["undo"] is None
+    # An ordinary join reports recovered False.
+    other_run, other_seg = _seed(session_factory)
+    other_token = _claim(client, other_run)
+    plain = _join(client, other_run, other_seg, other_token, None).json()
+    assert plain["recovered"] is False and plain["undo"] is not None

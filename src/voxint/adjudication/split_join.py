@@ -152,6 +152,18 @@ JOIN_UNDERIVABLE_EDITED = (
 )
 
 
+JOIN_RECOVERY_REFUSED = (
+    "This line's words changed since it was split, and its edited parts can't be "
+    "put back together with them safely, so it was not joined. Nothing was changed."
+)
+
+
+JOIN_PARTS_MISMATCH = (
+    "This line's edited parts no longer match its parts, so it was not joined. "
+    "Nothing was changed."
+)
+
+
 def retired_by_join(join_key: str) -> str:
     """The ``superseded_by`` a join stamps on the piece rows it retires: its
     key, prefixed by kind, so a split's key (``split:``) can never equal it."""
@@ -184,6 +196,9 @@ class JoinResult:
     # The text the join wrote as the line's own correction (a last-cut join
     # of corrected pieces), else ``None``.
     composed_line_text: str | None = None
+    # Join all of a line whose pieces no longer derive, which put its edited
+    # parts back together with the stored words: it can't be undone.
+    recovered: bool = False
 
 
 @dataclass(frozen=True)
@@ -556,6 +571,7 @@ def _join_cuts(
     return JoinResult(
         replay=False, resets=resets, was_verified=was_verified, joined_at=now,
         speaker_change=change, composed_line_text=composed_line_text,
+        recovered=pieces.recovered,
     )
 
 
@@ -568,6 +584,9 @@ class _PieceJoin:
     retire: list[SegmentPieceState]
     composed: str | None
     merged: tuple[int, int] | None
+    # Join all of a line whose pieces no longer derive: the edits composed
+    # with the stored words. Such a join can't be undone.
+    recovered: bool = False
 
 
 def _merged_pieces(
@@ -623,17 +642,24 @@ def _plan_piece_join(
         # The pieces don't derive any more (the clean-up text changed since
         # the split), so the edits are shown nowhere. Joining every part is
         # the way out: compose the edits with the stored words by range.
+        # Its parts can't be edited, so no refusal here may ask for that.
         recovered = compose_from_words(segment, scope)
-        if recovered is None:
-            raise SplitDriftError(JOIN_UNDERIVABLE_EDITED)
-        _check_composed(session, segment, recovered)
-        return _PieceJoin(scope, recovered, None)
+        review = session.get(SegmentReviewState, segment.id)
+        if (
+            recovered is None
+            or len(recovered) > MAX_CORRECTED_TEXT_CHARS
+            or (review is not None and review.corrected_text is not None)
+        ):
+            raise SplitDriftError(JOIN_RECOVERY_REFUSED)
+        return _PieceJoin(scope, recovered, None, recovered=True)
     if not affected:
         raise SplitDriftError(JOIN_UNDERIVABLE_EDITED)
     applied = applied_rows(affected, scope)
     if any((r.start_word_index, r.end_word_index) not in applied for r in corrected):
         # A live correction on no derived piece: it could not be composed.
-        raise SplitDriftError(JOIN_UNDERIVABLE_EDITED)
+        # Not reachable through the writers (a cut write retires the rows it
+        # changes); the copy asks for nothing the code would refuse.
+        raise SplitDriftError(JOIN_PARTS_MISMATCH)
     composed = composed_text(segment, affected, applied)
     assert composed is not None  # a corrected row applies
     if last_cut:
@@ -1068,18 +1094,16 @@ def _undo_pieces(
         joined_text = joined_row.corrected_text if joined_row is not None else None
     composed: str | None = None
     if any(source.corrected_text is not None for source in sources):
-        if not affected and last_cut:
-            # The join recovered edits from a line whose pieces no longer
-            # derive: it composed them with the stored words, as here.
-            composed = compose_from_words(segment, sources)
-        elif affected:
-            composed = composed_text(
-                segment, affected, applied_rows(affected, sources)
-            )
-        if composed is None:
+        # A Join all that recovered edits from a line whose pieces no longer
+        # derive never offers an undo (join_undoable), so no branch here
+        # composes from the stored words.
+        if not affected:
             raise UndoDriftError(
                 "This line's words changed since the join, so it can't be undone."
             )
+        composed = composed_text(
+            segment, affected, applied_rows(affected, sources)
+        )
     return _UndoPieces(sources, composed, joined_text, retiring, last_cut)
 
 

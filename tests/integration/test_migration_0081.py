@@ -207,11 +207,24 @@ def test_downgrade_restores_fully_verified_lines_and_reupgrade_gives_the_same_ro
             ),
             {"id": uuid.uuid4(), "s": segs["unverified"], "r": segs["run"], "v": _STAMP},
         )
+        # Two verified parts on a line whose pieces no longer derive: both
+        # marks are dropped too.
+        for start, end in ((0, 2), (2, 4)):
+            conn.execute(
+                text(
+                    "INSERT INTO segment_piece_states (id, transcript_segment_id,"
+                    " pipeline_run_id, start_word_index, end_word_index, verified_at,"
+                    " revision) VALUES (:id, :s, :r, :start, :end, :v, 1)"
+                ),
+                {"id": uuid.uuid4(), "s": segs["underivable"], "r": segs["run"],
+                 "start": start, "end": end, "v": _STAMP},
+            )
     with caplog.at_level("INFO", logger="alembic.runtime.migration"):
         command.downgrade(alembic_cfg, "0080")
     # "split" and "corrected" get their mark back; the partly verified line's
     # mark can't go back, and the log says so.
-    assert "put the verified mark back on 2 split lines; 1 split lines" in caplog.text
+    assert "put the verified mark back on 2 split lines; 2 split lines" in caplog.text
+    assert "their 3 part marks are dropped" in caplog.text
     assert "segment_piece_states" not in inspect(engine).get_table_names()
     columns = {c["name"] for c in inspect(engine).get_columns("segment_review_states")}
     assert "effective_text" not in columns

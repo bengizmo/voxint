@@ -396,6 +396,28 @@ def _island_segments(
     ]
 
 
+def begin_read_snapshot(session: Session) -> None:
+    """Make the rest of the request one REPEATABLE READ snapshot.
+
+    The editor state a page or a refetch returns (lines, split revisions,
+    pieces tokens, progress) must come from one database state: read without
+    the run lock, a piece write committing between the text read and the
+    token read would pair old text with a token that already covers the edit
+    (slice 3). Ends the current transaction first, so call it before the
+    reads and only in a request with nothing to write before it."""
+    session.commit()
+    session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+
+
+def ensure_read_snapshot(session: Session) -> None:
+    """:func:`begin_read_snapshot` for a response builder that may run after
+    its route committed (and so no longer holds the run lock): between
+    transactions it starts the snapshot; inside one it changes nothing,
+    since that transaction holds the run lock every writer takes."""
+    if not session.in_transaction():
+        session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+
+
 def _run_reconcile_response(
     session: Session, run_id: uuid.UUID, *, undo: Mapping[str, str | int] | None = None
 ) -> JSONResponse:
@@ -407,6 +429,7 @@ def _run_reconcile_response(
     ``undo`` rides along for a fresh relabel (issue #573). The run's
     ``rematchSeq`` rides too (#935): the caller holds the run lock, and the
     console refetches its labels when the value is newer than its own."""
+    ensure_read_snapshot(session)
     verified_n, total = verified_progress(session, run_id)
     payload: dict[str, Any] = {
         "segments": _run_island_segments(session, run_id),

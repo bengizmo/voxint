@@ -51,6 +51,11 @@ from voxint.db.models import (
 PIECE_GONE = "This line's parts changed since you opened it. Reload to see them."
 PIECE_STALE = "This part was changed in another tab. Reload to see it."
 PIECE_TOO_LONG = f"A part's text can be at most {MAX_CORRECTED_TEXT_CHARS:,} characters."
+PIECE_LINE_EDITED = (
+    "This line has its own edited text from before it was split, which can't be "
+    "shown while it is split. Join it back into one line, then change or clear "
+    "that text there first."
+)
 
 
 class PieceConflictError(ValueError):
@@ -59,6 +64,10 @@ class PieceConflictError(ValueError):
 
 class PieceTextTooLongError(ValueError):
     """The submitted piece text is over the corrected-text limit."""
+
+
+class PieceLineEditedError(ValueError):
+    """New piece text on a split line that holds a line correction."""
 
 
 @dataclass(frozen=True)
@@ -223,7 +232,9 @@ def save_piece_text(
     """Set or clear the corrected text of the piece starting at ``word_start``.
 
     Raises :class:`PieceConflictError` when the pair is stale or the piece is
-    gone, and :class:`PieceTextTooLongError` over the limit. A change clears
+    gone, :class:`PieceTextTooLongError` over the limit, and
+    :class:`PieceLineEditedError` for new text on a line that holds a line
+    correction. A change clears
     the piece's verified mark and rebuilds the line's ``effective_text``."""
     piece, row = _checked(
         session, segment, word_start, word_end, expected_split_revision, expected_revision
@@ -237,6 +248,13 @@ def save_piece_text(
     desired = None if not submitted or submitted == piece.text else submitted
     if desired == current:
         return PieceWrite(_view(session, segment, piece, row), changed=False)
+    if desired is not None:
+        # A line correction can't be shown while the line is split, and a
+        # join would have to choose between it and the parts' edits: no part
+        # takes edited text beside it (clearing a part's edit stays allowed).
+        review = session.get(SegmentReviewState, segment.id)
+        if review is not None and review.corrected_text is not None:
+            raise PieceLineEditedError(PIECE_LINE_EDITED)
     row = _write_row(session, segment, piece, row)
     row.corrected_text = desired
     row.corrected_at = datetime.now(UTC) if desired is not None else None
@@ -282,16 +300,23 @@ def set_line_pieces_verified(
     """The line's own verify on a line whose pieces derive: verify (or
     unverify) every piece at once. Returns ``False``, writing nothing, when the
     line's pieces don't derive (the caller then uses the line's own mark).
+    A token sent for a line that has no token now (joined since) or another
+    one is refused before that fallback too.
 
     ``expected_pieces_token`` is the line's
     :func:`~voxint.adjudication.split_join.pieces_tokens` token the editor saw.
     A missing or different one raises :class:`PieceConflictError` before any
     write: a piece another tab edited or verified since must never be marked
     from a page that didn't show it."""
+    current = pieces_token(session, segment)
+    # A token the editor sent must still match, whatever the line is now: a
+    # tab that showed parts must not verify a line another tab joined since.
+    if expected_pieces_token is not None and expected_pieces_token != current:
+        raise PieceConflictError(PIECES_STALE)
     pieces = derived_pieces(session, segment)
     if pieces is None:
         return False
-    if expected_pieces_token is None or pieces_token(session, segment) != expected_pieces_token:
+    if expected_pieces_token is None:
         raise PieceConflictError(PIECES_STALE)
     rows = applied_rows(pieces, live_rows(session, segment.id))
     now = datetime.now(UTC)

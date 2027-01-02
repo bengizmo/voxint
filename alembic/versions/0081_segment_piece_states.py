@@ -35,7 +35,8 @@ nowhere to go in 0080's schema. Otherwise it puts the line's mark back where
 every derived piece is verified (the latest piece timestamp) and drops the
 table, the column and the index. A verified piece on a line that is only
 partly verified, or whose pieces no longer derive, has no mark to go back to
-and is dropped; the migration log gives the count of such lines.
+and is dropped; the migration log gives the count of such lines and of the
+part marks dropped.
 
 The backfill rewrites rows and the index build locks the table briefly: stop
 the stack before upgrading.
@@ -303,11 +304,12 @@ def upgrade() -> None:
     _backfill(op.get_bind())
 
 
-def _restore_line_marks(conn: sa.Connection) -> tuple[int, int]:
+def _restore_line_marks(conn: sa.Connection) -> tuple[int, int, int]:
     """Put the line's verified mark back on every split parent whose derived
-    pieces are all verified by live rows. Returns how many lines got it, and
-    how many lines hold a verified piece whose mark can't go back (partly
-    verified, or pieces that no longer derive)."""
+    pieces are all verified by live rows. Returns how many lines got it, how
+    many lines hold a verified piece whose mark can't go back (partly
+    verified, or pieces that no longer derive), and how many piece marks
+    those lines hold."""
     live: dict[uuid.UUID, dict[tuple[int, int], Any]] = {}
     runs: dict[uuid.UUID, uuid.UUID] = {}
     for row in conn.execute(
@@ -322,9 +324,10 @@ def _restore_line_marks(conn: sa.Connection) -> tuple[int, int]:
         ] = row.verified_at
         runs[row.transcript_segment_id] = row.pipeline_run_id
     cuts = _active_cuts(conn)
-    restored = dropped = 0
+    restored = dropped = dropped_marks = 0
     for segment_id, rows in live.items():
-        any_mark = any(mark is not None for mark in rows.values())
+        marked = sum(mark is not None for mark in rows.values())
+        any_mark = marked > 0
         pieces = (
             _derived_pieces(conn, segment_id, cuts[segment_id])
             if segment_id in cuts
@@ -332,10 +335,12 @@ def _restore_line_marks(conn: sa.Connection) -> tuple[int, int]:
         )
         if pieces is None:
             dropped += any_mark
+            dropped_marks += marked
             continue
         marks = [rows.get(piece) for piece in pieces]
         if any(mark is None for mark in marks):
             dropped += any_mark
+            dropped_marks += marked
             continue
         latest = max(mark for mark in marks if mark is not None)
         conn.execute(
@@ -358,7 +363,7 @@ def _restore_line_marks(conn: sa.Connection) -> tuple[int, int]:
             )
         )
         restored += 1
-    return restored, dropped
+    return restored, dropped, dropped_marks
 
 
 def downgrade() -> None:
@@ -375,12 +380,12 @@ def downgrade() -> None:
             " which the older schema has nowhere to keep. Join those lines back into"
             " one line, or clear their edits, first."
         )
-    restored, dropped = _restore_line_marks(conn)
+    restored, dropped, dropped_marks = _restore_line_marks(conn)
     logger.info(
         "0081 downgrade: put the verified mark back on %d split lines; %d split lines"
         " had verified parts whose mark can't go back (partly verified, or parts that"
-        " no longer derive), and those marks are dropped",
-        restored, dropped,
+        " no longer derive), and their %d part marks are dropped",
+        restored, dropped, dropped_marks,
     )
     op.execute("DROP INDEX segment_review_states_effective_fts_idx")
     op.drop_column("segment_review_states", "effective_text")

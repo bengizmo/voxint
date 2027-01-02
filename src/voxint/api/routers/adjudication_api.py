@@ -112,6 +112,7 @@ from voxint.adjudication.naming import (
 )
 from voxint.adjudication.piece_state import (
     PieceConflictError,
+    PieceLineEditedError,
     PieceTextTooLongError,
     line_pieces_verified,
     piece_view,
@@ -119,6 +120,7 @@ from voxint.adjudication.piece_state import (
     set_line_pieces_verified,
     set_piece_verified,
 )
+from voxint.adjudication.piece_text import applied_rows, derived_pieces, live_rows
 from voxint.adjudication.placeholder_title import saved_elsewhere
 from voxint.adjudication.resolver import (
     LabelState,
@@ -232,6 +234,8 @@ from voxint.api.transcript_view import (
     _segment_child_ranges,
     _segment_is_corrected,
     _segment_is_split,
+    begin_read_snapshot,
+    ensure_read_snapshot,
     speaker_choices,
 )
 from voxint.api.voice_suggestions import (
@@ -575,7 +579,10 @@ def _labels_response(
 
     The labels and lines are one snapshot no re-match split, with the
     ``rematchSeq`` they were read at (:func:`bracketed_snapshot`, #935): a
-    route that committed before calling this no longer holds the run lock."""
+    route that committed before calling this no longer holds the run lock,
+    so the build then runs in one REPEATABLE READ snapshot (slice 3: the
+    lines and the pieces tokens must agree)."""
+    ensure_read_snapshot(session)
     payload, rematch = bracketed_snapshot(
         session, run.id, lambda: _labels_payload(request, session, run)
     )
@@ -1366,11 +1373,32 @@ def _segment_review_json(
             # A split line's fresh pieces token (slice 3), which the console
             # adopts so its next verify or join isn't refused. None unsplit.
             "piecesToken": pieces_token_of(session, segment),
+            # Each piece's own state after a line write (a line verify raises
+            # every piece row's revision), or None on a line shown whole.
+            "pieces": _pieces_state(session, segment),
             "progress": {"verified": verified_n, "total": total},
             **({"marksCleared": marks_cleared} if marks_cleared is not None else {}),
             **read_rematch_state(session, run_id).to_json(),
         }
     )
+
+
+def _pieces_state(session: Session, segment: TranscriptSegment) -> list[dict[str, Any]] | None:
+    """Each derived piece's ``wordStart``, ``pieceRevision`` and
+    ``pieceVerified``, or ``None`` when the line's pieces don't derive."""
+    pieces = derived_pieces(session, segment)
+    if pieces is None:
+        return None
+    rows = applied_rows(pieces, live_rows(session, segment.id))
+    out: list[dict[str, Any]] = []
+    for piece in pieces:
+        row = rows.get((piece.word_start, piece.word_end))
+        out.append({
+            "wordStart": piece.word_start,
+            "pieceRevision": row.revision if row is not None else 0,
+            "pieceVerified": row is not None and row.verified_at is not None,
+        })
+    return out
 
 
 @router.post("/review/{run_id}/segments/{segment_id}/verify", openapi_extra=SPEAKER_WRITE)
@@ -1510,6 +1538,9 @@ def _piece_json(
         {
             "segmentId": str(segment.id),
             "piece": piece,
+            # The line's fresh pieces token: a piece write changes it, and the
+            # console's next line verify or join sends it back.
+            "piecesToken": pieces_token_of(session, segment),
             "progress": {"verified": verified_n, "total": total},
             **({"marksCleared": marks_cleared} if marks_cleared is not None else {}),
             **read_rematch_state(session, run_id).to_json(),
@@ -1567,6 +1598,8 @@ def correct_segment_piece(
         return _piece_conflict(session, segment, word_start, str(exc))
     except PieceTextTooLongError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except PieceLineEditedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     marks_cleared = 0
     if write.changed:
         piece = write.piece
@@ -1877,7 +1910,12 @@ def join_split_line(
                 result.joined_at + timedelta(seconds=settings.UNDO_GRACE_SECONDS)
             ).isoformat(),
         }
-    response = _labels_response(request, session, run, undo=undo, extra={"joined": joined})
+    # ``recovered``: Join all put back the edited parts of a line whose words
+    # changed since the split, which can't be undone (the console says so).
+    response = _labels_response(
+        request, session, run, undo=undo,
+        extra={"joined": joined, "recovered": result.recovered},
+    )
     session.commit()
     return response
 
@@ -4257,7 +4295,10 @@ def run_labels(
 ) -> Response:
     """The whole-run state every undo returns (labels, segments, progress,
     speakers), read without a claim. The editor refetches it after an undo is
-    refused with a 409, so it shows what the server now holds (issue #718)."""
+    refused with a 409, so it shows what the server now holds (issue #718).
+    Read in one snapshot: without the run lock, a piece write committing
+    mid-build must not pair old text with a newer pieces token."""
+    begin_read_snapshot(session)
     return _labels_response(
         request, session, _run_or_404(session, run_id), include_speakers=True
     )
