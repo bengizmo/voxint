@@ -295,7 +295,7 @@ it("offers to name an unmatched voice, with a hint once the picker opens", () =>
   expect(screen.queryByText("Known person…")).toBeNull();
   fireEvent.click(trigger);
   expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe(
-    "Pick someone or type a new name",
+    "Type a name, or pick someone already named",
   );
 });
 
@@ -832,7 +832,7 @@ describe("heard-name suggestion (#833)", () => {
 
   it("shows the line with no button when the name is taken", () => {
     setupHeard({ blocked: "name_taken" });
-    expect(screen.getByRole("note").textContent).toContain("already in your people");
+    expect(screen.getByRole("note").textContent).toContain("already on your list of people");
     expect(screen.queryByRole("button", { name: /It\u2019s Priya/ })).toBeNull();
   });
 
@@ -1750,7 +1750,7 @@ describe("clearing a settled voice's ruling (#901)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear my ruling" }));
     expect(apiFetch).not.toHaveBeenCalled();
     expect(screen.getByText(
-      "Clear your ruling on Voice 1? It goes back to unreviewed, and you can choose again any time.",
+      "Clear your ruling on Voice 1? It goes back to needing review, and you can choose again any time.",
     )).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Keep it" }));
     fireEvent.click(screen.getByRole("button", { name: "Clear ruling" }));

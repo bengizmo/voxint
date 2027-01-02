@@ -487,7 +487,7 @@ def test_speakers_sections_and_strip_agree_with_the_rule(
         stale = session.get_one(Speaker, lib.trash_only_voice)
         assert stale.display_name == "Voice 7"
     card = unnamed_section[unnamed_section.index("Voice 7") :]
-    assert "0 files" in card[:600]
+    assert "0 recordings" in card[:600]
     # The strip never names it.
     assert "Voice 7" not in html[: html.index('id="unnamed-voices"')]
     # Nobody has a human ruling, so nobody is "verified by you".

@@ -103,7 +103,7 @@ const progress = { verified: 0, total: 2 };
 const respond = (value: unknown) => ({ json: async () => value } as Response);
 
 function banner(): string | null {
-  return screen.queryByRole("region", { name: "Unresolved voices" })?.textContent ?? null;
+  return screen.queryByRole("region", { name: "Voices that need you" })?.textContent ?? null;
 }
 function railSummary(): string {
   return document.querySelector(".rail-summary")?.textContent ?? "";

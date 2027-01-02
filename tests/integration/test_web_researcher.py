@@ -817,7 +817,7 @@ def test_start_route_creates_job_and_publishes(
         data={"csrf_token": mint_csrf_token(_CSRF_KEY, CSRF_RESEARCH_START)},
     )
     assert again.status_code == 200
-    assert "already active" in again.text
+    assert "Web research for this speaker is already running." in again.text
     with session_factory() as session:
         assert len(list(session.execute(select(ResearchJob)).scalars())) == 1
 

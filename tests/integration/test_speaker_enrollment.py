@@ -193,7 +193,10 @@ def test_blank_and_oversized_names_refused(
         add_turn(session, run_id, 0, "S0")
         session.commit()
         for bad in ("   ", "x" * 121):
-            with pytest.raises(EnrollmentError, match="display name"):
+            with pytest.raises(
+                EnrollmentError,
+                match=r"^A name must be 1 to 120 characters long\.$",
+            ):
                 enroll_new_speaker(
                     session,
                     run_id=run_id,

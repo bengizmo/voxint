@@ -361,7 +361,7 @@ function RulingRow({
             mode="command"
             label={comboboxLabel}
             placeholder={placeholder}
-            hint={canCreate ? "Pick someone or type a new name" : "Pick someone already named"}
+            hint={canCreate ? "Type a name, or pick someone already named" : "Pick someone already named"}
             disabled={busy}
             excludeId={state.speakerId}
             onSelect={(id) => onDecide(state.label, "assign", id)}
@@ -381,7 +381,7 @@ function RulingRow({
         <button
           type="button"
           className="text-sm secondary"
-          title="Records that you could not tell who this is. It settles this voice; you can change it later."
+          title="Marks that you can't tell who this is. That settles this voice, and you can change it later."
           disabled={busy}
           onClick={() => onDecide(state.label, "unknown")}
         >
@@ -431,9 +431,9 @@ function CardNoticeView({
 /** A failed enroll in plain words: a name taken meanwhile (another tab, say)
  * points at the picker instead of the API's wording. */
 export function enrollErrorText(err: unknown, displayName: string): string {
-  if (!(err instanceof ApiError)) return "Enrollment failed.";
+  if (!(err instanceof ApiError)) return "Could not name this voice.";
   if (/already exists/.test(err.detail)) {
-    return `Someone named ${displayName.trim()} is already in your people. If this is them, choose them in the list instead.`;
+    return `Someone named ${displayName.trim()} is already on your list of people. If this is them, choose them in the list instead.`;
   }
   return err.detail;
 }
@@ -843,7 +843,7 @@ export function clearConfirmText(state: LabelStateShape): string {
       : "It goes back to the voice Voxint saved automatically"
     : state.cosineGrounded && state.cosineSpeakerId
       ? "It goes back to how Voxint matched it"
-      : "It goes back to unreviewed";
+      : "It goes back to needing review";
   return `Clear your ruling on ${humanizeLabel(state.label)}? ${back}, and you can choose again any time.`;
 }
 

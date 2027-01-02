@@ -198,7 +198,7 @@ def test_merging_into_itself_is_refused_on_the_profile(
         data={**_form_data(client, bob, bob), "target_id": str(bob)},
     )
     assert resp.status_code == 409
-    assert "cannot be merged into itself" in resp.text
+    assert "A speaker can&#39;t be merged into itself." in resp.text
 
 
 def test_a_name_with_quotes_reaches_the_confirm_intact(

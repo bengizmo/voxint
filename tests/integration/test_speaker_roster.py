@@ -129,7 +129,7 @@ def test_rename_collision_and_validation(
         _, alice, _ = seed_two_speakers(session)
         with pytest.raises(RosterConflictError, match="already exists"):
             rename_speaker(session, alice, "Bob")
-        with pytest.raises(RosterError, match="1-120"):
+        with pytest.raises(RosterError, match=r"^A name must be 1 to 120 characters long\.$"):
             rename_speaker(session, alice, "   ")
         with pytest.raises(RosterNotFoundError):
             rename_speaker(session, uuid.uuid4(), "Nobody")
@@ -144,7 +144,10 @@ def test_rename_rejects_inactive_and_guides_to_owner_state(
         _, alice, bob = seed_two_speakers(session)
         merge_speakers(session, bob, alice)
         session.commit()
-        with pytest.raises(RosterError, match="only active"):
+        with pytest.raises(
+            RosterError,
+            match=r"^An archived or merged speaker can't be renamed\.$",
+        ):
             rename_speaker(session, bob, "Robert")
         # A name owned by a tombstone stays reserved, with lifecycle guidance.
         with pytest.raises(RosterConflictError, match="merged"):
@@ -255,14 +258,21 @@ def test_merge_replay_and_conflicts(session_factory: sessionmaker[Session]) -> N
         # Replay of the completed merge is a success no-op.
         assert merge_speakers(session, bob, alice).already_merged
         # Merged elsewhere is a stale form.
-        with pytest.raises(RosterConflictError, match="different speaker"):
+        with pytest.raises(
+            RosterConflictError, match=r"^Bob was already merged into another speaker\.$"
+        ):
             merge_speakers(session, bob, carol)
         # Merging INTO a tombstone is a stale form.
-        with pytest.raises(RosterConflictError, match="no longer an active"):
+        with pytest.raises(
+            RosterConflictError,
+            match=r"was archived or merged meanwhile\. Reload the page and try again\.$",
+        ):
             merge_speakers(session, carol, bob)
         # An archived source must be restored first.
         archive_speaker(session, carol)
-        with pytest.raises(RosterError, match="restore"):
+        with pytest.raises(
+            RosterError, match=r"^Carol is archived\. Restore them before merging\.$"
+        ):
             merge_speakers(session, carol, alice)
 
 
@@ -306,9 +316,15 @@ def test_archive_and_restore_reject_tombstones(
     with session_factory() as session:
         _, alice, bob = seed_two_speakers(session)
         merge_speakers(session, bob, alice)
-        with pytest.raises(RosterError, match="tombstone"):
+        with pytest.raises(
+            RosterError,
+            match=r"^This speaker was merged into another one, so there is nothing to archive\.$",
+        ):
             archive_speaker(session, bob)
-        with pytest.raises(RosterError, match="cannot be restored"):
+        with pytest.raises(
+            RosterError,
+            match=r"^This speaker was merged into another one, so it can't be restored\.",
+        ):
             restore_speaker(session, bob)
 
 
