@@ -18,6 +18,7 @@ from dataclasses import dataclass, replace
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from voxint.adjudication.piece_text import live_piece_states
 from voxint.adjudication.piece_voice import TurnLookup, TurnSpan, piece_label, usable_words
 from voxint.adjudication.resolver import (
     LabelState,
@@ -36,7 +37,12 @@ from voxint.adjudication.splits import (
     derive_children,
 )
 from voxint.adjudication.voice_names import VoiceNames, build_voice_names, visible_overrides
-from voxint.db.models import DiarizationTurn, SegmentReviewState, TranscriptSegment
+from voxint.db.models import (
+    DiarizationTurn,
+    SegmentPieceState,
+    SegmentReviewState,
+    TranscriptSegment,
+)
 
 
 class AttributionScope(enum.StrEnum):
@@ -72,6 +78,14 @@ class Emission:
     # ``line_label_state`` keeps the line's own.
     piece_label: str | None = None
     line_label_state: LabelState | None = None
+    # A split piece's live review row (slice 3), set only when the row's
+    # range equals this piece: its corrected text and verified mark.
+    piece_state: SegmentPieceState | None = None
+
+    @property
+    def piece_corrected_text(self) -> str | None:
+        """The piece's own corrected text, or ``None``."""
+        return self.piece_state.corrected_text if self.piece_state is not None else None
 
     @property
     def label(self) -> str | None:
@@ -220,6 +234,7 @@ def walk_attributions(
     range_overrides = word_range_states(session, run_id)
     review = review_states(session, run_id)
     boundaries = boundaries_for_run(session, run_id)
+    piece_rows = live_piece_states(session, run_id) if boundaries else {}
     segments = session.execute(
         select(TranscriptSegment)
         .where(TranscriptSegment.pipeline_run_id == run_id)
@@ -260,6 +275,9 @@ def walk_attributions(
                         range_override=range_overrides.get(key),
                         review=rs,
                         names=names,
+                        # Keyed by the derived piece's exact range: a row on
+                        # any other range never applies.
+                        piece_state=piece_rows.get(key),
                     ),
                     lookup,
                     states,

@@ -288,9 +288,12 @@ def test_join_boundary_of_the_last_boundary_reaches_the_line_end(
     assert _resets(session_factory, seg_id) == [(4, 6)]
 
 
-def test_join_boundary_keeps_verified_without_resets_and_clears_it_with_them(
+def test_join_boundary_clears_verified_on_the_joined_pieces_only(
     client: TestClient, session_factory: sessionmaker[Session]
 ) -> None:
+    # Slice 3 (Ben, 2026-12-31): a join always clears the verified state of
+    # the pieces it changes, with or without resets; this replaces slice 2's
+    # keep-when-nothing-moved rule. The piece outside the join keeps its mark.
     run_id, seg_id, bob, _ = _seed(session_factory)
     token = _claim(client, run_id)
     verify = client.post(
@@ -299,12 +302,14 @@ def test_join_boundary_keeps_verified_without_resets_and_clears_it_with_them(
     )
     assert verify.status_code == 200, verify.text
     revision = _lines(client, run_id)[0]["splitRevision"]
-    kept = _join_at(client, run_id, seg_id, token, revision, 4).json()
-    assert kept["progress"] == {"verified": 1, "total": 1}
-    assert kept["undo"]["restoreVerified"] is True
+    joined = _join_at(client, run_id, seg_id, token, revision, 4).json()
+    assert [p["verified"] for p in joined["segments"]] == [True, False]
+    assert joined["progress"] == {"verified": 0, "total": 1}
+    assert joined["undo"]["restoreVerified"] is False
     _assign(session_factory, run_id, seg_id, bob, 2, 4)
     revision = _lines(client, run_id)[0]["splitRevision"]
     cleared = _join_at(client, run_id, seg_id, token, revision, 2).json()
+    assert [p["verified"] for p in cleared["segments"]] == [False]
     assert cleared["progress"] == {"verified": 0, "total": 1}
 
 
@@ -545,7 +550,8 @@ def test_join_that_moves_words_to_another_voice_clears_verified(
     body = _join_at(client, run_id, seg_id, token, revision, 4).json()
     assert [p["label"] for p in body["segments"]] == ["S0", "S1"]
     assert body["progress"] == {"verified": 0, "total": 1}
-    assert body["undo"]["restoreVerified"] is True
+    # The pieces hold the marks (slice 3); the line's own mark was never set.
+    assert body["undo"]["restoreVerified"] is False
 
 
 def test_whole_join_of_pieces_in_two_voices_clears_verified(
@@ -568,9 +574,12 @@ def test_whole_join_of_pieces_in_two_voices_clears_verified(
     assert resp.json()["progress"] == {"verified": 0, "total": 1}
 
 
-def test_join_that_keeps_every_words_voice_keeps_verified(
+def test_join_that_keeps_every_words_voice_still_clears_the_joined_piece(
     client: TestClient, session_factory: sessionmaker[Session]
 ) -> None:
+    # Slice 3 (Ben, 2026-12-31) replaces slice 2's rule, which kept the mark
+    # here: a join always clears the verified state of the pieces it changes.
+    # The piece outside the join keeps its own.
     run_id, seg_id, _, _ = _seed(session_factory, cuts=(2, 4))
     _add_turns(session_factory, run_id, [(0.0, 1.95, "S0"), (2.0, 3.0, "S1")])
     token = _claim(client, run_id)
@@ -578,7 +587,8 @@ def test_join_that_keeps_every_words_voice_keeps_verified(
     revision = _lines(client, run_id)[0]["splitRevision"]
     body = _join_at(client, run_id, seg_id, token, revision, 2).json()
     assert [p["label"] for p in body["segments"]] == ["S0", "S1"]
-    assert body["progress"] == {"verified": 1, "total": 1}
+    assert [p["verified"] for p in body["segments"]] == [False, True]
+    assert body["progress"] == {"verified": 0, "total": 1}
 
 
 @pytest.mark.parametrize("first", ["boundary", "all"])
@@ -728,7 +738,7 @@ def test_join_undo_deadline_is_the_join_stamp_plus_the_window(
     assert datetime.fromisoformat(undo["expiresAt"]) == joined_at + timedelta(seconds=grace)
 
 
-def test_a_straddling_ruling_alone_neither_resets_nor_unverifies_until_its_cut_joins(
+def test_a_straddling_ruling_alone_is_not_reset_until_its_cut_joins(
     client: TestClient, session_factory: sessionmaker[Session]
 ) -> None:
     # Cuts 2, 4, 5 and one stale ruling on [1, 3), which straddles cut 2.
@@ -739,7 +749,10 @@ def test_a_straddling_ruling_alone_neither_resets_nor_unverifies_until_its_cut_j
     revision = _lines(client, run_id)[0]["splitRevision"]
     body = _join_at(client, run_id, seg_id, token, revision, 4).json()
     assert _resets(session_factory, seg_id) == []
-    assert body["progress"] == {"verified": 1, "total": 1}
+    # Slice 3: the join clears only the joined pieces' marks (it used to keep
+    # the line's mark when nothing was reset); the pieces either side keep theirs.
+    assert [p["verified"] for p in body["segments"]] == [True, False, True]
+    assert body["progress"] == {"verified": 0, "total": 1}
     # Joining cut 2 puts [1, 3) inside the merged piece: now it is retired.
     revision = _lines(client, run_id)[0]["splitRevision"]
     assert _join_at(client, run_id, seg_id, token, revision, 2).status_code == 200

@@ -814,6 +814,22 @@
     true
   ],
   [
+    "/review/{run_id}/segments/{segment_id}/pieces/{word_start}/text",
+    [
+      "POST"
+    ],
+    "onboarding",
+    true
+  ],
+  [
+    "/review/{run_id}/segments/{segment_id}/pieces/{word_start}/verify",
+    [
+      "POST"
+    ],
+    "onboarding",
+    true
+  ],
+  [
     "/review/{run_id}/segments/{segment_id}/relabel",
     [
       "POST"

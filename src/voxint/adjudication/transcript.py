@@ -148,6 +148,10 @@ class TranscriptLine:
     # and this records that the downloads moved it there.
     identity: tuple[str, ...] | None = field(default=None, compare=False)
     voiced_by: tuple[str, ...] | None = field(default=None, compare=False)
+    # On a split piece (slice 3): its review row's revision, 0 with no row.
+    # A piece write sends it back with the line's split revision. ``None``
+    # on whole lines.
+    piece_revision: int | None = None
 
 
 @dataclass(frozen=True)
@@ -308,20 +312,24 @@ def transcript_lines(
             child_speaker = (
                 names.override(child_override, seg) if child_override is not None else speaker
             )
+            # A piece's own review state (slice 3): its verified mark and
+            # correction, never the line's.
+            piece = emission.piece_state
             lines.append(
                 TranscriptLine(
                     start_seconds=child.start_seconds,
                     end_seconds=child.end_seconds,
                     speaker=child_speaker,
-                    text=child.text,
+                    text=emission_text(emission, text),
                     diarization_label=emission.label,
                     confidence=seg.confidence,
                     # Verify/correct/split all target the immutable parent;
-                    # segment_id stays the parent id so a child's write lands
-                    # on the parent, and review state is parent-scoped.
+                    # segment_id stays the parent id, and the piece's own
+                    # routes address it by ``word_start``.
                     segment_id=seg.id,
-                    verified=verified,
-                    corrected=corrected,
+                    verified=piece is not None and piece.verified_at is not None,
+                    corrected=piece is not None and piece.corrected_text is not None,
+                    piece_revision=piece.revision if piece is not None else 0,
                     source_segment_id=seg.id,
                     # One queue entry per parent: only the first child counts.
                     review_target=emission.child_index == 0,
@@ -361,6 +369,22 @@ def transcript_lines(
                 )
             )
     return lines
+
+
+def emission_text(emission: Emission, variant: TranscriptText) -> str:
+    """The text one emission shows in ``variant``: a split piece's words, or
+    under CORRECTED its own correction (slice 3; a line's pieces never
+    follow the line's correction); a whole line's :func:`resolve_body`."""
+    if emission.child is not None:
+        corrected = emission.piece_corrected_text
+        if variant is TranscriptText.CORRECTED and corrected is not None:
+            return corrected
+        return emission.child.text
+    return resolve_body(
+        emission.seg,
+        emission.review.corrected_text if emission.review is not None else None,
+        variant,
+    )
 
 
 def resolve_body(

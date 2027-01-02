@@ -321,6 +321,10 @@ def _island_segment(
         ),
         "lineSpeaker": ln.line_speaker if is_split_child else None,
         "splitRevision": split_revision,
+        # A split piece's review-row revision (slice 3; 0 with no row), sent
+        # back with ``splitRevision`` by the piece's text and verify routes.
+        # None on whole lines.
+        "pieceRevision": ln.piece_revision if is_split_child else None,
         # Deterministic domain-pack correction provenance (#83): which pack/rule
         # produced each edit, or an honest unavailable state; None when no rule
         # materially fired (or on a split child). Never a text diff — driven by the

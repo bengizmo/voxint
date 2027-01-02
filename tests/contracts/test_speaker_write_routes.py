@@ -43,6 +43,8 @@ SPEAKER_WRITES = {
     ("POST", "/review/{run_id}/merge"),
     ("POST", "/review/{run_id}/segments/{segment_id}/relabel"),
     ("POST", "/review/{run_id}/segments/{segment_id}/verify"),
+    # A piece's verify confirms its speaker, as the line's does (slice 3).
+    ("POST", "/review/{run_id}/segments/{segment_id}/pieces/{word_start}/verify"),
 }
 
 

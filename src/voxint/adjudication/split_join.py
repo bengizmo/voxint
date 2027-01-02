@@ -29,10 +29,21 @@ A line whose text was re-enhanced after its split renders whole (its words no
 longer derive pieces) but keeps its active cut. It can still be joined: the
 resets retire the held ranges without a word count.
 
-Verification: joining keeps the line's verified mark when every piece followed
-the line's speaker (the joined line then reads and sounds exactly as verified).
-When a reset changed any word's speaker, the mark is cleared, so "verified"
-never sits on a speaker it was not given for.
+Verification (slice 3, Ben's 2026-12-31 decision): a join always clears the
+verified state of what it changes. The joined pieces' rows are retired, so the
+merged piece starts unverified, and the line's own mark (kept only by a line
+whose pieces don't derive) is cleared.
+
+Piece text (slice 3): a join carries the joined pieces' corrections with it.
+When any joined piece is corrected, the merged text is composed
+(:func:`voxint.adjudication.piece_text.compose`: corrected pieces' own text,
+the others' recorded words) and checked against the 20,000-character limit
+before anything is written; an over-long join is refused
+(:class:`JoinTooLongError`). A join that removes the line's last cut writes the
+composed text as the line's own correction and retires every piece row; a
+partial join writes one composed row for the merged piece. The joined rows are
+retired with the join key (``superseded_by``) and never apply again. A join
+with no corrected input writes no text.
 
 Undoing a join (issue #880) works within the ordinary undo window, counted from
 the join's ``joined_at``. The tombstone is write-once, so the undo writes a NEW
@@ -49,6 +60,14 @@ changes it and the undo is refused, as are a new cut, an edit to the line's
 text, and a clean-up mark across a joined word. The undo payload carries
 whether the line was verified before the join (bound into the revision, so a
 wrong value is refused), and the undo sets the mark back to that.
+
+The undo recomputes what the join composed from the piece rows it retired and
+the restored cuts, and refuses when the joined text (the composed piece row,
+or the line's correction after a last-cut join) no longer equals it. It
+retires the composed row (and any row written on the merged piece since)
+before restoring the pieces, which come back with their own text, timestamps
+and verified marks. A verify on the joined line doesn't block the undo; the
+undo drops that mark.
 """
 
 from __future__ import annotations
@@ -70,13 +89,22 @@ from voxint.adjudication.ledger import (
     WordRangeError,
     record_decision,
 )
+from voxint.adjudication.piece_text import (
+    applied_rows,
+    composed_text,
+    live_rows,
+    refresh_effective_text,
+    retire,
+)
 from voxint.adjudication.resolver import word_range_states
 from voxint.adjudication.review_state import set_verified
 from voxint.adjudication.splits import (
     ACTIVE_CUT,
     VOICE_CUT_KEY_PREFIX,
+    DerivedChild,
     UnsplittableError,
     active_cut_indices,
+    derive_children,
     record_split,
     word_count,
 )
@@ -90,8 +118,10 @@ from voxint.adjudication.undo import (
 )
 from voxint.adjudication.word_marks import effective_marks
 from voxint.db.models import (
+    MAX_CORRECTED_TEXT_CHARS,
     AdjudicationDecision,
     Decision,
+    SegmentPieceState,
     SegmentReviewState,
     SegmentSplitBoundary,
     Speaker,
@@ -103,6 +133,28 @@ from voxint.speakers.roster import canonicalize, is_active, merge_map
 class SplitDriftError(ValueError):
     """The line changed since the operator saw it (a newer cut or ruling), or it
     is no longer split."""
+
+
+class JoinTooLongError(ValueError):
+    """The joined pieces' edited text would be over the corrected-text limit."""
+
+
+JOIN_TOO_LONG = (
+    "The edited text of these parts is too long to join into one line. "
+    "Shorten one of them first."
+)
+# A corrected piece whose line no longer derives its pieces (re-worded since
+# the split): its text can't be put together with the other pieces' words.
+JOIN_UNDERIVABLE_EDITED = (
+    "This line's words changed since it was split, so its edited parts can't be "
+    "joined. Reload to see it."
+)
+# A split line that also holds a line correction (from before piece text):
+# the composed text would replace it.
+JOIN_LINE_EDITED = (
+    "This line has its own edited text as well as edited parts, so they can't be "
+    "joined. Reload to see it."
+)
 
 
 @dataclass(frozen=True)
@@ -120,6 +172,9 @@ class JoinResult:
     # Whose words the join moved to another speaker, from attribution before
     # and after (``None`` when no word changed speaker, or on a replay).
     speaker_change: SpeakerChange | None = None
+    # The text the join wrote as the line's own correction (a last-cut join
+    # of corrected pieces), else ``None``.
+    composed_line_text: str | None = None
 
 
 @dataclass(frozen=True)
@@ -343,14 +398,19 @@ def _join_cuts(
     wholly inside it (``None``: every ranged ruling on the line; an open end
     runs to the line end).
 
-    Verification: the mark is cleared when a reset retired a piece's speaker,
-    or when any word of the line is credited to another voice after the join
-    than before. Joined pieces that no ruling covers each followed the voice
-    holding most of their words' time, so the merged piece can hand one
-    voice's words to another without any ruling changing.
+    Verification: a join always clears the verified state of what it
+    changes (the joined pieces' rows are retired, the line's own mark is
+    cleared). ``speaker_change`` still says whose words moved: joined pieces
+    that no ruling covers each followed the voice holding most of their words'
+    time, so the merged piece can hand one voice's words to another without
+    any ruling changing.
     """
     row = session.get(SegmentReviewState, segment.id)
     was_verified = row is not None and row.verified_at is not None
+    cuts = sorted(active_cut_indices(session, segment.id))
+    last_cut = word_index is None or cuts == [word_index]
+    # Every refusal comes before the first write.
+    pieces = _plan_piece_join(session, segment, cuts, word_index, last_cut=last_cut)
     voices_before = _piece_voices(session, segment)
     resets = 0
     for (seg_id, start, end), _override in sorted(
@@ -382,26 +442,130 @@ def _join_cuts(
     # The database's clock, the one that stamps a cut's created_at, so the
     # undo's "split again since" check compares like with like.
     now: datetime = session.execute(select(func.now())).scalar_one()
-    cuts = select(SegmentSplitBoundary).where(
+    joined = select(SegmentSplitBoundary).where(
         SegmentSplitBoundary.parent_segment_id == segment.id, ACTIVE_CUT
     )
     if word_index is not None:
-        cuts = cuts.where(SegmentSplitBoundary.word_index == word_index)
-    for cut in session.execute(cuts).scalars():
+        joined = joined.where(SegmentSplitBoundary.word_index == word_index)
+    for cut in session.execute(joined).scalars():
         cut.joined_at = now
         cut.joined_by = operator
         cut.join_key = join_key
+    retire(pieces.retire, key=join_key, now=now)
+    session.flush()
+    composed_line_text: str | None = None
+    if pieces.composed is not None:
+        if last_cut:
+            review = row if row is not None else SegmentReviewState(
+                transcript_segment_id=segment.id, pipeline_run_id=segment.pipeline_run_id
+            )
+            session.add(review)
+            review.corrected_text = pieces.composed
+            review.corrected_at = now
+            composed_line_text = pieces.composed
+        else:
+            assert pieces.merged is not None  # a composition needs derived pieces
+            session.add(
+                SegmentPieceState(
+                    transcript_segment_id=segment.id,
+                    pipeline_run_id=segment.pipeline_run_id,
+                    start_word_index=pieces.merged[0],
+                    end_word_index=pieces.merged[1],
+                    corrected_text=pieces.composed,
+                    corrected_at=now,
+                    revision=1,
+                )
+            )
     session.flush()
     change = _speaker_change(
         voices_before, _piece_voices(session, segment), merged, word_count(segment)
     )
-    if was_verified and (resets or change is not None):
+    # A join always clears the verified state of what it changes: the joined
+    # pieces' rows are retired above, and the line's own mark goes here.
+    if was_verified:
         set_verified(session, segment=segment, verified=False)
-        session.flush()
+    refresh_effective_text(session, segment.id)
     return JoinResult(
         replay=False, resets=resets, was_verified=was_verified, joined_at=now,
-        speaker_change=change,
+        speaker_change=change, composed_line_text=composed_line_text,
     )
+
+
+@dataclass(frozen=True)
+class _PieceJoin:
+    """What a join does to piece state: the rows it retires, the text it
+    composes (``None``: no joined piece is corrected), and the merged piece's
+    range (``None`` when it doesn't derive, or on a last-cut join)."""
+
+    retire: list[SegmentPieceState]
+    composed: str | None
+    merged: tuple[int, int] | None
+
+
+def _merged_pieces(
+    pieces: list[DerivedChild] | None, lo: int, hi: int | None
+) -> list[DerivedChild] | None:
+    if pieces is None:
+        return None
+    return [p for p in pieces if p.word_start >= lo and (hi is None or p.word_end <= hi)]
+
+
+def _bounds(cuts: list[int], word_index: int) -> tuple[int, int | None]:
+    """The merged range of a join at ``word_index`` among active ``cuts``."""
+    lo = max((cut for cut in cuts if cut < word_index), default=0)
+    hi = min((cut for cut in cuts if cut > word_index), default=None)
+    return lo, hi
+
+
+def _derived(segment: TranscriptSegment, cuts: list[int]) -> list[DerivedChild] | None:
+    if not cuts:
+        return None
+    pieces = derive_children(segment, cuts)
+    return pieces if pieces is not None and len(pieces) >= 2 else None
+
+
+def _plan_piece_join(
+    session: Session,
+    segment: TranscriptSegment,
+    cuts: list[int],
+    word_index: int | None,
+    *,
+    last_cut: bool,
+) -> _PieceJoin:
+    """Work out, before anything is written, which piece rows a join retires
+    and what text it composes, refusing a join that would lose or overflow
+    operator text."""
+    rows = live_rows(session, segment.id)
+    pieces = _derived(segment, cuts)
+    if last_cut:
+        scope = rows
+        affected = pieces
+    else:
+        assert word_index is not None  # a partial join names its cut
+        lo, hi = _bounds(cuts, word_index)
+        scope = [
+            r for r in rows
+            if r.start_word_index >= lo and (hi is None or r.end_word_index <= hi)
+        ]
+        affected = _merged_pieces(pieces, lo, hi)
+    corrected = [r for r in scope if r.corrected_text is not None]
+    if not corrected:
+        return _PieceJoin(scope, None, None)
+    if not affected:
+        raise SplitDriftError(JOIN_UNDERIVABLE_EDITED)
+    applied = applied_rows(affected, scope)
+    if any((r.start_word_index, r.end_word_index) not in applied for r in corrected):
+        # A live correction on no derived piece: it could not be composed.
+        raise SplitDriftError(JOIN_UNDERIVABLE_EDITED)
+    composed = composed_text(segment, affected, applied)
+    assert composed is not None  # a corrected row applies
+    if len(composed) > MAX_CORRECTED_TEXT_CHARS:
+        raise JoinTooLongError(JOIN_TOO_LONG)
+    if last_cut:
+        review = session.get(SegmentReviewState, segment.id)
+        if review is not None and review.corrected_text is not None:
+            raise SplitDriftError(JOIN_LINE_EDITED)
+    return _PieceJoin(scope, composed, (affected[0].word_start, affected[-1].word_end))
 
 
 def _piece_voices(session: Session, segment: TranscriptSegment) -> list[_PieceVoice]:
@@ -517,10 +681,23 @@ def join_revision(
             )
         ).tuples()
     )
+    # The piece rows this join retired (write-once, so fixed after the join).
+    piece_rows = sorted(
+        f"{row_id}:{row_revision}:{'retired' if superseded_at is not None else 'live'}"
+        for row_id, row_revision, superseded_at in session.execute(
+            select(
+                SegmentPieceState.id, SegmentPieceState.revision,
+                SegmentPieceState.superseded_at,
+            ).where(
+                SegmentPieceState.transcript_segment_id == segment.id,
+                SegmentPieceState.superseded_by == join_key,
+            )
+        ).tuples()
+    )
     material = "|".join(
         [
             "joined", join_key, str(count), str(newest), str(was_verified),
-            _text_fingerprint(session, segment), *cut_ids,
+            _text_fingerprint(session, segment), *cut_ids, "pieces", *piece_rows,
         ]
     )
     return hashlib.sha256(material.encode()).hexdigest()[:32]
@@ -546,13 +723,19 @@ def _text_fingerprint(session: Session, segment: TranscriptSegment) -> str:
     return hashlib.sha256(material.encode()).hexdigest()
 
 
-def join_undoable(session: Session, segment: TranscriptSegment) -> bool:
+def join_undoable(
+    session: Session, segment: TranscriptSegment, *, composed_line_text: str | None = None
+) -> bool:
     """Whether a just-joined line could be split again by its undo: it has
-    splittable words and no operator correction (a corrected line can't be
-    split). A join of any other line offers no undo, since it could only be
-    refused."""
+    splittable words and no operator correction other than the one the join
+    itself composed (``composed_line_text``). A join of any other line offers
+    no undo, since it could only be refused."""
     review = session.get(SegmentReviewState, segment.id)
-    if review is not None and review.corrected_text is not None:
+    if (
+        review is not None
+        and review.corrected_text is not None
+        and review.corrected_text != composed_line_text
+    ):
         return False
     return word_count(segment) is not None
 
@@ -628,8 +811,10 @@ def undo_join(
     ).first() is not None:
         raise UndoDriftError("This line was split again since, so the join can't be undone.")
     review = session.get(SegmentReviewState, segment.id)
-    if review is not None and review.corrected_text is not None:
-        # A join of a corrected line offers no undo, so this text is newer.
+    pieces = _undo_pieces(session, segment, join_key, joined)
+    if pieces.joined_text != pieces.composed:
+        # The joined text isn't what the join wrote: an edit since (a join of a
+        # corrected line wrote none, so any correction there is newer).
         raise UndoDriftError("This line's text was edited since the join, so it can't be undone.")
     if (
         join_revision(session, segment, join_key, was_verified=restore_verified)
@@ -681,6 +866,14 @@ def undo_join(
             )
         restores.append((reset, prior))
 
+    # The joined piece's rows go first (the live-range index), with the text
+    # the join wrote on the line.
+    now: datetime = session.execute(select(func.now())).scalar_one()
+    retire(pieces.retire, key=f"unjoin:{join_key}", now=now)
+    if pieces.last_cut and pieces.composed is not None and review is not None:
+        review.corrected_text = None
+        review.corrected_at = None
+    session.flush()
     for cut, key in zip(joined, cut_keys, strict=True):
         try:
             # Each cut comes back with the provenance it had: a system cut
@@ -703,6 +896,22 @@ def undo_join(
             raise UndoDriftError(
                 "This line's words changed since the join, so it can't be undone."
             ) from exc
+    # The pieces' own rows come back as they were: text, timestamps and
+    # verified marks. New rows, since a retired row never lives again.
+    for source in pieces.sources:
+        session.add(
+            SegmentPieceState(
+                transcript_segment_id=segment.id,
+                pipeline_run_id=segment.pipeline_run_id,
+                start_word_index=source.start_word_index,
+                end_word_index=source.end_word_index,
+                corrected_text=source.corrected_text,
+                corrected_at=source.corrected_at,
+                verified_at=source.verified_at,
+                revision=source.revision + 1,
+            )
+        )
+    session.flush()
     # The mark as it was before the join ("as if never decided"): a mark the
     # join cleared comes back, and one set on the joined line goes again.
     review = session.get(SegmentReviewState, segment.id)
@@ -710,7 +919,78 @@ def undo_join(
     if verified_now != restore_verified:
         set_verified(session, segment=segment, verified=restore_verified)
     session.flush()
+    refresh_effective_text(session, segment.id)
     return UnjoinResult(replay=False, restored=len(restores))
+
+
+@dataclass(frozen=True)
+class _UndoPieces:
+    """A join's piece state as its undo sees it: the rows the join retired
+    (``sources``), the text it composed from them (``None``: none was
+    corrected), the joined text there now (the merged piece's row, or the
+    line's correction after a last-cut join), and the live rows the undo
+    retires."""
+
+    sources: list[SegmentPieceState]
+    composed: str | None
+    joined_text: str | None
+    retire: list[SegmentPieceState]
+    last_cut: bool
+
+
+def _undo_pieces(
+    session: Session,
+    segment: TranscriptSegment,
+    join_key: str,
+    joined: list[SegmentSplitBoundary],
+) -> _UndoPieces:
+    """Recompute what the join ``join_key`` composed, from the rows it retired
+    and the cuts its undo restores."""
+    sources = list(
+        session.execute(
+            select(SegmentPieceState)
+            .where(
+                SegmentPieceState.transcript_segment_id == segment.id,
+                SegmentPieceState.superseded_by == join_key,
+            )
+            .order_by(SegmentPieceState.start_word_index)
+        ).scalars()
+    )
+    active = sorted(active_cut_indices(session, segment.id))
+    last_cut = not active
+    restored = _derived(segment, sorted({*active, *(cut.word_index for cut in joined)}))
+    rows = live_rows(session, segment.id)
+    if last_cut:
+        affected = restored
+        review = session.get(SegmentReviewState, segment.id)
+        joined_text = review.corrected_text if review is not None else None
+        retiring = rows
+    else:
+        lo, hi = _bounds(active, joined[0].word_index)
+        affected = _merged_pieces(restored, lo, hi)
+        retiring = [
+            r for r in rows
+            if r.start_word_index >= lo and (hi is None or r.end_word_index <= hi)
+        ]
+        merged_end = affected[-1].word_end if affected else None
+        joined_row = next(
+            (
+                r for r in retiring
+                if r.start_word_index == lo and r.end_word_index == merged_end
+            ),
+            None,
+        )
+        joined_text = joined_row.corrected_text if joined_row is not None else None
+    composed: str | None = None
+    if any(source.corrected_text is not None for source in sources):
+        if not affected:
+            raise UndoDriftError(
+                "This line's words changed since the join, so it can't be undone."
+            )
+        composed = composed_text(
+            segment, affected, applied_rows(affected, sources)
+        )
+    return _UndoPieces(sources, composed, joined_text, retiring, last_cut)
 
 
 def _restore(

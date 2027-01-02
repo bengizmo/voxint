@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from voxint.adjudication.attribution import Emission, walk_attributions, winning_attribution
 from voxint.adjudication.piece_voice import ATTRIBUTION_RULE_VERSION
 from voxint.adjudication.resolver import Resolution
+from voxint.adjudication.transcript import TranscriptText, emission_text
 from voxint.api.speaker_stats import (
     compute_ego_transitions,
     compute_log_odds,
@@ -146,13 +147,8 @@ def get_speaker_insights(
 
 
 def _effective_text(emission: Emission) -> str:
-    if emission.child is not None:
-        return emission.child.text
-    if emission.review is not None and emission.review.corrected_text is not None:
-        return emission.review.corrected_text
-    if emission.seg.enhanced_text is not None:
-        return emission.seg.enhanced_text
-    return emission.seg.raw_text
+    # The operator-effective text, a split piece's own correction included.
+    return emission_text(emission, TranscriptText.CORRECTED)
 
 
 def _batch_compute_all_speakers(

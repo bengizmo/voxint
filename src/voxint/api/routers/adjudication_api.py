@@ -110,6 +110,15 @@ from voxint.adjudication.naming import (
     rename_speaker_recorded,
     undo_naming,
 )
+from voxint.adjudication.piece_state import (
+    PieceConflictError,
+    PieceTextTooLongError,
+    line_pieces_verified,
+    piece_view,
+    save_piece_text,
+    set_line_pieces_verified,
+    set_piece_verified,
+)
 from voxint.adjudication.placeholder_title import saved_elsewhere
 from voxint.adjudication.resolver import (
     LabelState,
@@ -128,6 +137,7 @@ from voxint.adjudication.slots import (
 )
 from voxint.adjudication.split_join import (
     RESERVED_KEY_PREFIXES,
+    JoinTooLongError,
     SplitDriftError,
     join_boundary,
     join_revision,
@@ -138,6 +148,7 @@ from voxint.adjudication.split_join import (
 )
 from voxint.adjudication.splits import (
     UNSPLITTABLE_NO_TIMINGS,
+    CutInEditedPieceError,
     SplitReplayConflictError,
     UnsplittableError,
     active_cut_indices,
@@ -1340,10 +1351,15 @@ def _segment_review_json(
     row = session.get(SegmentReviewState, segment.id)
     corrected = row.corrected_text if row is not None else None
     verified_n, total = verified_progress(session, run_id)
+    # A line whose pieces derive is verified when every piece is (slice 3).
+    pieces_verified = line_pieces_verified(session, segment)
     return JSONResponse(
         {
             "segmentId": str(segment.id),
-            "verified": row is not None and row.verified_at is not None,
+            "verified": (
+                pieces_verified if pieces_verified is not None
+                else row is not None and row.verified_at is not None
+            ),
             "corrected": corrected is not None,
             "text": effective_text(segment, corrected),
             "progress": {"verified": verified_n, "total": total},
@@ -1368,6 +1384,10 @@ def verify_segment(
     (issue #53). Claim-gated; a mutable UPSERT, so idempotent without a nonce.
     Returns the updated state and N-of-M progress as JSON.
 
+    On a split line whose pieces derive, the mark lives on the pieces (slice
+    3): this verifies (or unverifies) every piece at once. A split line whose
+    cuts no longer derive pieces keeps the line's own mark.
+
     A speaker write (#935): verifying confirms the line's speaker too, so a
     verify against labels a re-match has since changed is refused."""
     try:
@@ -1379,7 +1399,8 @@ def verify_segment(
     segment = session.get(TranscriptSegment, segment_id)
     if segment is None or segment.pipeline_run_id != run_id:
         raise HTTPException(status_code=404, detail="no such segment in this run")
-    set_verified(session, segment=segment, verified=verified)
+    if not set_line_pieces_verified(session, segment=segment, verified=verified):
+        set_verified(session, segment=segment, verified=verified)
     return _segment_review_json(session, run_id, segment)
 
 
@@ -1443,6 +1464,166 @@ def correct_segment(
     if old_corrected != new_corrected:
         observe_segment_edit(session, segment)
     return _segment_review_json(session, run_id, segment, marks_cleared=marks_cleared)
+
+
+def _piece_segment(
+    session: Session, run_id: uuid.UUID, segment_id: uuid.UUID
+) -> TranscriptSegment:
+    segment = session.get(TranscriptSegment, segment_id)
+    if segment is None or segment.pipeline_run_id != run_id:
+        raise HTTPException(status_code=404, detail="no such segment in this run")
+    return segment
+
+
+def _piece_conflict(
+    session: Session, segment: TranscriptSegment, word_start: int, detail: str
+) -> JSONResponse:
+    """A stale piece write's 409: nothing was written, and the body carries
+    the piece as it is now (``None`` when the line has no such piece any more)
+    so the editor can reload it."""
+    fresh = piece_view(session, segment, word_start)
+    return JSONResponse(
+        status_code=409,
+        content={"detail": detail, "piece": fresh.to_json() if fresh is not None else None},
+    )
+
+
+def _piece_json(
+    session: Session, run_id: uuid.UUID, segment: TranscriptSegment,
+    piece: dict[str, object], *, marks_cleared: int | None = None,
+) -> JSONResponse:
+    verified_n, total = verified_progress(session, run_id)
+    return JSONResponse(
+        {
+            "segmentId": str(segment.id),
+            "piece": piece,
+            "progress": {"verified": verified_n, "total": total},
+            **({"marksCleared": marks_cleared} if marks_cleared is not None else {}),
+            **read_rematch_state(session, run_id).to_json(),
+        }
+    )
+
+
+@router.post(
+    "/review/{run_id}/segments/{segment_id}/pieces/{word_start}/text",
+    openapi_extra=NOT_SPEAKER_WRITE,
+)
+def correct_segment_piece(
+    run_id: uuid.UUID,
+    segment_id: uuid.UUID,
+    word_start: int,
+    request: Request,
+    identity: CurrentUserDep,
+    operator: OperatorDep,
+    session: SessionDep,
+    token: Annotated[uuid.UUID, Form()],
+    csrf_token: Annotated[str, Form()],
+    split_revision: Annotated[str, Form(min_length=8, max_length=64)],
+    piece_revision: Annotated[int, Form(ge=0)],
+    text: Annotated[str, Form(max_length=MAX_CORRECTED_TEXT_CHARS)] = "",
+) -> JSONResponse:
+    """Set or clear the corrected text of one piece of a split line (plan
+    2026-12-31-09-54, slice 3), the piece starting at word ``word_start``.
+
+    Mirrors the line's text route: trimmed, and empty text or the piece's own
+    words reverts to no correction. A change clears the piece's verified mark
+    and the clean-up marks inside the piece's words that no longer line up;
+    marks in the other pieces stay. Claim- and CSRF-gated. ``split_revision``
+    and ``piece_revision`` are the pair the editor showed (``piece_revision``
+    0 for a piece with no row yet); a stale pair, or a piece the line no
+    longer has, is a 409 that writes nothing and carries the piece as it is
+    now."""
+    try:
+        verify_claim(session, run_id, token, for_update=True)
+    except ClaimMismatchError as exc:
+        raise _claim_conflict(exc) from exc
+    _require_csrf(request, CSRF_CLAIM, csrf_token)
+    segment = _piece_segment(session, run_id, segment_id)
+    try:
+        write = save_piece_text(
+            session,
+            segment=segment,
+            word_start=word_start,
+            text=text,
+            expected_split_revision=split_revision,
+            expected_revision=piece_revision,
+        )
+    except PieceConflictError as exc:
+        return _piece_conflict(session, segment, word_start, str(exc))
+    except PieceTextTooLongError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    marks_cleared = 0
+    if write.changed:
+        piece = write.piece
+        inside = [
+            key for key in effective_marks(session, run_id)
+            if key[0] == segment_id and piece.word_start <= key[1] and key[2] <= piece.word_end
+        ]
+        # Only a piece with marks pays for the walk that re-anchors them.
+        anchored = {
+            (a.segment_id, a.token_start, a.token_end)
+            for emission in (load_turn_inputs(session, run_id)[2] if inside else [])
+            if emission.seg.id == segment_id
+            and emission.child is not None
+            and emission.child.word_start == piece.word_start
+            for a in emission_anchors(emission, text=TranscriptText.CORRECTED).anchors
+        }
+        for key in inside:
+            if key not in anchored:
+                record_word_mark(
+                    session, run_id=run_id, segment_id=segment_id,
+                    start=key[1], end=key[2], action=WordMarkAction.CLEAR,
+                    operator=operator, user_id=identity.user_id,
+                    idempotency_key=f"text-clear:{uuid.uuid4()}",
+                )
+                marks_cleared += 1
+    return _piece_json(
+        session, run_id, segment, write.piece.to_json(), marks_cleared=marks_cleared
+    )
+
+
+@router.post(
+    "/review/{run_id}/segments/{segment_id}/pieces/{word_start}/verify",
+    openapi_extra=SPEAKER_WRITE,
+)
+def verify_segment_piece(
+    run_id: uuid.UUID,
+    segment_id: uuid.UUID,
+    word_start: int,
+    request: Request,
+    operator: OperatorDep,
+    session: SessionDep,
+    token: Annotated[uuid.UUID, Form()],
+    csrf_token: Annotated[str, Form()],
+    split_revision: Annotated[str, Form(min_length=8, max_length=64)],
+    piece_revision: Annotated[int, Form(ge=0)],
+    verified: Annotated[bool, Form()] = True,
+    rematch_seen: Annotated[int | None, Form()] = None,
+) -> Response:
+    """Mark (or unmark) one piece of a split line verified (slice 3). Claim-
+    and CSRF-gated, with the same stale-pair 409 as the piece text route. A
+    speaker write like the line's verify (#935): refused against labels a
+    re-match has changed since."""
+    try:
+        run = verify_claim(session, run_id, token, for_update=True)
+    except ClaimMismatchError as exc:
+        raise _claim_conflict(exc) from exc
+    _require_csrf(request, CSRF_CLAIM, csrf_token)
+    if (refused := _check_rematch_seen(request, session, run, rematch_seen)) is not None:
+        return refused
+    segment = _piece_segment(session, run_id, segment_id)
+    try:
+        write = set_piece_verified(
+            session,
+            segment=segment,
+            word_start=word_start,
+            verified=verified,
+            expected_split_revision=split_revision,
+            expected_revision=piece_revision,
+        )
+    except PieceConflictError as exc:
+        return _piece_conflict(session, segment, word_start, str(exc))
+    return _piece_json(session, run_id, segment, write.piece.to_json())
 
 
 @router.post("/review/{run_id}/segments/{segment_id}/split", openapi_extra=NOT_SPEAKER_WRITE)
@@ -1540,7 +1721,7 @@ def split_segment(
             operator=operator,
             idempotency_key=nonce,
         )
-    except SplitReplayConflictError as exc:
+    except (SplitReplayConflictError, CutInEditedPieceError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except UnsplittableError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1638,7 +1819,7 @@ def join_split_line(
                 operator=operator,
                 user_id=identity.user_id,
             )
-    except (SplitDriftError, ConflictingReplayError) as exc:
+    except (SplitDriftError, JoinTooLongError, ConflictingReplayError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     # The line's true state: a replayed join after a re-split leaves it split,
     # and the console announces a join only when this is true.
@@ -1647,7 +1828,11 @@ def join_split_line(
     undo: dict[str, Any] | None = None
     # No undo for a line its undo could never split again (corrected, or
     # re-enhanced so its words no longer derive): it could only be refused.
-    if not result.replay and joined and join_undoable(session, segment):
+    if (
+        not result.replay
+        and joined
+        and join_undoable(session, segment, composed_line_text=result.composed_line_text)
+    ):
         assert result.joined_at is not None  # a join that wrote stamps its cuts
         settings: Settings = request.app.state.settings
         undo = {
@@ -1807,6 +1992,15 @@ def mark_segment_word(
                 if (u["start"], u["end"]) == (start, end)
             ), None)
             if unit is None:
+                # A word in a piece that takes no marks (an edited piece,
+                # slice 3) gets that piece's reason, not a bad-word error.
+                closed = next((
+                    e for e in emissions
+                    if not e["markable"] and e["wordStart"] is not None
+                    and e["wordStart"] <= start and end <= e["wordEnd"]
+                ), None)
+                if closed is not None:
+                    raise HTTPException(status_code=409, detail=closed["reason"])
                 raise HTTPException(status_code=422, detail="choose a whole word")
             # Only a word the filler list removes can be kept. listRemoves also
             # covers a kept word and an omitted filler word (#872), so a keep

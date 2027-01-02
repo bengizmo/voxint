@@ -93,7 +93,7 @@ from voxint.adjudication.transcript import (
     TranscriptLine,
     TranscriptText,
     VoicePart,
-    resolve_body,
+    emission_text,
     transcript_lines,
 )
 from voxint.adjudication.voice_names import VoiceNames
@@ -445,12 +445,9 @@ def _coarse_anchors(emission: Emission, selected: str) -> tuple[WordAnchor, ...]
 
 
 def selected_text(emission: Emission, text: TranscriptText) -> str:
-    """The text an emission shows, exactly as the console island renders it."""
-    return (
-        emission.child.text if emission.child is not None else resolve_body(
-            emission.seg, emission.review.corrected_text if emission.review else None, text
-        )
-    )
+    """The text an emission shows, exactly as the console island renders it
+    (a split piece's own correction included, slice 3)."""
+    return emission_text(emission, text)
 
 
 def word_unit_times(emission: Emission) -> dict[tuple[int, int], tuple[float, float]]:
@@ -502,6 +499,9 @@ def _unmarkable_reason(emission: Emission, text: TranscriptText) -> str:
     """Who changed a line's shown text away from its recorded words: the
     operator's edit, a correction rule, or Voxint's own rewording."""
     if emission.child is not None:
+        if text is TranscriptText.CORRECTED and emission.piece_corrected_text is not None:
+            # The operator edited this piece (slice 3).
+            return UNMARKABLE_EDITED
         # A split piece whose stored word range no longer fits its line: a data
         # fault, never the operator's edit or a rewording (#880 review L6).
         return UNMARKABLE_PIECE

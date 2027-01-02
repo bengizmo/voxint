@@ -1265,6 +1265,7 @@ def restart_impact(
         AdjudicationDecision,
         Decision,
         EnrichmentCandidateEvidence,
+        SegmentPieceState,
         SegmentReviewState,
         SpeakerEmbedding,
         TranscriptSegment,
@@ -1366,6 +1367,12 @@ def restart_impact(
         )
         or 0
     )
+    # A split line's pieces carry their own text and marks (slice 3); a
+    # restart that deletes the segments loses those too.
+    live_pieces = (
+        SegmentPieceState.pipeline_run_id == run_id,
+        SegmentPieceState.superseded_at.is_(None),
+    )
     corrections = (
         session.scalar(
             select(func.count())
@@ -1374,6 +1381,13 @@ def restart_impact(
                 SegmentReviewState.pipeline_run_id == run_id,
                 SegmentReviewState.corrected_text.is_not(None),
             )
+        )
+        or 0
+    ) + (
+        session.scalar(
+            select(func.count())
+            .select_from(SegmentPieceState)
+            .where(*live_pieces, SegmentPieceState.corrected_text.is_not(None))
         )
         or 0
     )
@@ -1385,6 +1399,13 @@ def restart_impact(
                 SegmentReviewState.pipeline_run_id == run_id,
                 SegmentReviewState.verified_at.is_not(None),
             )
+        )
+        or 0
+    ) + (
+        session.scalar(
+            select(func.count())
+            .select_from(SegmentPieceState)
+            .where(*live_pieces, SegmentPieceState.verified_at.is_not(None))
         )
         or 0
     )
@@ -1414,8 +1435,9 @@ def _review_work_segment_count(
 ) -> int:
     """Count the run's segments that carry review work a re-enhance can strand (#830).
 
-    A segment counts once if it has any of: a verified mark, an active split
-    cut, an effective clean-up (word) mark, or a live highlight covering it.
+    A segment counts once if it has any of: a verified mark, a live piece row
+    (a split line's piece text or mark), an active split cut, an effective
+    clean-up (word) mark, or a live highlight covering it.
     Every segment counts whatever its current clean-up state: the pass clears
     and rewrites ``enhanced_text`` on all of them, and a different model or
     endpoint can change text that was cleaned up before. Text corrections do
@@ -1429,6 +1451,7 @@ def _review_work_segment_count(
     from voxint.adjudication.splits import ACTIVE_CUT
     from voxint.adjudication.word_marks import effective_marks
     from voxint.db.models import (
+        SegmentPieceState,
         SegmentReviewState,
         SegmentSplitBoundary,
         TranscriptAnnotation,
@@ -1438,6 +1461,11 @@ def _review_work_segment_count(
     verified = select(SegmentReviewState.transcript_segment_id.label("segment_id")).where(
         SegmentReviewState.pipeline_run_id == run_id,
         SegmentReviewState.verified_at.is_not(None),
+    )
+    # A split line's piece rows (slice 3): its pieces' marks and edits.
+    pieces = select(SegmentPieceState.transcript_segment_id.label("segment_id")).where(
+        SegmentPieceState.pipeline_run_id == run_id,
+        SegmentPieceState.superseded_at.is_(None),
     )
     split = select(SegmentSplitBoundary.parent_segment_id.label("segment_id")).where(
         SegmentSplitBoundary.pipeline_run_id == run_id, ACTIVE_CUT
@@ -1455,7 +1483,9 @@ def _review_work_segment_count(
             TranscriptAnnotation.deleted_at.is_(None),
         )
     )
-    ids: set[uuid.UUID] = set(session.execute(union(verified, split, highlighted)).scalars())
+    ids: set[uuid.UUID] = set(
+        session.execute(union(verified, pieces, split, highlighted)).scalars()
+    )
     overlay = marks if marks is not None else effective_marks(session, run_id)
     ids.update(segment_id for segment_id, _start, _end in overlay)
     return len(ids)
