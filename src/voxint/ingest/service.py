@@ -1368,47 +1368,31 @@ def restart_impact(
         or 0
     )
     # A split line's pieces carry their own text and marks (slice 3); a
-    # restart that deletes the segments loses those too.
-    live_pieces = (
-        SegmentPieceState.pipeline_run_id == run_id,
-        SegmentPieceState.superseded_at.is_(None),
-    )
-    corrections = (
-        session.scalar(
+    # restart that deletes the segments loses those too. One query per count:
+    # the line rows plus the live piece rows.
+    def _with_pieces(line_column: Any, piece_column: Any) -> int:
+        lines = (
             select(func.count())
             .select_from(SegmentReviewState)
-            .where(
-                SegmentReviewState.pipeline_run_id == run_id,
-                SegmentReviewState.corrected_text.is_not(None),
-            )
+            .where(SegmentReviewState.pipeline_run_id == run_id, line_column.is_not(None))
+            .scalar_subquery()
         )
-        or 0
-    ) + (
-        session.scalar(
+        pieces = (
             select(func.count())
             .select_from(SegmentPieceState)
-            .where(*live_pieces, SegmentPieceState.corrected_text.is_not(None))
-        )
-        or 0
-    )
-    verifications = (
-        session.scalar(
-            select(func.count())
-            .select_from(SegmentReviewState)
             .where(
-                SegmentReviewState.pipeline_run_id == run_id,
-                SegmentReviewState.verified_at.is_not(None),
+                SegmentPieceState.pipeline_run_id == run_id,
+                SegmentPieceState.superseded_at.is_(None),
+                piece_column.is_not(None),
             )
+            .scalar_subquery()
         )
-        or 0
-    ) + (
-        session.scalar(
-            select(func.count())
-            .select_from(SegmentPieceState)
-            .where(*live_pieces, SegmentPieceState.verified_at.is_not(None))
-        )
-        or 0
+        return int(session.scalar(select(lines + pieces)) or 0)
+
+    corrections = _with_pieces(
+        SegmentReviewState.corrected_text, SegmentPieceState.corrected_text
     )
+    verifications = _with_pieces(SegmentReviewState.verified_at, SegmentPieceState.verified_at)
     return RestartImpact(
         label_scope_decisions=label_scope,
         segment_scope_decisions=segment_scope,

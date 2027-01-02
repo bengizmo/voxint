@@ -967,3 +967,28 @@ def test_every_download_shows_the_corrected_piece_and_not_its_words(
     assert "charlie" not in body and "delta" not in body
     for other in ("alpha", "bravo", "echo", "foxtrot", "golf", "hotel"):
         assert other in body
+
+
+def test_a_restart_that_deletes_segments_counts_the_pieces_work(
+    session_factory: sessionmaker[Session],
+) -> None:
+    from voxint.db.models import Stage
+    from voxint.ingest.service import restart_impact, review_work_line_count
+
+    run_id, seg_id = _seed(session_factory)
+    with session_factory() as session:
+        seg = session.get(TranscriptSegment, seg_id)
+        assert seg is not None
+        rev = split_revision(session, seg)
+        assert rev is not None
+        save_piece_text(session, segment=seg, word_start=2, text="Charlie",
+                        expected_split_revision=rev, expected_revision=0)
+        for start in (4, 6):
+            set_piece_verified(session, segment=seg, word_start=start, verified=True,
+                               expected_split_revision=rev, expected_revision=0)
+        session.commit()
+    with session_factory() as session:
+        impact = restart_impact(session, run_id, from_stage=Stage.TRANSCRIBE)
+        assert impact.corrections == 1
+        assert impact.verifications == 2
+        assert review_work_line_count(session, run_id) == 1
