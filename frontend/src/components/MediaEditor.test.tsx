@@ -2203,6 +2203,25 @@ describe("split lines (#833)", () => {
     expect(editBox().disabled).toBe(false);
   });
 
+  it("says a recovering Join all can't be undone (slice 3)", async () => {
+    renderSplit();
+    act(() => { player.onSegmentSelect?.(1); });
+    respond({
+      segments: joined, progress: { verified: 0, total: 2 }, labels: defaultLabelStates,
+      joined: true, recovered: true,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Join back into one line" }));
+    expect(await screen.findByText(
+      "Joined back into one line with your edits. This join can't be undone.",
+    )).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
+  it("shows a piece's own verified badge, not the line's (slice 3)", () => {
+    renderSplit([{ ...pieces[0], verified: false, pieceVerified: true }, pieces[1], pieces[2]]);
+    expect(screen.getByText("verified", { selector: ".spk-badge" })).toBeTruthy();
+  });
+
   it("shows why a stale join was refused and reloads the line", async () => {
     renderSplit();
     vi.mocked(apiFetch).mockRejectedValueOnce(

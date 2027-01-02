@@ -136,6 +136,9 @@ export interface Segment {
   // A split piece's own verified mark (slice 3). On the line's first piece
   // (its review target) `verified` says whether every piece is verified.
   pieceVerified?: boolean | null;
+  // A split piece's row revision (slice 3; 0 with no row), which its own
+  // text and verify routes send back. Null or absent on a whole line.
+  pieceRevision?: number | null;
 }
 
 export interface ExportTurn {
@@ -569,9 +572,11 @@ const TranscriptRow = memo(function TranscriptRow({
       <span className="opacity-60 tabular-nums mr-2">
         [{formatTime(seg.start, { decimals: 2 })}–{formatTime(seg.end, { decimals: 2 })}]
       </span>
-      {seg.verified && (
+      {(seg.pieceVerified ?? seg.verified) && (
         // A small check, not a chip: verified is the expected end state, so
-        // it stays quieter than the amber "uncertain" flag beside it.
+        // it stays quieter than the amber "uncertain" flag beside it. A
+        // piece shows its own mark; `verified` on a line's first piece
+        // speaks for the whole line (slice 3).
         <span className="tp-verified-mark" role="img" aria-label="Verified" title="Verified">
           ✓
         </span>

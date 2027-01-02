@@ -3,7 +3,12 @@ import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Segment } from "../components/TranscriptPlayer";
-import { linePiecesToken, useSegmentPatch, verifyFields } from "./editor-mutations";
+import {
+  adoptPieceWrite,
+  linePiecesToken,
+  useSegmentPatch,
+  verifyFields,
+} from "./editor-mutations";
 
 // Slice 3: a split line's pieces each have their own edited flag and mark.
 const base: Segment = {
@@ -61,5 +66,52 @@ describe("verifyFields", () => {
     expect(verifyFields([whole], whole, false)).toEqual({ verified: "false" });
     expect(linePiecesToken([whole], "seg-1")).toBeNull();
     expect(linePiecesToken(pieces, null)).toBeNull();
+  });
+});
+
+describe("a line verify's per-piece answer", () => {
+  it("adopts each piece's own revision and mark", () => {
+    const { result } = renderHook(() => useSegmentPatch([...pieces, whole], vi.fn(), vi.fn()));
+    const patched = result.current(2, {
+      verified: true, corrected: false, text: "", piecesToken: "ptok-3",
+      pieces: [
+        { wordStart: 0, pieceRevision: 1, pieceVerified: true },
+        { wordStart: 2, pieceRevision: 3, pieceVerified: true },
+        { wordStart: 4, pieceRevision: 2, pieceVerified: true },
+      ],
+      progress: { verified: 1, total: 2 },
+    });
+    expect(patched.slice(0, 3).map((s) => [s.pieceRevision, s.pieceVerified, s.piecesToken]))
+      .toEqual([[1, true, "ptok-3"], [3, true, "ptok-3"], [2, true, "ptok-3"]]);
+  });
+});
+
+describe("adoptPieceWrite", () => {
+  const answer = {
+    piece: {
+      wordStart: 2, wordEnd: 4, text: "Thanks, all!", corrected: true, verified: true,
+      pieceRevision: 4, splitRevision: "rev-1",
+    },
+    piecesToken: "ptok-9",
+    progress: { verified: 0, total: 2 },
+  };
+
+  it("takes the piece's own state and the fresh token on every sibling", () => {
+    const adopted = adoptPieceWrite([...pieces, whole], "seg-0", answer);
+    expect(adopted.slice(0, 3).map((s) => s.piecesToken)).toEqual(["ptok-9", "ptok-9", "ptok-9"]);
+    expect(adopted[1]).toMatchObject({
+      text: "Thanks, all!", corrected: true, pieceVerified: true, pieceRevision: 4,
+    });
+    expect(adopted[0].text).toBe(pieces[0].text);
+    expect(adopted[3]).toBe(whole);
+  });
+
+  it("marks the line's first piece verified only once every piece is", () => {
+    const partly = adoptPieceWrite([...pieces, whole], "seg-0", answer);
+    expect(partly[0].verified).toBe(false);
+    const rest = partly.map((s, i) => (i === 0 || i === 2 ? { ...s, pieceVerified: true } : s));
+    const all = adoptPieceWrite(rest, "seg-0", answer);
+    expect(all[0].verified).toBe(true);
+    expect(all[0].pieceVerified).toBe(true);
   });
 });

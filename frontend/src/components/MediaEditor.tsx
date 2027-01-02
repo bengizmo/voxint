@@ -1771,7 +1771,7 @@ export function MediaEditor({
     setBusy(true);
     setError(null);
     try {
-      const result = await postForm<LabelsResult & { joined?: boolean }>(`/review/${runId}/undo/split`, {
+      const result = await postForm<LabelsResult & { joined?: boolean; recovered?: boolean }>(`/review/${runId}/undo/split`, {
         csrf_token: claimCsrf,
         segment_id: lineId,
         revision,
@@ -1807,7 +1807,13 @@ export function MediaEditor({
       const status = undo
         ? null
         : result.joined
-          ? partial ? "Joined with the line above." : "Joined back into one line."
+          ? partial
+            ? "Joined with the line above."
+            : result.recovered
+              // Join all put back the edited parts of a line whose words
+              // changed since the split (slice 3): there is no undo.
+              ? "Joined back into one line with your edits. This join can't be undone."
+              : "Joined back into one line."
           : "This line was split again in the meantime, so it was not joined.";
       // The line-change reset clears the status, so hand it over only when the
       // line's text changes; otherwise that reset never runs and it would leak.
@@ -2804,7 +2810,7 @@ export function MediaEditor({
           aria-atomic="true"
         >
           {writable && current
-            ? `Cursor on line at ${current.start.toFixed(1)} seconds, speaker ${speakerDisplayName}${current.verified ? ", verified" : ""}${current.corrected ? ", edited" : ""}`
+            ? `Cursor on line at ${current.start.toFixed(1)} seconds, speaker ${speakerDisplayName}${(current.pieceVerified ?? current.verified) ? ", verified" : ""}${current.corrected ? ", edited" : ""}`
             : ""}
         </p>
 
@@ -3092,7 +3098,7 @@ export function MediaEditor({
                     current.confidence < lowConfidenceThreshold && (
                       <span className="tp-uncertain-chip">uncertain</span>
                     )}
-                  {current.verified && (
+                  {(current.pieceVerified ?? current.verified) && (
                     <span className="spk-badge">verified</span>
                   )}
                   {current.corrected && (

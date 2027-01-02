@@ -122,6 +122,65 @@ export function nextTarget(segments: Segment[], from: number): number {
 
 // -- Shared mutation hooks ---------------------------------------------------
 
+export interface PieceState {
+  wordStart: number;
+  pieceRevision: number;
+  pieceVerified: boolean;
+}
+
+// One piece as a piece route answers with it (slice 3).
+export interface PieceView {
+  wordStart: number;
+  wordEnd: number;
+  text: string;
+  corrected: boolean;
+  verified: boolean;
+  pieceRevision: number;
+  splitRevision: string | null;
+}
+
+export interface PieceWriteResult {
+  piece: PieceView;
+  piecesToken: string | null;
+  progress: { verified: number; total: number };
+}
+
+// The line's first piece (its review target) is verified when every piece
+// is (slice 3); the others show their own mark.
+function withLineVerified(line: Segment[]): Segment[] {
+  const done = line.every((s) => s.pieceVerified ?? s.verified);
+  return line.map((s) => (s.reviewTarget ? { ...s, verified: done } : s));
+}
+
+// Adopt a piece route's answer: the piece's own text, flags and revision,
+// and the line's fresh pieces token on every sibling, so the next line
+// verify or join isn't refused as stale (slice 3).
+export function adoptPieceWrite(
+  segments: readonly Segment[],
+  sourceSegmentId: string,
+  result: PieceWriteResult,
+): Segment[] {
+  const { piece } = result;
+  const adopted = segments.map((seg) => {
+    if (seg.sourceSegmentId !== sourceSegmentId) return seg;
+    const next = { ...seg, piecesToken: result.piecesToken };
+    if (seg.wordStart !== piece.wordStart) return next;
+    return {
+      ...next,
+      text: piece.text,
+      corrected: piece.corrected,
+      verified: piece.verified,
+      pieceVerified: piece.verified,
+      pieceRevision: piece.pieceRevision,
+      splitRevision: piece.splitRevision,
+    };
+  });
+  const line = adopted.filter((s) => s.sourceSegmentId === sourceSegmentId);
+  const fixed = withLineVerified(line);
+  let i = 0;
+  return adopted.map((s) => (s.sourceSegmentId === sourceSegmentId ? fixed[i++] : s));
+}
+
 export interface SegmentPatchResult {
   verified: boolean;
   corrected: boolean;
@@ -129,6 +188,9 @@ export interface SegmentPatchResult {
   text: string;
   // A split line's fresh pieces token (slice 3), adopted by every piece.
   piecesToken?: string | null;
+  // Each piece's state after a line write (slice 3), or null on a line
+  // shown whole: adopted piece by piece, by word start.
+  pieces?: PieceState[] | null;
   progress: { verified: number; total: number };
 }
 
@@ -228,14 +290,20 @@ export function useSegmentPatch(
               : base === segments && i === index;
         if (!isSibling) return seg;
         matched = true;
+        // A split line's answer speaks for the whole line (slice 3): each
+        // piece keeps its own edited flag and takes its own new revision and
+        // mark from `pieces` when the answer carries them.
+        const own = split
+          ? result.pieces?.find((p) => p.wordStart === seg.wordStart)
+          : undefined;
         return {
           ...seg,
           verified: result.verified,
-          // A split line's answer speaks for the whole line (slice 3): each
-          // piece keeps its own edited flag, and a line verify marks every
-          // piece the same.
           corrected: split ? seg.corrected : result.corrected,
           ...(split && seg.pieceVerified != null ? { pieceVerified: result.verified } : {}),
+          ...(own
+            ? { pieceVerified: own.pieceVerified, pieceRevision: own.pieceRevision }
+            : {}),
           ...(result.piecesToken !== undefined ? { piecesToken: result.piecesToken } : {}),
           text: split ? seg.text : result.text,
           corrections:
