@@ -981,7 +981,12 @@ flow that genuinely blocks downstream processing; nothing enters it today.)
     and in every line verify's answer as `piecesToken`. The line's verify (on a
     line whose pieces derive) and every join take it back and refuse a missing
     or different one with a 409 before writing, so a tab never verifies or
-    joins parts another tab changed since.
+    joins parts another tab changed since. A token sent for a line joined
+    since is refused the same way. The piece routes' answers carry the fresh
+    token, and the line verify's answer each piece's new revision and mark.
+    The editor page and the labels refetch read the lines, revisions, tokens
+    and progress in one REPEATABLE READ snapshot, so the token always covers
+    exactly the text shown.
   - **Verified**: on a line whose pieces derive, the mark lives on the pieces.
     The line's own verify marks every piece, and the "N of M" counter counts the
     line once every piece is verified. Each piece's own mark goes out as
@@ -1001,7 +1006,9 @@ flow that genuinely blocks downstream processing; nothing enters it today.)
     joined text changed since; it restores the pieces with their own text,
     timestamps and marks. On a line whose pieces no longer derive, Join all
     composes its edited rows with the stored words by range; a partial join
-    there is refused.
+    there is refused. That join offers no undo, and its answer says
+    `recovered`. A piece takes no edited text while its line holds a line
+    correction (clearing a piece's edit stays allowed).
   - **Cuts**: `record_split` refuses a cut inside a piece with edited text and
     retires the row of a verified-only piece it cuts.
   - **Search cache**: `segment_review_states.effective_text` holds a split

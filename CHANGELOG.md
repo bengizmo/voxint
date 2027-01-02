@@ -22,7 +22,8 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   this come in a later change. Starting a run again from Diarize + embed or
   Enhance + match leaves the clean-up text of a split line with edited parts
   as it is, so the parts and their edits stay. If a line's words changed
-  anyway, Join all puts its edited parts back into one line. A second tab can
+  anyway, Join all puts its edited parts back into one line, and that join
+  can't be undone. A second tab can
   no longer verify or join parts it hasn't shown: that is refused with a
   reload prompt. Stop Voxint before upgrading: the migration rewrites rows
   and briefly locks the review table. Downgrading below 0081 is refused while

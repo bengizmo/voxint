@@ -59,6 +59,7 @@ Six parts, landed in an order that never ships an uneditable cut line or a lossy
      - A frozen parent keeps its cuts as they are, including joins, so sticky joins survive new cycles.
      - Finalize then cuts only parents with no active cut and no join tombstone.
      - When a restart would make a frozen parent unsplittable (a new enhancement rewrites its text), the warning says so. Confirming composes that parent's piece corrections into a whole-line correction (lossless) before the restart proceeds; nothing is dropped.
+     - **Open since slice 3** (High review round 2): slice 3 freezes only parents with an edited piece. The clean-up reset and the Enhance + match stage skip those, but a parent whose pieces are only verified (no edited piece) still gets new clean-up text, so a re-enhance can stop its pieces deriving and hide their marks behind the line's own (unverified) mark. This slice's restart freeze, over any live piece row, must close that.
    - Keys include the cycle (`:c{processing_cycle}`), and a replayed finalize adds nothing. The `voice-cut:`, `split-join:`, `unjoin:` and `undo:` prefixes are reserved: the split route refuses a client nonce that starts with them.
    - **Identity after completion.** Auto-enroll can later link two labels of a line to one person. Their adjacent pieces then show the same speaker. They stay separate, and the operator joins them if they like. Slice 5 measures how often this happens.
    - `_review_work_segment_count` stops counting system cuts on unfrozen parents as review work.
