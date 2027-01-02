@@ -39,7 +39,7 @@ from voxint.backup.run import BackupResult, Reporter, RestoreResult, create_back
 
 pytestmark = pytest.mark.skipif(TEST_DB_URL is None, reason="VOXINT_TEST_DATABASE_URL not set")
 
-HEAD = "0080"
+HEAD = "0081"
 KEY_TABLES = (
     "media_items",
     "pipeline_runs",

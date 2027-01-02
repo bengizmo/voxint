@@ -158,4 +158,4 @@ def test_single_alembic_head() -> None:
     # speaker_recognised activity kind, #935; 0079 = speakers.is_placeholder +
     # source_media_id + source_label, #935; 0080 = the speaker_name_events
     # delete guard for deleting an unused speaker's history, #935.
-    assert list(heads) == ["0080"]
+    assert list(heads) == ["0081"]
