@@ -960,13 +960,15 @@ flow that genuinely blocks downstream processing; nothing enters it today.)
   `verified_at` mark and a `revision`. A live row (`superseded_at IS NULL`, one
   per range by a partial unique index) applies only while its range equals a
   piece the active cuts derive now. A cut write that changes a piece retires
-  its row (`superseded_at`, and `superseded_by` with the write's key) instead
-  of deleting it, and a retired row never applies again.
+  its row (`superseded_at`, and `superseded_by` with the write's key, prefixed
+  `split:` or `join:` by kind) instead of deleting it, and a retired row never
+  applies again.
   - **Writers** (`adjudication/piece_state.py`): piece text and piece verify
     (`POST /review/{run}/segments/{seg}/pieces/{word_start}/text` and `/verify`,
     claim- and CSRF-gated) take the pair the editor saw, the line's structural
-    `split_revision` and the row's `revision` (0 with no row), checked under the
-    claim lock before no-op detection. A stale pair is a 409 that writes nothing
+    `split_revision` and the row's `revision` (0 with no row), and the piece's
+    `word_end`, all checked under the claim lock before no-op detection. A
+    stale pair, or a piece whose range differs, is a 409 that writes nothing
     and returns the piece as it is now. Text is trimmed; empty text or the
     piece's own words is no correction. A change clears the piece's verified
     mark and the clean-up marks inside the piece that no longer line up. A
@@ -974,9 +976,18 @@ flow that genuinely blocks downstream processing; nothing enters it today.)
   - **Reads**: the attribution walk attaches the live row to its piece, so the
     editor, the reading view and every download show a corrected piece's text
     under `?text=corrected`. A corrected piece takes no clean-up marks.
+  - **Pieces token** (`split_join.pieces_tokens`): the line's `split_revision`
+    plus the range and `revision` of every live piece row, in the editor props
+    and in every line verify's answer as `piecesToken`. The line's verify (on a
+    line whose pieces derive) and every join take it back and refuse a missing
+    or different one with a 409 before writing, so a tab never verifies or
+    joins parts another tab changed since.
   - **Verified**: on a line whose pieces derive, the mark lives on the pieces.
     The line's own verify marks every piece, and the "N of M" counter counts the
-    line once every piece is verified. A line whose cuts no longer derive
+    line once every piece is verified. Each piece's own mark goes out as
+    `pieceVerified`; `verified` on the first piece (the line's review target)
+    says whether every piece is verified, so the editor's count agrees with
+    the server's. A line whose cuts no longer derive
     pieces (re-worded since the split) shows whole and keeps the line's own
     mark and correction.
   - **Joins** (`adjudication/split_join.py`) carry piece text with them. The
@@ -988,14 +999,21 @@ flow that genuinely blocks downstream processing; nothing enters it today.)
     always clears the verified state of the pieces it changes. The undo
     recomputes the composition from the retired rows and refuses when the
     joined text changed since; it restores the pieces with their own text,
-    timestamps and marks.
+    timestamps and marks. On a line whose pieces no longer derive, Join all
+    composes its edited rows with the stored words by range; a partial join
+    there is refused.
   - **Cuts**: `record_split` refuses a cut inside a piece with edited text and
     retires the row of a verified-only piece it cuts.
   - **Search cache**: `segment_review_states.effective_text` holds a split
     line's text with its piece corrections applied (NULL when none applies),
     with its own partial GIN index beside the `corrected_text` one. Its one
     writer, `piece_text.refresh_effective_text`, runs in every piece and cut
-    writer's transaction.
+    writer's transaction, and for every split line of the run in the clean-up
+    reset of a restart and in the Enhance + match stage.
+  - **Freeze on re-enhance**: the clean-up reset of a restart and the
+    Enhance + match stage leave a segment with a live edited piece row as it
+    is (its `enhanced_text`, `correction_trace` and `corrector_version`), so
+    its pieces keep deriving and its edits stay shown.
   - **Operator work**: `adjudication/operator_work.py` says which lines carry
     operator work of any kind, any live piece row included. A restart that
     redoes automatic cuts must leave those lines as they are.

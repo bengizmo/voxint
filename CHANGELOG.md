@@ -19,9 +19,15 @@ versioning: [SemVer](https://semver.org/) (0.x; expect breaking changes between 
   line onto its parts. A split line whose words were reworded since the split
   keeps its mark on the line. The server can now also store edited text per
   part, and joining edited parts keeps their text; the editor controls for
-  this come in a later change. Stop Voxint before upgrading: the migration
-  rewrites rows and briefly locks the review table. Downgrading below 0081 is
-  refused while any part holds edited text.
+  this come in a later change. Starting a run again from Diarize + embed or
+  Enhance + match leaves the clean-up text of a split line with edited parts
+  as it is, so the parts and their edits stay. If a line's words changed
+  anyway, Join all puts its edited parts back into one line. A second tab can
+  no longer verify or join parts it hasn't shown: that is refused with a
+  reload prompt. Stop Voxint before upgrading: the migration rewrites rows
+  and briefly locks the review table. Downgrading below 0081 is refused while
+  any part holds edited text, and drops the marks of lines only partly
+  verified (the migration log gives the count).
 
 - **A speaker you named can be deleted** (#935). Delete speaker on a
   speaker's page used to stay greyed out for good once the speaker had any
