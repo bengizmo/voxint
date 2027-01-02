@@ -434,7 +434,7 @@ def media_detail_page(
                     if translate_job is not None
                     and translate_job.status in _TRANSLATION_ACTIVE_STATUSES
                     else None,
-                    "transcriptUrl": f"/runs/{run_id}/transcript",
+                    "transcriptUrl": f"/runs/{run_id}/transcript?read=1",
                     "languageOptions": [
                         {"code": code, "name": name}
                         for code, name in sorted(LANGUAGE_NAMES.items(), key=lambda item: item[1])

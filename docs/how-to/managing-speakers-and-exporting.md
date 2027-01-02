@@ -414,8 +414,8 @@ so it never replaces the copy that keeps them. Enhanced, raw and translated
 copies add a note in brackets, such as `interview - reading (raw).txt` or
 `interview - timed (fr).md`.
 
-If you have translated the transcript, the menu also lists a row of downloads
-per translated language. See
+If you have translated the transcript, the reading view's menu also lists a
+group of downloads per translated language. See
 [Translate transcripts](translating-transcripts.md).
 
 When the LLM is turned on, **Other text variants** also links to the

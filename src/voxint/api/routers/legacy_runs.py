@@ -33,7 +33,6 @@ from sqlalchemy.orm import Session
 from voxint.adjudication.review_scope import media_gone, media_gone_text, run_media_gone
 from voxint.adjudication.transcript import (
     TranscriptText,
-    attributed_transcript,
     parse_transcript_text,
 )
 from voxint.adjudication.turns import export_lines, load_turn_inputs, project_turns
@@ -72,7 +71,7 @@ from voxint.api.pipeline_dashboard_query import (
     estimate_run_stage_progress,
     pipeline_dashboard_state,
 )
-from voxint.api.playback import MediaResolutionError, playback_capability, resolve_servable_media
+from voxint.api.playback import MediaResolutionError, resolve_servable_media
 from voxint.api.presentation import friendly_media_label, title_from_snapshot
 from voxint.api.resource_status import (
     ResourceSnapshot,
@@ -106,7 +105,6 @@ from voxint.api.runs_query import (
     runs_url,
     searchable_languages,
 )
-from voxint.api.speaker_colors import run_label_universe, speaker_palette
 from voxint.api.speaker_timeline import build_speaker_timeline  # noqa: F401
 from voxint.api.stats_query import (
     DEFAULT_WINDOW,
@@ -114,7 +112,7 @@ from voxint.api.stats_query import (
     render_prometheus,
     run_status_counts,
 )
-from voxint.api.transcript_view import _transcript_island_props, _wants_island_json
+from voxint.api.transcript_view import _wants_island_json
 from voxint.api.tutorial_view import _tutorial_banner, legacy_start_redirect
 from voxint.app_settings import (
     byo_llm_configured,
@@ -179,7 +177,6 @@ from voxint.enrichment.translations import (
     current_translations,
     load_translation_source,
     translation_source_hash,
-    translation_texts,
 )
 from voxint.export import MEDIA_TYPES, format_clock, transcript_payload
 from voxint.export.filler_lists import NO_FILLER_LIST, FillerListError
@@ -561,98 +558,27 @@ def _run_translation_response(
     )
 
 
-def _transcript_translation_context(
-    session: Session,
-    run_id: uuid.UUID,
-    variant: TranscriptText,
-    line_count: int,
-    requested: str | None,
-) -> dict[str, Any]:
-    """The read-only transcript page's translation state (issue #133).
+def _fresh_translations(session: Session, run_id: uuid.UUID) -> list[dict[str, str]]:
+    """The run's current translations that still match its transcript (#133).
 
-    ``views`` lists every current generation with its freshness so the page can
-    offer a toggle; ``active`` carries the selected FRESH generation's texts for
-    interleaving (island props + server fallback); ``note`` is the honest
-    explanation when a requested translation cannot be shown. A stale or
-    missing generation never interleaves — the whole generation is stale as one
-    unit, matching the export policy. Only the reviewed (corrected) variant
-    pairs with a translation; on raw/enhanced the toggle is absent and a
-    hand-typed ``?translation=`` gets a note, not silently-mismatched lines.
+    The reading view's export menu offers a translated download for each. The
+    source hash is the only freshness signal: a generation made before the
+    transcript changed, or any generation when the source cannot be read, is out
+    of date and gets no link, since its export would 409.
     """
     heads = current_translations(session, run_id)
-    if not heads and requested is None:
-        return {"views": [], "active": None, "note": None, "fresh": []}
+    if not heads:
+        return []
     current_hash: str | None = None
-    # No readable source ⇒ every generation renders as out of date.
     with contextlib.suppress(TranslationError):
         current_hash = translation_source_hash(load_translation_source(session, run_id))
-    heads_by_code = {head.target_language: head for head in heads}
-    # The hash is the ONLY freshness signal (issue #133 invariant): no readable
-    # source fails closed to stale. The displayed variant's line count must NOT
-    # feed this — raw/enhanced/read renders could differ from the corrected
-    # translation source and would falsely stale a fresh generation (review
-    # finding); the count defense lives at interleave time below, where the
-    # variant is provably CORRECTED.
-    views = [
-        {
-            "code": head.target_language,
-            "label": language_label(head.target_language),
-            "stale": current_hash is None or head.source_content_hash != current_hash,
-        }
+    if current_hash is None:
+        return []
+    return [
+        {"code": head.target_language, "label": language_label(head.target_language)}
         for head in heads
+        if head.source_content_hash == current_hash
     ]
-    active: dict[str, Any] | None = None
-    note: str | None = None
-    if requested is not None:
-        target = normalized_language(requested)
-        view = next((v for v in views if v["code"] == target), None)
-        if view is None or target is None:
-            note = (
-                "This run has no translation in that language. To make one, open the"
-                " recording in the editor, pick the language, and click Translate."
-            )
-        elif variant is not TranscriptText.CORRECTED:
-            note = (
-                "Translations go with the edited text only, so the original is shown."
-                " Switch to \"With your edits\" to see the translation."
-            )
-        elif view["stale"]:
-            note = (
-                f"The {view['label']} translation is out of date: the transcript"
-                " changed after it was made. Open the recording in the editor and click"
-                " Re-translate. The old translation is not shown next to the changed"
-                " transcript."
-            )
-        else:
-            head = heads_by_code[target]
-            texts = translation_texts(head)
-            # Defensive count check, HERE only: the variant is CORRECTED on
-            # this branch, so line_count is the translation source's own
-            # geometry. Hash equality implies equality; a corrupt row must
-            # degrade to "out of date", never misalign.
-            if len(texts) != line_count:
-                note = (
-                    f"The {view['label']} translation is out of date: the"
-                    " transcript changed after it was made. Open the recording in"
-                    " the editor and click Re-translate."
-                )
-            else:
-                active = {
-                    "language": head.target_language,
-                    "label": language_label(head.target_language),
-                    "texts": texts,
-                    "model": head.model,
-                    "completed_at": head.completed_at,
-                    "source_language": head.source_language,
-                }
-    return {
-        "views": views,
-        "active": active,
-        "note": note,
-        # Fresh generations only — the export menu's translated links (a stale
-        # generation gets NO link; its export would 409).
-        "fresh": [{"code": v["code"], "label": v["label"]} for v in views if not v["stale"]],
-    }
 
 
 # Why a line kept its words (#758), in the operator's terms.
@@ -1445,7 +1371,6 @@ def run_transcript(
     text: str | None = None,
     read: bool = False,
     timestamps: bool = True,
-    translation: str | None = None,
     fillers: str | None = None,
     repeats: str | None = None,
 ) -> Response:
@@ -1471,173 +1396,111 @@ def run_transcript(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     settings: Settings = request.app.state.settings
-    if read:
-        # Read mode (issues #65, #741): the same paragraphs as the Markdown
-        # export, from the word-level turn projection, rendered server-side.
-        # Grouping, clocks and minute markers are decided in Python; the
-        # template only lays out rows, and Jinja autoescape keeps hostile
-        # transcript text literal. One attribution walk: the segment-level
-        # lines are not loaded here.
-        try:
-            filler_list = (
-                resolve_run_filler_list(session, run_id, settings)
-                if drop_fillers
-                else None
-            )
-        except FillerListError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        try:
-            # One walk serves the page and the download menu: speaker
-            # attribution is read from the corrected turns the downloads print.
-            states, spans, emissions = load_turn_inputs(session, run_id)
-            turns = project_turns(emissions, spans, states, text=variant)
-            corrected_turns = (
-                turns if variant is TranscriptText.CORRECTED
-                else project_turns(emissions, spans, states, text=TranscriptText.CORRECTED)
-            )
-            # #880: the reviewed page always leaves out the words marked Omit,
-            # as the reviewed downloads in its menu do. With the filler switch
-            # on, the filler pass applies every mark (a Keep overrides the
-            # list). Either way a mark the shown text cannot place is skipped,
-            # as marks=apply skips it. The raw and enhanced pages show the
-            # words as transcribed, so no mark applies there, as in their
-            # downloads; their filler toggle still works on screen.
-            reviewed = variant is TranscriptText.CORRECTED
-            if filler_list is not None:
-                filtered = apply_turn_filters(
-                    turns, fillers=filler_list, drop_repeats=drop_repeats,
-                    marks=marks_in_turns(turns, effective_marks(session, run_id))
-                    if reviewed else None,
-                )
-            else:
-                omits = marks_in_turns(turns, omit_marks(session, run_id)) if reviewed else {}
-                filtered = apply_turn_filters(
-                    turns, fillers=NO_FILLER_LIST if omits else None,
-                    drop_repeats=drop_repeats, marks=omits or None,
-                )
-        except UnplaceableWordMarkError as exc:
-            detail = str(WordMarkPlacementError(session, exc))
-            raise HTTPException(status_code=409, detail=detail) from exc
-        read_rows = [
-            {
-                "speaker": None if para.continuation else para.speaker,
-                "clock": format_clock(para.start_seconds) if timestamps else None,
-                "runs": [
-                    {
-                        "marker": (
-                            format_clock(run.marker_seconds)
-                            if timestamps and run.marker_seconds is not None else None
-                        ),
-                        "text": run.text,
-                    }
-                    for run in para.runs
-                ],
-            }
-            for para in layout_turns(filtered.turns)
-        ]
-        return templates.TemplateResponse(
-            request,
-            "legacy_runs/transcript.html",
-            {
-                "request": request,
-                "run": run,
-                # The recording's name, as the Markdown export's title reads it.
-                "recording_title": recording_name(run),
-                "menu_facts": export_menu_facts(
-                    session, run, emissions, corrected_turns, count_marks=True,
-                ),
-                "lines": None,
-                "read": True,
-                "read_rows": read_rows,
-                "read_timestamps": timestamps,
-                "custom_fillers": (
-                    drop_fillers and filler_list is not None
-                    and filler_list.preset_version is not None and not filler_list.is_default
-                ),
-                # #756: a language with no preset says so in place of the list link.
-                "filler_language_note": (
-                    filler_list.no_preset_note if filler_list is not None else None
-                ),
-                "drop_fillers": drop_fillers,
-                "drop_repeats": drop_repeats,
-                "fillers_removed": filtered.fillers_removed,
-                "repeats_removed": filtered.repeats_removed,
-                "omitted": filtered.omitted, "kept": filtered.kept,
-                "all_filtered": (
-                    not read_rows
-                    and filtered.fillers_removed + filtered.repeats_removed + filtered.omitted > 0
-                ),
-                "filter_note": read_filter_note(
-                    drop_fillers=drop_fillers, drop_repeats=drop_repeats,
-                    fillers_removed=filtered.fillers_removed,
-                    repeats_removed=filtered.repeats_removed,
-                    omitted=filtered.omitted, kept=filtered.kept,
-                ),
-                "text": variant,
-                "variants": list(TranscriptText),
-                # Reading view stays original-language (no interleave), but
-                # the export menu still lists fresh translated downloads.
-                # The line count only matters for an interleaved translation,
-                # which the reading view never shows.
-                "translation_ctx": _transcript_translation_context(
-                    session, run_id, variant, 0, None
-                ),
-                "cleanup_offered": cleanup_offered(session, settings, run_id),
-                "active_nav": "media",
-            },
+    # Read mode (issues #65, #741): the same paragraphs as the Markdown
+    # export, from the word-level turn projection, rendered server-side.
+    # Grouping, clocks and minute markers are decided in Python; the
+    # template only lays out rows, and Jinja autoescape keeps hostile
+    # transcript text literal. One attribution walk: the segment-level
+    # lines are not loaded here.
+    try:
+        filler_list = (
+            resolve_run_filler_list(session, run_id, settings)
+            if drop_fillers
+            else None
         )
-    # Compute once, reuse for both the server-rendered fallback (`lines`) and
-    # the island props (avoids a double query). The transcript-player island
-    # (issue #48) reuses the already-auth-gated, Range-capable GET /media
-    # for its <audio src>; no new backend route.
-    lines = attributed_transcript(session, run_id, text=variant)
-    # Fail-closed seek gating (issue #55): the island only offers per-line
-    # playback when GET /media would truly serve and the timeline is sound.
-    capability = playback_capability(session, run, settings, _get_media_gate(request))
-    # Per-speaker identity color (issue #50): derive the palette from the run's
-    # canonical label universe (turns and segments) — the SAME universe the
-    # workbench card uses — so a label's color agrees across both surfaces and
-    # the JS-off fallback matches the hydrated island. The union also colors a
-    # transcript-only label (a segment whose label has no turn). Two cheap
-    # DISTINCT queries, kept explicit so the shared universe is provable here.
-    palette = speaker_palette(run_label_universe(session, run_id))
-    island_props = _transcript_island_props(session, run_id, lines, palette, capability, settings)
-    # Navigable outline (issue #87) pairs with the reviewed/corrected transcript,
-    # like the interleaved translation view below: its quotes and summary/topics
-    # are built from the corrected rendition (build_outline reads the effective
-    # source), so on the raw/enhanced variants they could disagree with the
-    # visible text WITHOUT assetStale firing — a silent honesty violation. Show it
-    # only on the corrected variant (the review surface is always corrected); drop
-    # it otherwise so both the island panel and the JS-off fallback hide.
-    if variant is not TranscriptText.CORRECTED:
-        island_props["outline"] = None
-    # Interleaved translation view (issue #133): a fresh generation the
-    # operator selected renders each translated line beneath its original —
-    # in the island props AND the JS-off fallback, from the same texts.
-    translation_ctx = _transcript_translation_context(
-        session, run_id, variant, len(lines), translation
-    )
-    if translation_ctx["active"] is not None:
-        island_props["translation"] = {
-            "language": translation_ctx["active"]["language"],
-            "label": translation_ctx["active"]["label"],
-            "lines": translation_ctx["active"]["texts"],
+    except FillerListError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    try:
+        # One walk serves the page and the download menu: speaker
+        # attribution is read from the corrected turns the downloads print.
+        states, spans, emissions = load_turn_inputs(session, run_id)
+        turns = project_turns(emissions, spans, states, text=variant)
+        corrected_turns = (
+            turns if variant is TranscriptText.CORRECTED
+            else project_turns(emissions, spans, states, text=TranscriptText.CORRECTED)
+        )
+        # #880: the reviewed page always leaves out the words marked Omit,
+        # as the reviewed downloads in its menu do. With the filler switch
+        # on, the filler pass applies every mark (a Keep overrides the
+        # list). Either way a mark the shown text cannot place is skipped,
+        # as marks=apply skips it. The raw and enhanced pages show the
+        # words as transcribed, so no mark applies there, as in their
+        # downloads; their filler toggle still works on screen.
+        reviewed = variant is TranscriptText.CORRECTED
+        if filler_list is not None:
+            filtered = apply_turn_filters(
+                turns, fillers=filler_list, drop_repeats=drop_repeats,
+                marks=marks_in_turns(turns, effective_marks(session, run_id))
+                if reviewed else None,
+            )
+        else:
+            omits = marks_in_turns(turns, omit_marks(session, run_id)) if reviewed else {}
+            filtered = apply_turn_filters(
+                turns, fillers=NO_FILLER_LIST if omits else None,
+                drop_repeats=drop_repeats, marks=omits or None,
+            )
+    except UnplaceableWordMarkError as exc:
+        detail = str(WordMarkPlacementError(session, exc))
+        raise HTTPException(status_code=409, detail=detail) from exc
+    read_rows = [
+        {
+            "speaker": None if para.continuation else para.speaker,
+            "clock": format_clock(para.start_seconds) if timestamps else None,
+            "runs": [
+                {
+                    "marker": (
+                        format_clock(run.marker_seconds)
+                        if timestamps and run.marker_seconds is not None else None
+                    ),
+                    "text": run.text,
+                }
+                for run in para.runs
+            ],
         }
+        for para in layout_turns(filtered.turns)
+    ]
     return templates.TemplateResponse(
         request,
         "legacy_runs/transcript.html",
         {
             "request": request,
             "run": run,
+            # The recording's name, as the Markdown export's title reads it.
             "recording_title": recording_name(run),
-            "lines": lines,
-            "read": False,
-            "island_props": island_props,
-            "palette": palette,
-            "low_confidence_threshold": settings.review_low_confidence_threshold,
+            "menu_facts": export_menu_facts(
+                session, run, emissions, corrected_turns, count_marks=True,
+            ),
+            "read_rows": read_rows,
+            "read_timestamps": timestamps,
+            "custom_fillers": (
+                drop_fillers and filler_list is not None
+                and filler_list.preset_version is not None and not filler_list.is_default
+            ),
+            # #756: a language with no preset says so in place of the list link.
+            "filler_language_note": (
+                filler_list.no_preset_note if filler_list is not None else None
+            ),
+            "drop_fillers": drop_fillers,
+            "drop_repeats": drop_repeats,
+            "fillers_removed": filtered.fillers_removed,
+            "repeats_removed": filtered.repeats_removed,
+            "omitted": filtered.omitted, "kept": filtered.kept,
+            "all_filtered": (
+                not read_rows
+                and filtered.fillers_removed + filtered.repeats_removed + filtered.omitted > 0
+            ),
+            "filter_note": read_filter_note(
+                drop_fillers=drop_fillers, drop_repeats=drop_repeats,
+                fillers_removed=filtered.fillers_removed,
+                repeats_removed=filtered.repeats_removed,
+                omitted=filtered.omitted, kept=filtered.kept,
+            ),
             "text": variant,
             "variants": list(TranscriptText),
-            "translation_ctx": translation_ctx,
+            # The reading view stays in the original language; the export
+            # menu lists the fresh translated downloads.
+            "fresh_translations": _fresh_translations(session, run_id),
+            "cleanup_offered": cleanup_offered(session, settings, run_id),
             "active_nav": "media",
         },
     )

@@ -323,43 +323,59 @@ class TestStepperTranslate:
 
 
 
-class TestTranslationNotes:
-    """The translation notes send the reader to the editor, where translating
-    lives since #567, and name its real buttons. The notes come from the shared
-    context builder; the reading view never shows them, so test it directly."""
+class TestFreshTranslations:
+    """The reading view's export menu lists only translations that still match
+    the transcript (#133): a stale generation would export a 409."""
 
-    def test_missing_translation_points_at_editor(
+    def test_fresh_translation_is_listed(
         self, session_factory: sessionmaker[Session]
     ) -> None:
-        from voxint.adjudication.transcript import TranscriptText
-        from voxint.api.routers.legacy_runs import _transcript_translation_context
+        from voxint.api.routers.legacy_runs import _fresh_translations
 
         with session_factory() as session:
             run_id = seed_run(session)
-            ctx = _transcript_translation_context(
-                session, run_id, TranscriptText.CORRECTED, 0, "es"
-            )
-        assert ctx["note"] == (
-            "This run has no translation in that language. To make one, open the"
-            " recording in the editor, pick the language, and click Translate."
-        )
+        _translate(session_factory, run_id)
+        with session_factory() as session:
+            assert _fresh_translations(session, run_id) == [
+                {"code": "es", "label": "Spanish (es)"}
+            ]
 
-    def test_stale_translation_points_at_editor(
+    def test_stale_translation_is_not_listed(
         self, session_factory: sessionmaker[Session]
     ) -> None:
-        from voxint.adjudication.transcript import TranscriptText
-        from voxint.api.routers.legacy_runs import _transcript_translation_context
+        from voxint.api.routers.legacy_runs import _fresh_translations
 
         with session_factory() as session:
             run_id = seed_run(session)
         _translate(session_factory, run_id)
         _stale_edit(session_factory, run_id)
         with session_factory() as session:
-            ctx = _transcript_translation_context(
-                session, run_id, TranscriptText.CORRECTED, 0, "es"
-            )
-        assert ctx["note"] == (
-            "The Spanish (es) translation is out of date: the transcript changed after"
-            " it was made. Open the recording in the editor and click Re-translate."
-            " The old translation is not shown next to the changed transcript."
-        )
+            assert _fresh_translations(session, run_id) == []
+
+    def test_no_translation_lists_nothing(
+        self, session_factory: sessionmaker[Session]
+    ) -> None:
+        from voxint.api.routers.legacy_runs import _fresh_translations
+
+        with session_factory() as session:
+            run_id = seed_run(session)
+            assert _fresh_translations(session, run_id) == []
+
+    def test_unreadable_source_lists_nothing(
+        self, session_factory: sessionmaker[Session]
+    ) -> None:
+        # No readable source fails closed: every generation counts as out of
+        # date, so the menu offers no translated download that would 409.
+        from voxint.api.routers.legacy_runs import _fresh_translations
+
+        with session_factory() as session:
+            run_id = seed_run(session)
+        _translate(session_factory, run_id)
+        with session_factory() as session:
+            for segment in session.execute(
+                select(TranscriptSegment).where(TranscriptSegment.pipeline_run_id == run_id)
+            ).scalars():
+                session.delete(segment)
+            session.commit()
+        with session_factory() as session:
+            assert _fresh_translations(session, run_id) == []
